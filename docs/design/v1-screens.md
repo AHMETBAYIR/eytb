@@ -32,13 +32,15 @@ gereksiz kılar.
 (bütçeyi karar verilmeden harcar, kanallar arası zincir = bypass), abonelik keşfi.
 
 **Feed satırı:** küçük thumbnail (16:9), **iki satır** başlık, kanal adı, süre rozeti,
-izlenme ilerleme çubuğu. Yoğunluk: liste, ızgara değil — çocuk parmağı için satır yüksekliği
-≥ 72 dp, dokunma hedefi ≥ 48 dp.
+izlenme ilerleme çubuğu. Yoğunluk: **normal istemci yoğunluğu** — satır ~64—72 dp,
+dokunma hedefi 48 dp (genel kural; çocuk için büyütülmüş hedef **yok**, ürün sahibi
+reddetti), iki satır başlık.
 
 ## 3. Oynatıcı: sessiz ve tek kararlı
 
 **Karar:** Media3 `PlayerView` + `MediaController`; çift dokunma ±10 sn; kontrol paneli
-3 saniyede kaybolur; **kalite seçimi yok** (v1), altyazı varsayılan kapalı, hız 1×.
+3 saniyede kaybolur; **oynatma hızı VAR** (ürün sahibi istedi — istemcilerdeki gibi,
+oynatıcıdan tek dokunuşla erişilir), kalite seçimi ve altyazı v1'de menüde yok.
 
 **Gerekçe:** Sentiment raporunun en net bulgusu — kullanıcılar "reklamsız" diye övmüyor,
 **"hiç fark etmiyorum"** diye övüyor. Bizim kapımız tap ile oynatma arasına bir karar
@@ -148,7 +150,7 @@ Ama ekran kötü görünüyorsa çocuk için kötü görünüyor — düzeltilec
 **Hata** | Ortada kart: tek cümle + tek düğme ("Tekrar dene"). Ham hata metni yok |
 **Ret** | Aynı kart ama düğme "Tamam"; gerekçe `DenyReason` → Türkçe cümle (§4 tablosu) |
 **Kaldırılacak** | `"kaynak: DASH …"` tanı metni. Serbest duran "Geri"/"Yenile" düğmeleri. Varsayılan ExoPlayer kontrolü |
-**Yapılmayacak** | Kalite/hız/altyazı menüsü (v1'de yok), jest katmanı (parlaklık/ses kaydırma), PiP, kuyruk |
+**Yapılmayacak** | Kalite/altyazı menüsü (v1'de yok), jest katmanı (parlaklık/ses kaydırma), PiP, kuyruk. **Hız var** — tek dokunuş, alt bar üstünde |
 
 ### Nasıl
 
