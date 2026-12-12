@@ -1,0 +1,116 @@
+package dev.eytb.data
+
+import dev.eytb.gate.ByteRange
+import dev.eytb.gate.StreamTrack
+import org.schabi.newpipe.extractor.services.youtube.ItagItem
+import org.schabi.newpipe.extractor.services.youtube.dashmanifestcreators.CreationException
+import org.schabi.newpipe.extractor.services.youtube.dashmanifestcreators.YoutubeProgressiveDashManifestCreator
+import org.schabi.newpipe.extractor.stream.Stream
+
+/** Bir extractor akışının ürüne giren iki hâli: DTO künyesi ve ondan üretilen DASH manifesti. */
+internal class PlayableTrack(val track: StreamTrack, val dashManifest: String)
+
+/**
+ * Extractor'ın kendi DASH manifest üreticisinin **tek** çağrı noktası.
+ *
+ * ## Neden bu yardımcı var
+ *
+ * YouTube tek bir manifest URL'i vermiyor: `StreamExtractor.getDashMpdUrl()` varsayılanı `""`
+ * ve `YoutubeStreamExtractor` onu override etmiyor (v0.27.1; ölçüm:
+ * `docs/research/ticket-07-playback.md` §1.1). Elimizde yalnızca **bayt aralığıyla sunulan
+ * tek parça dosyalar** var (`206` + `content-range`, itag'li). Bu yüzden manifestin kendisi
+ * üretilmeli — ve bunu `YoutubeProgressiveDashManifestCreator` yapıyor; NewPipe'ın üretimdeki
+ * yolu da tam olarak bu (`PlaybackResolver.java:455-470`).
+ *
+ * İmza (v0.27.1 jar'ından `javap` ile doğrulandı):
+ * ```
+ * public static String fromProgressiveStreamingUrl(String, ItagItem, long) throws CreationException
+ * ```
+ * Üçüncü parametre **saniye** cinsinden bir yedektir: yalnızca `ItagItem.getApproxDurationMs()`
+ * `-1` ise kullanılır. `ItagItem`'ı kendimiz kurmuyoruz; extractor'ın `Stream.getItagItem()`
+ * ile verdiği örnek zaten init/index aralıkları, codec, bitrate, fps, sampleRate, dil ve
+ * ses rolü ile dolu geliyor. Kendi `ItagItem`'ımızı kursaydık `<Role>`/`lang` bilgisini
+ * kaybederdik — DTO bu alanları taşımıyor, taşıması da gerekmiyor.
+ *
+ * ## Neden DTO'dan değil de extractor akışından üretiliyor
+ *
+ * Manifest, extractor'ın `ItagItem`'ının *tamamına* ihtiyaç duyuyor (yukarıdaki dil/rol
+ * alanları). Dolayısıyla DTO ile manifest **aynı anda**, tek geçişte üretiliyor: ikinci bir
+ * extraction (ölçülen maliyet 1.6–1.9 s ve 6 HTTP çağrısı) yok. Üretilen metin
+ * [dev.eytb.gate.VideoStreams] içinde taşınır; gerekçesi orada yazılı.
+ */
+internal object DashManifests {
+
+    /**
+     * [stream]'i DTO künyesine çevirir ve o künyeden tek `Representation`'lı MPD metnini üretir.
+     *
+     * Not: `ItagItem` **mutable** ve extractor onu `ItagInfo` içinde paylaşıyor; burada
+     * değiştirmiyoruz, yalnızca okuyoruz.
+     *
+     * @param isVideoOnly ses akışı için `false`, video akışı için `true`. Muxed akış yok
+     *   (`extractor-spike.md`: `getVideoStreams()` 0 döner), yani bu ayrım DTO'da kaybolmamalı.
+     * @param durationSecondsFallback `StreamInfo.getDuration()` — yalnızca `approxDurationMs`
+     *   bilinmiyorsa kullanılır.
+     */
+    fun of(stream: Stream, isVideoOnly: Boolean, durationSecondsFallback: Long): PlayableTrack {
+        val itag = checkNotNull(stream.itagItem) {
+            "itag künyesi olmayan akış: ${stream.id} — manifest üretilemez"
+        }
+
+        val track = StreamTrack(
+            url = stream.content,
+            itag = itag.id,
+            mimeType = required(itag.mimeType(), "mimeType", itag.id),
+            codecs = required(itag.codec, "codecs", itag.id),
+            bitrate = itag.bitrate,
+            durationMs = itag.approxDurationMs.takeIf { it >= 0 },
+            // Aralıklar zorunlu: bir VideoStreams varsa oynatılabilir olmalı. Eksik aralıkla
+            // DTO üretmek, oynatıcıda "manifest üretilemedi" diye patlayan bir nesne taşımak olurdu.
+            initRange = requiredRange(itag.initStart, itag.initEnd, "init", itag.id),
+            indexRange = requiredRange(itag.indexStart, itag.indexEnd, "index", itag.id),
+            isVideoOnly = isVideoOnly,
+            width = itag.width,
+            height = itag.height,
+            // `fps` alanı v0.27.1'de deprecated; getter'ı kullan (alan gölgelenmesin).
+            fps = itag.getFps(),
+            sampleRate = itag.sampleRate,
+            channels = itag.audioChannels,
+        )
+
+        return PlayableTrack(track, manifestOf(track, itag, durationSecondsFallback))
+    }
+
+    /**
+     * Manifesti extractor'ın üreticisine bırakır; başarısızlığı **anlamlı** bir hataya çevirir
+     * (çağıran bunu "şu an oynatılamıyor" olarak raporlar, izin reddi olarak değil).
+     */
+    private fun manifestOf(
+        track: StreamTrack,
+        itag: ItagItem,
+        durationSecondsFallback: Long,
+    ): String = try {
+        YoutubeProgressiveDashManifestCreator.fromProgressiveStreamingUrl(
+            track.url,
+            itag,
+            durationSecondsFallback,
+        )
+    } catch (e: CreationException) {
+        throw IllegalStateException(
+            "itag ${track.itag}: DASH manifesti üretilemedi — ${e.message}",
+            e,
+        )
+    }
+
+    private fun requiredRange(start: Int, end: Int, name: String, itag: Int): ByteRange {
+        check(start >= 0 && end >= start) {
+            "itag $itag: $name bayt aralığı yok ($start-$end) — DASH manifesti üretilemez"
+        }
+        return ByteRange(start.toLong(), end.toLong())
+    }
+
+    private fun required(value: String?, what: String, itag: Int): String =
+        if (value.isNullOrBlank()) throw IllegalStateException("itag $itag: $what boş") else value
+
+    /** `MediaFormat.getMimeType()` Kotlin'de platform tipi; `null` gelebilir. */
+    private fun ItagItem.mimeType(): String? = mediaFormat?.mimeType
+}

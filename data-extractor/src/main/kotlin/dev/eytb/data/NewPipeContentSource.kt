@@ -93,18 +93,30 @@ class NewPipeContentSource(
         val info = StreamInfo.getInfo(watchUrl(video))
 
         // DASH-only: muxed akış yok. Ses ve video ayrı ayrı gelir (extractor-spike.md).
-        val audio = info.audioStreams.firstOrNull()
+        // Her iki parça da bayt aralığıyla sunuluyor ve extractor'ın DASH manifest üreticisi
+        // tarafından tek `Representation`'lı bir MPD'ye çevrilebiliyor (DashManifests.kt).
+        val audioStream = info.audioStreams.firstOrNull()
             ?: throw IllegalStateException("${video.value}: ses akışı yok")
-        val videoOnly = info.videoOnlyStreams.firstOrNull()
+        val videoOnlyStream = info.videoOnlyStreams.firstOrNull()
             ?: throw IllegalStateException("${video.value}: video akışı yok")
+
+        val audioTrack = DashManifests.of(audioStream, isVideoOnly = false, info.duration)
+        // `isVideoOnly` alanı v0.27.1'de deprecated; getter'ı kullan.
+        val videoTrack = DashManifests.of(
+            videoOnlyStream,
+            videoOnlyStream.isVideoOnly(),
+            info.duration,
+        )
 
         return VideoStreams(
             videoId = video,
             channelId = ChannelId(channelIdFromUploaderUrl(info.uploaderUrl)),
             title = info.name,
             durationSeconds = info.duration,
-            audioUrl = audio.content,
-            videoUrl = videoOnly.content,
+            audio = audioTrack.track,
+            video = videoTrack.track,
+            audioDashManifest = audioTrack.dashManifest,
+            videoDashManifest = videoTrack.dashManifest,
         )
     }
 

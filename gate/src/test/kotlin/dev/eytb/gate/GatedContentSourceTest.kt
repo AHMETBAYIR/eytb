@@ -57,8 +57,28 @@ class GatedContentSourceTest {
         channelId = channel,
         title = "başlık",
         durationSeconds = 60,
-        audioUrl = "https://media.example/audio",
-        videoUrl = "https://media.example/video",
+        audio = track(url = "https://media.example/audio", isVideoOnly = false, itag = 140),
+        video = track(url = "https://media.example/video", isVideoOnly = true, itag = 136),
+        audioDashManifest = "<MPD><Period><AdaptationSet mimeType=\"audio/mp4\"/></Period></MPD>",
+        videoDashManifest = "<MPD><Period><AdaptationSet mimeType=\"video/mp4\"/></Period></MPD>",
+    )
+
+    /** Manifest üretmeye yetecek künye; kapının testleri bu alanların *içeriğine* bakmaz. */
+    private fun track(url: String, isVideoOnly: Boolean, itag: Int): StreamTrack = StreamTrack(
+        url = url,
+        itag = itag,
+        mimeType = if (isVideoOnly) "video/mp4" else "audio/mp4",
+        codecs = if (isVideoOnly) "avc1.4d401f" else "mp4a.40.2",
+        bitrate = 1_000_000,
+        durationMs = 60_000,
+        initRange = ByteRange(0, 738),
+        indexRange = ByteRange(739, 806),
+        isVideoOnly = isVideoOnly,
+        width = if (isVideoOnly) 1280 else 0,
+        height = if (isVideoOnly) 720 else 0,
+        fps = if (isVideoOnly) 30 else 0,
+        sampleRate = if (isVideoOnly) 0 else 44_100,
+        channels = if (isVideoOnly) 0 else 2,
     )
 
     @Test

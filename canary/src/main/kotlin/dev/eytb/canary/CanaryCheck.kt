@@ -27,8 +27,12 @@ import java.time.Duration
  * Denetledikleri:
  * 1. Kanal çözme (`@handle` → `UC…`)
  * 2. Allowlist'teki kanalın videosu için **oynatılabilir adres** (gerçekten bayt döner)
- * 3. Allowlist dışı kanalın videosu için **ret** — kapı gerçek yolda çalışıyor mu
- * 4. Kanal akışı (imleç sayfalaması)
+ * 3. Oynatılabilir **DASH manifesti**: ses ve video için üretilen MPD ayrıştırılıyor,
+ *    `SegmentBase`/`Initialization` aralıkları DTO ile karşılaştırılıyor ve Media3'ün
+ *    yürüyeceği yol (sidx → init → ilk medya segmenti) gerçek Range istekleriyle yürünüyor
+ *    (`DashManifestProbe`)
+ * 4. Allowlist dışı kanalın videosu için **ret** — kapı gerçek yolda çalışıyor mu
+ * 5. Kanal akışı (imleç sayfalaması)
  *
  * Herhangi bir adım başarısız olursa istisna fırlar, süreç sıfır olmayan kodla çıkar.
  * Kanıt: `docs/research/extractor-spike.md`, `docs/research/ticket-05-channels.md`.
@@ -78,6 +82,14 @@ internal object CanaryCheck {
         val audioProbe = probe(streams.audioUrl)
         val videoProbe = probe(streams.videoUrl)
 
+        // 2b) Oynatmanın ön koşulu: Media3'ün tüketebileceği manifest.
+        // Yalnızca "MPD boş değil" demiyoruz: manifesti ayrıştırıp Media3'ün yürüyeceği
+        // yolu (sidx → init → ilk segment) kendimiz yürüyoruz.
+        val audioManifest =
+            DashManifestProbe.verify("audio", streams.audioDashManifest, streams.audio)
+        val videoManifest =
+            DashManifestProbe.verify("video", streams.videoDashManifest, streams.video)
+
         // 3) Allowlist dışı kanal: kapı gerçek yolda ret veriyor mu
         val denied = runCatching { gated.streams(VideoId(OTHER_CHANNEL_VIDEO_ID)) }
         check(denied.exceptionOrNull() is ContentDenied) {
@@ -92,6 +104,7 @@ internal object CanaryCheck {
             append("channel=${jawed.channelId.value} name=\"${jawed.name}\" ")
             append("video=${streams.videoId.value} title=\"${streams.title}\" ")
             append("audioProbe=$audioProbe videoProbe=$videoProbe ")
+            append("$audioManifest $videoManifest ")
             append("feedItems=${page.items.size} hasNext=${page.next != null} ")
             append("denied=${(denied.exceptionOrNull() as ContentDenied).reason} ")
             append("requests=${fetcher.requests.get()} pot=false")
