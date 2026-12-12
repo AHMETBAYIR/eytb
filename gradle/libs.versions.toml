@@ -19,6 +19,9 @@ newpipeExtractor = "v0.27.1"
 # Only these artifacts may be declared — never media3-cast (proprietary Google Cast
 # SDK) and never media3-decoder-ffmpeg (non-free). Both are F-Droid rejections.
 media3 = "1.11.1"
+# Cronet (Chromium ağ yığını). Sürüm tesadüfi değil: `media3-datasource-cronet:1.11.1`
+# POM'unda `cronet-api:143.7445.0`'a bağlı. 500.x serisi API ile çakışır.
+cronet = "143.7445.0"
 # Yerel arama indeksi (ADR-0003; docs/research/ticket-06-local-index.md §1.4).
 # 2.8.x çizgisi FTS4'ü `room-common` içindeki `@Fts4` ile destekliyor; yayınlanmış
 # hiçbir Room'da `@Fts5` yok ve platform SQLite'ında fts5 modülü yok.
@@ -49,6 +52,9 @@ androidx-media3-session = { module = "androidx.media3:media3-session", version.r
 androidx-media3-ui = { module = "androidx.media3:media3-ui", version.ref = "media3" }
 androidx-media3-transformer = { module = "androidx.media3:media3-transformer", version.ref = "media3" }
 androidx-media3-datasource = { module = "androidx.media3:media3-datasource", version.ref = "media3" }
+androidx-media3-datasource-cronet = { module = "androidx.media3:media3-datasource-cronet", version.ref = "media3" }
+org-chromium-cronet-api = { module = "org.chromium.net:cronet-api", version.ref = "cronet" }
+org-chromium-cronet-embedded = { module = "org.chromium.net:cronet-embedded", version.ref = "cronet" }
 androidx-media3-datasource-okhttp = { module = "androidx.media3:media3-datasource-okhttp", version.ref = "media3" }
 androidx-room-runtime = { module = "androidx.room:room-runtime", version.ref = "room" }
 androidx-room-compiler = { module = "androidx.room:room-compiler", version.ref = "room" }
