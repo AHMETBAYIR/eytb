@@ -122,3 +122,37 @@ tarayıcı taklidi. Her biri bir değişmezi bozuyor; gerekçeler `AGENTS.md` ve
 "v1'de hiç gösterme" diyor ama o öneri *filtrelenmemiş* raylar için. Tek kanallı bir
 allowlist'te filtrelenmiş ray, o kanalın diğer videolarını gösterir — faydalı olabilir.
 **Karar bekliyor:** göster (filtreli) veya gizle.
+
+---
+
+## Ek: oynatıcı ekranı (şu an neden kötü, nasıl olacak)
+
+**Bugünkü durum** (`EytbRoot.kt`, ~124 satır): ham `PlayerView` (varsayılan ExoPlayer kontrolü),
+üstüne serbestçe duran `Button("Geri")` + `OutlinedButton("Yenile")`, ve ekranın altında
+**tanı amaçlı** bir metin: `"kaynak: DASH (ses+video ayrı, merge)"`.
+
+Bu bir **kanıt iskelesi**, tasarım değil. Amaç "kod çözücü çalışıyor mu" idi; çalıştı.
+Karşılaştırma ölçülebilir: LibreTube'un oynatıcı paketi 2.300 satır, Flow'un 39.204 satır,
+bizim oynatıcı ekranı dâhil toplam 124 satır. Farkı **kapıya** harcadık, oynatıcıya değil.
+Ama ekran kötü görünüyorsa çocuk için kötü görünüyor — düzeltilecek.
+
+### Hedef: sessiz, tek katman, 3 saniyede kayan
+
+| Öğe | Kural |
+|---|---|
+**Yüzey** | Tam ekran, siyah, sistem çubukları gizli (immersive). Video 16:9, letterbox, `resizeMode = fit` |
+**Dokunma** | Bir kez dokun → kontrol katmanı açılır/kapanır. 3 sn dokunulmazsa kendiliğinden kaybolur |
+**Kontrol katmanı** | Üstte: ← geri + başlık (tek satır, ellipsis). Ortada: 10 sn geri, oynat/duraklat, 10 sn ileri. Altta: ince scrub çubuğu + geçen/kalan süre |
+**Kalan süre** | Scrub'ın sağında ayrı bir rozet: `21 dk kaldı` — **günlük bütçe**'den, videodan değil |
+**Yükleniyor** | Ortada ince halka; buffer'da kontrol katmanı zorla açık kalmaz |
+**Hata** | Ortada kart: tek cümle + tek düğme ("Tekrar dene"). Ham hata metni yok |
+**Ret** | Aynı kart ama düğme "Tamam"; gerekçe `DenyReason` → Türkçe cümle (§4 tablosu) |
+**Kaldırılacak** | `"kaynak: DASH …"` tanı metni. Serbest duran "Geri"/"Yenile" düğmeleri. Varsayılan ExoPlayer kontrolü |
+**Yapılmayacak** | Kalite/hız/altyazı menüsü (v1'de yok), jest katmanı (parlaklık/ses kaydırma), PiP, kuyruk |
+
+### Nasıl
+
+`PlayerView` kalsın ama `useController = false` — kontrolleri Compose'da biz çizelim, böylece
+tema, tipografi ve kalan-süre rozeti aynı dilde olur. `AndroidView`'un `update`'inde yalnızca
+`player` bağlanır; katman `AnimatedVisibility` + `LaunchedEffect(visible)` ile 3 sn sonra kapanır.
+Tahmini büyüklük: **250–350 satır** — yani 124'ten 3 katı, LibreTube'un 2.300'ünün sekizde biri.
