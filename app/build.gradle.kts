@@ -17,6 +17,13 @@ android {
         targetSdk = 36
         versionCode = 1
         versionName = "0.1.0"
+
+        // eytb hedefi kol/el cihazı. x86/x86_64 hiçbir zaman dağıtılmayacak, dolayısıyla
+        // APK'ya girmemeli: androidx.graphics.path gibi bağımlılıklar aksi halde dört
+        // mimariyi birden paketliyor. Emülatörde çalıştırmak bir gereksinim değil.
+        ndk {
+            abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+        }
     }
 
     buildFeatures {
