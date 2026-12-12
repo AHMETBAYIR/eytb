@@ -50,4 +50,42 @@ class TrustedClockTest {
 
         assertNull(time.clock.tick().suspicious)
     }
+
+    @Test
+    fun `cihaz yeniden basladiginda kopru kurulur ve saat geri gitmez`() {
+        val time = FakeTime(monday(20, 0))
+        time.clock.tick()
+
+        // Cihaz yeniden başladı, duvar saati 2 saat ilerlemiş (kapalıydı).
+        time.reboot(wallAdvancedBy = Duration.ofHours(2))
+        val tick = time.clock.tick()
+
+        assertTrue(tick.suspicious is ClockAnomaly.RebootBridge)
+        assertEquals(monday(22, 0), tick.local)
+
+        // Duvar saati geri gitti: köprü sıfırdan küçük olamaz, saat ilerlemez.
+        time.reboot(wallAdvancedBy = Duration.ofHours(-3))
+        assertEquals(monday(22, 0), time.clock.tick().local)
+    }
+
+    @Test
+    fun `kalici cipadan dogan saat kaldigi yerden devam eder`() {
+        val time = FakeTime(monday(20, 0))
+        time.advance(Duration.ofMinutes(10))
+        time.clock.tick()
+
+        val anchor = time.clock.anchor()
+
+        // Süreç öldü, sayaç 5 dakika daha ilerledi, boot aynı.
+        time.advance(Duration.ofMinutes(5))
+        val reborn = TrustedClock.fromAnchor(
+            anchor = anchor,
+            zone = TEST_ZONE,
+            wallNow = { time.wall },
+            elapsedNow = { time.elapsed },
+            bootNow = { time.bootCount },
+        )
+
+        assertEquals(monday(20, 15), reborn.tick().local)
+    }
 }

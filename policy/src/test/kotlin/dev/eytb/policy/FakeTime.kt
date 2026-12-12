@@ -12,25 +12,39 @@ fun monday(hour: Int, minute: Int): LocalDateTime =
     LocalDateTime.of(2026, 12, 14, hour, minute)
 
 /**
- * Sahte zaman kaynağı: duvar saatini ve monotonik saati ayrı ayrı oynatabiliriz,
- * böylece "çocuk saati ileri aldı" senaryosu gerçekten taklit edilebilir.
+ * Sahte zaman kaynağı: duvar saatini, monotonik sayacı (`elapsedRealtime`) ve boot
+ * sayacını ayrı ayrı oynatabiliriz, böylece "çocuk saati ileri aldı" ve "cihaz yeniden
+ * başladı" senaryoları gerçekten taklit edilebilir.
  */
 class FakeTime(start: LocalDateTime = monday(20, 30)) {
 
     var wall: Instant = start.atZone(TEST_ZONE).toInstant()
-    var monotonic: Duration = Duration.ZERO
+    var elapsed: Duration = Duration.ZERO
+    var bootCount: Int = 7
 
-    val clock: TrustedClock = TrustedClock(TEST_ZONE, { wall }, { monotonic })
+    val clock: TrustedClock = TrustedClock.fresh(
+        zone = TEST_ZONE,
+        wallNow = { wall },
+        elapsedNow = { elapsed },
+        bootNow = { bootCount },
+    )
 
-    /** Duvar saati ve monotonik saat birlikte ilerler: normal akış, sıçrama yok. */
+    /** Duvar saati ve sayaç birlikte ilerler: normal akış. */
     fun advance(duration: Duration) {
         wall = wall.plus(duration)
-        monotonic = monotonic.plus(duration)
+        elapsed = elapsed.plus(duration)
     }
 
-    /** Yalnızca duvar saati ilerler: kullanıcı sistem saatini oynattı. */
+    /** Yalnızca duvar saati oynar: kullanıcı sistem saatini değiştirdi. */
     fun moveWallOnly(duration: Duration) {
         wall = wall.plus(duration)
+    }
+
+    /** Cihaz yeniden başladı: sayaç sıfırlanır, duvar saati ilerlemiş olabilir. */
+    fun reboot(wallAdvancedBy: Duration = Duration.ZERO) {
+        wall = wall.plus(wallAdvancedBy)
+        elapsed = Duration.ZERO
+        bootCount += 1
     }
 
     fun goTo(local: LocalDateTime) {

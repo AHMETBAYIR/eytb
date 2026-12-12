@@ -62,10 +62,11 @@ internal object CanaryCheck {
             schedule = Schedule.everyDay(0, 0, 23, 59),
             budget = Minutes(600),
             ledger = BudgetLedger(),
-            clock = TrustedClock(
+            clock = TrustedClock.fresh(
                 zone = java.time.ZoneId.of("UTC"),
                 wallNow = { java.time.Instant.now() },
-                monotonicNow = { Duration.ofNanos(System.nanoTime()) },
+                // JVM: canary için doğru; Android'de SystemClock.elapsedRealtime() verilir.
+                elapsedNow = { Duration.ofNanos(System.nanoTime()) },
             ),
         )
         val gated = GatedContentSource(source, engine)

@@ -3,7 +3,7 @@
 **Tarih:** 2026-12-12
 **Kapsam:** `.scratch/eytb-v1/issues/06-yerel-arama-indeksi.md`, ADR-0003 (arama yerel indekste), ADR-0001 (fail-closed kapı)
 **Yöntem:** iddia edilen her sayı bu oturumda çalıştırılarak üretildi; çalıştırılamayan şeyler `(unverified)` ile işaretlendi. Ölçüm cihazı: OnePlus PJZ110, Android 16 (API 36), `/system/lib64/libsqlite.so` = SQLite **3.50.6**, veritabanı `:memory:`. AOSP kaynak iddiaları ilgili tag'in build dosyasından okundu.
-**Not:** `docs/research/ticket-05-channels.md` bu rapor yazılırken **henüz yoktu** (başlangıçta ve bitişte kontrol edildi). Kanal ekleme yüzeyinin (ticket 05) ayrıntıları burada varsayılmadı; yalnızca `channel` tablosunun indeksleme durumu sütunları önerildi.
+**Not:** `docs/research/ticket-05-channels.md` başladığımda **yoktu**; yazarken çıktı ve sonunda **uzlaştırıldı** — çakışan tek nokta §7.6'da açıkça ele alındı, §4.2'de onun backfill maliyet bulguları kullanıldı. Bu arada `ContentSource` arayüzü de değişti (sayfalama cursor'a döndü, `isShort` üç değerli oldu); buradaki alıntılar **son hâle** göre güncellendi.
 
 ---
 
@@ -11,7 +11,7 @@
 
 1. **Depolama: Room 2.8.5 + `@Fts4` (`unicode61`) üzerine kurulu, türetilebilir (rebuild edilebilir) bir indeks.** FTS5 **minSdk 26'da ulaşılamaz**: AOSP'nin SQLite build'i `SQLITE_ENABLE_FTS3/FTS4` ile derleniyor, `FTS5` yok — API 36'da bile (`no such module: fts5`), ve Room'da **hiçbir yayınlanmış sürümde `@Fts5` yok**. FTS5'in tek yolu `BundledSQLiteDriver` ve bu, bu projenin iki ABI'si için **+2,4 MiB APK** demek. Buna değmez.
 2. **Türkçe: `unicode61` tek başına yetmez, ama neredeyse yeter.** Ölçtüm: `unicode61` `İ→i`, `I→i`, `ş→s`, `ğ→g`, `ü→u`, `ö→o`, `ç→c` yapıyor — **yalnızca `ı ↔ i` ayrımını koruyor**. Yani `kılıç` indekste `kılıc` oluyor ve çocuk `kilic` yazınca **hiçbir şey bulamıyor**. Çözüm: indekslenen sütun **katlanmış (folded) bir gölge sütun**; arama sorgusu da aynı fonksiyondan geçer. Katlama fonksiyonu NFD → `\p{Mn}` sil → `lowercase(Locale.ROOT)` → `ı→i`. Bu, `I/İ/ı/i` dördünü de tek harfe indirir, dolayısıyla çocuğun klavyesi ne üretirse üretsin sonuç aynı olur.
-3. **`videoId → channelId` haritası içerik kapısının yetkili haritası olmalı** (izin kaynağı değil): kapı, indekste bulduğu kanalla **hiç istek atmadan** reddedebilir, çevrimdışıyken de karar verebilir. İndekste yoksa: çevrimdışıysa **reddet**, çevrimiçiyse ağdan öğren (ikinci yetkili kaynak), cevabı indekse yaz. `videoId→channelId` YouTube'da değişmez, dolayısıyla bayat harita *yanlış izin* üretmez; tek risk hatalı yazımdır ve bunu oynatma anındaki çapraz kontrol yakalar.
+3. **`videoId → channelId` haritası içerik kapısının yetkili haritası olmalı** (izin kaynağı değil): teyitli (`verified`) bir satırda kanal allowlist dışıysa kapı **hiç istek atmadan** reddeder ve çevrimdışıyken de karar verir. İndekste yoksa/teyitli değilse: çevrimdışıysa **reddet**, çevrimiçiyse ağdan öğren (tek yetkili kaynak), cevabı teyitli olarak yaz. `videoId→channelId` YouTube'da değişmez, dolayısıyla bayat harita *yanlış izin* üretmez; hatalı *atıf* riski `verified` bayrağı + oynatma anındaki çapraz kontrole kapatılır (§7.6).
 
 ---
 
@@ -24,10 +24,10 @@
 | Room **yok**, KSP **yok** (build'de hiç yok) | `gradle/libs.versions.toml` (tam dosya), `build.gradle.kts:1-6` |
 | Kotlin 2.2.20, AGP 8.13.2 | `gradle/libs.versions.toml:8-9` |
 | `:data-extractor` modülü var (`HttpFetcher`, `ExtractorDownloader`) | `settings.gradle.kts:29`, `data-extractor/src/main/kotlin/dev/eytb/data/` |
-| Kapı, `videoId`'den kanalı **ağdan** öğrenmek zorunda | `gate/src/main/kotlin/dev/eytb/gate/GatedContentSource.kt:32-40`, yorumu `:33` |
-| `VideoStreams` `channelId` taşıyor; `VideoSummary` `channelId`+`isShort` taşıyor | `gate/.../ContentSource.kt:11-17`, `:21-28` |
+| Kapı, `videoId`'den kanalı **ağdan** öğrenmek zorunda | `gate/src/main/kotlin/dev/eytb/gate/GatedContentSource.kt:39-49`, yorumu `:40-41` |
+| `VideoStreams` `channelId` taşıyor; `VideoSummary` `channelId`+üç değerli `isShort` taşıyor | `gate/.../ContentSource.kt:11-19`, `:21-35` |
 | `PolicyEngine.decide(videoId, channelId)` sadece kanala bakıyor | `policy/src/main/kotlin/dev/eytb/policy/PolicyEngine.kt:51`, `:57` |
-| Kanal feed'i `page: Int` alıyor | `gate/.../ContentSource.kt:47` |
+| Sayfalama **cursor'a** döndü (ticket 05'in etkisi): `UploadsPage` + `channelUploads(channel, cursor)` | `gate/.../ContentSource.kt:58-62`, `:81` |
 
 `:data-extractor` bugün yalnızca indirme katmanı; indeks **ayrı bir modül** olmalı (öneri: `:data-index`), çünkü `data-extractor` extractor'a bağımlı ve indeksin saf kısmı (katlama, sorgu kurma) Android'siz test edilebilmeli.
 
@@ -258,7 +258,7 @@ Bugünkü alanlar (`gate/.../ContentSource.kt:21-28`: `videoId`, `channelId`, `t
 | `title` | `getName()` | gösterim için |
 | `durationSeconds` | `getDuration()` (`StreamInfoItem.java:81`) | canlı yayında `-1` olabilir → `NULL` |
 | `thumbnailUrl` | `getThumbnails()` | URL'yi **sakla**, resmi indirme |
-| `isShort` | `isShortFormContent()` (`StreamInfoItem.java:140`) | dosya adı `/shorts/` içeriyorsa `true` (`YoutubeStreamInfoItemExtractor.java:434-459`) |
+| `isShort` | `isShortFormContent()` (`StreamInfoItem.java:140`) | **üç değerli** (`ContentSource.kt:27-34`): kanal akışı `lockupViewModel` yolundan geldiği için `false` "bilinmiyor" demektir → indekste `NULL` saklanmalı, `0` değil. Ayrıntı: ticket 05 §5 |
 | `uploaded_at` | `getUploadDate()` → `DateWrapper` (`StreamInfoItem.java:124`) | **yaklaşık olabilir**: `DateWrapper.isApproximation()` (`DateWrapper.java:82`) |
 | `uploaded_text` | `getTextualUploadDate()` (`:115`) | "3 yıl önce" — yaklaşıklığın kaynağı, saklanmalı |
 
@@ -286,13 +286,18 @@ Extractor'ın döndürdüğü tarih çoğu zaman **göreli** ("3 yıl önce") ve
 
 ### 4.1 Bir sayfanın maliyeti
 
-Extractor'ın kanal videosu sayfalaması: `getInitialPage()` + devam token'ı (`YoutubeChannelTabExtractor.java:120`, `:526`). Sayfa başına öğe sayısı InnerTube grid geleneğiyle **~30** `(unverified — bu oturumda canlı YouTube'a istek atılmadı)`; 100 olsaydı aşağıdaki sayılar 3'e bölünürdü, karar değişmez.
+Extractor'ın kanal videosu sayfalaması: `getInitialPage()` + devam token'ı (`YoutubeChannelTabExtractor.java:120`, `:526`). Sayfa başına öğe sayısı InnerTube grid geleneğiyle **~30** `(unverified — bu oturumda canlı YouTube'a istek atılmadı; ticket 05 de aynı varsayımı yaptı)`; 100 olsaydı aşağıdaki sayılar 3'e bölünürdü, karar değişmez.
+
+İki maliyet gerçeği ticket 05'ten (§3, §4, `path:line` orada):
+
+1. **İlk sayfa bedava.** `ChannelInfo.getInfo()` kanal sayfasıyla birlikte videos sekmesinin ilk sayfasını da getirir; `VideosTabExtractor.onFetchPage()` no-op. Yani "en yeni ~30 video" = **1 istek**, ve backfill'in ilk sayfası kanal ekleme isteğine biner.
+2. **Derine inmek paralelleştirilemez.** Aynı kanalda sayfalar zincirdir (token önceki yanıttan gelir). Tek paralellik ekseni **kanallar** — bu, 10 kanalı eklerken 10 eşzamanlı zincir demek; token bucket (aşağıda) tam bu yüzden gerekli.
 
 | Hedef derinlik | ≈ istek | Not |
 |---|---|---|
 | 100 video | 4 | yeni eklenen kanal için "hemen bir şey görünsün" |
-| **500 video** | **17** | **önerilen varsayılan** |
-| 2 000 video | 67 | üst sınır (sert tavan) |
+| **500 video** | **17** | **önerilen varsayılan** (ilk sayfa bedava → 16 ek istek) |
+| 2 000 video | 67 | üst sınır (sert tavan); ticket 05 de 2 000'de ≈67 diyor |
 | "hepsi" (5 000 video) | 167 | ⚠️ |
 | "hepsi" (20 000 video, uploads listesi tavanı `(unverified)`) | 667 | ⚠️⚠️ |
 
@@ -300,7 +305,7 @@ Extractor'ın kanal videosu sayfalaması: `getInitialPage()` + devam token'ı (`
 
 - **İlk doldurma: kanal başına 500 video** (17 istek), `index_target=500`. Kanal 500'den az videoya sahipse liste biter, `ready` erken gelir — doğru davranış.
 - **Sert tavan 2 000**. Tavan aşılırsa indeks `ready` olur ve "daha eskisini indeksle" **yalnızca ebeveyn isterse** çalışır (ileri bir sürüm; v1'de yok).
-- **Tazeleme: sayfa 1, kanal başına günde en fazla 1 kez**, uygulama açılışında ve yalnızca `last_refresh_at` 12 saatten eskiyse. **İlk bilinmeyen `videoId`'de dur** (upsert `ON CONFLICT DO NOTHING`) — tipik bir gün 1 istek/kanal.
+- **Tazeleme: sayfa 1, kanal başına günde en fazla 1 kez**, uygulama açılışında ve yalnızca `last_refresh_at` 12 saatten eskiyse. **İlk bilinmeyen `videoId`'de dur** (upsert `ON CONFLICT DO NOTHING`) — tipik bir gün 1 istek/kanal. **Daha ucuz bir yol var:** ticket 05 §6, kanal RSS feed'ini (`YoutubeFeedExtractor`) "güncel tut" için öneriyor — 1 istek, son ~15 öğe, devam token'ı yok, sayfa zinciri yok. **RSS tercih edilmeli**; sayfa 1 yalnızca RSS boş/bozuksa yedek.
 - **Zamanlanmış WorkManager işi YOK.** Akranlar da yapmıyor: NewPipe içerik tazelemeyi `FeedLoadManager`/`FeedLoadService` ile ön planda yapıyor, `PeriodicWorkRequest` yalnızca bildirimler için (`references/newpipe/.../local/feed/service/FeedLoadManager.kt:37`, `.../notifications/NotificationWorker.kt:13-14`). LibreTube de aynı ayrımı yapıyor (`NotificationHelper.kt:57`). WorkManager'ı içerik indeksine bağlamak Doze'ta yarım kalan işler ve pil şikâyeti getirir; kazanç sıfır (ebeveyn yokken indeks taze olmasa da olur).
 - **Token bucket:** global olarak **1 istek / 2 s**, saatte **60** istek tavanı, günde **300** istek tavanı. `429`/`5xx` → üstel geri çekilme (2 s → 4 s → … → 5 dk), 3 denemeden sonra kanal `error` durumuna düşer, **asla sonsuz döngü yok**.
 - **Budget gerekçesi:** 10 kanal × (17 istek bir kez) = 170 istek toplam; günlük tazeleme 10 istek. Bir oynatma zaten ~6 istek (`docs/research/extractor-spike.md`, "istek başına 6 HTTP çağrısı"). Yani **günlük 300 tavan, normal kullanımın çok üstünde ve bir ev için ölçülü**.
@@ -353,7 +358,7 @@ Extractor'ın kanal videosu sayfalaması: `getInitialPage()` + devam token'ı (`
 | **`index_target`** (plan) | Bizim parametremiz. Kesin. |
 | `index_state` | Yukarıdaki makine. Kesin. |
 | `last_success_at` | Kesin. |
-| ❌ **"kanalın toplam video sayısı"** | **Yok.** `ChannelInfo`'da video sayısı erişeni yok (`ChannelInfo.java:195-245`: yalnızca `getSubscriberCount`, `getDescription`, `getTabs`, `getTags`…). Sayı header metadata'sında **var** ama extractor onu ayrıştırmıyor: `YoutubeChannelExtractor.java:283-299` yalnızca `metadataParts[0]`'ı (abone sayısı) okuyor, `[1]`'i (video sayısı) atıyor — ve o değer de yerelleştirilmiş bir insan string'i ("1,2 B video"). Ayrıca `ListExtractor.java:22,34` `ITEM_COUNT_UNKNOWN=-1` ve `ITEM_COUNT_MORE_THAN_100=-3` sabitlerini tam bu belirsizlik için tanımlıyor. |
+| ❌ **"kanalın toplam video sayısı"** | **Yok.** `ChannelInfo`'da video sayısı erişeni yok (`ChannelInfo.java:195-245`: yalnızca `getSubscriberCount`, `getDescription`, `getTabs`, `getTags`…) ve ticket 05 §7 bağımsız olarak aynı sonuca vardı. Sayı header metadata'sında **var** ama extractor onu ayrıştırmıyor: `YoutubeChannelExtractor.java:283-299` yalnızca `metadataParts[0]`'ı (abone sayısı) okuyor, `[1]`'i (video sayısı) atıyor — ve o değer de yerelleştirilmiş bir insan string'i ("1,2 B video"). Ayrıca `ListExtractor.java:22,34` `ITEM_COUNT_UNKNOWN=-1` ve `ITEM_COUNT_MORE_THAN_100=-3` sabitlerini tam bu belirsizlik için tanımlıyor. |
 | ❌ yüzde | Yukarıdakinin sonucu. "412 / 500" **plan** yüzdesi olabilir; "412 / 3 000" **yalan** olur. |
 
 **UI kuralı:** `indeksleniyor · 412 video` + plana göre ilerleme. "Kanalın %14'ü" **asla**.
@@ -411,7 +416,7 @@ ADR-0001: *"Çevrimdışı bir video, kanalı allowlist'ten çıkarıldığında
 
 ### 7.1 Bugünkü durum
 
-`GatedContentSource.streams()` önce `delegate.streams(video)` çağırıyor, sonra `streams.channelId` ile karar veriyor (`GatedContentSource.kt:32-40`). Yani:
+`GatedContentSource.streams()` önce `delegate.streams(video)` çağırıyor, sonra `streams.channelId` ile karar veriyor (`GatedContentSource.kt:39-49`). Yani:
 
 - her oynatma için **fazladan** bir kanal çözümlemesi (zaten stream çekiliyor, ama karar ondan **sonra** veriliyor),
 - **bilinmeyen/allowlist dışı bir videoId için bile ağ isteği** atılıyor — yani "reddedildi" cevabı bir istek bırakıyor (user story 29/30 bunu "hiçbir yoldan" diye tarif ediyor; niyet isteksiz ret),
@@ -419,39 +424,57 @@ ADR-0001: *"Çevrimdışı bir video, kanalı allowlist'ten çıkarıldığında
 
 ### 7.2 Önerilen karar akışı
 
+**Kritik asimetri:** indeks **ret** için yetkilidir, **izin** için değil. İndeksin "allowlist'te" demesiyle oynatma başlamaz; ağ cevabı ve çapraz kontrol şarttır. Bu yüzden bu akış ticket 05'in "`channelId` her zaman oynatıcı yanıtından alınmalı" kuralını **bozmaz**, onu hızlandırır.
+
 ```
 gate.streams(videoId):
-  owner = index.channelOf(videoId)              # indeksli tek lookup, ~0.01 ms
-  if owner != null:
-      karar = engine.decide(videoId, owner)     # PolicyEngine.kt:51
-      if ret  → ContentDenied(videoId, reason)  # HİÇ ağ isteği yok
-      streams = delegate.streams(videoId)       # adres zaten gerekli
-      if streams.channelId != owner → ContentDenied(videoId, Mismatch)   # bozuk indeks = ret
+  row = index.owner(videoId)                       # indeksli tek lookup, ~0.01 ms
+  if row != null && row.verified:                  # teyitli sahip (oynatma yanıtından öğrenilmiş)
+      if engine.decide(videoId, row.channelId) == ret:
+          → ContentDenied(videoId, reason)         # HİÇ ağ isteği yok  (story 29/30)
+      # allowlist'te olsa bile ağ cevabı olmadan oynatma yok:
+      streams = delegate.streams(videoId)
+      if streams.channelId != row.channelId → ContentDenied(videoId, Mismatch)
       return streams
 
-  if ağ yok → ContentDenied(videoId, UnknownChannel)     # fail-closed
-  streams = delegate.streams(videoId)
-  karar = engine.decide(videoId, streams.channelId)
-  if ret → ContentDenied(videoId, reason)
-  index.remember(videoId, streams.channelId)    # geri yazma: izin değil, olgu
+  if ağ yok → ContentDenied(videoId, UnknownChannel)          # fail-closed (offline)
+  streams = delegate.streams(videoId)                          # tek yetkili kaynak
+  if engine.decide(videoId, streams.channelId) == ret → ContentDenied(videoId, reason)
+  index.rememberVerified(videoId, streams.channelId)            # geri yazma: izin değil, olgu
   return streams
 ```
+
+`row != null` **ama `verified == 0`** ise (sahip yalnızca kanal listesinden biliniyor) akış ağa gider — çünkü ticket 05 §7'nin gösterdiği gibi liste atfı ortak yayınlarda yanlış olabilir ve yanlış atıf, hızlı-ret yolunda **yanlış ret** üretirdi. Teyit, ilk oynatmada kazanılır; çocuğun tekrar tekrar denediği video (story 29/30) o noktadan sonra isteksiz reddedilir.
 
 ### 7.3 Neden güvenli
 
 - **`videoId → channelId` YouTube'da değişmez.** Bir video başka kanala taşınamaz; silinebilir, ama o zaman `streams()` zaten başarısız olur. Dolayısıyla bayat bir harita **yanlış izin** üretemez — en kötü ihtimalle "silinmiş video" olur.
-- **Tek gerçek risk hatalı yazımdır.** Bu yüzden `video` satırları **yalnızca** o kanalın uploads sayfasından yazılmalı; `related()` sonuçlarından **asla** (orada başka kanalların videoları vardır ve yanlış eşleme üretir). Oynatma anındaki `streams.channelId != owner` çapraz kontrolü ikinci savunma hattı.
+- **Tek gerçek risk hatalı yazımdır.** Bu yüzden `verified` bayrağı yalnızca **oynatıcı yanıtından** yazılır; kanal listesinden gelen satır `verified=0` kalır ve hızlı-ret yolunu kullanamaz. `related()` sonuçlarından **asla** yazılmaz (orada başka kanalların videoları vardır). Çapraz kontrol (`streams.channelId != row.channelId` → ret) ikinci savunma hattıdır.
 - **Çevrimdışı karar** ancak yerel haritayla mümkün — yani ADR-0001'in indirme maddesi *pratikte* bu haritayı zorunlu kılıyor.
 
 ### 7.4 Ödünleşim (dürüstçe)
 
 - **İndekste olmayan ama izinli bir video** (yeni yüklenmiş, paylaşılan link) çevrimdışıyken reddedilir. Çevrimiçiyken bir istek pahasına çalışır. Bu bir regresyon değil: bugün de çevrimdışı çalışmıyor.
-- **"Reddetmek için bir istek"** davranışı tamamen kalkmıyor; yalnızca *bilinen* videolar için kalkıyor. Bilinmeyen bir videoId (ör. çocuğun elle yazdığı rastgele bir id) hâlâ 1 istek harcatır. İstenirse "bilinmeyen = çevrimiçiyken de reddet" katı modu eklenebilir; ama o zaman ebeveynin paylaştığı yeni bir link çalışmaz. **Tavsiye: katı mod yok** — çünkü ağ cevabı indeksten *daha az* güvenilir değil, ikisi de aynı olgunun kaynağı.
+- **"Reddetmek için bir istek"** davranışı tamamen kalkmıyor; `verified=1` satırlar için kalkıyor. Bilinmeyen bir videoId (ör. çocuğun elle yazdığı rastgele bir id) hâlâ 1 istek harcatır. İstenirse "bilinmeyen = çevrimiçiyken de reddet" katı modu eklenebilir; ama o zaman ebeveynin paylaştığı yeni bir link çalışmaz. **Tavsiye: katı mod yok** — çünkü ağ cevabı indeksten *daha az* güvenilir değil, ikisi de aynı olgunun kaynağı.
 - **Geri yazma** indeksi kendiliğinden büyütür (kapıdan geçen her video). Bu istenen davranış: indeks hem arama hem kapı için zamanla daha eksiksiz olur.
 
 ### 7.5 Denetim kaydı
 
 Reddin **nereden** geldiği (`index` / `network` / `offline`) `policy_audit` tablosuna yazılmalı. Bu, user story 36'yı karşılar ve §7'nin gerçekten çalıştığının kanıtıdır: "son 30 günde kaç reddin kaçı istek atmadan verildi" ölçülebilir bir metrik olur.
+
+### 7.6 ticket 05 ile uzlaşma (önemli)
+
+`docs/research/ticket-05-channels.md` §7 şöyle diyor: *"`streams()` kuralı: `channelId` oynatıcı yanıtından (`getUploaderUrl()`) alınmalı, indeksteki satırdan **değil**"*. İlk okuyuşta bu, yukarıdaki öneriyle çelişiyor görünüyor. **Çelişmiyor**, çünkü ikisi farklı yönleri koruyor:
+
+| | ticket 05 kuralı | yukarıdaki öneri |
+|---|---|---|
+| Neyi korur | **izin** yönü: yanlış atıf yüzünden allowlist dışı içerik oynamasın | **ret** yönü: allowlist dışı video için istek atılmasın, çevrimdışı karar verilebilsin |
+| İndekse güvenilen karar | yok | yalnız `deny` |
+| Ağ cevabı şart mı | **evet** | **evet** (allowlist'te olsa bile) |
+
+Ticket 05'in korktuğu senaryo "liste öğesi yanlış kanala yazılmış, oynatma izin verilmiş" — bu, indeksin *izin* kaynağı olmasıyla olur ve §7.2 bunu açıkça yasaklıyor (`verified` + çapraz kontrol). Benim eklediğim kazanç yalnızca **ret** yolunda: reddedilecek bir video için hiç istek atmamak ve çevrimdışıyken karar verebilmek. İkisi birleşince: **izin daima ağdan, ret önce yerelden.**
+
+Bunun pratik sonucu: `download` senaryosu (ADR-0001) artık çalışır — kanalı çıkarılmış bir indirme, uçakta reddedilir (ağ yok → `verified` satır varsa hızlı ret; yoksa `unknown` → ret).
 
 ---
 
@@ -498,7 +521,8 @@ CREATE TABLE video (
     uploaded_at   INTEGER NOT NULL,                -- yaklaşık epoch saniye
     uploaded_text TEXT,                            -- '3 yıl önce' (yaklaşıklığın kaynağı)
     uploaded_precise INTEGER NOT NULL DEFAULT 0,   -- DateWrapper.isApproximation()==false ise 1
-    is_short      INTEGER NOT NULL DEFAULT 0,
+    is_short      INTEGER,                         -- NULL = bilinmiyor (ContentSource.kt:27-34); 0 ≠ "değil"
+    owner_verified INTEGER NOT NULL DEFAULT 0,     -- 1 = sahip OYNATMA yanıtıyla teyit edildi (§7.2)
     first_seen_at INTEGER NOT NULL,
     last_seen_at  INTEGER NOT NULL
 );
@@ -558,8 +582,8 @@ ORDER BY uploaded_at DESC, id DESC LIMIT 30;
 SELECT * FROM video WHERE channel_id = :id
 ORDER BY uploaded_at DESC, id DESC LIMIT 30;
 
--- kapının harita sorgusu
-SELECT channel_id FROM video WHERE video_id = :videoId;   -- UNIQUE indeks
+-- kapının harita sorgusu (hızlı ret yolu yalnız owner_verified=1 ise)
+SELECT channel_id, owner_verified FROM video WHERE video_id = :videoId;   -- UNIQUE indeks
 ```
 
 **Room notları (doğrulanmış):**
@@ -591,7 +615,7 @@ SELECT channel_id FROM video WHERE video_id = :videoId;   -- UNIQUE indeks
 7. **Kesintiyi devam ettirme**: `index_cursor` + `indexed_count` + `index_state`; token 6 saatten eskiyse baştan yürü ve `ON CONFLICT DO NOTHING` ile idempotent kal. `ready` yalnızca hedefe/liste sonuna ulaşınca.
 8. **Durum gösterimi**: `indeksleniyor · 412 video` (plan yüzdesi serbest, kanal toplamı **yasak**). Arama ekranı üç durumu ayırsın: "hazırlanıyor" / "kanal yok" / "N videoda sonuç yok".
 9. **Kanal çıkarma = satır silme.** `channel.removed_at` tombstone kalır, `video` satırları silinir, hepsi tek transaction. `policy_audit`'e `decided_by='index'` ile ret yazılır. `download` kaydı `channel_id` taşısın ki çevrimdışı mesaj doğru olsun.
-10. **Kapıyı indekse bağla** (§7.2 akışı): bilinen + allowlist dışı → **isteksiz ret**; bilinen + allowlist içi → çek + `channelId` çapraz kontrolü; bilinmeyen + çevrimdışı → ret; bilinmeyen + çevrimiçi → ağdan öğren + geri yaz. `GatedContentSource.streams()` bu yüzden `VideoIndex` (veya `ChannelLookup`) bağımlılığı almalı — **`ContentSource` arayüzünü değiştirmeden**, dekoratöre ikinci bir bağımlılık olarak. Bu, `GatedContentSourceTest`'in "allowlist dışı video delegate'e hiç ulaşmaz" iddiasını indeksten gelen yolla da test edilebilir kılar.
+10. **Kapıyı indekse bağla** (§7.2 akışı): `verified=1` + allowlist dışı → **isteksiz ret**; `verified=1` + allowlist içi → çek + `channelId` çapraz kontrolü; `verified=0` → çek ve sonucu **teyitli olarak** yaz; bilinmeyen + çevrimdışı → ret; bilinmeyen + çevrimiçi → ağdan öğren + teyitli yaz. `GatedContentSource.streams()` bu yüzden `VideoIndex` (veya `ChannelLookup`) bağımlılığı almalı — **`ContentSource` arayüzünü değiştirmeden**, dekoratöre ikinci bir bağımlılık olarak. Bu, `GatedContentSourceTest`'in "allowlist dışı video delegate'e hiç ulaşmaz" iddiasını indeksten gelen yolla da test edilebilir kılar.
 11. **`streams()` öncesi fazladan isteği öldür** ama `delegate.streams()`'i kaldırma: adres zaten gerekiyor. Kazanç, *ret* yolunda tamamen sıfır istek.
 12. **CI**: mevcut headless canary'e (`:canary`) bir "kanal sayfası bir kez çekilip ≥1 `videoId` üretiyor mu" kontrolü ekle — indeksin extraction yüzeyi bozulduğunda ilk kırmızı orada yansın.
 
@@ -614,7 +638,7 @@ SELECT channel_id FROM video WHERE video_id = :videoId;   -- UNIQUE indeks
 ## 11. Kanıt dizini
 
 **Bu repoda ölçülen/okunan**
-`app/build.gradle.kts:16,25` · `gradle/libs.versions.toml:8-9` (Room/KSP yok) · `build.gradle.kts:1-6` · `settings.gradle.kts:29` · `gate/.../ContentSource.kt:11-28,47,50` · `gate/.../GatedContentSource.kt:32-40` · `policy/.../PolicyEngine.kt:51,57` · `policy/.../Types.kt:5,13` · `docs/adr/0001`, `docs/adr/0003` · `.scratch/eytb-v1/issues/06-yerel-arama-indeksi.md` · `docs/research/extractor-spike.md:8` (oynatma başına 6 istek)
+`app/build.gradle.kts:16,25` · `gradle/libs.versions.toml:8-9` (Room/KSP yok) · `build.gradle.kts:1-6` · `settings.gradle.kts:29` · `gate/.../ContentSource.kt:11-35,58-62,81,87` · `gate/.../GatedContentSource.kt:39-49` · `policy/.../PolicyEngine.kt:51,57` · `policy/.../Types.kt:5,13` · `docs/adr/0001`, `docs/adr/0003` · `.scratch/eytb-v1/issues/06-yerel-arama-indeksi.md` · `docs/research/extractor-spike.md:8` (oynatma başına 6 istek)
 
 **`references/` (salt okunur)**
 `newpipeextractor/.../ListExtractor.java:22,34` (`ITEM_COUNT_UNKNOWN`, `ITEM_COUNT_MORE_THAN_100`) · `.../channel/ChannelInfo.java:195-245` (video sayısı yok) · `.../services/youtube/extractors/YoutubeChannelExtractor.java:283-299` (metadata `[1]` = video sayısı okunmuyor) · `.../stream/StreamInfoItem.java:81,115,124,140` · `.../localization/DateWrapper.java:82` (`isApproximation`) · `.../services/youtube/extractors/YoutubeChannelTabExtractor.java:120,526` · `.../YoutubeStreamInfoItemExtractor.java:434-459` (`isShort`)

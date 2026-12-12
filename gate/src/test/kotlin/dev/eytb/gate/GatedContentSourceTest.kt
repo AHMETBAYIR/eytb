@@ -35,10 +35,10 @@ class GatedContentSourceTest {
         budget: Minutes? = Minutes(120),
     ): PolicyEngine {
         val schedule = Schedule.everyDay(6, 0, 23, 59)
-        val clock = TrustedClock(
+        val clock = TrustedClock.fresh(
             zone = zone,
             wallNow = { now.atZone(zone).toInstant() },
-            monotonicNow = { Duration.ZERO },
+            elapsedNow = { Duration.ZERO },
         )
         return PolicyEngine(allowList, schedule, budget, BudgetLedger(), clock)
     }
