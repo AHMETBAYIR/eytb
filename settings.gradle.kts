@@ -26,4 +26,5 @@ rootProject.name = "eytb"
 include(":app")
 include(":policy")
 include(":gate")
+include(":data-extractor")
 include(":canary")
