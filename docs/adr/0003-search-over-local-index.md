@@ -11,4 +11,5 @@ Allowlist içi arama, YouTube'un `search` endpoint'ine sorgu atıp sonuçları k
 
 - Allowlist kanallarının uploads geçmişi bir miktar **backfill** edilmeli; indeks derinliği bir ürün parametresi olarak ayarlanmalı.
 - Yeni kanal eklendiğinde indekslenmesi gerekir — bu bir arka plan işi, ve ebeveyn modunda "kanal henüz hazır değil" durumu görünür olmalı.
-- `search` endpoint'i extraction yüzeyinden çıkar; buna karşılık yerel indeks bir şema, bir güncelleme stratejisi ve disk bütçesi getirir.
+- `search` endpoint'i **içerik** araması için extraction yüzeyinden çıkar; buna karşılık yerel indeks bir şema, bir güncelleme stratejisi ve disk bütçesi getirir.
+- **Kapsam sınırı**: bu karar yalnızca çocuk modundaki içerik aramasını kapsar. **Ebeveyn modu**'nda kanal bulmak için YouTube'un kanal araması kullanılır — nadir, ebeveyn tarafından başlatılan bir işlem. Bu yol kırılırsa ebeveyn kanalı URL ile ekleyebilir, yani çocuk modu bundan etkilenmez; kanal araması bu yüzden bir kolaylık, bir bağımlılık değil.

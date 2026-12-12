@@ -1,0 +1,14 @@
+# 11: Dağıtım ve güncelleme ritmi
+
+**What to build:** Uygulama kurulabilir bir APK olarak çıkıyor ve extractor yükseltmesi tek satırlık, tekrarlanabilir bir işlem. Kırılma olduğunda canary haber veriyor, release elle acele edilmiyor.
+
+**Blocked by:** 01 (canary), ve pratikte diğer ticket'lar olgunlaştıkça
+
+**Status:** ready-for-agent
+
+- [ ] İmzalı bir APK üretilebiliyor; sürüm numarası ve imza anahtarı belgeli
+- [ ] F-Droid metadata'sı hazır (açıklama, lisans GPL-3.0-or-later, ekran görüntüleri)
+- [ ] Kaynak, GPL-3.0-or-later uyarınca yayınlanıyor; atıf ve lisans dosyası doğru
+- [ ] Extractor yükseltme adımları yazılı: sürümü değiştir, canary'yi çalıştır, duman testini yap
+- [ ] Canary kırmızıyken release yapılmıyor
+- [ ] Uygulama hiç analytics, çökme raporlama veya hesap içermiyor
