@@ -59,9 +59,12 @@ class ProbeActivity : Activity() {
     private var lastPositionMs = 0L
     private var budgetTicks = 0
 
-    private val videoId: VideoId by lazy {
-        VideoId(intent?.getStringExtra("video")?.takeIf { it.isNotBlank() } ?: DEFAULT_VIDEO)
-    }
+    /**
+     * Her komutta `intent`'ten okunur (lazy değil): `am start` var olan görevi öne getirdiğinde
+     * yeni niyet [onNewIntent]'e düşer ve `video` oradan gelebilir.
+     */
+    private val videoId: VideoId
+        get() = VideoId(intent?.getStringExtra("video")?.takeIf { it.isNotBlank() } ?: DEFAULT_VIDEO)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -112,6 +115,21 @@ class ProbeActivity : Activity() {
 
         setContentView(root)
 
+        handleCommand(intent)
+    }
+
+    /**
+     * `am start` mevcut görevi öne getirdiğinde yeni etkinlik **kurulmaz**; komut buraya
+     * düşer (adb: "Activity not started, its current task has been brought to the front").
+     * Bu yüzden komut dağıtımı `onCreate`'te değil, tek bir yerde.
+     */
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleCommand(intent)
+    }
+
+    private fun handleCommand(intent: android.content.Intent?) {
         when (intent?.getStringExtra("cmd")) {
             "download" -> {
                 refreshStatus()
@@ -120,7 +138,7 @@ class ProbeActivity : Activity() {
             "play" -> startPlayback()
             "revoke" -> { DownloadProbe.revoke(); refreshStatus() }
             "allow" -> { DownloadProbe.allow(); refreshStatus() }
-            "stop" -> stopPlayback()
+            "stop" -> { stopPlayback(); refreshStatus() }
             else -> refreshStatus()
         }
     }

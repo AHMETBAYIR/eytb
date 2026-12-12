@@ -117,7 +117,7 @@ class RangeDownloaderTest {
         val result = downloader(http).download(request(), File(dir, "v.part"), refreshUrl = null)
 
         assertTrue(result is TrackDownload.Stopped)
-        assertEquals(DownloadFailure.HTTP, (result as TrackDownload.Stopped).failure)
+        assertEquals(DownloadFailure.HTTP_PERMANENT, (result as TrackDownload.Stopped).failure)
         assertTrue(result.detail.contains("403"))
     }
 
@@ -210,10 +210,15 @@ class RangeDownloaderTest {
     }
 
     @Test
-    fun `bozuk konumdan devam etmez sunucunun ofsetini dogrular`() {
-        // Sunucu istenen aralıktan farklı bir ofset dönerse dosya bozulmadan durmalı.
+    fun `sunucu baska ofset dondururse bir kez bastan dener sonra vazgecer`() {
+        // yt-dlp davranışı (`http.py:141-153`): `Content-Range` istenen aralıkla
+        // uyuşmuyorsa devam ettirme mümkün değil → dosya silinir ve **bir kez** baştan
+        // indirilir; ikinci uyuşmazlık artık gerçek bir hatadır. Tek bir sunucu tuhaflığı
+        // indirmeyi kalıcı olarak öldürmemeli.
         val http = object : RangeHttp {
+            val calls = mutableListOf<dev.eytb.gate.ByteRange>()
             override fun get(url: String, range: dev.eytb.gate.ByteRange): RangeHttpResponse {
+                calls += range
                 val slice = mp4.bytes.copyOfRange(0, 10)
                 return RangeHttpResponse(
                     status = 206,
@@ -223,14 +228,116 @@ class RangeDownloaderTest {
                 )
             }
         }
+        val part = File(dir, "v.part").apply { writeBytes(ByteArray(16)) }
 
-        val result = downloader(http).download(
-            track = request(),
-            part = File(dir, "v.part").apply { writeBytes(ByteArray(16)) },
-        )
+        val result = downloader(http).download(request(), part)
 
         assertTrue(result is TrackDownload.Stopped)
-        assertEquals(DownloadFailure.HTTP, (result as TrackDownload.Stopped).failure)
-        assertFalse(result.detail.contains("ftyp"), "konteyner kontrolüne gelmeden reddedilmeli")
+        assertEquals(DownloadFailure.HTTP_PERMANENT, (result as TrackDownload.Stopped).failure)
+        // İlk istek kaldığı yerden (16), ikincisi sıfırdan: yeniden başlatma görüldü.
+        assertEquals(16L, http.calls.first().start)
+        assertEquals(0L, http.calls[1].start)
+    }
+
+    @Test
+    fun `sunucu bir kez yanlis ofset donerse bastan indirip tamamlar`() {
+        // Aynı yolun mutlu sonu: ikinci istek doğru ofsetten gelirse indirme biter.
+        val http = object : RangeHttp {
+            var calls = 0
+            override fun get(url: String, range: dev.eytb.gate.ByteRange): RangeHttpResponse {
+                calls++
+                val wrong = calls == 1
+                val start = if (wrong) 0L else range.start
+                val end = if (wrong) 9L else minOf(range.endInclusive, mp4.bytes.size - 1L)
+                val slice = mp4.bytes.copyOfRange(start.toInt(), end.toInt() + 1)
+                return RangeHttpResponse(
+                    status = 206,
+                    contentRange = ContentRange(start, end, mp4.bytes.size.toLong()),
+                    contentLength = slice.size.toLong(),
+                    body = java.io.ByteArrayInputStream(slice),
+                )
+            }
+        }
+        val part = File(dir, "v.part").apply { writeBytes(ByteArray(16)) }
+
+        val result = downloader(http).download(request(), part)
+
+        assertTrue(result is TrackDownload.Done)
+        assertArrayEquals(mp4.bytes, part.readBytes())
+    }
+
+    @Test
+    fun `5xx gecici sayilir part korunur`() {
+        val http = object : RangeHttp {
+            override fun get(url: String, range: dev.eytb.gate.ByteRange): RangeHttpResponse =
+                RangeHttpResponse(503, null, 0, java.io.ByteArrayInputStream(ByteArray(0)))
+        }
+        val part = File(dir, "v.part").apply { writeBytes(ByteArray(64)) }
+
+        val result = downloader(http).download(request(), part)
+
+        assertEquals(DownloadFailure.HTTP_TRANSIENT, (result as TrackDownload.Stopped).failure)
+        assertTrue(result.failure.keepsPartial, "5xx geçici: yarım dosya sürdürülebilir")
+        assertEquals(64L, part.length())
+    }
+
+    @Test
+    fun `429 hiz siniri gecici sayilir`() {
+        val http = object : RangeHttp {
+            override fun get(url: String, range: dev.eytb.gate.ByteRange): RangeHttpResponse =
+                RangeHttpResponse(429, null, 0, java.io.ByteArrayInputStream(ByteArray(0)))
+        }
+
+        val result = downloader(http).download(request(), File(dir, "v.part"))
+
+        assertEquals(DownloadFailure.HTTP_TRANSIENT, (result as TrackDownload.Stopped).failure)
+    }
+
+    @Test
+    fun `404 kalici sayilir part korunmaz`() {
+        val http = object : RangeHttp {
+            override fun get(url: String, range: dev.eytb.gate.ByteRange): RangeHttpResponse =
+                RangeHttpResponse(404, null, 0, java.io.ByteArrayInputStream(ByteArray(0)))
+        }
+
+        val result = downloader(http).download(request(), File(dir, "v.part"))
+
+        assertEquals(DownloadFailure.HTTP_PERMANENT, (result as TrackDownload.Stopped).failure)
+        assertFalse(result.failure.keepsPartial)
+    }
+
+    @Test
+    fun `sikistirilmis govde reddedilir`() {
+        // `Accept-Encoding: identity` istendiği hâlde gzip gelirse offsetler kaymış demektir.
+        val http = object : RangeHttp {
+            override fun get(url: String, range: dev.eytb.gate.ByteRange): RangeHttpResponse =
+                RangeHttpResponse(
+                    status = 206,
+                    contentRange = ContentRange(range.start, range.endInclusive, mp4.bytes.size.toLong()),
+                    contentLength = 8,
+                    body = java.io.ByteArrayInputStream(ByteArray(8)),
+                    contentEncoding = "gzip",
+                )
+        }
+
+        val result = downloader(http).download(request(), File(dir, "v.part"))
+
+        assertEquals(DownloadFailure.HTTP_PERMANENT, (result as TrackDownload.Stopped).failure)
+        assertTrue(result.detail.contains("gzip"))
+    }
+
+    @Test
+    fun `416 sonrasi yuz bayt toleransi tamamlanmis sayilir`() {
+        // yt-dlp (`http.py:158-190`): YouTube dosya sonunu birkaç bayt değiştirebiliyor.
+        // Disktekinden 50 bayt kısa bir kaynak "zaten indirilmiş" sayılmalı ve fazla baytlar
+        // kırpılmalı — yeniden indirme değil.
+        val http = FakeRangeHttp(mp4.bytes)
+        val part = File(dir, "v.part").apply { writeBytes(mp4.bytes + ByteArray(50)) }
+
+        val result = downloader(http).download(request(), part)
+
+        assertTrue(result is TrackDownload.Done)
+        assertEquals(mp4.bytes.size.toLong(), part.length(), "fazla baytlar kırpılmalı")
+        assertArrayEquals(mp4.bytes, part.readBytes())
     }
 }

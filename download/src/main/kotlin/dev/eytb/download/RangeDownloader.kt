@@ -31,6 +31,8 @@ class RangeHttpResponse(
     /** `Content-Length` (bu yanıtın gövdesi için); bilinmiyorsa `-1`. */
     val contentLength: Long,
     val body: InputStream,
+    /** `Content-Encoding`; aralıklı indirmede `identity` dışındaki her değer reddedilir. */
+    val contentEncoding: String? = null,
     private val onClose: () -> Unit = {},
 ) : AutoCloseable {
 
@@ -42,11 +44,21 @@ class RangeHttpResponse(
 
 /** İndirmenin neden durduğu. Hiçbiri "sessizce yut" değil. */
 enum class DownloadFailure {
-    /** Ağ koptu / okuma hatası. `.part` korunur, devam edilebilir. */
+    /** Ağ koptu / okuma hatası. **Geçici**: `.part` korunur, devam edilebilir. */
     NETWORK,
 
-    /** Sunucu beklenmeyen bir HTTP durumu döndürdü. */
-    HTTP,
+    /**
+     * Sunucu **geçici** bir durum döndürdü: `5xx` ya da `429` (hız sınırı). `.part` korunur.
+     *
+     * Sınıflandırma yt-dlp'den (`downloader/http.py:191-197`): orada `elif err.status < 500
+     * or err.status >= 600: raise` → yani 5xx/429 **yeniden denenebilir**, diğer 4xx
+     * **kalıcı**. Aynı ayrım bizde "yarım dosya saklanır mı" sorusunu belirliyor:
+     * kalıcı bir hatanın üzerine yeniden indirmek, yarım dosyayı sürdürmek demek değil.
+     */
+    HTTP_TRANSIENT,
+
+    /** Sunucu **kalıcı** bir ret verdi (404, 403 sonrası tazeleme tükendi, 451…). `.part` silinir. */
+    HTTP_PERMANENT,
 
     /** İnen baytlar MP4 değil (ftyp/moov/sidx yok) — mux'a gönderilmez. */
     CONTAINER,
@@ -59,6 +71,11 @@ enum class DownloadFailure {
 
     /** `shouldContinue()` false döndü: kullanıcı iptali ya da iptal (revocation). */
     CANCELLED,
+    ;
+
+    /** `.part` korunmalı mı? Yalnızca **geçici** hatalarda: devam edilebilir bir indirme var. */
+    val keepsPartial: Boolean
+        get() = this == NETWORK || this == HTTP_TRANSIENT || this == CANCELLED
 }
 
 sealed interface TrackDownload {
@@ -169,15 +186,44 @@ class RangeDownloader(
             response.use { res ->
                 requests++
 
+                // Sıkıştırılmış gövdede `Content-Range` yine sıkıştırılmış boyutları anlatır,
+                // yani bayt aralıkları kayar. yt-dlp aynı tuzağı not ediyor
+                // (`downloader/http.py:206-211`: "Content-encoding is present, Content-length
+                // is not reliable anymore"). Taşıyıcı `identity` istiyor; yine de gelirse ret.
+                val encoding = res.contentEncoding
+                if (encoding != null && !encoding.equals("identity", ignoreCase = true)) {
+                    return TrackDownload.Stopped(
+                        DownloadFailure.HTTP_PERMANENT, have, total,
+                        "Content-Encoding: $encoding — aralıklı indirmede sıkıştırma kabul edilmez",
+                    )
+                }
+
                 when (res.status) {
                     206 -> {
                         val contentRange = res.contentRange
                         if (contentRange != null) {
                             if (contentRange.first != have) {
-                                return TrackDownload.Stopped(
-                                    DownloadFailure.HTTP, have, total,
-                                    "beklenmeyen ofset: istendi $have, geldi ${contentRange.first}",
+                                // Sunucu istenen aralığı başka bir yerden gönderiyor:
+                                // devam ettirme mümkün değil. yt-dlp bu durumda dosyayı siler
+                                // ve **bir kez** baştan indirir (`http.py:141-153`), hata
+                                // vermez; bir sunucu tuhaflığı indirmeyi kalıcı olarak
+                                // öldürmemeli. İkinci kez olursa artık gerçek bir hatadır.
+                                log(
+                                    "aralık uyuşmadı (istendi $have, geldi ${contentRange.first}) — " +
+                                        if (restarted) "tekrar: vazgeçiliyor" else "baştan indiriliyor",
                                 )
+                                if (restarted) {
+                                    return TrackDownload.Stopped(
+                                        DownloadFailure.HTTP_PERMANENT, have, total,
+                                        "beklenmeyen ofset: istendi $have, geldi ${contentRange.first}",
+                                    )
+                                }
+                                restarted = true
+                                total = -1
+                                if (!reset(part)) {
+                                    return TrackDownload.Stopped(DownloadFailure.IO, 0, total, "sıfırlanamadı")
+                                }
+                                continue
                             }
                             if (contentRange.total > 0) total = contentRange.total
                         }
@@ -188,13 +234,13 @@ class RangeDownloader(
                         // geliyor: konumu sıfırlayıp tek seferde yazıyoruz.
                         if (restarted) {
                             return TrackDownload.Stopped(
-                                DownloadFailure.HTTP, have, total,
+                                DownloadFailure.HTTP_PERMANENT, have, total,
                                 "sunucu Range'i yok sayıyor (200) — aralıklı indirme mümkün değil",
                             )
                         }
                         restarted = true
-                        if (res.contentLength > 0) total = res.contentLength
-                        if (!part.delete() && !part.createNewFile()) {
+                        total = res.contentLength.takeIf { it > 0 } ?: -1
+                        if (!reset(part)) {
                             return TrackDownload.Stopped(DownloadFailure.IO, 0, total, "sıfırlanamadı")
                         }
                     }
@@ -204,7 +250,7 @@ class RangeDownloader(
                         val refresh = refreshUrl
                         if (refresh == null || refreshes >= MAX_REFRESHES) {
                             return TrackDownload.Stopped(
-                                DownloadFailure.HTTP, have, total,
+                                DownloadFailure.HTTP_PERMANENT, have, total,
                                 "HTTP ${res.status}: URL tazelenemedi (deneme $refreshes)",
                             )
                         }
@@ -221,16 +267,31 @@ class RangeDownloader(
                         // tamamlanmış bir indirmenin bir kez daha denenmesidir).
                         val known = res.contentRange?.total ?: -1
                         if (known > 0) total = known
+
+                        // yt-dlp'nin ±100 bayt toleransı (`http.py:158-190`): YouTube
+                        // dosya sonundan birkaç bayt ekleyip çıkarabiliyor, bu yüzden tam
+                        // eşitlik aramak "zaten indirilmiş" dosyayı yeniden indirtiyor.
+                        if (total > 0 && kotlin.math.abs(total - have) <= RESUME_TOLERANCE_BYTES) {
+                            if (have > total) truncate(part, total)
+                            break
+                        }
                         if (total > 0 && have >= total) break
+
                         // Değilse konum bozuk (başka bir kaynağın kalıntısı): baştan.
-                        if (!part.delete() && !part.createNewFile()) {
+                        if (!reset(part)) {
                             return TrackDownload.Stopped(DownloadFailure.IO, 0, total, "sıfırlanamadı")
                         }
                         continue
                     }
 
+                    // yt-dlp sınıflandırması (`http.py:191-197`): 5xx ve 429 geçici,
+                    // diğer 4xx kalıcı. Geçicide `.part` saklanır, sonra devam edilir.
+                    in 500..599, 429 -> return TrackDownload.Stopped(
+                        DownloadFailure.HTTP_TRANSIENT, have, total, "HTTP ${res.status}",
+                    )
+
                     else -> return TrackDownload.Stopped(
-                        DownloadFailure.HTTP, have, total, "HTTP ${res.status}",
+                        DownloadFailure.HTTP_PERMANENT, have, total, "HTTP ${res.status}",
                     )
                 }
 
@@ -260,9 +321,16 @@ class RangeDownloader(
 
         val bytes = part.length()
         if (total > 0 && bytes < total) {
+            // Kısa indirme **geçici** sayılır: kopan bir bağlantının tipik izi. `.part`
+            // korunur, bir sonraki deneme kaldığı yerden sürer.
             return TrackDownload.Stopped(
-                DownloadFailure.NETWORK, bytes, total, "kısa indirme: $bytes / $total",
+                DownloadFailure.HTTP_TRANSIENT, bytes, total, "kısa indirme: $bytes / $total",
             )
+        }
+        // ±100 bayt payı: yt-dlp'nin 416 toleransının (`http.py:158-190`) devamı — dosya
+        // toplamdan birkaç bayt uzun kalmışsa kırpılır, "fazla bayt" diye hata verilmez.
+        if (total > 0 && bytes > total && bytes - total <= RESUME_TOLERANCE_BYTES) {
+            truncate(part, total)
         }
 
         val broken = verifyContainer(part, track, total)
@@ -303,7 +371,16 @@ class RangeDownloader(
         return null
     }
 
+    /** `.part`'ı sıfırla: devam ettirme mümkün değilse baştan başlamak için. */
+    private fun reset(part: File): Boolean = part.delete() && part.createNewFile()
+
+    /** Dosyayı `length` bayta kısalt (416 sonrası fazla baytlar). */
+    private fun truncate(part: File, length: Long) {
+        runCatching { RandomAccessFile(part, "rw").use { it.setLength(length) } }
+    }
+
     private fun readSection(file: File, offset: Long, length: Int): ByteArray? {
+        if (length <= 0) return null
         if (length <= 0) return null
         return runCatching {
             RandomAccessFile(file, "r").use { raf ->
@@ -387,5 +464,13 @@ class RangeDownloader(
          * takıldı" demek için makul bir eşik. Sınırsız tazeleme sonsuz döngü riski.
          */
         const val MAX_REFRESHES = 3
+
+        /**
+         * 416'daki ±100 bayt toleransı — yt-dlp'den aynen (`downloader/http.py:158-190`):
+         * "in issue #175 it was revealed that YouTube sometimes adds or removes a few bytes
+         * from the end of the file, changing the file size slightly and causing problems".
+         * Tam eşitlik arayan bir indirici, aslında bitmiş bir dosyayı baştan indirir.
+         */
+        const val RESUME_TOLERANCE_BYTES = 100L
     }
 }

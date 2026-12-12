@@ -124,6 +124,14 @@ class DownloadService : Service() {
 
     // ------------------------------------------------------------------ iş
 
+    /**
+     * `--download-archive` karşılığı (yt-dlp `YoutubeDL.py:1657` `in_download_archive`,
+     * kimlik üretimi `utils/_utils.py:5276` `make_archive_id`): yt-dlp her videoyu
+     * `"<extractor> <id>"` satırıyla bir metin dosyasına yazıp **indirmeden önce** sorar.
+     * Bizim defterimiz (`.kitap.tsv`) aynı işi yapıyor ama daha fazlasını taşıyor:
+     * `channel_id` (iptal için şart), durum ve dönüşüm kanıtı. Buradaki kontrol,
+     * yt-dlp'nin arşiv kontrolüyle aynı yerde duruyor: **çözümlemeden (ağdan) önce**.
+     */
     private fun enqueue(video: VideoId) {
         // Aynı anda tek iş. Süren bir indirme **yeniden başlatılmaz**: arayüzden iki kez
         // dokunmak, ya da etkinliğin yeniden kurulması, indirmeyi sıfırdan başlatmamalı —

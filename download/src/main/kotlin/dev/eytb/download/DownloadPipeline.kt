@@ -187,8 +187,11 @@ class DownloadPipeline(
 
                 is TrackDownload.Stopped -> {
                     val stopNow = stop()
-                    val keepParts = result.failure == DownloadFailure.NETWORK ||
-                        (result.failure == DownloadFailure.CANCELLED && stopNow == Stop.CANCEL)
+                    // `.part` yalnızca **geçici** hatalarda saklanır (`DownloadFailure.keepsPartial`):
+                    // kopan bağlantı, 5xx/429, kullanıcı iptali. Kalıcı bir hata (404, tazelenemeyen
+                    // 403, bozuk konteyner, yer yok) yarım dosyayı sürdürmez — yt-dlp de aynı
+                    // ayrımı yapıyor (`downloader/http.py:191-197`).
+                    val keepParts = result.failure.keepsPartial
 
                     log("${kind} indirilemedi: ${result.failure} — ${result.detail} (${result.bytes} B)")
 

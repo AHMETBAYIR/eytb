@@ -16,6 +16,21 @@ import dev.eytb.policy.VideoId
  *
  * Kural fail-closed: uygun olmayan çift **indirilmez**, hata fırlatılır. Sessizce "en
  * iyi çaba" ile indirmek, mux aşamasında anlaşılmaz bir hata üretirdi.
+ *
+ * ## yt-dlp ile karşılaştırma: `bestvideo*+bestaudio/best`
+ *
+ * yt-dlp'nin varsayılan format seçimi tam olarak mux'u normal yol yapıyor
+ * (`yt_dlp/YoutubeDL.py:2345-2347`): `bestvideo*+bestaudio/best`. Yıldızın anlamı
+ * "video **ve** ses içeren bir format da olabilir" — varsa tek dosya tercih edilir,
+ * yoksa ayrı iki iz indirilip birleştirilir. YouTube'da ayrı iki iz **zorunlu**
+ * (ölçüldü: `getVideoStreams()` 0 döner, ticket-07 §1.1), yani yt-dlp de bu sitede
+ * her zaman birleştirme yolundan gidiyor.
+ *
+ * Neden bu kuralı birebir almadık: `:gate`'in `VideoStreams` DTO'su **her zaman** bir
+ * ses ve bir video parçası taşıyor (ticket 07, dondurulmuş arayüz). "Muxed format varsa
+ * onu seç" dalı bu DTO'da ifade edilemez; eklemek `:gate`'i değiştirmek olurdu. Pratikte
+ * kayıp yok: extractor bu videolarda muxed akış sunmuyor. Ekstrapolatör ileride muxed akış
+ * vermeye başlarsa, doğru yer `DownloadSpec` değil `:gate` DTO'sudur.
  */
 data class DownloadSpec(
     val videoId: VideoId,

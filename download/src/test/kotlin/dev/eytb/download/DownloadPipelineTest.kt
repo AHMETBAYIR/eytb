@@ -187,6 +187,39 @@ class DownloadPipelineTest {
     }
 
     @Test
+    fun `kalici hata yarim dosyayi saklamaz`() {
+        // Kanıt: `DownloadFailure.keepsPartial` ayrımı hatta da uygulanıyor.
+        // 404 = video kaldırılmış/yeniden çözülemiyor: yarım `.part` sürdürülecek bir şey değil.
+        val library = library()
+        val http = object : RangeHttp {
+            override fun get(url: String, range: ByteRange): RangeHttpResponse =
+                RangeHttpResponse(404, null, 0, java.io.ByteArrayInputStream(ByteArray(0)))
+        }
+
+        val record = pipeline(http, muxerThatSucceeds(), library).run(spec())
+
+        assertEquals(DownloadState.FAILED, record.state)
+        assertTrue(record.error!!.contains("HTTP_PERMANENT"))
+        assertFalse(library.staging.part("jNQXAC9IVRw", TrackKind.VIDEO, 1).exists())
+        assertFalse(File(root, "jNQXAC9IVRw.mp4").exists())
+    }
+
+    @Test
+    fun `gecici sunucu hatasi part dosyasini korur`() {
+        val library = library()
+        val http = object : RangeHttp {
+            override fun get(url: String, range: ByteRange): RangeHttpResponse =
+                RangeHttpResponse(503, null, 0, java.io.ByteArrayInputStream(ByteArray(0)))
+        }
+
+        val record = pipeline(http, muxerThatSucceeds(), library).run(spec())
+
+        assertEquals(DownloadState.FAILED, record.state)
+        assertTrue(record.error!!.contains("HTTP_TRANSIENT"))
+        assertTrue(library.staging.part("jNQXAC9IVRw", TrackKind.VIDEO, 1).exists())
+    }
+
+    @Test
     fun `yeniden deneme ayni part dosyasindan devam eder`() {
         val library = library()
         val firstHttp = object : RangeHttp {

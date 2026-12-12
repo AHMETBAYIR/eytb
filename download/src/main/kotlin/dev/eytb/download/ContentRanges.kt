@@ -78,6 +78,12 @@ object RangePlan {
      * 512 KB: LibreTube'un parça boyutu (`RawByteStreamDownloadProvider.kt:107`).
      * Küçük parça = daha çok istek ve daha çok TLS el sıkışması; büyük parça = iptal
      * ve ilerleme geri bildirimi gecikir. 512 KB ikisinin arasında kalıyor.
+     *
+     * **yt-dlp'den almadığımız şey:** yt-dlp her istekte parça boyutunu ±%5 rastgele
+     * seçiyor (`yt_dlp/downloader/http.py:47-50` ve `:71-72`, `random.randint(chunk*0.95,
+     * chunk)`). Amacı hız değil, parmak izi kırmak (sunucu tarafında örüntü tanımayı
+     * zorlaştırmak). Bizde bu gerekmiyor — googlevideo istekleri extractor'ın istemci
+     * başlıklarıyla gidiyor — ve testlerde `/` determinizmi bozardı. Sabit boyut korunuyor.
      */
     const val CHUNK_BYTES: Int = 512 * 1024
 

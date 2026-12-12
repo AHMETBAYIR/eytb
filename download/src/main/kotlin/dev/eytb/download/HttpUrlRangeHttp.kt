@@ -57,6 +57,9 @@ class HttpUrlRangeHttp(
                 contentRange = ContentRange.parse(connection.getHeaderField("Content-Range")),
                 contentLength = connection.getHeaderFieldLong("Content-Length", -1L),
                 body = stream,
+                // Tuzak 1'in ikinci yarısı: `identity` istedik ama sunucu yine de sıkıştırdıysa
+                // indirici bunu görüp reddeder (offsetler kaymış olur).
+                contentEncoding = connection.getHeaderField("Content-Encoding"),
                 onClose = { runCatching { connection.disconnect() } },
             )
         } catch (e: IOException) {
