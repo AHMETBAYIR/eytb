@@ -106,6 +106,24 @@ private fun ChildFlow(
         if (!unlocked && screen is Screen.Parent) setScreen(Screen.Gate)
     }
 
+    // **Uygulama kilidi**: bütçe bittiğinde ya da pencere kapandığında durdurulan şey
+    // tek bir video değil uygulamanın kendisidir. Oynatma servisi zaten durduruldu
+    // (`SessionSupervisor` → `PlaybackRuntime.requestStop`); burada çocuk ekranının
+    // yerine kilit gelir. **Kiosk değil** (AGENTS.md): kilit yalnızca uygulamanın içinde,
+    // sistem çubuğu, bildirim gölgesi ve ana ekran serbest kalır.
+    val lock = container.lockReason
+    val locked = lock != null && (screen is Screen.Child || screen is Screen.Player)
+
+    if (locked && lock != null) {
+        LockScreen(
+            reason = lock,
+            window = container.window(),
+            // Ebeveyn modu **erişilebilir** olmalı: süreyi uzatmanın tek yolu PIN.
+            onParent = { setScreen(Screen.Gate) },
+        )
+        return
+    }
+
     when (val current = screen) {
         Screen.Child -> ChildFeed(
             container = container,
@@ -116,6 +134,7 @@ private fun ChildFlow(
         is Screen.Player -> PlayerScreen(
             videoId = current.videoId,
             title = current.title,
+            window = container.window(),
             onBack = { setScreen(Screen.Child) },
         )
 
@@ -233,7 +252,8 @@ private fun ChildFeed(
             )
 
             videos.isNullOrEmpty() -> EmptyState(
-                title = denyReason?.let { refusalText(it) } ?: "Gösterilecek video yok",
+                title = denyReason?.let { refusalText(it, container.window()) }
+                    ?: "Gösterilecek video yok",
                 body = denyReason?.let {
                     "Kanal listede; izleme şu an kapalı. Pencere ve günlük süre " +
                         "ebeveyn modundan değiştirilir."
@@ -279,6 +299,51 @@ private fun EmptyState(
     }
 }
 
+// ---------------------------------------------------------------------------- kilit
+
+/**
+ * **Uygulama kilidi** — bütçe bittiğinde ya da pencere kapandığında tam ekran.
+ *
+ * Tasarım kuralı (`docs/design/v1-screens.md` §4): azarlamayan, **tek cümle**, gerekçeli.
+ * Ses yok, kırmızı yok, ikon yok. Tek ek eylem **ebeveyn modu**: süreyi uzatmanın tek yolu
+ * PIN'dir; "devam et" gibi kimlik doğrulamasız bir kısayol **bilinçli olarak yok**.
+ *
+ * Kiosk değil: bu bir Compose ekranı, sistem kilidi değil. Çocuk ana ekrana ya da başka bir
+ * uygulamaya gidebilir — orada video oynayamaz, çünkü oynatmanın tek yolu bu uygulamadır.
+ */
+@Composable
+private fun LockScreen(
+    reason: DenyReason,
+    window: dev.eytb.policy.Window?,
+    onParent: () -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .systemBarsPadding()
+            .padding(28.dp),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(
+            text = "mola",
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Text(
+            text = refusalText(reason, window),
+            style = MaterialTheme.typography.titleLarge,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.padding(top = 12.dp),
+        )
+        OutlinedButton(
+            modifier = Modifier.padding(top = 28.dp),
+            onClick = onParent,
+        ) { Text("Ebeveyn modu") }
+    }
+}
+
 @Composable
 private fun VideoRow(video: VideoSummary, channelName: String?, onClick: () -> Unit) {
     Card(modifier = Modifier.fillMaxWidth().clickable(onClick = onClick)) {
@@ -299,7 +364,12 @@ private fun VideoRow(video: VideoSummary, channelName: String?, onClick: () -> U
 // ---------------------------------------------------------------------------- player
 
 @Composable
-private fun PlayerScreen(videoId: String, title: String, onBack: () -> Unit) {
+private fun PlayerScreen(
+    videoId: String,
+    title: String,
+    window: dev.eytb.policy.Window?,
+    onBack: () -> Unit,
+) {
     val context = LocalContext.current
     var controller by remember { mutableStateOf<MediaController?>(null) }
     var connectionError by remember { mutableStateOf<String?>(null) }
@@ -378,7 +448,7 @@ private fun PlayerScreen(videoId: String, title: String, onBack: () -> Unit) {
         // asla aynı görünmez (ticket-07 §5.4).
         val current = outcome
         val banner = connectionError ?: when (current) {
-            is PlaybackOutcome.Refused -> refusalText(current.reason)
+            is PlaybackOutcome.Refused -> refusalText(current.reason, window)
             is PlaybackOutcome.Unavailable -> "Video şu an oynatılamıyor — tekrar dene\n(${current.detail})"
             PlaybackOutcome.NetworkUnavailable -> "İnternet yok — bağlantı gelince tekrar dene"
             is PlaybackOutcome.Prepared -> null
@@ -424,15 +494,7 @@ private fun PlayerScreen(videoId: String, title: String, onBack: () -> Unit) {
     }
 }
 
-/** Ret gerekçesi → kullanıcıya söylenecek cümle. Hiçbiri "hata" demez. */
-private fun refusalText(reason: DenyReason): String = when (reason) {
-    DenyReason.CHANNEL_NOT_ALLOWED -> "Bu kanal izinli listede değil."
-    DenyReason.NO_SCHEDULE_CONFIGURED -> "İzleme saati ayarlanmamış."
-    DenyReason.OUTSIDE_SCHEDULE -> "Şu an izleme saati değil."
-    DenyReason.NO_BUDGET_CONFIGURED -> "Günlük süre ayarlanmamış."
-    DenyReason.BUDGET_EXHAUSTED -> "Bugünkü izleme süren doldu."
-    DenyReason.UNDECIDABLE -> "Şu an karar verilemiyor; sonra tekrar dene."
-}
+/** Ret gerekçesi → kullanıcıya söylenecek cümle: tek kaynak [refusalText]. */
 
 private fun SourcePath.humanName(): String = when (this) {
     SourcePath.DASH_MERGED -> "DASH (ses+video ayrı, merge)"

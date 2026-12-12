@@ -21,6 +21,12 @@ import androidx.lifecycle.ProcessLifecycleOwner
  *
  * Süreç öldürülürse buradaki hiçbir şey gerekmez: kilit durumu diske yazılmıyor,
  * doğuştan kilitli.
+ *
+ * ## Süre muhasebesi de buradan başlar
+ *
+ * [AppContainer] açılışta defteri ve saat çıpasını diskten kurar; önplan kenarları
+ * ([ProcessLifecycleOwner]) sayımı başlatır. Arka planda çalan ses de sayıldığı için
+ * `ON_STOP` sayımı **durdurmaz**: servis yaşıyorsa süreç yaşıyordur.
  */
 class EytbApplication : Application() {
 
@@ -35,10 +41,15 @@ class EytbApplication : Application() {
             object : DefaultLifecycleObserver {
                 override fun onStart(owner: LifecycleOwner) {
                     container.session.onProcessStart()
+                    // Süre sayımı önplanda başlar; kilit kararı da bu kenarda tazelenir.
+                    container.onForegroundChanged(true)
                 }
 
                 override fun onStop(owner: LifecycleOwner) {
                     container.session.onProcessStop()
+                    // Arka planda ses çalıyorsa sayım sürer (süpervizör oynatma kenarını
+                    // kendi dinler); burada yalnızca "son bir yazma fırsatı" kaçırılmaz.
+                    container.onForegroundChanged(false)
                 }
             },
         )

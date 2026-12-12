@@ -1,8 +1,10 @@
 package dev.eytb.playback
 
 import dev.eytb.gate.ContentSource
+import dev.eytb.policy.ChannelId
 import dev.eytb.policy.PolicyEngine
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CopyOnWriteArrayList
 
 /**
  * Devam konumu — **şimdilik yalnızca bellekte**.
@@ -60,6 +62,62 @@ object PlaybackRuntime {
 
     /** Devam konumları; uygulama ömrü boyunca yaşar. */
     val resume: ResumeStore = ResumeStore()
+
+    /**
+     * Oynatma gerçekten sürüyor mu ve hangi kanaldan?
+     *
+     * Servis yayınlar, `:app`'in süpervizörü okur. **Günlük bütçe** arka planda ses
+     * çalarken de sayıldığı için bu bilgi uygulama tarafında gerekli: uygulama arka
+     * plandayken sayacın durması, müzikle geçen bir saati bedava bırakırdı.
+     */
+    @Volatile
+    var isPlaying: Boolean = false
+        private set
+
+    /** Şu an oynayan videonun kanalı; hiçbir şey oynamıyorsa `null`. */
+    @Volatile
+    var playingChannel: ChannelId? = null
+        private set
+
+    private val playingListeners = CopyOnWriteArrayList<(Boolean) -> Unit>()
+
+    /**
+     * Durdurma emri: `:app` "politika reddetti" der, servis uygular.
+     *
+     * Servis kendi periyodik bütçe döngüsünü yürütmüyor (muhasebe tek yerde, `:app`'te);
+     * ama oynatmayı durduran ve gerekçeyi yayınlayan hâlâ odur — tek `ExoPlayer` orada.
+     */
+    @Volatile
+    private var stopHook: ((PlaybackOutcome) -> Unit)? = null
+
+    /** `:playback` içi: servis kurulurken kendini kaydeder. */
+    internal fun installStopHook(hook: ((PlaybackOutcome) -> Unit)?) {
+        stopHook = hook
+    }
+
+    /** `:app` tarafı: politika reddetti, oynatma dursun ve gerekçe arayüze gitsin. */
+    fun requestStop(outcome: PlaybackOutcome): Boolean {
+        val hook = stopHook ?: return false
+        hook(outcome)
+        return true
+    }
+
+    fun addPlayingListener(listener: (Boolean) -> Unit) {
+        playingListeners.add(listener)
+    }
+
+    fun removePlayingListener(listener: (Boolean) -> Unit) {
+        playingListeners.remove(listener)
+    }
+
+    /** Servis yayınlar: oynatıcı kenarı. `channel` oynatma durduysa `null` olmalı. */
+    internal fun publishPlaying(isPlaying: Boolean, channel: ChannelId?) {
+        this.isPlaying = isPlaying
+        this.playingChannel = if (isPlaying) channel else null
+        for (listener in playingListeners) {
+            runCatching { listener(isPlaying) }
+        }
+    }
 
     /**
      * `:app`'in `Application.onCreate`'ında **bir kez** çağrılır. Verilen kaynak

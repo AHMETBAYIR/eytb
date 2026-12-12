@@ -5,8 +5,14 @@ import dev.eytb.policy.DenyReason
 import dev.eytb.policy.PolicyDecision
 
 /**
- * Oynatma sürerken verilen **yeniden karar** (ADR-0001: "karar oynatma anında verilir" —
- * bunun doğru olması için oynatma *sırasında* da sorulması gerekir).
+ * Oynatma sürerken ve **uygulama açıkken** verilen yeniden karar (ADR-0001: "karar oynatma
+ * anında verilir" — bunun doğru olması için oynatma *sırasında* da sorulması gerekir).
+ *
+ * Bütçe artık **uygulamada geçirilen süre** olduğu için iki soru ayrıldı:
+ *
+ * - [check]: "bu videonun kanalı hâlâ izlenebilir mi?" — kanal allowlist + bütçe + pencere.
+ * - [checkSession]: "uygulama şu an kullanılabilir mi?" — kanal yok, kilit kararı budur.
+ *   Feed'de gezinirken bütçe bittiğinde kilitlenecek olan şey video değil uygulamadır.
  *
  * Üç sonuç, üç ayrı şey — ve hiçbiri diğerinin yerine geçmez:
  *
@@ -41,16 +47,32 @@ sealed interface EnforcementVerdict {
  * bir snapshot ve uzun ömürlü bir motor ebeveynin kaldırdığı kanalı görmez
  * (`:gate/GatedContentSource` KDoc'undaki aynı tuzak).
  *
- * Ağ yapmaz, saat ilerletmez: `PolicyEngine.decideChannel` saf karar yoludur, bu yüzden
- * saniyede bir çağrılabilir.
+ * Ağ yapmaz, saat ilerletmez: `PolicyEngine` karar yolu saftır, bu yüzden saniyede bir
+ * çağrılabilir. Çağıran taraf artık oynatma servisi değil, **uygulama süpervizörü**:
+ * muhasebe de karar da `:app`'te, tek yerde döner.
  */
-class PlaybackEnforcer(private val decide: (ChannelId) -> PolicyDecision) {
+class PlaybackEnforcer(
+    private val decide: (ChannelId) -> PolicyDecision,
+    private val decideSession: () -> PolicyDecision,
+) {
 
-    fun check(channel: ChannelId): EnforcementVerdict = try {
+    fun check(channel: ChannelId): EnforcementVerdict = verdict {
         when (val decision = decide(channel)) {
             is PolicyDecision.Allowed -> EnforcementVerdict.Continue
             is PolicyDecision.Denied -> EnforcementVerdict.Denied(decision.reason)
         }
+    }
+
+    /** Kanalısız karar: **kilit** kararı. `CHANNEL_NOT_ALLOWED` bu yoldan dönmez. */
+    fun checkSession(): EnforcementVerdict = verdict {
+        when (val decision = decideSession()) {
+            is PolicyDecision.Allowed -> EnforcementVerdict.Continue
+            is PolicyDecision.Denied -> EnforcementVerdict.Denied(decision.reason)
+        }
+    }
+
+    private inline fun verdict(decide: () -> EnforcementVerdict): EnforcementVerdict = try {
+        decide()
     } catch (e: Exception) {
         // Karar yolundaki arıza ret değildir; sadece durdurmak için yeter sebeptir.
         EnforcementVerdict.Failed(

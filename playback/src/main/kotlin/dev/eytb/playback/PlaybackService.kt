@@ -4,9 +4,7 @@ import android.app.PendingIntent
 import android.content.Intent
 import android.os.Bundle
 import android.os.Handler
-import android.os.HandlerThread
 import android.os.Looper
-import android.os.SystemClock
 import android.util.Log
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
@@ -51,25 +49,22 @@ import java.util.concurrent.Executors
  * (ANR); bu yüzden çözümleme IO thread'inde yapılır, oynatıcıya dokunma ise ana
  * thread'e post edilir (`ExoPlayer` uygulama looper'ı dışından kullanılamaz).
  *
- * ## Uygulama *sırasında* da karar verilir
+ * ## Uygulama *sırasında* da karar verilir — ama başka yerde
  *
  * Kapı bir kez, `streams()` çözülürken karar verirse iki sessiz açık kalır: kanal
  * allowlist'ten çıkarıldığında video sonuna kadar oynar, ve bütçe dolduğunda uzun bir
  * video durmaz. İkisi de aynı eksik parçaydı: **oynatma sürerken yeniden sormak**.
  *
- * Bu yüzden servis üç şeyi birlikte yürütür:
+ * Bu soru artık burada, servisin kendi döngüsünde sorulmuyor. Sebep: **günlük bütçe**
+ * artık uygulamada geçirilen süreyi ölçüyor, yani muhasebe uygulama önplanda olduğunda
+ * da dönmeli. Servis önplanda değildir, uygulama ömrünü bilmez; iki ayrı muhasebe ise
+ * iki ayrı bütçe demek olurdu. Bu yüzden:
  *
- * 1. [WatchAccountant] — `onIsPlayingChanged` kenarları arasındaki **duvar saati**
- *    (`elapsedRealtime`) süresini milisaniye olarak ölçer, [BudgetRecorder] dakikaya
- *    çevirip tek deftere (`PolicyEngine.recordWatch`) yazar.
- * 2. [PlaybackEnforcer] — saniyede bir, aynı kanal için **taze motorla** yeniden karar.
- * 3. Durdurma — ret geldiğinde `pause()` + `playWhenReady = false`, gerekçe
- *    [PlaybackOutcome.Refused] olarak denetleyicilere yayınlanır
- *    ([Playback.ACTION_ENFORCEMENT_STOPPED]).
- *
- * Kontrol servisin **kendi** thread'inde (`eytb-enforcement`) döner, oynatıcı thread'inde
- * değil: politika/ağ işi oynatıcıyı bekletmemeli, ama oynatıcıya dokunmak yine main
- * thread'e post edilir (`ExoPlayer` başka thread'den kullanılamaz).
+ * 1. Ölçüm ve karar `:app`'teki süpervizörde (`SessionAccountant` + `PlaybackEnforcer`).
+ * 2. Servis **yalnızca** "durdur" emrini uygular ([PlaybackRuntime.requestStop]) ve
+ *    oynatıcı durumunu yayınlar ([PlaybackRuntime.publishPlaying]): `isPlaying`, kanal.
+ * 3. Gerekçe denetleyicilere yine buradan, aynı gövdeyle yayınlanır
+ *    ([Playback.ACTION_ENFORCEMENT_STOPPED]) — arayüzde "izin yok" metni tek yerden çıkar.
  *
  * ## `startForeground` çağrısı yok
  *
@@ -99,31 +94,21 @@ class PlaybackService : MediaSessionService() {
     /**
      * Şu an oynayan videonun kanalı. Yeniden karar bu kanal için sorulur; bir kez
      * çözümlemede öğrenilir ve oynatma boyunca sabittir (video kanal değiştirmez).
+     *
+     * Oynatıcı thread'inden yazılır, `:app`'in süpervizörü `PlaybackRuntime` üzerinden
+     * okur: **kanal başına kullanım** bu bilgi olmadan hesaplanamaz.
      */
     @Volatile
     private var currentChannel: ChannelId? = null
 
-    /** Süre muhasebesi: yalnızca `isPlaying` kenarlarını ve duvar saatini bilir. */
-    private var accountant: WatchAccountant? = null
-
-    /** Milisaniye → dakika → `PolicyEngine.recordWatch`. Tek deftere giden tek yol. */
-    private var recorder: BudgetRecorder? = null
-
-    /** Oynatma sürerken verilen yeniden karar. */
-    private var enforcer: PlaybackEnforcer? = null
-
-    /** Periyodik kontrolün thread'i. `null` = politika kurulmamış (fail-closed). */
-    private var enforcementThread: HandlerThread? = null
-    private var enforcementHandler: Handler? = null
-
-    /** Oynatıcı thread'inden güncellenir, ticker okur. */
+    /** Oynatıcı thread'inden güncellenir, süpervizör `PlaybackRuntime`'dan okur. */
     @Volatile
     private var isPlayingNow = false
 
     /**
-     * Aynı gerekçeyle ikinci kez durdurma *yayınlanmasın*: her saniye yeni bir "izin yok"
-     * bildirimi göndermek, gerçek bir yeniden deneme gibi görünürdü. Yeni bir hazırlama
-     * ([install]) bu mandalı sıfırlar.
+     * Aynı gerekçeyle ikinci kez durdurma *yayınlanmasın*: süpervizör saniyede bir
+     * "durdur" diyebilir; her saniye yeni bir "izin yok" bildirimi göndermek, gerçek bir
+     * yeniden deneme gibi görünürdü. Yeni bir hazırlama ([install]) bu mandalı sıfırlar.
      */
     @Volatile
     private var haltedFor: PlaybackOutcome? = null
@@ -191,47 +176,15 @@ class PlaybackService : MediaSessionService() {
     }
 
     /**
-     * Muhasebe + yeniden karar + kendi thread'i.
+     * "Durdur" emrini kabul et ve oynatıcı durumunu yayınla.
      *
-     * Politika kurulmamışsa hiçbiri kurulmaz; [resolveStreams] bu durumda oynatmayı
-     * reddeder — bütçesiz oynatmaya izin vermek fail-open olurdu.
+     * Politika kararı burada verilmez: `:app` verir, servis uygular. Böylece muhasebe de
+     * karar da tek bir yerde (uygulama) döner, oynatıcıya dokunan tek yer ise burası kalır.
      */
     private fun startEnforcement() {
-        val engineProvider = PlaybackRuntime.policyOrNull()
-        if (engineProvider == null) {
-            Log.e(TAG, "politika kurulmamış (PlaybackRuntime.installPolicy) — oynatma reddedilecek")
-            return
+        PlaybackRuntime.installStopHook { outcome ->
+            mainHandler.post { halt(outcome) }
         }
-
-        val budgetRecorder = BudgetRecorder { minutes -> engineProvider().recordWatch(minutes) }
-        recorder = budgetRecorder
-        accountant = WatchAccountant(
-            // `elapsedRealtime()`: derin uykuda da ilerler (`nanoTime` ilerlemez — T08 §3.1).
-            elapsedNow = { SystemClock.elapsedRealtime() },
-            sink = { watchedMs -> bill(watchedMs) },
-        )
-        enforcer = PlaybackEnforcer { channel -> engineProvider().decideChannel(channel) }
-
-        val thread = HandlerThread("eytb-enforcement").apply { start() }
-        enforcementThread = thread
-        enforcementHandler = Handler(thread.looper)
-    }
-
-    /**
-     * Accountant'ın flush'ı: milisaniyeyi deftere çevirir.
-     *
-     * Log satırı kozmetik değil: cihaz kanıtında "ne kadar süre faturalandı" sorusunun
-     * cevabı yalnızca burada var (`:policy` dakika tutar, tampon/arama ayrımını bilmez).
-     */
-    private fun bill(watchedMillis: Long) {
-        val budgetRecorder = recorder ?: return
-        budgetRecorder.recordMillis(watchedMillis)
-        Log.i(
-            TAG,
-            "bütçe: +${watchedMillis}ms izlendi " +
-                "(deftere yazılan ${budgetRecorder.recordedMinutes()}dk, " +
-                "dakika altı kuyruk ${budgetRecorder.pendingMillis()}ms)",
-        )
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session
@@ -239,16 +192,10 @@ class PlaybackService : MediaSessionService() {
     override fun onDestroy() {
         recordResume()
 
-        // Son aralığı kapat: kuyruk deftere yazılsın. `post` + `quitSafely` sırayı korur —
-        // handler thread'i mesajı işleyip sonra ölür. Yine de her zaman çağrılmaz
-        // (`Service.onDestroy` süreç öldürülünce gelmez); kayıp sınırı `FLUSH_INTERVAL_MS`.
-        enforcementHandler?.let { handler ->
-            handler.removeCallbacks(enforcementTick)
-            handler.post { accountant?.finish() }
-        }
-        enforcementThread?.quitSafely()
-        enforcementThread = null
-        enforcementHandler = null
+        PlaybackRuntime.installStopHook(null)
+        // Süreç buradan sonra ölürse muhasebe kaybı süpervizörün flush aralığıyla sınırlı
+        // (`Service.onDestroy` zaten süreç öldürülünce çağrılmaz).
+        PlaybackRuntime.publishPlaying(isPlaying = false, channel = null)
 
         session?.release()
         session = null
@@ -360,6 +307,7 @@ class PlaybackService : MediaSessionService() {
                 currentChannel = resolution.channelId
                 // Yeni bir hazırlama = yeni bir umut: durdurma mandalı sıfırlanır.
                 haltedFor = null
+                PlaybackRuntime.publishPlaying(isPlayingNow, resolution.channelId)
 
                 return PlaybackOutcomes.encode(resolution.outcome)
             }
@@ -474,35 +422,32 @@ class PlaybackService : MediaSessionService() {
                 // sonra gelebilir. O durumda yeni videonun kanalını silmek, onu denetimsiz
                 // bırakırdı (fail-open).
                 val ended = player?.currentMediaItem?.mediaId
-                if (ended == null || ended == currentVideoId) {
+                // Aynı video **yeniden** hazırlandığında eski oynatmanın ENDED'i yeni
+                // oynatmanın üstüne düşebilir (medya kimliği aynı!). O durumda kanalı
+                // silmek, yeni oynatmayı denetimsiz ve **kanalsız** bırakırdı: süre
+                // toplama yazılır, kanal dağılımı boş kalır (cihazda tam bu oldu).
+                val actuallyEnded = player?.playbackState == Player.STATE_ENDED && !isPlayingNow
+                if (actuallyEnded && (ended == null || ended == currentVideoId)) {
                     currentVideoId?.let { PlaybackRuntime.resume.clear(it) }
                     currentChannel = null
+                    PlaybackRuntime.publishPlaying(isPlaying = false, channel = null)
                 }
             }
             Log.i(TAG, "state=$playbackState position=${player?.currentPosition ?: -1}")
         }
 
         override fun onIsPlayingChanged(isPlaying: Boolean) {
-            // Duraklamada konumu yaz. (Ticker değil: ticker'ın gerekçesi bütçe, T08.)
+            // Duraklamada konumu yaz.
             if (!isPlaying) recordResume()
 
             isPlayingNow = isPlaying
 
-            // Kenar → muhasebe. Aralık `elapsedRealtime()` ile ölçülür; `true` açar,
-            // `false` kapatıp kuyruğu deftere yazar. Duraklatma, tamponlama ve ses odağı
-            // kaybı burada `false` olduğu için faturaya yazılmaz; arka planda çalan ses
-            // `true` kaldığı için yazılır (ticket-08 §1.2).
-            accountant?.onPlayingChanged(isPlaying)
+            // Durum yayını: `:app`'in süpervizörü arka planda ses çalarken de sayması
+            // gerektiği için "oynatma sürüyor mu, hangi kanaldan" bilgisi uygulamaya gider.
+            // Ölçüm ve karar orada; burada yalnızca rapor var.
+            PlaybackRuntime.publishPlaying(isPlaying, currentChannel)
 
-            if (isPlaying) {
-                // §5.2/2: *her* yeniden başlatma kapıdan geçer. Bildirimden, kulaklıktan
-                // ya da başka bir denetleyiciden gelen "oynat" da buraya düşer.
-                startTicker()
-            } else {
-                stopTicker()
-            }
-
-            Log.i(TAG, "isPlaying=$isPlaying")
+            Log.i(TAG, "isPlaying=$isPlaying channel=${currentChannel?.value ?: "-"}")
         }
 
         override fun onPositionDiscontinuity(
@@ -512,9 +457,8 @@ class PlaybackService : MediaSessionService() {
         ) {
             if (reason == Player.DISCONTINUITY_REASON_SEEK) {
                 recordResume()
-                // Arama **bedava**: konum sıçrar, duvar saati sıçramaz. Muhasebeye yalnızca
-                // "bir arama oldu" bilgisi gider (teşhis), süre girmez.
-                accountant?.onSeek()
+                // Arama **bedava**: konum sıçrar, duvar saati sıçramaz. Muhasebeye hiçbir
+                // süre girmez — ölçüm artık `:app`'te ve orada da konum okunmuyor.
                 Log.i(
                     TAG,
                     "seek ${oldPosition.positionMs}→${newPosition.positionMs}ms (fatura kesilmez)",
@@ -536,49 +480,16 @@ class PlaybackService : MediaSessionService() {
     // ------------------------------------------------------------------ zorunlu durdurma
 
     /**
-     * Periyodik yeniden kontrol — servisin **kendi** thread'inde.
+     * Durdur emri — **her thread'den** çağrılabilir (süpervizör kendi thread'inden çağırır).
      *
-     * Neden oynatıcı (main) thread'inde değil: karar `PolicyEngine`'e gider, o da saat ve
-     * defter üzerinde çalışır. Oynatıcı thread'ini politika işine bağlamak, oynatıcı
-     * framing'ini bir politika okumasına bağımlı kılardı. Oynatıcıya dokunan tek adım
-     * ([pausePlayer]) main thread'e post edilir, çünkü `ExoPlayer` başka thread'den
-     * kullanılamaz.
+     * Politika sorusu sorulmaz: karar verilmiş, gerekçe taşınıyor. Oynatıcıya dokunmak main
+     * thread'e post edilir (`ExoPlayer` başka thread'den kullanılamaz); gerekçe de aynı
+     * sırada denetleyicilere yayınlanır. Aynı gerekçe ikinci kez yayınlanmaz — süpervizör
+     * bütçe bitince saniyede bir "durdur" der, arayüzde tek banner görünmeli.
      */
-    private val enforcementTick = object : Runnable {
-        override fun run() {
-            enforce()
-            // Oynatma bittiyse zincir kendini durdurur; fazladan uyanma yok.
-            if (isPlayingNow) enforcementHandler?.postDelayed(this, ENFORCEMENT_INTERVAL_MS)
-        }
-    }
-
-    private fun startTicker() {
-        val handler = enforcementHandler ?: return
-        handler.removeCallbacks(enforcementTick)
-        handler.post(enforcementTick)
-    }
-
-    private fun stopTicker() {
-        enforcementHandler?.removeCallbacks(enforcementTick)
-    }
-
-    /**
-     * Bir tur: önce muhasebe, sonra karar. Sıra önemli — bütçe, *bu saniyeye kadar* izlenen
-     * süre deftere yazıldıktan sonra sorulur; ters olsaydı bütçe hep bir flush geriden gelir,
-     * yani dolmuş bütçe bir süre daha "dolmamış" görünürdü.
-     */
-    private fun enforce() {
-        accountant?.tick()
-
-        val channel = currentChannel ?: return
-        val verdict = enforcer?.check(channel) ?: return
-        if (!verdict.stopsPlayback) return
-
-        val outcome = verdict.toOutcome() ?: return
-
+    private fun halt(outcome: PlaybackOutcome) {
         if (haltedFor == outcome) {
-            // Aynı gerekçe zaten yayınlandı. Bildirimden "oynat"a basıldıysa oynatmayı
-            // yine geri duraklat, ama arayüze ikinci bir "izin yok" gönderme.
+            // Zaten durduruldu ve bildirildi; bildirimden "oynat"a basıldıysa yine duraklat.
             pausePlayer()
             return
         }
@@ -662,12 +573,6 @@ class PlaybackService : MediaSessionService() {
         const val NOTIFICATION_ID = 1001
         const val CONNECT_TIMEOUT_MS = 15_000
         const val READ_TIMEOUT_MS = 20_000
-
-        /**
-         * §5.4: durdurma gecikmesi ≈ bir tur. 1 s, 1 s'lik overshoot demek; bütçe
-         * dakika cinsinden tutulduğu için bu gecikme pratikte alt sınırdır.
-         */
-        const val ENFORCEMENT_INTERVAL_MS = 1_000L
 
         /** googlevideo agresif bir UA'ya ihtiyaç duymuyor ama masaüstü UA'sı en güvenli ortak payda. */
         const val USER_AGENT =

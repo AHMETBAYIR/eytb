@@ -23,8 +23,10 @@ class PlaybackEnforcerTest {
 
     private val channel = ChannelId("UCtest0000000000000000")
 
-    private fun enforcerReturning(decision: PolicyDecision) =
-        PlaybackEnforcer { decision }
+    private fun enforcerReturning(
+        decision: PolicyDecision,
+        session: PolicyDecision = decision,
+    ) = PlaybackEnforcer({ decision }, { session })
 
     @Test
     fun `izin verilen kanalda oynatma surer`() {
@@ -65,9 +67,10 @@ class PlaybackEnforcerTest {
     @Test
     fun `karar yolundaki ag hatasi ret gibi gosterilmez`() {
         // Karar verilemedi: ağ/arıza. Oynatma yine durur (fail-closed) ama "izin yok" denmez.
-        val verdict = PlaybackEnforcer {
-            throw UnknownHostException("youtube.com")
-        }.check(channel)
+        val verdict = PlaybackEnforcer(
+            { throw UnknownHostException("youtube.com") },
+            { throw UnknownHostException("youtube.com") },
+        ).check(channel)
 
         val failed = assertIs<EnforcementVerdict.Failed>(verdict)
         assertTrue(failed.detail.contains("UnknownHostException"))
@@ -95,13 +98,16 @@ class PlaybackEnforcerTest {
     fun `her karar cagrisi taze motor okur`() {
         // Ebeveyn kanalı oynatma sürerken kaldırdı: ikinci soru reddeder.
         var allowed = true
-        val enforcer = PlaybackEnforcer {
-            if (allowed) {
-                PolicyDecision.Allowed(Minutes(1))
-            } else {
-                PolicyDecision.Denied(DenyReason.CHANNEL_NOT_ALLOWED)
-            }
-        }
+        val enforcer = PlaybackEnforcer(
+            decide = {
+                if (allowed) {
+                    PolicyDecision.Allowed(Minutes(1))
+                } else {
+                    PolicyDecision.Denied(DenyReason.CHANNEL_NOT_ALLOWED)
+                }
+            },
+            decideSession = { PolicyDecision.Allowed(Minutes(1)) },
+        )
 
         assertEquals(EnforcementVerdict.Continue, enforcer.check(channel))
         allowed = false
@@ -109,5 +115,18 @@ class PlaybackEnforcerTest {
             EnforcementVerdict.Denied(DenyReason.CHANNEL_NOT_ALLOWED),
             enforcer.check(channel),
         )
+    }
+
+    @Test
+    fun `kanalsiz kilit karari butceyi tasir`() {
+        // Feed'de gezinirken bütçe bitti: durdurulacak video yok, kilitlenecek uygulama var.
+        val verdict = enforcerReturning(
+            decision = PolicyDecision.Allowed(Minutes(9)),
+            session = PolicyDecision.Denied(DenyReason.BUDGET_EXHAUSTED),
+        ).checkSession()
+
+        assertTrue(verdict.stopsPlayback)
+        val outcome = assertIs<PlaybackOutcome.Refused>(verdict.toOutcome())
+        assertEquals(DenyReason.BUDGET_EXHAUSTED, outcome.reason)
     }
 }
