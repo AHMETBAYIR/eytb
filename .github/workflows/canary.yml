@@ -1,0 +1,49 @@
+name: canary
+
+# Ticket 01 / ADR-0002: the project's health depends on a maintenance rhythm, not
+# on a feature set. This is the rhythm — a daily proof that the pinned extractor
+# still works against YouTube.
+on:
+  schedule:
+    # Daily at 03:23 UTC (off the hour on purpose).
+    - cron: "23 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: canary
+  cancel-in-progress: false
+
+jobs:
+  canary:
+    name: extractor canary
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      # Gradle configures every included project, including the Android :app,
+      # which needs an SDK location. Runners already have one via ANDROID_HOME;
+      # local.properties is gitignored, so create it here.
+      - name: Point Gradle at the runner SDK
+        run: |
+          test -n "$ANDROID_HOME"
+          echo "sdk.dir=$ANDROID_HOME" > local.properties
+
+      # Any extraction failure throws out of CanaryCheck.run(), the JVM exits
+      # non-zero, and this job goes red. The green path prints the exact
+      # extractor version the canary ran against.
+      - name: Run the extractor canary
+        run: ./gradlew --no-daemon --stacktrace :canary:run

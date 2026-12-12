@@ -4,10 +4,15 @@ references/
 # Build outputs
 build/
 .gradle/
+.kotlin/
 node_modules/
 __pycache__/
 *.apk
 *.aab
+*.hprof
+
+# Local machine config (Android SDK path); never committed.
+local.properties
 
 # Local scratch
 *.log
