@@ -2,7 +2,11 @@
 
 eytb, mevcut bir istemciyi fork etmek yerine **NewPipeExtractor'ı sürümlenmiş bir bağımlılık** olarak kullanan ince bir uygulama olacak; UI **Compose + Material3 + Media3** ile kendi yazılıyor. Belirleyici kısıt projenin **sürekli güncelleme almak zorunda** olması: extraction kırılması (PO token, SABR, 403 dalgaları) bu tür istemcilerin bir numaralı bozulma sebebi, dolayısıyla düzeltmelerin upstream'den (NewPipeExtractor) gelmesi, bir fork'un UI churn'ünü sürekli merge etmekten çok daha sürdürülebilir.
 
-LibreTube'dan yalnızca **575 satır** eşleme kodu alınıyor — `MediaServiceRepository.kt` (55) + `NewPipeMediaServiceRepository.kt` (520) — **7.561 satır XML layout ve 56 Fragment alınmıyor**.
+LibreTube'dan **kod alınmıyor**; onun *tasarımı* alınıyor (tek arayüz + üstünde decorator).
+Ölçüm (2026-12-12): bizim `NewPipeContentSource.kt` (248 satır) ile LibreTube'un
+`NewPipeMediaServiceRepository.kt` (520 satır) arasında ortak **3** uzun satır var ve üçü de
+`import`. İlk niyet 575 satırı kopyalamaktı; implementasyon pinlenmiş extractor'a karşı
+sıfırdan yazıldı ve sonuç daha küçük. Ayrıntı: `docs/ATTRIBUTION.md`.
 
 ## Considered Options
 
