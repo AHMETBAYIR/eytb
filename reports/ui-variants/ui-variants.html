@@ -1,0 +1,479 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hangi görünüm? Dört ölçülmüş üslup</title>
+<meta name="description" content="Aynı görevde dört gerçek istemcinin görünümü: çocuk feed&#x27;i ve oynatıcı. Her sayı kaynaktan alındı; mockup&#x27;lar da o sayılardan üretildi.">
+<style>/* html-report — one design, frozen. The agent passes data; this file owns the look.
+   Tokens first; every component reads from them. Print rules at the bottom. */
+
+:root{
+  --paper:#f8f5ee; --paper-2:#f1ece0; --card:#fffdf7;
+  --ink:#17160f; --ink-2:#3a372e; --muted:#6d675a;
+  --rule:#ddd6c6; --rule-2:#c9c0ac;
+  --accent:#a8342a; --accent-soft:#f2e2dd;
+  --good:#2f6b3f; --bad:#8f2f26; --warn:#7a5a13;
+  --mono:ui-monospace,SFMono-Regular,"SF Mono",Menlo,Consolas,"Liberation Mono",monospace;
+  --sans:system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
+  --serif:ui-serif,Georgia,"Iowan Old Style","Times New Roman",serif;
+  --max:74ch;
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+@media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+body{
+  margin:0;background:var(--paper);color:var(--ink);
+  font:16px/1.62 var(--sans);-webkit-text-size-adjust:100%;
+  background-image:linear-gradient(90deg,rgba(0,0,0,.035) 1px,transparent 1px);
+  background-size:64px 100%;
+}
+#progress{position:fixed;top:0;left:0;height:3px;background:var(--accent);width:0;z-index:50}
+.wrap{max-width:1180px;margin:0 auto;padding:0 1.25rem}
+.layout{display:grid;grid-template-columns:1fr;gap:2.5rem}
+@media (min-width:1040px){
+  .layout{grid-template-columns:15rem minmax(0,1fr);gap:3.5rem}
+  .rail{position:sticky;top:1.5rem;align-self:start}
+}
+
+/* masthead */
+header.masthead{padding:3.25rem 0 1.5rem;border-bottom:2px solid var(--ink)}
+.kicker{font:600 .72rem/1 var(--mono);letter-spacing:.16em;text-transform:uppercase;color:var(--accent);
+  display:flex;gap:.6rem;flex-wrap:wrap;align-items:center}
+.kicker .dot{width:6px;height:6px;border-radius:50%;background:var(--accent)}
+h1{font:400 clamp(1.9rem,5vw,3.15rem)/1.08 var(--serif);letter-spacing:-.02em;margin:.75rem 0 .6rem;max-width:24ch}
+h1 em{font-style:italic;color:var(--accent)}
+.standfirst{font-size:1.06rem;color:var(--ink-2);max-width:var(--max);margin:0 0 1.25rem}
+
+/* answer box */
+.answer{border-left:3px solid var(--accent);background:linear-gradient(180deg,var(--card),var(--paper-2));
+  padding:1.1rem 1.15rem;margin:0 0 1.5rem;max-width:var(--max);box-shadow:0 1px 0 var(--rule)}
+.answer h2{font:600 .7rem/1 var(--mono);letter-spacing:.14em;text-transform:uppercase;margin:0 0 .55rem;color:var(--muted)}
+.answer p{margin:0 0 .7rem;font-size:1.02rem}
+.answer p:last-child{margin-bottom:0}
+.answer strong{background:linear-gradient(180deg,transparent 62%,var(--accent-soft) 62%)}
+
+/* pills + stats */
+.conf{display:flex;flex-wrap:wrap;gap:.5rem;margin-top:.9rem}
+.pill{font:600 .68rem/1 var(--mono);letter-spacing:.07em;text-transform:uppercase;border:1px solid var(--rule-2);
+  color:var(--muted);padding:.42rem .6rem;border-radius:999px;background:var(--paper)}
+.pill b{color:var(--ink)}
+.pill.high{border-color:#bcd3c1;color:var(--good)}
+.pill.medium{border-color:#e0cba6;color:var(--warn)}
+.pill.low{border-color:#e9c9c4;color:var(--bad)}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(11rem,1fr));gap:1px;background:var(--rule);
+  border:1px solid var(--rule);margin:1.75rem 0 0}
+.stat{background:var(--paper);padding:.9rem 1rem}
+.stat .n{font:400 1.7rem/1 var(--serif);letter-spacing:-.02em}
+.stat .n small{font-size:.9rem;color:var(--muted)}
+.stat .l{font:500 .72rem/1.35 var(--mono);letter-spacing:.05em;text-transform:uppercase;color:var(--muted);margin-top:.4rem}
+
+/* rail */
+nav.rail ol{list-style:none;margin:0;padding:0;counter-reset:s}
+nav.rail a{display:block;padding:.35rem .5rem .35rem 2.1rem;color:var(--muted);text-decoration:none;
+  font-size:.88rem;border-left:2px solid transparent;position:relative}
+nav.rail a::before{counter-increment:s;content:counter(s,decimal-leading-zero);position:absolute;left:.55rem;
+  font:600 .68rem/1.9 var(--mono);color:var(--rule-2)}
+nav.rail a:hover,nav.rail a:focus-visible{color:var(--ink);border-left-color:var(--accent);background:rgba(0,0,0,.025)}
+.rail-note{font:500 .7rem/1.5 var(--mono);color:var(--muted);border-top:1px solid var(--rule);margin-top:1rem;padding-top:.75rem}
+
+/* sections */
+main{min-width:0;padding-bottom:4rem}
+section{padding:2.5rem 0 0;border-top:1px solid var(--rule)}
+section:first-of-type{border-top:0;padding-top:2rem}
+h2{font:400 1.6rem/1.2 var(--serif);letter-spacing:-.015em;margin:0 0 .3rem}
+.sec-label{font:600 .68rem/1 var(--mono);letter-spacing:.16em;text-transform:uppercase;color:var(--accent);margin-bottom:.6rem}
+h3{font:600 1.02rem/1.4 var(--sans);margin:1.7rem 0 .4rem}
+p{margin:0 0 .85rem;max-width:var(--max)}
+ul,ol{max-width:var(--max)}
+li{margin:.3rem 0}
+a{color:var(--accent);text-underline-offset:2px}
+:where(a,button,input,summary,[tabindex]):focus-visible{outline:2px solid var(--ink);outline-offset:3px}
+code{font-family:var(--mono);font-size:.86em;background:#eae5d8;padding:.08em .32em;border-radius:3px}
+sup.cite{font-size:.74em;line-height:0;vertical-align:super}
+sup.cite a{text-decoration:none;border-bottom:1px dotted var(--accent);padding:0 .05em}
+
+/* blocks */
+.quote{margin:1.1rem 0;padding:.85rem 1rem;background:var(--card);border:1px solid var(--rule);
+  border-left:3px solid var(--rule-2);font:400 .98rem/1.55 var(--serif);color:var(--ink-2);max-width:var(--max)}
+.quote p{margin:0}
+.quote .src{display:block;margin-top:.5rem;font:500 .7rem/1.4 var(--mono);letter-spacing:.04em;
+  color:var(--muted);text-transform:uppercase}
+
+.tablewrap{overflow-x:auto;border:1px solid var(--rule);margin:1rem 0;background:var(--card)}
+table{border-collapse:collapse;width:100%;font-size:.9rem;min-width:34rem}
+th,td{text-align:left;padding:.6rem .7rem;border-bottom:1px solid var(--rule);vertical-align:top}
+th{font:600 .68rem/1.3 var(--mono);letter-spacing:.07em;text-transform:uppercase;color:var(--muted);background:var(--paper-2)}
+tbody tr:last-child td{border-bottom:0}
+td.num{font-family:var(--mono);font-size:.86rem;white-space:nowrap}
+.tcap{font:500 .72rem/1.5 var(--mono);color:var(--muted);margin:-.6rem 0 1rem}
+
+.cards{display:grid;gap:1px;background:var(--rule);border:1px solid var(--rule);margin:1.25rem 0}
+@media (min-width:760px){.cards.two{grid-template-columns:1fr 1fr}}
+.card{background:var(--card);padding:1rem 1.05rem}
+.card.bad{background:linear-gradient(180deg,#fdf3f0,var(--card))}
+.card.good{background:linear-gradient(180deg,#f2f7f1,var(--card))}
+.card h3{margin:0 0 .4rem;font-size:.98rem}
+.card p{font-size:.92rem;margin:0 0 .5rem}
+.card .tag{font:600 .66rem/1 var(--mono);letter-spacing:.1em;text-transform:uppercase;color:var(--muted)}
+
+figure{margin:1.5rem 0;max-width:var(--max)}
+figure img,figure svg{max-width:100%;height:auto;display:block;border:1px solid var(--rule);background:#fff}
+figure img.full{width:100%}
+figure svg{border:0}
+figcaption{font:500 .72rem/1.5 var(--mono);color:var(--muted);margin-top:.5rem}
+
+pre{margin:1rem 0;padding:1rem;overflow-x:auto;background:#1a1a15;color:#eae5d8;border-radius:2px;
+  font:.82rem/1.65 var(--mono);max-width:var(--max)}
+pre .cm{color:#8d8878}
+pre .k{color:#f0b7ab}
+pre .s{color:#b7cfae}
+
+.callout{margin:1.2rem 0;border:1px solid var(--rule);border-left:3px solid var(--accent);
+  background:var(--card);padding:.8rem .95rem;max-width:var(--max)}
+.callout .t{font:600 .68rem/1.4 var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--accent);margin-bottom:.2rem}
+.callout.good{border-left-color:var(--good)} .callout.good .t{color:var(--good)}
+.callout.note{border-left-color:var(--rule-2)} .callout.note .t{color:var(--muted)}
+.callout p{margin:0;font-size:.95rem}
+
+.kv{display:grid;gap:1px;background:var(--rule);border:1px solid var(--rule);margin:1rem 0}
+.kv > div{background:var(--card);padding:.7rem .8rem}
+.kv dt{font:600 .7rem/1.4 var(--mono);letter-spacing:.06em;text-transform:uppercase;color:var(--accent);margin-bottom:.15rem}
+.kv dd{margin:0;font-size:.92rem}
+
+hr.divider{border:0;border-top:1px solid var(--rule);margin:1.75rem 0}
+
+/* sources */
+ol.sources{padding-left:1.4rem;font-size:.88rem;color:var(--ink-2);max-width:var(--max)}
+ol.sources li{margin:.5rem 0}
+ol.sources .why{display:block;color:var(--muted);font-size:.8rem}
+ol.sources .url{font-family:var(--mono);font-size:.76rem;word-break:break-all;color:var(--muted);
+  text-decoration:none;border-bottom:1px dotted var(--rule-2)}
+ol.sources .url:hover{color:var(--accent)}
+
+footer{border-top:2px solid var(--ink);padding:1.5rem 0 3.5rem;color:var(--muted);font-size:.85rem;max-width:var(--max)}
+footer p{margin:0 0 .5rem}
+footer code{background:#eae5d8}
+.prov{display:grid;gap:.6rem;grid-template-columns:repeat(auto-fit,minmax(12rem,1fr));margin:.75rem 0 1rem}
+.prov div{border-top:1px solid var(--rule);padding-top:.45rem;font:500 .74rem/1.5 var(--mono);color:var(--muted)}
+.prov b{display:block;color:var(--ink);font-family:var(--sans);font-size:.86rem;margin-bottom:.15rem}
+
+@media print{
+  @page{margin:14mm 12mm}
+  :root{--paper:#fff;--paper-2:#f4f4f4;--card:#fff;--ink:#000;--ink-2:#111;--muted:#444;--rule:#bbb;--rule-2:#999;--accent:#000}
+  body{background:#fff;font-size:10.5pt;line-height:1.45}
+  #progress,.rail,.checklist .acts,button{display:none!important}
+  .layout{display:block}
+  header.masthead{padding-top:0;border-bottom:1.5pt solid #000}
+  .sec-label,h2,h3{break-after:avoid;page-break-after:avoid}
+  section{padding-top:1.2rem;border-top:.5pt solid #bbb}
+  table,.card,.quote,figure,pre,.callout,.kv > div{page-break-inside:avoid;break-inside:avoid}
+  .tablewrap{overflow:visible;border:0}
+  table{min-width:0;font-size:9pt}
+  pre{background:#f4f4f4;color:#000;border:.5pt solid #bbb}
+  pre .cm,pre .k,pre .s{color:#333}
+  a{color:#000;text-decoration:none}
+  a[href^="http"]::after{content:" (" attr(href) ")";font-size:.7em;color:#555;word-break:break-all}
+  .stats{grid-template-columns:repeat(4,1fr);gap:0;background:none;border:1px solid #bbb}
+  .stat{border-right:1px solid #bbb;background:#fff;padding:.5rem .55rem}
+  .stat:last-child{border-right:0}
+  .stat .n{font-size:1.15rem;line-height:1.1}
+  .stat .l{font-size:.6rem}
+  .split,.cards.two{grid-template-columns:1fr 1fr}
+}
+</style>
+</head>
+<body>
+<div id="progress" aria-hidden="true"></div>
+<div class="wrap">
+<header class="masthead">
+    <div class="kicker"><span class="dot"></span>TASARIM KARARI · eytb v1</div>
+    <h1>Hangi görünüm? Dört ölçülmüş üslup</h1>
+    <p class="standfirst">Aynı görevde dört gerçek istemcinin görünümü: çocuk feed'i ve oynatıcı. Her sayı kaynaktan alındı; mockup'lar da o sayılardan üretildi.</p>
+    <div class="answer"><h2>Answer</h2><p>Önerim <strong>D (Flow üslubu)</strong>: 16 dp köşe ve 12 dp iç boşluk, 'dizgi hatası' hissini renk değiştirmeden siliyor. Kanıt: WizeStream, NewPipe'ın 96 dp / 124×70 / 12 dp ölçülerini birebir koruyup yalnız 12 dp köşe ekledi ve liste başka bir uygulama gibi okunmaya başladı <sup class="cite"><a href="#s1">S1</a></sup>.</p><p>Ama <strong>A (YouTube gibi)</strong> en tanıdık olan <sup class="cite"><a href="#s2">S2</a></sup>: tam kanamalı 16:9, kart yok. Bir çocuk için 'bu YouTube' demek değerliyse A doğru cevap. C (NewPipe) en sade, B (LibreTube) en 'ürün' hissi veren.</p><p>Metadata'da YouTube'a yaklaşmayı öneriyorum <sup class="cite"><a href="#s3">S3</a></sup> ama iki alanı <strong>atıyorum</strong>: görüntüleme sayısı (sosyal kanıt, ebeveyn denetimli üründe gürültü) ve kanal avatarı (5–10 kanallık allowlist'te kimlik zaten belli). Tarih + süre + izleme ilerlemesi kalıyor.</p><div class="conf"><span class="pill high">Mockup'lar token'lardan üretildi <b>high</b></span><span class="pill high">Token'lar kaynaktan ölçüldü <b>high</b></span><span class="pill low">YouTube uygulamasının kendi ölçüleri <b>low</b></span></div></div>
+    <div class="stats"><div class="stat"><div class="n">4</div><div class="l">görsel üslup, ölçülmüş token'larla</div></div><div class="stat"><div class="n">24/11</div><div class="l">dördünde de ikon 24 dp, süre rozeti 11 sp</div></div><div class="stat"><div class="n">0–16</div><div class="l">köşe yarıçapı aralığı (dp) — 'tasarlandı' hissini belirleyen</div></div><div class="stat"><div class="n">2</div><div class="l">metadata alanı kaldırılıyor (görüntüleme, avatar)</div></div></div>
+  </header>
+<div class="layout">
+<aside class="rail" aria-label="Contents"><nav class="rail"><ol><li><a href="#sec">Sen ne istiyorsun</a></li><li><a href="#vars">Mockup'lar ve token'lar</a></li><li><a href="#meta">Feed satırında ne yazacak</a></li><li><a href="#player">Kontrol katmanı</a></li><li><a href="#q">Sana sorduklarım</a></li></ol></nav></aside>
+<main>
+<section id="sec"><div class="sec-label">01 — Seçim</div><h2>Sen ne istiyorsun</h2><div class="callout note"><div class="t">Nasıl cevap verilir</div><p>Aşağıdaki dört karttan birini seç ve bana söyle ("A" demen yeter), ya da karıştır: "A'nın feed'i + D'nin oynatıcısı" gibi. Mockup'lar gerçek token'larla üretildi; seçtiğin üslubun sayıları doğrudan koda gider.</p></div><div class="tablewrap"><table><thead><tr><th></th><th>Üslup</th><th>Ne hissettiriyor</th><th>Risk</th></tr></thead><tbody><tr><td>A</td><td>YouTube gibi</td><td>Tanıdık, 'bu YouTube'</td><td>Tam kanamalı satır bir ekrana 1,2 video sığdırıyor</td></tr><tr><td>B</td><td>LibreTube gibi</td><td>Renkli, yumuşak, ürün gibi</td><td>Tonal renkler çocuk için fazla 'kurumsal' olabilir</td></tr><tr><td>C</td><td>NewPipe gibi</td><td>Sade, hızlı okunan</td><td>Köşesiz ve düz; 'dizilmemiş' hissi verebilir</td></tr><tr><td>D</td><td>Flow gibi</td><td>Ferah, kart = dokunulacak şey</td><td>En çok boşluk tüketen; kaydırma artar</td></tr></tbody></table></div></section><section id="vars"><div class="sec-label">02 — Dört üslup</div><h2>Mockup'lar ve token'lar</h2><hr class="divider"><p><strong>A — YouTube gibi</strong> — Tam kanamalı görsel, kart yok, 12 dp dikey ritim. Tanıdık olan bu.</p><figure><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 776 744" width="100%" role="img"><rect width="776" height="744" fill="none"/><svg x="8" y="6" width="360" height="720">
+<rect width="360" height="720" fill="#FFFFFF"/>
+<rect width="360" height="56" fill="#FFFFFF"/>
+<text x="16" y="36" font-family="sans-serif" font-size="20" font-weight="700" fill="#0F0F0F">eytb</text>
+<rect x="0" y="56" width="360" height="34" fill="#F2F2F2"/>
+<text x="16" y="78" font-family="sans-serif" font-size="11" fill="#606060">Son güncelleme: 12 dk önce</text>
+<text x="344" y="78" text-anchor="end" font-family="sans-serif" font-size="11" font-weight="600" fill="#065FD4">Yeni videolar (2)</text>
+<rect x="2" y="112" width="356" height="200" rx="0" fill="#3C3C46"/>
+<rect x="2" y="112" width="356" height="124" rx="0" fill="#5A6472"/>
+<rect x="2" y="236" width="356" height="76" fill="#6E5C4B"/>
+<circle cx="180" cy="200" r="24" fill="#C9A98C"/>
+<rect x="320" y="290" width="34" height="18" rx="0" fill="#000" opacity="0.72"/>
+<text x="352" y="301" text-anchor="end" font-family="sans-serif" font-size="11" font-weight="600" fill="#fff">0:19</text>
+<rect x="2" y="308" width="220" height="4" fill="#065FD4"/>
+<text x="8" y="336" font-family="sans-serif" font-size="16" font-weight="600" fill="#0F0F0F">Me at the zoo</text>
+<text x="8" y="354" font-family="sans-serif" font-size="12" fill="#606060">jawed · 3 gün önce</text>
+<rect x="2" y="378" width="356" height="200" rx="0" fill="#3C3C46"/>
+<rect x="2" y="378" width="356" height="124" rx="0" fill="#5A6472"/>
+<rect x="2" y="502" width="356" height="76" fill="#6E5C4B"/>
+<circle cx="180" cy="466" r="24" fill="#C9A98C"/>
+<rect x="320" y="556" width="34" height="18" rx="0" fill="#000" opacity="0.72"/>
+<text x="352" y="567" text-anchor="end" font-family="sans-serif" font-size="11" font-weight="600" fill="#fff">4:07</text>
+<text x="8" y="602" font-family="sans-serif" font-size="16" font-weight="600" fill="#0F0F0F">Fil ve arkadaşları</text>
+<text x="8" y="620" font-family="sans-serif" font-size="12" fill="#606060">jawed · 1 hafta önce</text>
+<rect x="2" y="644" width="356" height="200" rx="0" fill="#3C3C46"/>
+<rect x="2" y="644" width="356" height="124" rx="0" fill="#5A6472"/>
+<rect x="2" y="768" width="356" height="76" fill="#6E5C4B"/>
+<circle cx="180" cy="732" r="24" fill="#C9A98C"/>
+<rect x="320" y="822" width="34" height="18" rx="0" fill="#000" opacity="0.72"/>
+<text x="352" y="833" text-anchor="end" font-family="sans-serif" font-size="11" font-weight="600" fill="#fff">12:40</text>
+<text x="8" y="868" font-family="sans-serif" font-size="16" font-weight="600" fill="#0F0F0F">Bahçede bir gün</text>
+<text x="8" y="886" font-family="sans-serif" font-size="12" fill="#606060">jawed · 2 hafta önce</text>
+<line x1="0" y1="656" x2="360" y2="656" stroke="#606060" stroke-opacity="0.2"/>
+<rect y="656" width="360" height="64" fill="#FFFFFF"/>
+<circle cx="60" cy="678" r="10" fill="none" stroke="#065FD4" stroke-width="2"/>
+<text x="60" y="704" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#065FD4">İzle</text>
+<circle cx="180" cy="678" r="10" fill="none" stroke="#606060" stroke-width="2"/>
+<text x="180" y="704" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#606060">Ara</text>
+<circle cx="300" cy="678" r="10" fill="none" stroke="#606060" stroke-width="2"/>
+<text x="300" y="704" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#606060">Ebeveyn</text>
+</svg><svg x="400" y="6" width="360" height="720">
+<rect width="360" height="720" fill="#000"/>
+<rect x="0" y="258" width="360" height="202" fill="#22252B"/>
+<rect x="0" y="258" width="360" height="121" fill="#5A6472"/>
+<rect x="0" y="379" width="360" height="81" fill="#6E5C4B"/>
+<circle cx="180" cy="348" r="20" fill="#C9A98C"/>
+<text x="14" y="34" font-family="sans-serif" font-size="18" fill="#fff">‹</text>
+<text x="40" y="34" font-family="sans-serif" font-size="16" font-weight="600" fill="#fff">Me at the zoo</text>
+<circle cx="180" cy="359" r="20" fill="#fff" opacity="0.92"/>
+<polygon points="174,350 174,368 190,359" fill="#111"/>
+<circle cx="126" cy="359" r="14" fill="none" stroke="#fff" stroke-width="1.5" opacity="0.8"/>
+<text x="126" y="363" text-anchor="middle" font-family="sans-serif" font-size="9" fill="#fff">10</text>
+<circle cx="234" cy="359" r="14" fill="none" stroke="#fff" stroke-width="1.5" opacity="0.8"/>
+<text x="234" y="363" text-anchor="middle" font-family="sans-serif" font-size="9" fill="#fff">10</text>
+<rect x="16" y="624" width="328" height="2" rx="1" fill="#ffffff" opacity="0.3"/>
+<rect x="16" y="624" width="121" height="2" rx="1" fill="#065FD4"/>
+<circle cx="137" cy="625.0" r="6" fill="#065FD4"/>
+<text x="16" y="648" font-family="sans-serif" font-size="12" font-weight="700" fill="#fff">0:07</text>
+<text x="70" y="648" font-family="sans-serif" font-size="12" fill="#ffffff" opacity="0.65">/ 0:19</text>
+<rect x="236" y="634" width="44" height="24" rx="2" fill="#ffffff" opacity="0.16"/>
+<text x="258" y="650" text-anchor="middle" font-family="sans-serif" font-size="12" font-weight="600" fill="#fff">1×</text>
+<rect x="288" y="634" width="56" height="24" rx="2" fill="#065FD4" opacity="0.9"/>
+<text x="316" y="650" text-anchor="middle" font-family="sans-serif" font-size="11" font-weight="600" fill="#fff">21 dk</text>
+<text x="16" y="696" font-family="sans-serif" font-size="10" fill="#ffffff" opacity="0.55">kontrol katmanı 3 sn sonra kaybolur</text>
+</svg><text x="8" y="742" font-family="sans-serif" font-size="11" fill="#666">feed</text><text x="400" y="742" font-family="sans-serif" font-size="11" fill="#666">oynatıcı</text></svg><figcaption>A — YouTube gibi — solda çocuk feed'i (tazelik şeridi, izleme ilerlemesi, alt navigasyon), sağda oynatıcı (hız tek dokunuşta, kalan bütçe rozeti).</figcaption></figure><div class="tablewrap"><table><thead><tr><th>Token</th><th>Değer</th></tr></thead><tbody><tr><td>Satır yüksekliği</td><td>290 dp</td></tr><tr><td>Thumbnail</td><td>tam genişlik 356×200 dp</td></tr><tr><td>Köşe yarıçapı</td><td>0 dp</td></tr><tr><td>Tipografi</td><td>başlık 16 sp · detay 12 sp · süre 11 sp</td></tr><tr><td>Yatay padding</td><td>8 dp (görsel 2 dp)</td></tr><tr><td>İkon</td><td>24 dp</td></tr><tr><td>Kaynak</td><td><code>NP list_stream_card_item.xml:8-26,45-58</code> · M3</td></tr></tbody></table></div><hr class="divider"><p><strong>B — LibreTube gibi</strong> — Tonal yüzeyler, 8 dp köşe, M3 Expressive. En 'ürün' hissi veren.</p><figure><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 776 744" width="100%" role="img"><rect width="776" height="744" fill="none"/><svg x="8" y="6" width="360" height="720">
+<rect width="360" height="720" fill="#FFFBFE"/>
+<rect width="360" height="56" fill="#F3EDF7"/>
+<text x="16" y="36" font-family="sans-serif" font-size="20" font-weight="700" fill="#1C1B1F">eytb</text>
+<rect x="0" y="56" width="360" height="34" fill="#EADDFF"/>
+<text x="16" y="78" font-family="sans-serif" font-size="11" fill="#49454F">Son güncelleme: 12 dk önce</text>
+<text x="344" y="78" text-anchor="end" font-family="sans-serif" font-size="11" font-weight="600" fill="#6750A4">Yeni videolar (2)</text>
+<rect x="8" y="108" width="155" height="87" rx="8" fill="#3C3C46"/>
+<rect x="8" y="108" width="155" height="54" rx="8" fill="#5A6472"/>
+<rect x="8" y="162" width="155" height="33" fill="#6E5C4B"/>
+<circle cx="86" cy="146" r="10" fill="#C9A98C"/>
+<rect x="125" y="173" width="34" height="18" rx="4" fill="#000" opacity="0.72"/>
+<text x="158" y="186" text-anchor="end" font-family="sans-serif" font-size="11" fill="#fff">0:19</text>
+<rect x="8" y="192" width="96" height="3" fill="#6750A4"/>
+<text x="173" y="124" font-family="sans-serif" font-size="14" font-weight="600" fill="#1C1B1F">Me at the zoo</text>
+<text x="173" y="140" font-family="sans-serif" font-size="14" font-weight="600" fill="#1C1B1F"></text>
+<text x="173" y="158" font-family="sans-serif" font-size="12" fill="#49454F">jawed</text>
+<text x="173" y="173" font-family="sans-serif" font-size="12" fill="#49454F">3 gün önce</text>
+<rect x="8" y="211" width="155" height="87" rx="8" fill="#3C3C46"/>
+<rect x="8" y="211" width="155" height="54" rx="8" fill="#5A6472"/>
+<rect x="8" y="265" width="155" height="33" fill="#6E5C4B"/>
+<circle cx="86" cy="249" r="10" fill="#C9A98C"/>
+<rect x="125" y="276" width="34" height="18" rx="4" fill="#000" opacity="0.72"/>
+<text x="158" y="289" text-anchor="end" font-family="sans-serif" font-size="11" fill="#fff">4:07</text>
+<text x="173" y="227" font-family="sans-serif" font-size="14" font-weight="600" fill="#1C1B1F">Fil ve arkadaşları</text>
+<text x="173" y="243" font-family="sans-serif" font-size="14" font-weight="600" fill="#1C1B1F"></text>
+<text x="173" y="261" font-family="sans-serif" font-size="12" fill="#49454F">jawed</text>
+<text x="173" y="276" font-family="sans-serif" font-size="12" fill="#49454F">1 hafta önce</text>
+<rect x="8" y="314" width="155" height="87" rx="8" fill="#3C3C46"/>
+<rect x="8" y="314" width="155" height="54" rx="8" fill="#5A6472"/>
+<rect x="8" y="368" width="155" height="33" fill="#6E5C4B"/>
+<circle cx="86" cy="352" r="10" fill="#C9A98C"/>
+<rect x="125" y="379" width="34" height="18" rx="4" fill="#000" opacity="0.72"/>
+<text x="158" y="392" text-anchor="end" font-family="sans-serif" font-size="11" fill="#fff">12:40</text>
+<text x="173" y="330" font-family="sans-serif" font-size="14" font-weight="600" fill="#1C1B1F">Bahçede bir gün</text>
+<text x="173" y="346" font-family="sans-serif" font-size="14" font-weight="600" fill="#1C1B1F"></text>
+<text x="173" y="364" font-family="sans-serif" font-size="12" fill="#49454F">jawed</text>
+<text x="173" y="379" font-family="sans-serif" font-size="12" fill="#49454F">2 hafta önce</text>
+<line x1="0" y1="656" x2="360" y2="656" stroke="#49454F" stroke-opacity="0.2"/>
+<rect y="656" width="360" height="64" fill="#F3EDF7"/>
+<circle cx="60" cy="678" r="10" fill="none" stroke="#6750A4" stroke-width="2"/>
+<text x="60" y="704" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#6750A4">İzle</text>
+<circle cx="180" cy="678" r="10" fill="none" stroke="#49454F" stroke-width="2"/>
+<text x="180" y="704" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#49454F">Ara</text>
+<circle cx="300" cy="678" r="10" fill="none" stroke="#49454F" stroke-width="2"/>
+<text x="300" y="704" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#49454F">Ebeveyn</text>
+</svg><svg x="400" y="6" width="360" height="720">
+<rect width="360" height="720" fill="#000"/>
+<rect x="0" y="258" width="360" height="202" fill="#22252B"/>
+<rect x="0" y="258" width="360" height="121" fill="#5A6472"/>
+<rect x="0" y="379" width="360" height="81" fill="#6E5C4B"/>
+<circle cx="180" cy="348" r="20" fill="#C9A98C"/>
+<text x="14" y="34" font-family="sans-serif" font-size="18" fill="#fff">‹</text>
+<text x="40" y="34" font-family="sans-serif" font-size="18" font-weight="600" fill="#fff">Me at the zoo</text>
+<circle cx="180" cy="359" r="42" fill="#fff" opacity="0.92"/>
+<polygon points="174,350 174,368 190,359" fill="#111"/>
+<circle cx="104" cy="359" r="14" fill="none" stroke="#fff" stroke-width="1.5" opacity="0.8"/>
+<text x="104" y="363" text-anchor="middle" font-family="sans-serif" font-size="9" fill="#fff">10</text>
+<circle cx="256" cy="359" r="14" fill="none" stroke="#fff" stroke-width="1.5" opacity="0.8"/>
+<text x="256" y="363" text-anchor="middle" font-family="sans-serif" font-size="9" fill="#fff">10</text>
+<rect x="16" y="624" width="328" height="2" rx="1" fill="#ffffff" opacity="0.3"/>
+<rect x="16" y="624" width="121" height="2" rx="1" fill="#6750A4"/>
+<circle cx="137" cy="625.0" r="6" fill="#6750A4"/>
+<text x="16" y="648" font-family="sans-serif" font-size="12" font-weight="700" fill="#fff">0:07</text>
+<text x="70" y="648" font-family="sans-serif" font-size="12" fill="#ffffff" opacity="0.65">/ 0:19</text>
+<rect x="236" y="634" width="44" height="24" rx="8" fill="#ffffff" opacity="0.16"/>
+<text x="258" y="650" text-anchor="middle" font-family="sans-serif" font-size="12" font-weight="600" fill="#fff">1×</text>
+<rect x="288" y="634" width="56" height="24" rx="8" fill="#6750A4" opacity="0.9"/>
+<text x="316" y="650" text-anchor="middle" font-family="sans-serif" font-size="11" font-weight="600" fill="#fff">21 dk</text>
+<text x="16" y="696" font-family="sans-serif" font-size="10" fill="#ffffff" opacity="0.55">kontrol katmanı 3 sn sonra kaybolur</text>
+</svg><text x="8" y="742" font-family="sans-serif" font-size="11" fill="#666">feed</text><text x="400" y="742" font-family="sans-serif" font-size="11" fill="#666">oynatıcı</text></svg><figcaption>B — LibreTube gibi — solda çocuk feed'i (tazelik şeridi, izleme ilerlemesi, alt navigasyon), sağda oynatıcı (hız tek dokunuşta, kalan bütçe rozeti).</figcaption></figure><div class="tablewrap"><table><thead><tr><th>Token</th><th>Değer</th></tr></thead><tbody><tr><td>Satır yüksekliği</td><td>103 dp</td></tr><tr><td>Thumbnail</td><td>solda 155×87 dp</td></tr><tr><td>Köşe yarıçapı</td><td>8 dp</td></tr><tr><td>Tipografi</td><td>başlık 14 sp · detay 12 sp · süre 11 sp</td></tr><tr><td>Yatay padding</td><td>8 dp (görsel 8 dp)</td></tr><tr><td>İkon</td><td>24 dp</td></tr><tr><td>Kaynak</td><td><code>LT video_row.xml:12,20-46</code>, <code>values/style.xml:151</code>, <code>themes.xml:3,21</code></td></tr></tbody></table></div><hr class="divider"><p><strong>C — NewPipe gibi</strong> — Minimum chrome, köşesiz, düz app bar. En sade ve en hızlı okunan.</p><figure><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 776 744" width="100%" role="img"><rect width="776" height="744" fill="none"/><svg x="8" y="6" width="360" height="720">
+<rect width="360" height="720" fill="#EEEEEE"/>
+<rect width="360" height="56" fill="#EEEEEE"/>
+<text x="16" y="36" font-family="sans-serif" font-size="20" font-weight="700" fill="#212121">eytb</text>
+<rect x="0" y="56" width="360" height="34" fill="#DDDDDD"/>
+<text x="16" y="78" font-family="sans-serif" font-size="11" fill="#757575">Son güncelleme: 12 dk önce</text>
+<text x="344" y="78" text-anchor="end" font-family="sans-serif" font-size="11" font-weight="600" fill="#E53935">Yeni videolar (2)</text>
+<rect x="12" y="113" width="124" height="70" rx="0" fill="#3C3C46"/>
+<rect x="12" y="113" width="124" height="43" rx="0" fill="#5A6472"/>
+<rect x="12" y="156" width="124" height="27" fill="#6E5C4B"/>
+<circle cx="74" cy="144" r="8" fill="#C9A98C"/>
+<rect x="98" y="161" width="34" height="18" rx="0" fill="#000" opacity="0.72"/>
+<text x="131" y="174" text-anchor="end" font-family="sans-serif" font-size="11" fill="#fff">0:19</text>
+<rect x="12" y="180" width="76" height="3" fill="#E53935"/>
+<text x="146" y="129" font-family="sans-serif" font-size="14" font-weight="600" fill="#212121">Me at the zoo</text>
+<text x="146" y="145" font-family="sans-serif" font-size="14" font-weight="600" fill="#212121"></text>
+<text x="146" y="163" font-family="sans-serif" font-size="11" fill="#757575">jawed</text>
+<text x="146" y="178" font-family="sans-serif" font-size="11" fill="#757575">3 gün önce</text>
+<rect x="12" y="209" width="124" height="70" rx="0" fill="#3C3C46"/>
+<rect x="12" y="209" width="124" height="43" rx="0" fill="#5A6472"/>
+<rect x="12" y="252" width="124" height="27" fill="#6E5C4B"/>
+<circle cx="74" cy="240" r="8" fill="#C9A98C"/>
+<rect x="98" y="257" width="34" height="18" rx="0" fill="#000" opacity="0.72"/>
+<text x="131" y="270" text-anchor="end" font-family="sans-serif" font-size="11" fill="#fff">4:07</text>
+<text x="146" y="225" font-family="sans-serif" font-size="14" font-weight="600" fill="#212121">Fil ve arkadaşları</text>
+<text x="146" y="241" font-family="sans-serif" font-size="14" font-weight="600" fill="#212121"></text>
+<text x="146" y="259" font-family="sans-serif" font-size="11" fill="#757575">jawed</text>
+<text x="146" y="274" font-family="sans-serif" font-size="11" fill="#757575">1 hafta önce</text>
+<rect x="12" y="305" width="124" height="70" rx="0" fill="#3C3C46"/>
+<rect x="12" y="305" width="124" height="43" rx="0" fill="#5A6472"/>
+<rect x="12" y="348" width="124" height="27" fill="#6E5C4B"/>
+<circle cx="74" cy="336" r="8" fill="#C9A98C"/>
+<rect x="98" y="353" width="34" height="18" rx="0" fill="#000" opacity="0.72"/>
+<text x="131" y="366" text-anchor="end" font-family="sans-serif" font-size="11" fill="#fff">12:40</text>
+<text x="146" y="321" font-family="sans-serif" font-size="14" font-weight="600" fill="#212121">Bahçede bir gün</text>
+<text x="146" y="337" font-family="sans-serif" font-size="14" font-weight="600" fill="#212121"></text>
+<text x="146" y="355" font-family="sans-serif" font-size="11" fill="#757575">jawed</text>
+<text x="146" y="370" font-family="sans-serif" font-size="11" fill="#757575">2 hafta önce</text>
+<line x1="0" y1="656" x2="360" y2="656" stroke="#757575" stroke-opacity="0.2"/>
+<rect y="656" width="360" height="64" fill="#EEEEEE"/>
+<circle cx="60" cy="678" r="10" fill="none" stroke="#E53935" stroke-width="2"/>
+<text x="60" y="704" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#E53935">İzle</text>
+<circle cx="180" cy="678" r="10" fill="none" stroke="#757575" stroke-width="2"/>
+<text x="180" y="704" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#757575">Ara</text>
+<circle cx="300" cy="678" r="10" fill="none" stroke="#757575" stroke-width="2"/>
+<text x="300" y="704" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#757575">Ebeveyn</text>
+</svg><svg x="400" y="6" width="360" height="720">
+<rect width="360" height="720" fill="#000"/>
+<rect x="0" y="258" width="360" height="202" fill="#22252B"/>
+<rect x="0" y="258" width="360" height="121" fill="#5A6472"/>
+<rect x="0" y="379" width="360" height="81" fill="#6E5C4B"/>
+<circle cx="180" cy="348" r="20" fill="#C9A98C"/>
+<text x="14" y="34" font-family="sans-serif" font-size="18" fill="#fff">‹</text>
+<text x="40" y="34" font-family="sans-serif" font-size="14" font-weight="600" fill="#fff">Me at the zoo</text>
+<circle cx="180" cy="359" r="34" fill="#fff" opacity="0.92"/>
+<polygon points="174,350 174,368 190,359" fill="#111"/>
+<circle cx="112" cy="359" r="14" fill="none" stroke="#fff" stroke-width="1.5" opacity="0.8"/>
+<text x="112" y="363" text-anchor="middle" font-family="sans-serif" font-size="9" fill="#fff">10</text>
+<circle cx="248" cy="359" r="14" fill="none" stroke="#fff" stroke-width="1.5" opacity="0.8"/>
+<text x="248" y="363" text-anchor="middle" font-family="sans-serif" font-size="9" fill="#fff">10</text>
+<rect x="16" y="624" width="328" height="4" rx="2" fill="#ffffff" opacity="0.3"/>
+<rect x="16" y="624" width="121" height="4" rx="2" fill="#E53935"/>
+<circle cx="137" cy="626.0" r="6" fill="#E53935"/>
+<text x="16" y="648" font-family="sans-serif" font-size="12" font-weight="700" fill="#fff">0:07</text>
+<text x="70" y="648" font-family="sans-serif" font-size="12" fill="#ffffff" opacity="0.65">/ 0:19</text>
+<rect x="236" y="634" width="44" height="24" rx="2" fill="#ffffff" opacity="0.16"/>
+<text x="258" y="650" text-anchor="middle" font-family="sans-serif" font-size="12" font-weight="600" fill="#fff">1×</text>
+<rect x="288" y="634" width="56" height="24" rx="2" fill="#E53935" opacity="0.9"/>
+<text x="316" y="650" text-anchor="middle" font-family="sans-serif" font-size="11" font-weight="600" fill="#fff">21 dk</text>
+<text x="16" y="696" font-family="sans-serif" font-size="10" fill="#ffffff" opacity="0.55">kontrol katmanı 3 sn sonra kaybolur</text>
+</svg><text x="8" y="742" font-family="sans-serif" font-size="11" fill="#666">feed</text><text x="400" y="742" font-family="sans-serif" font-size="11" fill="#666">oynatıcı</text></svg><figcaption>C — NewPipe gibi — solda çocuk feed'i (tazelik şeridi, izleme ilerlemesi, alt navigasyon), sağda oynatıcı (hız tek dokunuşta, kalan bütçe rozeti).</figcaption></figure><div class="tablewrap"><table><thead><tr><th>Token</th><th>Değer</th></tr></thead><tbody><tr><td>Satır yüksekliği</td><td>96 dp</td></tr><tr><td>Thumbnail</td><td>solda 124×70 dp</td></tr><tr><td>Köşe yarıçapı</td><td>0 dp</td></tr><tr><td>Tipografi</td><td>başlık 14 sp · detay 11 sp · süre 11 sp</td></tr><tr><td>Yatay padding</td><td>12 dp (görsel 12 dp)</td></tr><tr><td>İkon</td><td>24 dp</td></tr><tr><td>Kaynak</td><td><code>NP values/dimens.xml:24-46</code>, <code>list_stream_item.xml:13-21</code></td></tr></tbody></table></div><hr class="divider"><p><strong>D — Flow gibi</strong> — Kart + 16 dp köşe + sıcak yüzey. 'Dizgi hatası' hissini geometri siliyor.</p><figure><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 776 744" width="100%" role="img"><rect width="776" height="744" fill="none"/><svg x="8" y="6" width="360" height="720">
+<rect width="360" height="720" fill="#FBF7F2"/>
+<rect width="360" height="56" fill="#FBF7F2"/>
+<text x="16" y="36" font-family="sans-serif" font-size="20" font-weight="700" fill="#221F1A">eytb</text>
+<rect x="0" y="56" width="360" height="34" fill="#EFE6DA"/>
+<text x="16" y="78" font-family="sans-serif" font-size="11" fill="#6B6257">Son güncelleme: 12 dk önce</text>
+<text x="344" y="78" text-anchor="end" font-family="sans-serif" font-size="11" font-weight="600" fill="#8A5A34">Yeni videolar (2)</text>
+<rect x="12" y="108" width="336" height="189" rx="16" fill="#3C3C46"/>
+<rect x="12" y="108" width="336" height="117" rx="16" fill="#5A6472"/>
+<rect x="12" y="225" width="336" height="72" fill="#6E5C4B"/>
+<circle cx="180" cy="191" r="23" fill="#C9A98C"/>
+<rect x="310" y="275" width="34" height="18" rx="4" fill="#000" opacity="0.72"/>
+<text x="342" y="286" text-anchor="end" font-family="sans-serif" font-size="11" font-weight="600" fill="#fff">0:19</text>
+<rect x="12" y="293" width="208" height="4" fill="#8A5A34"/>
+<text x="12" y="321" font-family="sans-serif" font-size="16" font-weight="600" fill="#221F1A">Me at the zoo</text>
+<text x="12" y="339" font-family="sans-serif" font-size="12" fill="#6B6257">jawed · 3 gün önce</text>
+<rect x="12" y="359" width="336" height="189" rx="16" fill="#3C3C46"/>
+<rect x="12" y="359" width="336" height="117" rx="16" fill="#5A6472"/>
+<rect x="12" y="476" width="336" height="72" fill="#6E5C4B"/>
+<circle cx="180" cy="442" r="23" fill="#C9A98C"/>
+<rect x="310" y="526" width="34" height="18" rx="4" fill="#000" opacity="0.72"/>
+<text x="342" y="537" text-anchor="end" font-family="sans-serif" font-size="11" font-weight="600" fill="#fff">4:07</text>
+<text x="12" y="572" font-family="sans-serif" font-size="16" font-weight="600" fill="#221F1A">Fil ve arkadaşları</text>
+<text x="12" y="590" font-family="sans-serif" font-size="12" fill="#6B6257">jawed · 1 hafta önce</text>
+<rect x="12" y="610" width="336" height="189" rx="16" fill="#3C3C46"/>
+<rect x="12" y="610" width="336" height="117" rx="16" fill="#5A6472"/>
+<rect x="12" y="727" width="336" height="72" fill="#6E5C4B"/>
+<circle cx="180" cy="693" r="23" fill="#C9A98C"/>
+<rect x="310" y="777" width="34" height="18" rx="4" fill="#000" opacity="0.72"/>
+<text x="342" y="788" text-anchor="end" font-family="sans-serif" font-size="11" font-weight="600" fill="#fff">12:40</text>
+<text x="12" y="823" font-family="sans-serif" font-size="16" font-weight="600" fill="#221F1A">Bahçede bir gün</text>
+<text x="12" y="841" font-family="sans-serif" font-size="12" fill="#6B6257">jawed · 2 hafta önce</text>
+<line x1="0" y1="656" x2="360" y2="656" stroke="#6B6257" stroke-opacity="0.2"/>
+<rect y="656" width="360" height="64" fill="#FBF7F2"/>
+<circle cx="60" cy="678" r="10" fill="none" stroke="#8A5A34" stroke-width="2"/>
+<text x="60" y="704" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#8A5A34">İzle</text>
+<circle cx="180" cy="678" r="10" fill="none" stroke="#6B6257" stroke-width="2"/>
+<text x="180" y="704" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#6B6257">Ara</text>
+<circle cx="300" cy="678" r="10" fill="none" stroke="#6B6257" stroke-width="2"/>
+<text x="300" y="704" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#6B6257">Ebeveyn</text>
+</svg><svg x="400" y="6" width="360" height="720">
+<rect width="360" height="720" fill="#000"/>
+<rect x="0" y="258" width="360" height="202" fill="#22252B"/>
+<rect x="0" y="258" width="360" height="121" fill="#5A6472"/>
+<rect x="0" y="379" width="360" height="81" fill="#6E5C4B"/>
+<circle cx="180" cy="348" r="20" fill="#C9A98C"/>
+<text x="14" y="34" font-family="sans-serif" font-size="18" fill="#fff">‹</text>
+<text x="40" y="34" font-family="sans-serif" font-size="16" font-weight="600" fill="#fff">Me at the zoo</text>
+<circle cx="180" cy="359" r="26" fill="#fff" opacity="0.92"/>
+<polygon points="174,350 174,368 190,359" fill="#111"/>
+<circle cx="120" cy="359" r="14" fill="none" stroke="#fff" stroke-width="1.5" opacity="0.8"/>
+<text x="120" y="363" text-anchor="middle" font-family="sans-serif" font-size="9" fill="#fff">10</text>
+<circle cx="240" cy="359" r="14" fill="none" stroke="#fff" stroke-width="1.5" opacity="0.8"/>
+<text x="240" y="363" text-anchor="middle" font-family="sans-serif" font-size="9" fill="#fff">10</text>
+<rect x="16" y="624" width="328" height="2" rx="1" fill="#ffffff" opacity="0.3"/>
+<rect x="16" y="624" width="121" height="2" rx="1" fill="#8A5A34"/>
+<circle cx="137" cy="625.0" r="6" fill="#8A5A34"/>
+<text x="16" y="648" font-family="sans-serif" font-size="12" font-weight="700" fill="#fff">0:07</text>
+<text x="70" y="648" font-family="sans-serif" font-size="12" fill="#ffffff" opacity="0.65">/ 0:19</text>
+<rect x="236" y="634" width="44" height="24" rx="8" fill="#ffffff" opacity="0.16"/>
+<text x="258" y="650" text-anchor="middle" font-family="sans-serif" font-size="12" font-weight="600" fill="#fff">1×</text>
+<rect x="288" y="634" width="56" height="24" rx="8" fill="#8A5A34" opacity="0.9"/>
+<text x="316" y="650" text-anchor="middle" font-family="sans-serif" font-size="11" font-weight="600" fill="#fff">21 dk</text>
+<text x="16" y="696" font-family="sans-serif" font-size="10" fill="#ffffff" opacity="0.55">kontrol katmanı 3 sn sonra kaybolur</text>
+</svg><text x="8" y="742" font-family="sans-serif" font-size="11" fill="#666">feed</text><text x="400" y="742" font-family="sans-serif" font-size="11" fill="#666">oynatıcı</text></svg><figcaption>D — Flow gibi — solda çocuk feed'i (tazelik şeridi, izleme ilerlemesi, alt navigasyon), sağda oynatıcı (hız tek dokunuşta, kalan bütçe rozeti).</figcaption></figure><div class="tablewrap"><table><thead><tr><th>Token</th><th>Değer</th></tr></thead><tbody><tr><td>Satır yüksekliği</td><td>270 dp</td></tr><tr><td>Thumbnail</td><td>tam genişlik 336×189 dp</td></tr><tr><td>Köşe yarıçapı</td><td>16 dp</td></tr><tr><td>Tipografi</td><td>başlık 16 sp · detay 12 sp · süre 11 sp</td></tr><tr><td>Yatay padding</td><td>12 dp (görsel 12 dp)</td></tr><tr><td>İkon</td><td>24 dp</td></tr><tr><td>Kaynak</td><td><code>FW VideoCardStacked.kt:129-182</code>, <code>MediaBadges.kt:37-114</code>, <code>Type.kt:160-161</code></td></tr></tbody></table></div></section><section id="meta"><div class="sec-label">03 — Metadata</div><h2>Feed satırında ne yazacak</h2><p>Dördü de aynı üç şeyi gösteriyor: <strong>tarih + süre + izleme ilerlemesi</strong>. Fark, fazlalıkta <sup class="cite"><a href="#s3">S3</a></sup>.</p><div class="tablewrap"><table><thead><tr><th>Alan</th><th>A</th><th>B</th><th>C</th><th>D</th><th>v1 önerim</th></tr></thead><tbody><tr><td>Görüntüleme</td><td>var</td><td>var</td><td>var</td><td>var</td><td><strong>hayır</strong></td></tr><tr><td>Göreli tarih</td><td>var</td><td>var</td><td>var</td><td>var</td><td><strong>evet</strong></td></tr><tr><td>Süre rozeti</td><td>var</td><td>var</td><td>var</td><td>var</td><td><strong>evet</strong> (erişilebilirlik metnine dâhil)</td></tr><tr><td>İzleme ilerlemesi</td><td>var</td><td>4 dp</td><td>4 dp</td><td>3 dp</td><td><strong>evet</strong></td></tr><tr><td>Kanal adı</td><td>var</td><td>ayrı satır</td><td>ayrı satır</td><td>ayrı satır</td><td><strong>evet</strong>, tek satır</td></tr><tr><td>Kanal avatarı</td><td>var</td><td>27 dp</td><td>yok</td><td>40 dp</td><td><strong>hayır</strong></td></tr></tbody></table></div><p class="tcap">Not: 'NewPipe'ta görüntüleme/tarih yok' yanlıştı — var. NewPipe'ta eksik olan avatar.</p></section><section id="player"><div class="sec-label">04 — Oynatıcı</div><h2>Kontrol katmanı</h2><p>Ürün sahibi hızı istedi. İstemcilerde en ucuz iyi yer <sup class="cite"><a href="#s1">S1</a></sup><sup class="cite"><a href="#s4">S4</a></sup>: <strong>alt sağda <code>1×</code> düğmesi</strong>, menüde saklı değil. Flow'un süre hapı fikri değerli: dokununca geçen ↔ kalan döner — bizde bu, videonun süresi ile <strong>kalan bütçe</strong> arasında geçiş olabilir.</p><div class="tablewrap"><table><thead><tr><th>Üslup</th><th>Bar</th><th>±10 sn</th><th>Otomatik gizlenme</th></tr></thead><tbody><tr><td>A YouTube</td><td>2 dp</td><td>yalnız çift dokunma</td><td>3 sn</td></tr><tr><td>B LibreTube</td><td>2 dp</td><td>42 dp daireler</td><td>2 sn</td></tr><tr><td>C NewPipe</td><td>kalın (seekbar)</td><td>35 dp metin düğmeleri</td><td>2 sn</td></tr><tr><td>D Flow</td><td>3 dp</td><td>48/36 dp yüzen hap</td><td>3 sn</td></tr></tbody></table></div><div class="callout warn"><div class="t">Bir karar gerekiyor</div><p>±10 sn <strong>görünür düğme</strong> olarak kalsın mı? Agent'ın notu: 'çocuk jesti keşfetmez'. Görünür tutmak kalabalık yapar, gizlemek keşfedilmez bırakır. Ben görünürden yanayım.</p></div></section><section id="q"><div class="sec-label">05 — Sorular</div><h2>Sana sorduklarım</h2><ul><li><strong>Hangi üslup?</strong> A / B / C / D — ya da karışım ("A feed + D oynatıcı").</li><li><strong>Görüntüleme sayısını</strong> gerçekten atalım mı? YouTube'da var; çocuk için gürültü olabilir, ama 'popüler mi' sinyali de olabilir.</li><li><strong>Kanal avatarı</strong> atılsın mı? 5–10 kanallık allowlist'te gereksiz görünüyor.</li><li><strong>±10 sn görünür düğme</strong> mi, jest mi?</li><li><strong>Dinamik renk</strong> (duvar kağıdından renk) açık mı olsun, kapalı mı? Kapalıysa marka rengi sabit kalır.</li><li><strong>Karanlık mod</strong> varsayılanı: sistem / açık / koyu?</li></ul><div class="callout note"><div class="t">Cevabı nasıl vereceksin</div><p>Sohbette "B" ya da "A feed + D oynatıcı" yazman yeterli. Seçtiğin üslubun token'ları doğrudan tasarım dokümanına ve koda gider.</p></div></section><section id="sources"><div class="sec-label">Sources</div><h2>What this is built on</h2><ol class="sources"><li id="s1">Görsel dil token'ları (path:line ile) <span class="why">bu raporun tüm sayıları buradan</span><span class="url">docs/research/ui-variant-design-languages.md</span></li><li id="s2">İstemci UI yapısı karşılaştırması <span class="why">navigasyon ve ekran envanteri</span><span class="url">docs/research/yt-clients-ui.md</span></li><li id="s3">Özellik matrisi <span class="why">hangi özellik var/yok</span><span class="url">docs/research/yt-clients-features.md</span></li><li id="s4">Ekran planı <span class="why">5 ekran ve ilkeler</span><span class="url">docs/design/v1-screens.md</span></li></ol></section>
+<footer><div class="prov"><div><b>Mockup'lar</b><code>reports/ui-variants/build_spec.py</code> tarafından, araştırma notundaki token'lardan üretildi; elle çizilmedi.</div><div><b>Token'lar</b><code>docs/research/ui-variant-design-languages.md</code> — her sayı <code>path:line</code> ile.</div><div><b>Sınır</b>Korpusta YouTube uygulaması yok; A'nın sayıları NewPipe'ın tam kanamalı kartından ve M3'ten, <code>(unverified)</code> işaretli.</div></div></footer>
+</main>
+</div>
+</div>
+<script>
+(function(){var b=document.getElementById('progress');if(!b)return;
+function t(){var h=document.documentElement,m=h.scrollHeight-h.clientHeight;
+b.style.width=(m>0?Math.min(100,Math.max(0,(h.scrollTop||document.body.scrollTop)/m*100)):0)+'%';}
+addEventListener('scroll',t,{passive:true});addEventListener('resize',t);t();})();
+</script>
+</body>
+</html>

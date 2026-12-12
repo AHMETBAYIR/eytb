@@ -1,0 +1,480 @@
+{
+ "title": "Hangi görünüm? Dört ölçülmüş üslup",
+ "kicker": "TASARIM KARARI · eytb v1",
+ "subtitle": "Aynı görevde dört gerçek istemcinin görünümü: çocuk feed'i ve oynatıcı. Her sayı kaynaktan alındı; mockup'lar da o sayılardan üretildi.",
+ "answer": [
+  "Önerim **D (Flow üslubu)**: 16 dp köşe ve 12 dp iç boşluk, 'dizgi hatası' hissini renk değiştirmeden siliyor. Kanıt: WizeStream, NewPipe'ın 96 dp / 124×70 / 12 dp ölçülerini birebir koruyup yalnız 12 dp köşe ekledi ve liste başka bir uygulama gibi okunmaya başladı [S1].",
+  "Ama **A (YouTube gibi)** en tanıdık olan [S2]: tam kanamalı 16:9, kart yok. Bir çocuk için 'bu YouTube' demek değerliyse A doğru cevap. C (NewPipe) en sade, B (LibreTube) en 'ürün' hissi veren.",
+  "Metadata'da YouTube'a yaklaşmayı öneriyorum [S3] ama iki alanı **atıyorum**: görüntüleme sayısı (sosyal kanıt, ebeveyn denetimli üründe gürültü) ve kanal avatarı (5–10 kanallık allowlist'te kimlik zaten belli). Tarih + süre + izleme ilerlemesi kalıyor."
+ ],
+ "confidence": [
+  {
+   "label": "Mockup'lar token'lardan üretildi",
+   "level": "high"
+  },
+  {
+   "label": "Token'lar kaynaktan ölçüldü",
+   "level": "high"
+  },
+  {
+   "label": "YouTube uygulamasının kendi ölçüleri",
+   "level": "low"
+  }
+ ],
+ "stats": [
+  {
+   "n": "4",
+   "label": "görsel üslup, ölçülmüş token'larla"
+  },
+  {
+   "n": "24/11",
+   "label": "dördünde de ikon 24 dp, süre rozeti 11 sp"
+  },
+  {
+   "n": "0–16",
+   "label": "köşe yarıçapı aralığı (dp) — 'tasarlandı' hissini belirleyen"
+  },
+  {
+   "n": "2",
+   "label": "metadata alanı kaldırılıyor (görüntüleme, avatar)"
+  }
+ ],
+ "sections": [
+  {
+   "id": "sec",
+   "label": "01 — Seçim",
+   "title": "Sen ne istiyorsun",
+   "blocks": [
+    {
+     "type": "callout",
+     "tone": "note",
+     "title": "Nasıl cevap verilir",
+     "text": "Aşağıdaki dört karttan birini seç ve bana söyle (\"A\" demen yeter), ya da karıştır: \"A'nın feed'i + D'nin oynatıcısı\" gibi. Mockup'lar gerçek token'larla üretildi; seçtiğin üslubun sayıları doğrudan koda gider."
+    },
+    {
+     "type": "table",
+     "head": [
+      "",
+      "Üslup",
+      "Ne hissettiriyor",
+      "Risk"
+     ],
+     "rows": [
+      [
+       "A",
+       "YouTube gibi",
+       "Tanıdık, 'bu YouTube'",
+       "Tam kanamalı satır bir ekrana 1,2 video sığdırıyor"
+      ],
+      [
+       "B",
+       "LibreTube gibi",
+       "Renkli, yumuşak, ürün gibi",
+       "Tonal renkler çocuk için fazla 'kurumsal' olabilir"
+      ],
+      [
+       "C",
+       "NewPipe gibi",
+       "Sade, hızlı okunan",
+       "Köşesiz ve düz; 'dizilmemiş' hissi verebilir"
+      ],
+      [
+       "D",
+       "Flow gibi",
+       "Ferah, kart = dokunulacak şey",
+       "En çok boşluk tüketen; kaydırma artar"
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "vars",
+   "label": "02 — Dört üslup",
+   "title": "Mockup'lar ve token'lar",
+   "blocks": [
+    {
+     "type": "divider"
+    },
+    {
+     "type": "p",
+     "text": "**A — YouTube gibi** — Tam kanamalı görsel, kart yok, 12 dp dikey ritim. Tanıdık olan bu."
+    },
+    {
+     "type": "svg",
+     "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 776 744\" width=\"100%\" role=\"img\"><rect width=\"776\" height=\"744\" fill=\"none\"/><svg x=\"8\" y=\"6\" width=\"360\" height=\"720\">\n<rect width=\"360\" height=\"720\" fill=\"#FFFFFF\"/>\n<rect width=\"360\" height=\"56\" fill=\"#FFFFFF\"/>\n<text x=\"16\" y=\"36\" font-family=\"sans-serif\" font-size=\"20\" font-weight=\"700\" fill=\"#0F0F0F\">eytb</text>\n<rect x=\"0\" y=\"56\" width=\"360\" height=\"34\" fill=\"#F2F2F2\"/>\n<text x=\"16\" y=\"78\" font-family=\"sans-serif\" font-size=\"11\" fill=\"#606060\">Son güncelleme: 12 dk önce</text>\n<text x=\"344\" y=\"78\" text-anchor=\"end\" font-family=\"sans-serif\" font-size=\"11\" font-weight=\"600\" fill=\"#065FD4\">Yeni videolar (2)</text>\n<rect x=\"2\" y=\"112\" width=\"356\" height=\"200\" rx=\"0\" fill=\"#3C3C46\"/>\n<rect x=\"2\" y=\"112\" width=\"356\" height=\"124\" rx=\"0\" fill=\"#5A6472\"/>\n<rect x=\"2\" y=\"236\" width=\"356\" height=\"76\" fill=\"#6E5C4B\"/>\n<circle cx=\"180\" cy=\"200\" r=\"24\" fill=\"#C9A98C\"/>\n<rect x=\"320\" y=\"290\" width=\"34\" height=\"18\" rx=\"0\" fill=\"#000\" opacity=\"0.72\"/>\n<text x=\"352\" y=\"301\" text-anchor=\"end\" font-family=\"sans-serif\" font-size=\"11\" font-weight=\"600\" fill=\"#fff\">0:19</text>\n<rect x=\"2\" y=\"308\" width=\"220\" height=\"4\" fill=\"#065FD4\"/>\n<text x=\"8\" y=\"336\" font-family=\"sans-serif\" font-size=\"16\" font-weight=\"600\" fill=\"#0F0F0F\">Me at the zoo</text>\n<text x=\"8\" y=\"354\" font-family=\"sans-serif\" font-size=\"12\" fill=\"#606060\">jawed · 3 gün önce</text>\n<rect x=\"2\" y=\"378\" width=\"356\" height=\"200\" rx=\"0\" fill=\"#3C3C46\"/>\n<rect x=\"2\" y=\"378\" width=\"356\" height=\"124\" rx=\"0\" fill=\"#5A6472\"/>\n<rect x=\"2\" y=\"502\" width=\"356\" height=\"76\" fill=\"#6E5C4B\"/>\n<circle cx=\"180\" cy=\"466\" r=\"24\" fill=\"#C9A98C\"/>\n<rect x=\"320\" y=\"556\" width=\"34\" height=\"18\" rx=\"0\" fill=\"#000\" opacity=\"0.72\"/>\n<text x=\"352\" y=\"567\" text-anchor=\"end\" font-family=\"sans-serif\" font-size=\"11\" font-weight=\"600\" fill=\"#fff\">4:07</text>\n<text x=\"8\" y=\"602\" font-family=\"sans-serif\" font-size=\"16\" font-weight=\"600\" fill=\"#0F0F0F\">Fil ve arkadaşları</text>\n<text x=\"8\" y=\"620\" font-family=\"sans-serif\" font-size=\"12\" fill=\"#606060\">jawed · 1 hafta önce</text>\n<rect x=\"2\" y=\"644\" width=\"356\" height=\"200\" rx=\"0\" fill=\"#3C3C46\"/>\n<rect x=\"2\" y=\"644\" width=\"356\" height=\"124\" rx=\"0\" fill=\"#5A6472\"/>\n<rect x=\"2\" y=\"768\" width=\"356\" height=\"76\" fill=\"#6E5C4B\"/>\n<circle cx=\"180\" cy=\"732\" r=\"24\" fill=\"#C9A98C\"/>\n<rect x=\"320\" y=\"822\" width=\"34\" height=\"18\" rx=\"0\" fill=\"#000\" opacity=\"0.72\"/>\n<text x=\"352\" y=\"833\" text-anchor=\"end\" font-family=\"sans-serif\" font-size=\"11\" font-weight=\"600\" fill=\"#fff\">12:40</text>\n<text x=\"8\" y=\"868\" font-family=\"sans-serif\" font-size=\"16\" font-weight=\"600\" fill=\"#0F0F0F\">Bahçede bir gün</text>\n<text x=\"8\" y=\"886\" font-family=\"sans-serif\" font-size=\"12\" fill=\"#606060\">jawed · 2 hafta önce</text>\n<line x1=\"0\" y1=\"656\" x2=\"360\" y2=\"656\" stroke=\"#606060\" stroke-opacity=\"0.2\"/>\n<rect y=\"656\" width=\"360\" height=\"64\" fill=\"#FFFFFF\"/>\n<circle cx=\"60\" cy=\"678\" r=\"10\" fill=\"none\" stroke=\"#065FD4\" stroke-width=\"2\"/>\n<text x=\"60\" y=\"704\" text-anchor=\"middle\" font-family=\"sans-serif\" font-size=\"10\" fill=\"#065FD4\">İzle</text>\n<circle cx=\"180\" cy=\"678\" r=\"10\" fill=\"none\" stroke=\"#606060\" stroke-width=\"2\"/>\n<text x=\"180\" y=\"704\" text-anchor=\"middle\" font-family=\"sans-serif\" font-size=\"10\" fill=\"#606060\">Ara</text>\n<circle cx=\"300\" cy=\"678\" r=\"10\" fill=\"none\" stroke=\"#606060\" stroke-width=\"2\"/>\n<text x=\"300\" y=\"704\" text-anchor=\"middle\" font-family=\"sans-serif\" font-size=\"10\" fill=\"#606060\">Ebeveyn</text>\n</svg><svg x=\"400\" y=\"6\" width=\"360\" height=\"720\">\n<rect width=\"360\" height=\"720\" fill=\"#000\"/>\n<rect x=\"0\" y=\"258\" width=\"360\" height=\"202\" fill=\"#22252B\"/>\n<rect x=\"0\" y=\"258\" width=\"360\" height=\"121\" fill=\"#5A6472\"/>\n<rect x=\"0\" y=\"379\" width=\"360\" height=\"81\" fill=\"#6E5C4B\"/>\n<circle cx=\"180\" cy=\"348\" r=\"20\" fill=\"#C9A98C\"/>\n<text x=\"14\" y=\"34\" font-family=\"sans-serif\" font-size=\"18\" fill=\"#fff\">‹</text>\n<text x=\"40\" y=\"34\" font-family=\"sans-serif\" font-size=\"16\" font-weight=\"600\" fill=\"#fff\">Me at the zoo</text>\n<circle cx=\"180\" cy=\"359\" r=\"20\" fill=\"#fff\" opacity=\"0.92\"/>\n<polygon points=\"174,350 174,368 190,359\" fill=\"#111\"/>\n<circle cx=\"126\" cy=\"359\" r=\"14\" fill=\"none\" stroke=\"#fff\" stroke-width=\"1.5\" opacity=\"0.8\"/>\n<text x=\"126\" y=\"363\" text-anchor=\"middle\" font-family=\"sans-serif\" font-size=\"9\" fill=\"#fff\">10</text>\n<circle cx=\"234\" cy=\"359\" r=\"14\" fill=\"none\" stroke=\"#fff\" stroke-width=\"1.5\" opacity=\"0.8\"/>\n<text x=\"234\" y=\"363\" text-anchor=\"middle\" font-family=\"sans-serif\" font-size=\"9\" fill=\"#fff\">10</text>\n<rect x=\"16\" y=\"624\" width=\"328\" height=\"2\" rx=\"1\" fill=\"#ffffff\" opacity=\"0.3\"/>\n<rect x=\"16\" y=\"624\" width=\"121\" height=\"2\" rx=\"1\" fill=\"#065FD4\"/>\n<circle cx=\"137\" cy=\"625.0\" r=\"6\" fill=\"#065FD4\"/>\n<text x=\"16\" y=\"648\" font-family=\"sans-serif\" font-size=\"12\" font-weight=\"700\" fill=\"#fff\">0:07</text>\n<text x=\"70\" y=\"648\" font-family=\"sans-serif\" font-size=\"12\" fill=\"#ffffff\" opacity=\"0.65\">/ 0:19</text>\n<rect x=\"236\" y=\"634\" width=\"44\" height=\"24\" rx=\"2\" fill=\"#ffffff\" opacity=\"0.16\"/>\n<text x=\"258\" y=\"650\" text-anchor=\"middle\" font-family=\"sans-serif\" font-size=\"12\" font-weight=\"600\" fill=\"#fff\">1×</text>\n<rect x=\"288\" y=\"634\" width=\"56\" height=\"24\" rx=\"2\" fill=\"#065FD4\" opacity=\"0.9\"/>\n<text x=\"316\" y=\"650\" text-anchor=\"middle\" font-family=\"sans-serif\" font-size=\"11\" font-weight=\"600\" fill=\"#fff\">21 dk</text>\n<text x=\"16\" y=\"696\" font-family=\"sans-serif\" font-size=\"10\" fill=\"#ffffff\" opacity=\"0.55\">kontrol katmanı 3 sn sonra kaybolur</text>\n</svg><text x=\"8\" y=\"742\" font-family=\"sans-serif\" font-size=\"11\" fill=\"#666\">feed</text><text x=\"400\" y=\"742\" font-family=\"sans-serif\" font-size=\"11\" fill=\"#666\">oynatıcı</text></svg>",
+     "caption": "A — YouTube gibi — solda çocuk feed'i (tazelik şeridi, izleme ilerlemesi, alt navigasyon), sağda oynatıcı (hız tek dokunuşta, kalan bütçe rozeti)."
+    },
+    {
+     "type": "table",
+     "head": [
+      "Token",
+      "Değer"
+     ],
+     "rows": [
+      [
+       "Satır yüksekliği",
+       "290 dp"
+      ],
+      [
+       "Thumbnail",
+       "tam genişlik 356×200 dp"
+      ],
+      [
+       "Köşe yarıçapı",
+       "0 dp"
+      ],
+      [
+       "Tipografi",
+       "başlık 16 sp · detay 12 sp · süre 11 sp"
+      ],
+      [
+       "Yatay padding",
+       "8 dp (görsel 2 dp)"
+      ],
+      [
+       "İkon",
+       "24 dp"
+      ],
+      [
+       "Kaynak",
+       "`NP list_stream_card_item.xml:8-26,45-58` · M3"
+      ]
+     ]
+    },
+    {
+     "type": "divider"
+    },
+    {
+     "type": "p",
+     "text": "**B — LibreTube gibi** — Tonal yüzeyler, 8 dp köşe, M3 Expressive. En 'ürün' hissi veren."
+    },
+    {
+     "type": "svg",
+     "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 776 744\" width=\"100%\" role=\"img\"><rect width=\"776\" height=\"744\" fill=\"none\"/><svg x=\"8\" y=\"6\" width=\"360\" height=\"720\">\n<rect width=\"360\" height=\"720\" fill=\"#FFFBFE\"/>\n<rect width=\"360\" height=\"56\" fill=\"#F3EDF7\"/>\n<text x=\"16\" y=\"36\" font-family=\"sans-serif\" font-size=\"20\" font-weight=\"700\" fill=\"#1C1B1F\">eytb</text>\n<rect x=\"0\" y=\"56\" width=\"360\" height=\"34\" fill=\"#EADDFF\"/>\n<text x=\"16\" y=\"78\" font-family=\"sans-serif\" font-size=\"11\" fill=\"#49454F\">Son güncelleme: 12 dk önce</text>\n<text x=\"344\" y=\"78\" text-anchor=\"end\" font-family=\"sans-serif\" font-size=\"11\" font-weight=\"600\" fill=\"#6750A4\">Yeni videolar (2)</text>\n<rect x=\"8\" y=\"108\" width=\"155\" height=\"87\" rx=\"8\" fill=\"#3C3C46\"/>\n<rect x=\"8\" y=\"108\" width=\"155\" height=\"54\" rx=\"8\" fill=\"#5A6472\"/>\n<rect x=\"8\" y=\"162\" width=\"155\" height=\"33\" fill=\"#6E5C4B\"/>\n<circle cx=\"86\" cy=\"146\" r=\"10\" fill=\"#C9A98C\"/>\n<rect x=\"125\" y=\"173\" width=\"34\" height=\"18\" rx=\"4\" fill=\"#000\" opacity=\"0.72\"/>\n<text x=\"158\" y=\"186\" text-anchor=\"end\" font-family=\"sans-serif\" font-size=\"11\" fill=\"#fff\">0:19</text>\n<rect x=\"8\" y=\"192\" width=\"96\" height=\"3\" fill=\"#6750A4\"/>\n<text x=\"173\" y=\"124\" font-family=\"sans-serif\" font-size=\"14\" font-weight=\"600\" fill=\"#1C1B1F\">Me at the zoo</text>\n<text x=\"173\" y=\"140\" font-family=\"sans-serif\" font-size=\"14\" font-weight=\"600\" fill=\"#1C1B1F\"></text>\n<text x=\"173\" y=\"158\" font-family=\"sans-serif\" font-size=\"12\" fill=\"#49454F\">jawed</text>\n<text x=\"173\" y=\"173\" font-family=\"sans-serif\" font-size=\"12\" fill=\"#49454F\">3 gün önce</text>\n<rect x=\"8\" y=\"211\" width=\"155\" height=\"87\" rx=\"8\" fill=\"#3C3C46\"/>\n<rect x=\"8\" y=\"211\" width=\"155\" height=\"54\" rx=\"8\" fill=\"#5A6472\"/>\n<rect x=\"8\" y=\"265\" width=\"155\" height=\"33\" fill=\"#6E5C4B\"/>\n<circle cx=\"86\" cy=\"249\" r=\"10\" fill=\"#C9A98C\"/>\n<rect x=\"125\" y=\"276\" width=\"34\" height=\"18\" rx=\"4\" fill=\"#000\" opacity=\"0.72\"/>\n<text x=\"158\" y=\"289\" text-anchor=\"end\" font-family=\"sans-serif\" font-size=\"11\" fill=\"#fff\">4:07</text>\n<text x=\"173\" y=\"227\" font-family=\"sans-serif\" font-size=\"14\" font-weight=\"600\" fill=\"#1C1B1F\">Fil ve arkadaşları</text>\n<text x=\"173\" y=\"243\" font-family=\"sans-serif\" font-size=\"14\" font-weight=\"600\" fill=\"#1C1B1F\"></text>\n<text x=\"173\" y=\"261\" font-family=\"sans-serif\" font-size=\"12\" fill=\"#49454F\">jawed</text>\n<text x=\"173\" y=\"276\" font-family=\"sans-serif\" font-size=\"12\" fill=\"#49454F\">1 hafta önce</text>\n<rect x=\"8\" y=\"314\" width=\"155\" height=\"87\" rx=\"8\" fill=\"#3C3C46\"/>\n<rect x=\"8\" y=\"314\" width=\"155\" height=\"54\" rx=\"8\" fill=\"#5A6472\"/>\n<rect x=\"8\" y=\"368\" width=\"155\" height=\"33\" fill=\"#6E5C4B\"/>\n<circle cx=\"86\" cy=\"352\" r=\"10\" fill=\"#C9A98C\"/>\n<rect x=\"125\" y=\"379\" width=\"34\" height=\"18\" rx=\"4\" fill=\"#000\" opacity=\"0.72\"/>\n<text x=\"158\" y=\"392\" text-anchor=\"end\" font-family=\"sans-serif\" font-size=\"11\" fill=\"#fff\">12:40</text>\n<text x=\"173\" y=\"330\" font-family=\"sans-serif\" font-size=\"14\" font-weight=\"600\" fill=\"#1C1B1F\">Bahçede bir gün</text>\n<text x=\"173\" y=\"346\" font-family=\"sans-serif\" font-size=\"14\" font-weight=\"600\" fill=\"#1C1B1F\"></text>\n<text x=\"173\" y=\"364\" font-family=\"sans-serif\" font-size=\"12\" fill=\"#49454F\">jawed</text>\n<text x=\"173\" y=\"379\" font-family=\"sans-serif\" font-size=\"12\" fill=\"#49454F\">2 hafta önce</text>\n<line x1=\"0\" y1=\"656\" x2=\"360\" y2=\"656\" stroke=\"#49454F\" stroke-opacity=\"0.2\"/>\n<rect y=\"656\" width=\"360\" height=\"64\" fill=\"#F3EDF7\"/>\n<circle cx=\"60\" cy=\"678\" r=\"10\" fill=\"none\" stroke=\"#6750A4\" stroke-width=\"2\"/>\n<text x=\"60\" y=\"704\" text-anchor=\"middle\" font-family=\"sans-serif\" font-size=\"10\" fill=\"#6750A4\">İzle</text>\n<circle cx=\"180\" cy=\"678\" r=\"10\" fill=\"none\" stroke=\"#49454F\" stroke-width=\"2\"/>\n<text x=\"180\" y=\"704\" text-anchor=\"middle\" font-family=\"sans-serif\" font-size=\"10\" fill=\"#49454F\">Ara</text>\n<circle cx=\"300\" cy=\"678\" r=\"10\" fill=\"none\" stroke=\"#49454F\" stroke-width=\"2\"/>\n<text x=\"300\" y=\"704\" text-anchor=\"middle\" font-family=\"sans-serif\" font-size=\"10\" fill=\"#49454F\">Ebeveyn</text>\n</svg><svg x=\"400\" y=\"6\" width=\"360\" height=\"720\">\n<rect width=\"360\" height=\"720\" fill=\"#000\"/>\n<rect x=\"0\" y=\"258\" width=\"360\" height=\"202\" fill=\"#22252B\"/>\n<rect x=\"0\" y=\"258\" width=\"360\" height=\"121\" fill=\"#5A6472\"/>\n<rect x=\"0\" y=\"379\" width=\"360\" height=\"81\" fill=\"#6E5C4B\"/>\n<circle cx=\"180\" cy=\"348\" r=\"20\" fill=\"#C9A98C\"/>\n<text x=\"14\" y=\"34\" font-family=\"sans-serif\" font-size=\"18\" fill=\"#fff\">‹</text>\n<text x=\"40\" y=\"34\" font-family=\"sans-serif\" font-size=\"18\" font-weight=\"600\" fill=\"#fff\">Me at the zoo</text>\n<circle cx=\"180\" cy=\"359\" r=\"42\" fill=\"#fff\" opacity=\"0.92\"/>\n<polygon points=\"174,350 174,368 190,359\" fill=\"#111\"/>\n<circle cx=\"104\" cy=\"359\" r=\"14\" fill=\"none\" stroke=\"#fff\" stroke-width=\"1.5\" opacity=\"0.8\"/>\n<text x=\"104\" y=\"363\" text-anchor=\"middle\" font-family=\"sans-serif\" font-size=\"9\" fill=\"#fff\">10</text>\n<circle cx=\"256\" cy=\"359\" r=\"14\" fill=\"none\" stroke=\"#fff\" stroke-width=\"1.5\" opacity=\"0.8\"/>\n<text x=\"256\" y=\"363\" text-anchor=\"middle\" font-family=\"sans-serif\" font-size=\"9\" fill=\"#fff\">10</text>\n<rect x=\"16\" y=\"624\" width=\"328\" height=\"2\" rx=\"1\" fill=\"#ffffff\" opacity=\"0.3\"/>\n<rect x=\"16\" y=\"624\" width=\"121\" height=\"2\" rx=\"1\" fill=\"#6750A4\"/>\n<circle cx=\"137\" cy=\"625.0\" r=\"6\" fill=\"#6750A4\"/>\n<text x=\"16\" y=\"648\" font-family=\"sans-serif\" font-size=\"12\" font-weight=\"700\" fill=\"#fff\">0:07</text>\n<text x=\"70\" y=\"648\" font-family=\"sans-serif\" font-size=\"12\" fill=\"#ffffff\" opacity=\"0.65\">/ 0:19</text>\n<rect x=\"236\" y=\"634\" width=\"44\" height=\"24\" rx=\"8\" fill=\"#ffffff\" opacity=\"0.16\"/>\n<text x=\"258\" y=\"650\" text-anchor=\"middle\" font-family=\"sans-serif\" font-size=\"12\" font-weight=\"600\" fill=\"#fff\">1×</text>\n<rect x=\"288\" y=\"634\" width=\"56\" height=\"24\" rx=\"8\" fill=\"#6750A4\" opacity=\"0.9\"/>\n<text x=\"316\" y=\"650\" text-anchor=\"middle\" font-family=\"sans-serif\" font-size=\"11\" font-weight=\"600\" fill=\"#fff\">21 dk</text>\n<text x=\"16\" y=\"696\" font-family=\"sans-serif\" font-size=\"10\" fill=\"#ffffff\" opacity=\"0.55\">kontrol katmanı 3 sn sonra kaybolur</text>\n</svg><text x=\"8\" y=\"742\" font-family=\"sans-serif\" font-size=\"11\" fill=\"#666\">feed</text><text x=\"400\" y=\"742\" font-family=\"sans-serif\" font-size=\"11\" fill=\"#666\">oynatıcı</text></svg>",
+     "caption": "B — LibreTube gibi — solda çocuk feed'i (tazelik şeridi, izleme ilerlemesi, alt navigasyon), sağda oynatıcı (hız tek dokunuşta, kalan bütçe rozeti)."
+    },
+    {
+     "type": "table",
+     "head": [
+      "Token",
+      "Değer"
+     ],
+     "rows": [
+      [
+       "Satır yüksekliği",
+       "103 dp"
+      ],
+      [
+       "Thumbnail",
+       "solda 155×87 dp"
+      ],
+      [
+       "Köşe yarıçapı",
+       "8 dp"
+      ],
+      [
+       "Tipografi",
+       "başlık 14 sp · detay 12 sp · süre 11 sp"
+      ],
+      [
+       "Yatay padding",
+       "8 dp (görsel 8 dp)"
+      ],
+      [
+       "İkon",
+       "24 dp"
+      ],
+      [
+       "Kaynak",
+       "`LT video_row.xml:12,20-46`, `values/style.xml:151`, `themes.xml:3,21`"
+      ]
+     ]
+    },
+    {
+     "type": "divider"
+    },
+    {
+     "type": "p",
+     "text": "**C — NewPipe gibi** — Minimum chrome, köşesiz, düz app bar. En sade ve en hızlı okunan."
+    },
+    {
+     "type": "svg",
+     "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 776 744\" width=\"100%\" role=\"img\"><rect width=\"776\" height=\"744\" fill=\"none\"/><svg x=\"8\" y=\"6\" width=\"360\" height=\"720\">\n<rect width=\"360\" height=\"720\" fill=\"#EEEEEE\"/>\n<rect width=\"360\" height=\"56\" fill=\"#EEEEEE\"/>\n<text x=\"16\" y=\"36\" font-family=\"sans-serif\" font-size=\"20\" font-weight=\"700\" fill=\"#212121\">eytb</text>\n<rect x=\"0\" y=\"56\" width=\"360\" height=\"34\" fill=\"#DDDDDD\"/>\n<text x=\"16\" y=\"78\" font-family=\"sans-serif\" font-size=\"11\" fill=\"#757575\">Son güncelleme: 12 dk önce</text>\n<text x=\"344\" y=\"78\" text-anchor=\"end\" font-family=\"sans-serif\" font-size=\"11\" font-weight=\"600\" fill=\"#E53935\">Yeni videolar (2)</text>\n<rect x=\"12\" y=\"113\" width=\"124\" height=\"70\" rx=\"0\" fill=\"#3C3C46\"/>\n<rect x=\"12\" y=\"113\" width=\"124\" height=\"43\" rx=\"0\" fill=\"#5A6472\"/>\n<rect x=\"12\" y=\"156\" width=\"124\" height=\"27\" fill=\"#6E5C4B\"/>\n<circle cx=\"74\" cy=\"144\" r=\"8\" fill=\"#C9A98C\"/>\n<rect x=\"98\" y=\"161\" width=\"34\" height=\"18\" rx=\"0\" fill=\"#000\" opacity=\"0.72\"/>\n<text x=\"131\" y=\"174\" text-anchor=\"end\" font-family=\"sans-serif\" font-size=\"11\" fill=\"#fff\">0:19</text>\n<rect x=\"12\" y=\"180\" width=\"76\" height=\"3\" fill=\"#E53935\"/>\n<text x=\"146\" y=\"129\" font-family=\"sans-serif\" font-size=\"14\" font-weight=\"600\" fill=\"#212121\">Me at the zoo</text>\n<text x=\"146\" y=\"145\" font-family=\"sans-serif\" font-size=\"14\" font-weight=\"600\" fill=\"#212121\"></text>\n<text x=\"146\" y=\"163\" font-family=\"sans-serif\" font-size=\"11\" fill=\"#757575\">jawed</text>\n<text x=\"146\" y=\"178\" font-family=\"sans-serif\" font-size=\"11\" fill=\"#757575\">3 gün önce</text>\n<rect x=\"12\" y=\"209\" width=\"124\" height=\"70\" rx=\"0\" fill=\"#3C3C46\"/>\n<rect x=\"12\" y=\"209\" width=\"124\" height=\"43\" rx=\"0\" fill=\"#5A6472\"/>\n<rect x=\"12\" y=\"252\" width=\"124\" height=\"27\" fill=\"#6E5C4B\"/>\n<circle cx=\"74\" cy=\"240\" r=\"8\" fill=\"#C9A98C\"/>\n<rect x=\"98\" y=\"257\" width=\"34\" height=\"18\" rx=\"0\" fill=\"#000\" opacity=\"0.72\"/>\n<text x=\"131\" y=\"270\" text-anchor=\"end\" font-family=\"sans-serif\" font-size=\"11\" fill=\"#fff\">4:07</text>\n<text x=\"146\" y=\"225\" font-family=\"sans-serif\" font-size=\"14\" font-weight=\"600\" fill=\"#212121\">Fil ve arkadaşları</text>\n<text x=\"146\" y=\"241\" font-family=\"sans-serif\" font-size=\"14\" font-weight=\"600\" fill=\"#212121\"></text>\n<text x=\"146\" y=\"259\" font-family=\"sans-serif\" font-size=\"11\" fill=\"#757575\">jawed</text>\n<text x=\"146\" y=\"274\" font-family=\"sans-serif\" font-size=\"11\" fill=\"#757575\">1 hafta önce</text>\n<rect x=\"12\" y=\"305\" width=\"124\" height=\"70\" rx=\"0\" fill=\"#3C3C46\"/>\n<rect x=\"12\" y=\"305\" width=\"124\" height=\"43\" rx=\"0\" fill=\"#5A6472\"/>\n<rect x=\"12\" y=\"348\" width=\"124\" height=\"27\" fill=\"#6E5C4B\"/>\n<circle cx=\"74\" cy=\"336\" r=\"8\" fill=\"#C9A98C\"/>\n<rect x=\"98\" y=\"353\" width=\"34\" height=\"18\" rx=\"0\" fill=\"#000\" opacity=\"0.72\"/>\n<text x=\"131\" y=\"366\" text-anchor=\"end\" font-family=\"sans-serif\" font-size=\"11\" fill=\"#fff\">12:40</text>\n<text x=\"146\" y=\"321\" font-family=\"sans-serif\" font-size=\"14\" font-weight=\"600\" fill=\"#212121\">Bahçede bir gün</text>\n<text x=\"146\" y=\"337\" font-family=\"sans-serif\" font-size=\"14\" font-weight=\"600\" fill=\"#212121\"></text>\n<text x=\"146\" y=\"355\" font-family=\"sans-serif\" font-size=\"11\" fill=\"#757575\">jawed</text>\n<text x=\"146\" y=\"370\" font-family=\"sans-serif\" font-size=\"11\" fill=\"#757575\">2 hafta önce</text>\n<line x1=\"0\" y1=\"656\" x2=\"360\" y2=\"656\" stroke=\"#757575\" stroke-opacity=\"0.2\"/>\n<rect y=\"656\" width=\"360\" height=\"64\" fill=\"#EEEEEE\"/>\n<circle cx=\"60\" cy=\"678\" r=\"10\" fill=\"none\" stroke=\"#E53935\" stroke-width=\"2\"/>\n<text x=\"60\" y=\"704\" text-anchor=\"middle\" font-family=\"sans-serif\" font-size=\"10\" fill=\"#E53935\">İzle</text>\n<circle cx=\"180\" cy=\"678\" r=\"10\" fill=\"none\" stroke=\"#757575\" stroke-width=\"2\"/>\n<text x=\"180\" y=\"704\" text-anchor=\"middle\" font-family=\"sans-serif\" font-size=\"10\" fill=\"#757575\">Ara</text>\n<circle cx=\"300\" cy=\"678\" r=\"10\" fill=\"none\" stroke=\"#757575\" stroke-width=\"2\"/>\n<text x=\"300\" y=\"704\" text-anchor=\"middle\" font-family=\"sans-serif\" font-size=\"10\" fill=\"#757575\">Ebeveyn</text>\n</svg><svg x=\"400\" y=\"6\" width=\"360\" height=\"720\">\n<rect width=\"360\" height=\"720\" fill=\"#000\"/>\n<rect x=\"0\" y=\"258\" width=\"360\" height=\"202\" fill=\"#22252B\"/>\n<rect x=\"0\" y=\"258\" width=\"360\" height=\"121\" fill=\"#5A6472\"/>\n<rect x=\"0\" y=\"379\" width=\"360\" height=\"81\" fill=\"#6E5C4B\"/>\n<circle cx=\"180\" cy=\"348\" r=\"20\" fill=\"#C9A98C\"/>\n<text x=\"14\" y=\"34\" font-family=\"sans-serif\" font-size=\"18\" fill=\"#fff\">‹</text>\n<text x=\"40\" y=\"34\" font-family=\"sans-serif\" font-size=\"14\" font-weight=\"600\" fill=\"#fff\">Me at the zoo</text>\n<circle cx=\"180\" cy=\"359\" r=\"34\" fill=\"#fff\" opacity=\"0.92\"/>\n<polygon points=\"174,350 174,368 190,359\" fill=\"#111\"/>\n<circle cx=\"112\" cy=\"359\" r=\"14\" fill=\"none\" stroke=\"#fff\" stroke-width=\"1.5\" opacity=\"0.8\"/>\n<text x=\"112\" y=\"363\" text-anchor=\"middle\" font-family=\"sans-serif\" font-size=\"9\" fill=\"#fff\">10</text>\n<circle cx=\"248\" cy=\"359\" r=\"14\" fill=\"none\" stroke=\"#fff\" stroke-width=\"1.5\" opacity=\"0.8\"/>\n<text x=\"248\" y=\"363\" text-anchor=\"middle\" font-family=\"sans-serif\" font-size=\"9\" fill=\"#fff\">10</text>\n<rect x=\"16\" y=\"624\" width=\"328\" height=\"4\" rx=\"2\" fill=\"#ffffff\" opacity=\"0.3\"/>\n<rect x=\"16\" y=\"624\" width=\"121\" height=\"4\" rx=\"2\" fill=\"#E53935\"/>\n<circle cx=\"137\" cy=\"626.0\" r=\"6\" fill=\"#E53935\"/>\n<text x=\"16\" y=\"648\" font-family=\"sans-serif\" font-size=\"12\" font-weight=\"700\" fill=\"#fff\">0:07</text>\n<text x=\"70\" y=\"648\" font-family=\"sans-serif\" font-size=\"12\" fill=\"#ffffff\" opacity=\"0.65\">/ 0:19</text>\n<rect x=\"236\" y=\"634\" width=\"44\" height=\"24\" rx=\"2\" fill=\"#ffffff\" opacity=\"0.16\"/>\n<text x=\"258\" y=\"650\" text-anchor=\"middle\" font-family=\"sans-serif\" font-size=\"12\" font-weight=\"600\" fill=\"#fff\">1×</text>\n<rect x=\"288\" y=\"634\" width=\"56\" height=\"24\" rx=\"2\" fill=\"#E53935\" opacity=\"0.9\"/>\n<text x=\"316\" y=\"650\" text-anchor=\"middle\" font-family=\"sans-serif\" font-size=\"11\" font-weight=\"600\" fill=\"#fff\">21 dk</text>\n<text x=\"16\" y=\"696\" font-family=\"sans-serif\" font-size=\"10\" fill=\"#ffffff\" opacity=\"0.55\">kontrol katmanı 3 sn sonra kaybolur</text>\n</svg><text x=\"8\" y=\"742\" font-family=\"sans-serif\" font-size=\"11\" fill=\"#666\">feed</text><text x=\"400\" y=\"742\" font-family=\"sans-serif\" font-size=\"11\" fill=\"#666\">oynatıcı</text></svg>",
+     "caption": "C — NewPipe gibi — solda çocuk feed'i (tazelik şeridi, izleme ilerlemesi, alt navigasyon), sağda oynatıcı (hız tek dokunuşta, kalan bütçe rozeti)."
+    },
+    {
+     "type": "table",
+     "head": [
+      "Token",
+      "Değer"
+     ],
+     "rows": [
+      [
+       "Satır yüksekliği",
+       "96 dp"
+      ],
+      [
+       "Thumbnail",
+       "solda 124×70 dp"
+      ],
+      [
+       "Köşe yarıçapı",
+       "0 dp"
+      ],
+      [
+       "Tipografi",
+       "başlık 14 sp · detay 11 sp · süre 11 sp"
+      ],
+      [
+       "Yatay padding",
+       "12 dp (görsel 12 dp)"
+      ],
+      [
+       "İkon",
+       "24 dp"
+      ],
+      [
+       "Kaynak",
+       "`NP values/dimens.xml:24-46`, `list_stream_item.xml:13-21`"
+      ]
+     ]
+    },
+    {
+     "type": "divider"
+    },
+    {
+     "type": "p",
+     "text": "**D — Flow gibi** — Kart + 16 dp köşe + sıcak yüzey. 'Dizgi hatası' hissini geometri siliyor."
+    },
+    {
+     "type": "svg",
+     "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 776 744\" width=\"100%\" role=\"img\"><rect width=\"776\" height=\"744\" fill=\"none\"/><svg x=\"8\" y=\"6\" width=\"360\" height=\"720\">\n<rect width=\"360\" height=\"720\" fill=\"#FBF7F2\"/>\n<rect width=\"360\" height=\"56\" fill=\"#FBF7F2\"/>\n<text x=\"16\" y=\"36\" font-family=\"sans-serif\" font-size=\"20\" font-weight=\"700\" fill=\"#221F1A\">eytb</text>\n<rect x=\"0\" y=\"56\" width=\"360\" height=\"34\" fill=\"#EFE6DA\"/>\n<text x=\"16\" y=\"78\" font-family=\"sans-serif\" font-size=\"11\" fill=\"#6B6257\">Son güncelleme: 12 dk önce</text>\n<text x=\"344\" y=\"78\" text-anchor=\"end\" font-family=\"sans-serif\" font-size=\"11\" font-weight=\"600\" fill=\"#8A5A34\">Yeni videolar (2)</text>\n<rect x=\"12\" y=\"108\" width=\"336\" height=\"189\" rx=\"16\" fill=\"#3C3C46\"/>\n<rect x=\"12\" y=\"108\" width=\"336\" height=\"117\" rx=\"16\" fill=\"#5A6472\"/>\n<rect x=\"12\" y=\"225\" width=\"336\" height=\"72\" fill=\"#6E5C4B\"/>\n<circle cx=\"180\" cy=\"191\" r=\"23\" fill=\"#C9A98C\"/>\n<rect x=\"310\" y=\"275\" width=\"34\" height=\"18\" rx=\"4\" fill=\"#000\" opacity=\"0.72\"/>\n<text x=\"342\" y=\"286\" text-anchor=\"end\" font-family=\"sans-serif\" font-size=\"11\" font-weight=\"600\" fill=\"#fff\">0:19</text>\n<rect x=\"12\" y=\"293\" width=\"208\" height=\"4\" fill=\"#8A5A34\"/>\n<text x=\"12\" y=\"321\" font-family=\"sans-serif\" font-size=\"16\" font-weight=\"600\" fill=\"#221F1A\">Me at the zoo</text>\n<text x=\"12\" y=\"339\" font-family=\"sans-serif\" font-size=\"12\" fill=\"#6B6257\">jawed · 3 gün önce</text>\n<rect x=\"12\" y=\"359\" width=\"336\" height=\"189\" rx=\"16\" fill=\"#3C3C46\"/>\n<rect x=\"12\" y=\"359\" width=\"336\" height=\"117\" rx=\"16\" fill=\"#5A6472\"/>\n<rect x=\"12\" y=\"476\" width=\"336\" height=\"72\" fill=\"#6E5C4B\"/>\n<circle cx=\"180\" cy=\"442\" r=\"23\" fill=\"#C9A98C\"/>\n<rect x=\"310\" y=\"526\" width=\"34\" height=\"18\" rx=\"4\" fill=\"#000\" opacity=\"0.72\"/>\n<text x=\"342\" y=\"537\" text-anchor=\"end\" font-family=\"sans-serif\" font-size=\"11\" font-weight=\"600\" fill=\"#fff\">4:07</text>\n<text x=\"12\" y=\"572\" font-family=\"sans-serif\" font-size=\"16\" font-weight=\"600\" fill=\"#221F1A\">Fil ve arkadaşları</text>\n<text x=\"12\" y=\"590\" font-family=\"sans-serif\" font-size=\"12\" fill=\"#6B6257\">jawed · 1 hafta önce</text>\n<rect x=\"12\" y=\"610\" width=\"336\" height=\"189\" rx=\"16\" fill=\"#3C3C46\"/>\n<rect x=\"12\" y=\"610\" width=\"336\" height=\"117\" rx=\"16\" fill=\"#5A6472\"/>\n<rect x=\"12\" y=\"727\" width=\"336\" height=\"72\" fill=\"#6E5C4B\"/>\n<circle cx=\"180\" cy=\"693\" r=\"23\" fill=\"#C9A98C\"/>\n<rect x=\"310\" y=\"777\" width=\"34\" height=\"18\" rx=\"4\" fill=\"#000\" opacity=\"0.72\"/>\n<text x=\"342\" y=\"788\" text-anchor=\"end\" font-family=\"sans-serif\" font-size=\"11\" font-weight=\"600\" fill=\"#fff\">12:40</text>\n<text x=\"12\" y=\"823\" font-family=\"sans-serif\" font-size=\"16\" font-weight=\"600\" fill=\"#221F1A\">Bahçede bir gün</text>\n<text x=\"12\" y=\"841\" font-family=\"sans-serif\" font-size=\"12\" fill=\"#6B6257\">jawed · 2 hafta önce</text>\n<line x1=\"0\" y1=\"656\" x2=\"360\" y2=\"656\" stroke=\"#6B6257\" stroke-opacity=\"0.2\"/>\n<rect y=\"656\" width=\"360\" height=\"64\" fill=\"#FBF7F2\"/>\n<circle cx=\"60\" cy=\"678\" r=\"10\" fill=\"none\" stroke=\"#8A5A34\" stroke-width=\"2\"/>\n<text x=\"60\" y=\"704\" text-anchor=\"middle\" font-family=\"sans-serif\" font-size=\"10\" fill=\"#8A5A34\">İzle</text>\n<circle cx=\"180\" cy=\"678\" r=\"10\" fill=\"none\" stroke=\"#6B6257\" stroke-width=\"2\"/>\n<text x=\"180\" y=\"704\" text-anchor=\"middle\" font-family=\"sans-serif\" font-size=\"10\" fill=\"#6B6257\">Ara</text>\n<circle cx=\"300\" cy=\"678\" r=\"10\" fill=\"none\" stroke=\"#6B6257\" stroke-width=\"2\"/>\n<text x=\"300\" y=\"704\" text-anchor=\"middle\" font-family=\"sans-serif\" font-size=\"10\" fill=\"#6B6257\">Ebeveyn</text>\n</svg><svg x=\"400\" y=\"6\" width=\"360\" height=\"720\">\n<rect width=\"360\" height=\"720\" fill=\"#000\"/>\n<rect x=\"0\" y=\"258\" width=\"360\" height=\"202\" fill=\"#22252B\"/>\n<rect x=\"0\" y=\"258\" width=\"360\" height=\"121\" fill=\"#5A6472\"/>\n<rect x=\"0\" y=\"379\" width=\"360\" height=\"81\" fill=\"#6E5C4B\"/>\n<circle cx=\"180\" cy=\"348\" r=\"20\" fill=\"#C9A98C\"/>\n<text x=\"14\" y=\"34\" font-family=\"sans-serif\" font-size=\"18\" fill=\"#fff\">‹</text>\n<text x=\"40\" y=\"34\" font-family=\"sans-serif\" font-size=\"16\" font-weight=\"600\" fill=\"#fff\">Me at the zoo</text>\n<circle cx=\"180\" cy=\"359\" r=\"26\" fill=\"#fff\" opacity=\"0.92\"/>\n<polygon points=\"174,350 174,368 190,359\" fill=\"#111\"/>\n<circle cx=\"120\" cy=\"359\" r=\"14\" fill=\"none\" stroke=\"#fff\" stroke-width=\"1.5\" opacity=\"0.8\"/>\n<text x=\"120\" y=\"363\" text-anchor=\"middle\" font-family=\"sans-serif\" font-size=\"9\" fill=\"#fff\">10</text>\n<circle cx=\"240\" cy=\"359\" r=\"14\" fill=\"none\" stroke=\"#fff\" stroke-width=\"1.5\" opacity=\"0.8\"/>\n<text x=\"240\" y=\"363\" text-anchor=\"middle\" font-family=\"sans-serif\" font-size=\"9\" fill=\"#fff\">10</text>\n<rect x=\"16\" y=\"624\" width=\"328\" height=\"2\" rx=\"1\" fill=\"#ffffff\" opacity=\"0.3\"/>\n<rect x=\"16\" y=\"624\" width=\"121\" height=\"2\" rx=\"1\" fill=\"#8A5A34\"/>\n<circle cx=\"137\" cy=\"625.0\" r=\"6\" fill=\"#8A5A34\"/>\n<text x=\"16\" y=\"648\" font-family=\"sans-serif\" font-size=\"12\" font-weight=\"700\" fill=\"#fff\">0:07</text>\n<text x=\"70\" y=\"648\" font-family=\"sans-serif\" font-size=\"12\" fill=\"#ffffff\" opacity=\"0.65\">/ 0:19</text>\n<rect x=\"236\" y=\"634\" width=\"44\" height=\"24\" rx=\"8\" fill=\"#ffffff\" opacity=\"0.16\"/>\n<text x=\"258\" y=\"650\" text-anchor=\"middle\" font-family=\"sans-serif\" font-size=\"12\" font-weight=\"600\" fill=\"#fff\">1×</text>\n<rect x=\"288\" y=\"634\" width=\"56\" height=\"24\" rx=\"8\" fill=\"#8A5A34\" opacity=\"0.9\"/>\n<text x=\"316\" y=\"650\" text-anchor=\"middle\" font-family=\"sans-serif\" font-size=\"11\" font-weight=\"600\" fill=\"#fff\">21 dk</text>\n<text x=\"16\" y=\"696\" font-family=\"sans-serif\" font-size=\"10\" fill=\"#ffffff\" opacity=\"0.55\">kontrol katmanı 3 sn sonra kaybolur</text>\n</svg><text x=\"8\" y=\"742\" font-family=\"sans-serif\" font-size=\"11\" fill=\"#666\">feed</text><text x=\"400\" y=\"742\" font-family=\"sans-serif\" font-size=\"11\" fill=\"#666\">oynatıcı</text></svg>",
+     "caption": "D — Flow gibi — solda çocuk feed'i (tazelik şeridi, izleme ilerlemesi, alt navigasyon), sağda oynatıcı (hız tek dokunuşta, kalan bütçe rozeti)."
+    },
+    {
+     "type": "table",
+     "head": [
+      "Token",
+      "Değer"
+     ],
+     "rows": [
+      [
+       "Satır yüksekliği",
+       "270 dp"
+      ],
+      [
+       "Thumbnail",
+       "tam genişlik 336×189 dp"
+      ],
+      [
+       "Köşe yarıçapı",
+       "16 dp"
+      ],
+      [
+       "Tipografi",
+       "başlık 16 sp · detay 12 sp · süre 11 sp"
+      ],
+      [
+       "Yatay padding",
+       "12 dp (görsel 12 dp)"
+      ],
+      [
+       "İkon",
+       "24 dp"
+      ],
+      [
+       "Kaynak",
+       "`FW VideoCardStacked.kt:129-182`, `MediaBadges.kt:37-114`, `Type.kt:160-161`"
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "meta",
+   "label": "03 — Metadata",
+   "title": "Feed satırında ne yazacak",
+   "blocks": [
+    {
+     "type": "p",
+     "text": "Dördü de aynı üç şeyi gösteriyor: **tarih + süre + izleme ilerlemesi**. Fark, fazlalıkta [S3]."
+    },
+    {
+     "type": "table",
+     "head": [
+      "Alan",
+      "A",
+      "B",
+      "C",
+      "D",
+      "v1 önerim"
+     ],
+     "rows": [
+      [
+       "Görüntüleme",
+       "var",
+       "var",
+       "var",
+       "var",
+       "**hayır**"
+      ],
+      [
+       "Göreli tarih",
+       "var",
+       "var",
+       "var",
+       "var",
+       "**evet**"
+      ],
+      [
+       "Süre rozeti",
+       "var",
+       "var",
+       "var",
+       "var",
+       "**evet** (erişilebilirlik metnine dâhil)"
+      ],
+      [
+       "İzleme ilerlemesi",
+       "var",
+       "4 dp",
+       "4 dp",
+       "3 dp",
+       "**evet**"
+      ],
+      [
+       "Kanal adı",
+       "var",
+       "ayrı satır",
+       "ayrı satır",
+       "ayrı satır",
+       "**evet**, tek satır"
+      ],
+      [
+       "Kanal avatarı",
+       "var",
+       "27 dp",
+       "yok",
+       "40 dp",
+       "**hayır**"
+      ]
+     ],
+     "caption": "Not: 'NewPipe'ta görüntüleme/tarih yok' yanlıştı — var. NewPipe'ta eksik olan avatar."
+    }
+   ]
+  },
+  {
+   "id": "player",
+   "label": "04 — Oynatıcı",
+   "title": "Kontrol katmanı",
+   "blocks": [
+    {
+     "type": "p",
+     "text": "Ürün sahibi hızı istedi. İstemcilerde en ucuz iyi yer [S1][S4]: **alt sağda `1×` düğmesi**, menüde saklı değil. Flow'un süre hapı fikri değerli: dokununca geçen ↔ kalan döner — bizde bu, videonun süresi ile **kalan bütçe** arasında geçiş olabilir."
+    },
+    {
+     "type": "table",
+     "head": [
+      "Üslup",
+      "Bar",
+      "±10 sn",
+      "Otomatik gizlenme"
+     ],
+     "rows": [
+      [
+       "A YouTube",
+       "2 dp",
+       "yalnız çift dokunma",
+       "3 sn"
+      ],
+      [
+       "B LibreTube",
+       "2 dp",
+       "42 dp daireler",
+       "2 sn"
+      ],
+      [
+       "C NewPipe",
+       "kalın (seekbar)",
+       "35 dp metin düğmeleri",
+       "2 sn"
+      ],
+      [
+       "D Flow",
+       "3 dp",
+       "48/36 dp yüzen hap",
+       "3 sn"
+      ]
+     ]
+    },
+    {
+     "type": "callout",
+     "tone": "warn",
+     "title": "Bir karar gerekiyor",
+     "text": "±10 sn **görünür düğme** olarak kalsın mı? Agent'ın notu: 'çocuk jesti keşfetmez'. Görünür tutmak kalabalık yapar, gizlemek keşfedilmez bırakır. Ben görünürden yanayım."
+    }
+   ]
+  },
+  {
+   "id": "q",
+   "label": "05 — Sorular",
+   "title": "Sana sorduklarım",
+   "blocks": [
+    {
+     "type": "list",
+     "items": [
+      "**Hangi üslup?** A / B / C / D — ya da karışım (\"A feed + D oynatıcı\").",
+      "**Görüntüleme sayısını** gerçekten atalım mı? YouTube'da var; çocuk için gürültü olabilir, ama 'popüler mi' sinyali de olabilir.",
+      "**Kanal avatarı** atılsın mı? 5–10 kanallık allowlist'te gereksiz görünüyor.",
+      "**±10 sn görünür düğme** mi, jest mi?",
+      "**Dinamik renk** (duvar kağıdından renk) açık mı olsun, kapalı mı? Kapalıysa marka rengi sabit kalır.",
+      "**Karanlık mod** varsayılanı: sistem / açık / koyu?"
+     ]
+    },
+    {
+     "type": "callout",
+     "tone": "note",
+     "title": "Cevabı nasıl vereceksin",
+     "text": "Sohbette \"B\" ya da \"A feed + D oynatıcı\" yazman yeterli. Seçtiğin üslubun token'ları doğrudan tasarım dokümanına ve koda gider."
+    }
+   ]
+  }
+ ],
+ "sources": [
+  {
+   "text": "Görsel dil token'ları (path:line ile)",
+   "url": "docs/research/ui-variant-design-languages.md",
+   "why": "bu raporun tüm sayıları buradan"
+  },
+  {
+   "text": "İstemci UI yapısı karşılaştırması",
+   "url": "docs/research/yt-clients-ui.md",
+   "why": "navigasyon ve ekran envanteri"
+  },
+  {
+   "text": "Özellik matrisi",
+   "url": "docs/research/yt-clients-features.md",
+   "why": "hangi özellik var/yok"
+  },
+  {
+   "text": "Ekran planı",
+   "url": "docs/design/v1-screens.md",
+   "why": "5 ekran ve ilkeler"
+  }
+ ],
+ "provenance": [
+  {
+   "label": "Mockup'lar",
+   "text": "`reports/ui-variants/build_spec.py` tarafından, araştırma notundaki token'lardan üretildi; elle çizilmedi."
+  },
+  {
+   "label": "Token'lar",
+   "text": "`docs/research/ui-variant-design-languages.md` — her sayı `path:line` ile."
+  },
+  {
+   "label": "Sınır",
+   "text": "Korpusta YouTube uygulaması yok; A'nın sayıları NewPipe'ın tam kanamalı kartından ve M3'ten, `(unverified)` işaretli."
+  }
+ ]
+}
