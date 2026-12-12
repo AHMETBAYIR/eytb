@@ -19,6 +19,17 @@ newpipeExtractor = "v0.27.1"
 # Only these artifacts may be declared — never media3-cast (proprietary Google Cast
 # SDK) and never media3-decoder-ffmpeg (non-free). Both are F-Droid rejections.
 media3 = "1.11.1"
+# Yerel arama indeksi (ADR-0003; docs/research/ticket-06-local-index.md §1.4).
+# 2.8.x çizgisi FTS4'ü `room-common` içindeki `@Fts4` ile destekliyor; yayınlanmış
+# hiçbir Room'da `@Fts5` yok ve platform SQLite'ında fts5 modülü yok.
+room = "2.8.5"
+# KSP **Kotlin sürümüne kilitlidir**: `kotlin` bump edilirse bu satır da aynı anda
+# bump edilmeli, yoksa build "ksp version is not compatible with Kotlin" ile düşer.
+ksp = "2.2.20-2.0.4"
+# Cihaz (instrumentation) testleri: FTS4'ün gerçek Android SQLite'ında davranışı.
+androidxTestRunner = "1.6.2"
+androidxTestCore = "1.6.1"
+androidxTestJunit = "1.2.1"
 
 [libraries]
 androidx-activity-compose = { module = "androidx.activity:activity-compose", version.ref = "activityCompose" }
@@ -39,6 +50,11 @@ androidx-media3-ui = { module = "androidx.media3:media3-ui", version.ref = "medi
 androidx-media3-transformer = { module = "androidx.media3:media3-transformer", version.ref = "media3" }
 androidx-media3-datasource = { module = "androidx.media3:media3-datasource", version.ref = "media3" }
 androidx-media3-datasource-okhttp = { module = "androidx.media3:media3-datasource-okhttp", version.ref = "media3" }
+androidx-room-runtime = { module = "androidx.room:room-runtime", version.ref = "room" }
+androidx-room-compiler = { module = "androidx.room:room-compiler", version.ref = "room" }
+androidx-test-core = { module = "androidx.test:core", version.ref = "androidxTestCore" }
+androidx-test-runner = { module = "androidx.test:runner", version.ref = "androidxTestRunner" }
+androidx-test-ext-junit = { module = "androidx.test.ext:junit", version.ref = "androidxTestJunit" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }
@@ -46,3 +62,4 @@ android-library = { id = "com.android.library", version.ref = "agp" }
 kotlin-android = { id = "org.jetbrains.kotlin.android", version.ref = "kotlin" }
 kotlin-compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }
 kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }
+ksp = { id = "com.google.devtools.ksp", version.ref = "ksp" }

@@ -3,6 +3,12 @@ name: canary
 # Ticket 01 / ADR-0002: the project's health depends on a maintenance rhythm, not
 # on a feature set. This is the rhythm — a daily proof that the pinned extractor
 # still works against YouTube.
+#
+# It is also the release brake. The workflow answers two questions every day:
+#   1. does the extractor version pinned in gradle/libs.versions.toml still work?
+#   2. if that pin has moved since the last release tag, is it safe to ship?
+# A pin that moved without a green canary is not a release candidate, and this
+# workflow says so in words that name the next action (docs/release-runbook.md).
 on:
   schedule:
     # Daily at 03:23 UTC (off the hour on purpose).
@@ -24,6 +30,11 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          # Release tags are the baseline the pin gate compares against, so the
+          # clone needs them. No GitHub API calls anywhere in this workflow: the
+          # gate must not depend on rate limits or on a token being present.
+          fetch-depth: 0
 
       - name: Set up JDK 21
         uses: actions/setup-java@v4
@@ -42,8 +53,79 @@ jobs:
           test -n "$ANDROID_HOME"
           echo "sdk.dir=$ANDROID_HOME" > local.properties
 
+      # Read the pin, and the versionCode that is supposed to move with it. Both
+      # are parsed as text on purpose: F-Droid scrapes these same literals, and
+      # a computed version number would break its update checker too.
+      - name: Read the pinned extractor version
+        id: pin
+        run: |
+          set -euo pipefail
+          pin=$(sed -n 's/^newpipeExtractor[[:space:]]*=[[:space:]]*"\([^"]*\)".*$/\1/p' \
+                  gradle/libs.versions.toml | head -n 1)
+          code=$(sed -n 's/^[[:space:]]*versionCode[[:space:]]*=[[:space:]]*\([0-9][0-9]*\).*$/\1/p' \
+                    app/build.gradle.kts | head -n 1)
+          if [ -z "${pin:-}" ]; then
+            echo "::error title=Extractor pin unreadable::gradle/libs.versions.toml has no newpipeExtractor = \"...\" line. Fix the catalog before anything else."
+            exit 1
+          fi
+          echo "pin=$pin" >> "$GITHUB_OUTPUT"
+          echo "version_code=${code:-unknown}" >> "$GITHUB_OUTPUT"
+          echo "pinned extractor: $pin   versionCode: ${code:-unknown}"
+
+      # What the last released tag shipped. That is the baseline a pin change is
+      # measured against: if a pin reaches users, it is in a release tag.
+      - name: Read the last release baseline
+        id: baseline
+        run: |
+          set -euo pipefail
+          tag=$(git describe --tags --abbrev=0 --match 'v[0-9]*' 2>/dev/null || true)
+          base_pin=""
+          base_code=""
+          if [ -n "$tag" ]; then
+            base_pin=$(git show "$tag:gradle/libs.versions.toml" 2>/dev/null \
+              | sed -n 's/^newpipeExtractor[[:space:]]*=[[:space:]]*"\([^"]*\)".*$/\1/p' | head -n 1 || true)
+            base_code=$(git show "$tag:app/build.gradle.kts" 2>/dev/null \
+              | sed -n 's/^[[:space:]]*versionCode[[:space:]]*=[[:space:]]*\([0-9][0-9]*\).*$/\1/p' | head -n 1 || true)
+          fi
+          {
+            echo "tag=$tag"
+            echo "base_pin=$base_pin"
+            echo "base_code=$base_code"
+          } >> "$GITHUB_OUTPUT"
+          if [ -n "$tag" ]; then
+            echo "last release: $tag (extractor ${base_pin:-unknown}, versionCode ${base_code:-unknown})"
+          else
+            echo "last release: none (no v* tags reachable from this commit) — pin gate has no baseline yet"
+          fi
+
       # Any extraction failure throws out of CanaryCheck.run(), the JVM exits
       # non-zero, and this job goes red. The green path prints the exact
       # extractor version the canary ran against.
       - name: Run the extractor canary
-        run: ./gradlew --no-daemon --stacktrace :canary:run
+        id: canary
+        run: ./gradlew --no-daemon --stacktrace :canary:run 2>&1 | tee canary.log
+
+      # Fail loudly, and in plain language, when the pin moved without proof.
+      # Runs even after a red canary: a red run must still explain itself.
+      - name: Extractor pin gate
+        id: gate
+        if: always()
+        env:
+          PIN: ${{ steps.pin.outputs.pin }}
+          VERSION_CODE: ${{ steps.pin.outputs.version_code }}
+          BASELINE_TAG: ${{ steps.baseline.outputs.tag }}
+          BASELINE_PIN: ${{ steps.baseline.outputs.base_pin }}
+          BASELINE_CODE: ${{ steps.baseline.outputs.base_code }}
+          CANARY_OUTCOME: ${{ steps.canary.outcome }}
+        run: bash .github/scripts/canary-pin-gate.sh
+
+      # Keep the log even on failure: the next person debugging a red day needs
+      # to see which assertion threw, not a truncated job view.
+      - name: Upload canary log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: canary-log-${{ github.run_id }}
+          path: canary.log
+          if-no-files-found: warn
+          retention-days: 14

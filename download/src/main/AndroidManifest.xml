@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  İndirme servisinin izinleri ve bildirimi.
+
+  Kaynak: docs/research/ticket-09-10-downloads.md §3.1 (izin tablosu) ve §3.4 (tip seçimi).
+
+  targetSdk 36 sertleşmesi (Android 14+):
+  - Manifest'te `foregroundServiceType` yoksa `startForeground()` →
+    `MissingForegroundServiceTypeException`.
+  - Tip bildirilmiş ama `FOREGROUND_SERVICE_DATA_SYNC` izni yoksa `SecurityException`.
+  İkisi de **ilk indirmede** patlar, açılışta değil — bu yüzden ikisi burada birlikte duruyor.
+
+  Bilerek YOK: READ_EXTERNAL_STORAGE / WRITE_EXTERNAL_STORAGE / MANAGE_EXTERNAL_STORAGE
+  (uygulamaya özel dizin, depolama izni istemiyor), RECEIVE_BOOT_COMPLETED (Android 15+
+  `dataSync` FGS'i boot alıcısından başlatılamaz), WAKE_LOCK (gerekmiyor: FGS süreç canlı
+  tutuyor), RECEIVE_SANDBOX.
+-->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <!-- API 34+: dataSync tipi için zorunlu. İndirme **ve** mux aynı serviste (§3.4). -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <!-- API 33+: izin verilmezse indirme sürer ama bildirim görünmez. :app runtime'da ister. -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
+    <application>
+        <!--
+          `exported="false"`: dış kontrol yüzeyi yok = bypass yüzeyi yok. İptal, bildirimden
+          `PendingIntent.getService` ile geliyor (ayrı bir dışa açık receiver yok).
+        -->
+        <service
+            android:name="dev.eytb.download.DownloadService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+    </application>
+
+</manifest>

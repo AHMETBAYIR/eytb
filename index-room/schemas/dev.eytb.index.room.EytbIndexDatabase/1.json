@@ -1,0 +1,285 @@
+{
+  "formatVersion": 1,
+  "database": {
+    "version": 1,
+    "identityHash": "1eabb19a091f124dde8363ed6fa93331",
+    "entities": [
+      {
+        "tableName": "channel",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`channel_id` TEXT NOT NULL, `name` TEXT NOT NULL, `avatar_url` TEXT, `handle` TEXT, `added_at` INTEGER NOT NULL, `removed_at` INTEGER, `index_state` TEXT NOT NULL, `index_target` INTEGER NOT NULL, `indexed_count` INTEGER NOT NULL, `index_cursor` TEXT, `index_cursor_at` INTEGER, `index_started_at` INTEGER, `index_error` TEXT, `index_attempts` INTEGER NOT NULL, `last_refresh_at` INTEGER, `last_success_at` INTEGER, PRIMARY KEY(`channel_id`))",
+        "fields": [
+          {
+            "fieldPath": "channelId",
+            "columnName": "channel_id",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "name",
+            "columnName": "name",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "avatarUrl",
+            "columnName": "avatar_url",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "handle",
+            "columnName": "handle",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "addedAt",
+            "columnName": "added_at",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "removedAt",
+            "columnName": "removed_at",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "indexState",
+            "columnName": "index_state",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "indexTarget",
+            "columnName": "index_target",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "indexedCount",
+            "columnName": "indexed_count",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "indexCursor",
+            "columnName": "index_cursor",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "indexCursorAt",
+            "columnName": "index_cursor_at",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "indexStartedAt",
+            "columnName": "index_started_at",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "indexError",
+            "columnName": "index_error",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "indexAttempts",
+            "columnName": "index_attempts",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "lastRefreshAt",
+            "columnName": "last_refresh_at",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "lastSuccessAt",
+            "columnName": "last_success_at",
+            "affinity": "INTEGER"
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "channel_id"
+          ]
+        }
+      },
+      {
+        "tableName": "video",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `video_id` TEXT NOT NULL, `channel_id` TEXT NOT NULL, `title` TEXT NOT NULL, `title_folded` TEXT NOT NULL, `duration_s` INTEGER, `thumbnail_url` TEXT, `uploaded_at` INTEGER, `uploaded_text` TEXT, `uploaded_precise` INTEGER NOT NULL, `is_short` INTEGER, `owner_verified` INTEGER NOT NULL, `first_seen_at` INTEGER NOT NULL, `last_seen_at` INTEGER NOT NULL, FOREIGN KEY(`channel_id`) REFERENCES `channel`(`channel_id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+        "fields": [
+          {
+            "fieldPath": "id",
+            "columnName": "id",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "videoId",
+            "columnName": "video_id",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "channelId",
+            "columnName": "channel_id",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "title",
+            "columnName": "title",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "titleFolded",
+            "columnName": "title_folded",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "durationSeconds",
+            "columnName": "duration_s",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "thumbnailUrl",
+            "columnName": "thumbnail_url",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "uploadedAt",
+            "columnName": "uploaded_at",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "uploadedText",
+            "columnName": "uploaded_text",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "uploadedPrecise",
+            "columnName": "uploaded_precise",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "isShort",
+            "columnName": "is_short",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "ownerVerified",
+            "columnName": "owner_verified",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "firstSeenAt",
+            "columnName": "first_seen_at",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "lastSeenAt",
+            "columnName": "last_seen_at",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": true,
+          "columnNames": [
+            "id"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_video_video_id",
+            "unique": true,
+            "columnNames": [
+              "video_id"
+            ],
+            "orders": [],
+            "createSql": "CREATE UNIQUE INDEX IF NOT EXISTS `index_video_video_id` ON `${TABLE_NAME}` (`video_id`)"
+          },
+          {
+            "name": "idx_video_feed",
+            "unique": false,
+            "columnNames": [
+              "uploaded_at",
+              "id"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `idx_video_feed` ON `${TABLE_NAME}` (`uploaded_at`, `id`)"
+          },
+          {
+            "name": "idx_video_channel_feed",
+            "unique": false,
+            "columnNames": [
+              "channel_id",
+              "uploaded_at",
+              "id"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `idx_video_channel_feed` ON `${TABLE_NAME}` (`channel_id`, `uploaded_at`, `id`)"
+          }
+        ],
+        "foreignKeys": [
+          {
+            "table": "channel",
+            "onDelete": "CASCADE",
+            "onUpdate": "NO ACTION",
+            "columns": [
+              "channel_id"
+            ],
+            "referencedColumns": [
+              "channel_id"
+            ]
+          }
+        ]
+      },
+      {
+        "tableName": "video_fts",
+        "createSql": "CREATE VIRTUAL TABLE IF NOT EXISTS `${TABLE_NAME}` USING FTS4(`title_folded` TEXT NOT NULL, tokenize=unicode61 `remove_diacritics=1`, content=`video`)",
+        "fields": [
+          {
+            "fieldPath": "titleFolded",
+            "columnName": "title_folded",
+            "affinity": "TEXT",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": true,
+          "columnNames": [
+            "rowid"
+          ]
+        },
+        "ftsVersion": "FTS4",
+        "ftsOptions": {
+          "tokenizer": "unicode61",
+          "tokenizerArgs": [
+            "remove_diacritics=1"
+          ],
+          "contentTable": "video",
+          "languageIdColumnName": "",
+          "matchInfo": "FTS4",
+          "notIndexedColumns": [],
+          "prefixSizes": [],
+          "preferredOrder": "ASC"
+        },
+        "contentSyncTriggers": [
+          "CREATE TRIGGER IF NOT EXISTS room_fts_content_sync_video_fts_BEFORE_UPDATE BEFORE UPDATE ON `video` BEGIN DELETE FROM `video_fts` WHERE `docid`=OLD.`rowid`; END",
+          "CREATE TRIGGER IF NOT EXISTS room_fts_content_sync_video_fts_BEFORE_DELETE BEFORE DELETE ON `video` BEGIN DELETE FROM `video_fts` WHERE `docid`=OLD.`rowid`; END",
+          "CREATE TRIGGER IF NOT EXISTS room_fts_content_sync_video_fts_AFTER_UPDATE AFTER UPDATE ON `video` BEGIN INSERT INTO `video_fts`(`docid`, `title_folded`) VALUES (NEW.`rowid`, NEW.`title_folded`); END",
+          "CREATE TRIGGER IF NOT EXISTS room_fts_content_sync_video_fts_AFTER_INSERT AFTER INSERT ON `video` BEGIN INSERT INTO `video_fts`(`docid`, `title_folded`) VALUES (NEW.`rowid`, NEW.`title_folded`); END"
+        ]
+      }
+    ],
+    "setupQueries": [
+      "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '1eabb19a091f124dde8363ed6fa93331')"
+    ]
+  }
+}

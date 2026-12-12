@@ -1,0 +1,107 @@
+# fdroiddata metadata draft for dev.eytb — DRAFT, not submitted yet.
+#
+# This file is the future `metadata/dev.eytb.yml` of the fdroiddata merge request
+# (gitlab.com/fdroid/fdroiddata). It lives here so the recipe is reviewed with the
+# code it describes. Key names and value shapes below were checked on 2026-12-12
+# against:
+#   * f-droid.org/en/docs/Build_Metadata_Reference/  (Binaries, AllowedAPKSigningKeys,
+#     AutoUpdateMode, UpdateCheckMode, Builds.*)
+#   * live fdroiddata recipes: org.schabi.newpipe.yml, com.github.libretube.yml
+#     (gitlab.com/fdroid/fdroiddata/-/raw/master/metadata/...)
+#
+# Submission preconditions (see docs/release-runbook.md, "Before the fdroiddata MR"):
+#   * a tagged release built from a clean tree, with fastlane metadata inside the tag;
+#   * a real SHA-256 signing-certificate fingerprint in AllowedAPKSigningKeys;
+#   * `buildToolsVersion = "35.0.0"` removed from app/build.gradle.kts — a pin that
+#     only exists on the author's machine cannot be satisfied by the buildserver.
+
+# Anti-feature vocabulary is fixed. NonFreeNet is mandatory for us: the app depends
+# entirely on YouTube (InnerTube) and there is no free network service to point it at.
+# Tracking/Ads/NonFreeDep/TetheredNet do NOT apply and declaring them would be wrong.
+AntiFeatures:
+  NonFreeNet:
+    en-US: Depends on YouTube for videos.
+
+Categories:
+  - Internet
+  - Multimedia
+  - Online Media Player
+
+# F-Droid only accepts SPDX-ish identifiers it knows. This one matches LICENSE and
+# the file headers; the extractor is GPL-3.0 too, so this is not a choice.
+License: GPL-3.0-or-later
+
+AuthorName: "<TODO: maintainer name>"
+WebSite: "<TODO: https://github.com/<org>/eytb>"
+SourceCode: "<TODO: https://github.com/<org>/eytb>"
+IssueTracker: "<TODO: https://github.com/<org>/eytb/issues>"
+Changelog: "<TODO: https://github.com/<org>/eytb/releases>"
+
+# Shown as the app label when the metadata has no name; matches @string/app_name.
+AutoName: eytb
+
+RepoType: git
+Repo: "<TODO: https://github.com/<org>/eytb.git>"
+
+# One entry per release. versionName/versionCode must be literals in the tagged
+# commit (F-Droid scrapes the build files and never runs build code), and
+# `commit` must be the full 40-character hash — branch or tag names are rejected.
+# `subdir: app` because that is the module whose build.gradle.kts carries the
+# version numbers (same layout as NewPipe and LibreTube).
+# `gradle: - "yes"` runs the wrapper's assembleRelease on the buildserver, which
+# substitutes `gradlew-fdroid` and verifies the distribution named in
+# gradle/wrapper/gradle-wrapper.properties against its own transparency log.
+Builds:
+  - versionName: '0.1.0'
+    versionCode: 1
+    # TODO: re-pin to the tagged release commit (v0.1.0) before submitting.
+    # a146ba08468147b3218d3de0803c66a4a6ede406 was HEAD when this draft was written
+    # (2026-12-12); never submit a commit that is not the tag.
+    commit: a146ba08468147b3218d3de0803c66a4a6ede406
+    subdir: app
+    gradle:
+      - "yes"
+
+# Where the APK we published actually is. F-Droid downloads it, compares it with its
+# own rebuild of the commit above, and — if they match — publishes OUR file instead
+# of signing one itself ("F-Droid will use upstream binaries if the verification
+# succeeded", Build Metadata Reference). %v = versionName, %c = versionCode.
+# Remove this key and F-Droid falls back to signing with its own key, which locks
+# every existing user out of our signature. See docs/research/ticket-11 §1.3.
+Binaries: "<TODO: https://github.com/<org>/eytb/releases/download/v%v/eytb-%v.apk>"
+
+# The fingerprint(s) our APKs are allowed to be signed with: lowercase hex SHA-256 of
+# the signing certificate, no colons, no spaces. Anything signed by another key is
+# not published. Get it with the command in the placeholder and paste the value here
+# AND in the README (users are told to compare it before installing).
+AllowedAPKSigningKeys:
+  - "<TODO: apksigner verify --print-certs eytb-<X.Y.Z>.apk | sed -n 's/^Signer #1 certificate SHA-256 digest: //p'>"
+
+# Auto-add a Builds block when UpdateCheckMode sees a new tag; with UpdateCheckMode
+# Tags this must be plain `Version`, no pattern.
+AutoUpdateMode: Version
+
+# Tags are the release markers (`v0.1.0`, `v0.1.1`, ...). The regex requires the tag
+# to END in a digit, which is why versionName is bumped before tagging and why tag
+# names must never change shape.
+UpdateCheckMode: Tags .*[0-9]$
+
+CurrentVersion: '0.1.0'
+CurrentVersionCode: 1
+
+# Keep the last N versions in the archive; older APKs are pruned.
+ArchivePolicy: 3
+
+# Reviewers read this. Keep it factual and keep the "no analytics" claim true:
+# if a crash reporter or an update ping is ever added, this file becomes a lie.
+MaintainerNotes: |
+  Playback depends on NewPipeExtractor, consumed as a versioned JitPack dependency.
+  Extractor bumps are patch releases; the daily canary (GitHub Actions, workflow
+  "canary") proves them against the real YouTube before anything is tagged.
+  Content gate is fail-closed: unknown or unverifiable content is refused, never
+  allowed. No analytics, no crash reporting, no accounts, no ads, no auto-updater
+  (the app never requests REQUEST_INSTALL_PACKAGES).
+  The PIN protects the app, not the device: clearing app data resets it. This is
+  documented in the description on purpose.
+  Known pre-submission task: app/build.gradle.kts pins buildToolsVersion = "35.0.0";
+  it must be dropped before the first fdroiddata build.

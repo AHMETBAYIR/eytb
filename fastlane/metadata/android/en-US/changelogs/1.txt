@@ -1,0 +1,8 @@
+First release (0.1.0).
+
+- Only the channels a parent approves. The limit is enforced on every route: shared link, notification, recommendation, playlist and a file already on the device.
+- Daily minute budget and daily schedule window. Watching a downloaded video spends the budget too.
+- Parent PIN with a persistent attempt ladder and re-lock after the app has been in the background.
+- No analytics, no crash reporting, no accounts, no ads.
+
+Extraction: NewPipeExtractor v0.27.1

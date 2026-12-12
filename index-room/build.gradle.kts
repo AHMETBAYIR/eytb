@@ -1,6 +1,7 @@
 plugins {
     alias(libs.plugins.android.library)
     alias(libs.plugins.kotlin.android)
+    alias(libs.plugins.ksp)
 }
 
 // Yerel arama indeksinin Android/Room implementasyonu.
@@ -11,7 +12,10 @@ plugins {
 //
 // FTS kararı (cihazda ölçüldü, docs/research/ticket-06-local-index.md):
 // **FTS4 + unicode61 + katlanmış gölge sütun**. FTS5 bu cihazda yok
-// ("no such module: fts5", Android 16 / API 36).
+// ("no such module: fts5", Android 16 / API 36, SQLite 3.50.6).
+//
+// Backfill kuralları (`dev.eytb.index.backfill`) bilinçli olarak Room'a değmiyor:
+// `:index-room:test` içinde JVM'de, emülatörsüz koşuyorlar.
 android {
     namespace = "dev.eytb.index.room"
     compileSdk = 36
@@ -19,6 +23,7 @@ android {
 
     defaultConfig {
         minSdk = 26
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     compileOptions {
@@ -33,11 +38,29 @@ kotlin {
     }
 }
 
+ksp {
+    // Şema dışa aktarımı: cihaz doğrulaması ve ileride migration'lar bu JSON'daki
+    // DDL'den okunur. Dizin commit'lenir (rapor §8, "Room notları").
+    arg("room.schemaLocation", "$projectDir/schemas")
+}
+
 dependencies {
     api(project(":data-index"))
+
+    implementation(libs.androidx.room.runtime)
+    ksp(libs.androidx.room.compiler)
 
     testImplementation(platform(libs.junit.bom))
     testImplementation(libs.junit.jupiter)
     testRuntimeOnly(libs.junit.platform.launcher)
     testImplementation(kotlin("test"))
+
+    // Cihaz testi: Room'un ürettiği FTS4 şeması gerçek Android SQLite'ında çalışıyor mu.
+    androidTestImplementation(libs.androidx.test.core)
+    androidTestImplementation(libs.androidx.test.runner)
+    androidTestImplementation(libs.androidx.test.ext.junit)
+}
+
+tasks.withType<Test>().configureEach {
+    useJUnitPlatform()
 }

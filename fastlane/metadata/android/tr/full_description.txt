@@ -1,0 +1,17 @@
+<b>eytb, çocuğunuzun tabletinde yalnızca sizin izin verdiğiniz YouTube kanallarını açar.</b>
+
+İlk açılışta bir ebeveyn PIN'i belirlersiniz ve izin verdiğiniz kanalları listeye eklersiniz. Çocuk modunda uygulama normal bir video istemcisi gibi çalışır: akışta ve aramada yalnızca o kanalları görür, yalnızca onların videolarını oynatabilir.
+
+<b>Sınır gerçek bir sınırdır.</b> Listede olmayan bir kanalın videosu hiçbir yoldan açılmaz — paylaşılan bağlantı, bildirim, öneri, oynatma listesi ya da cihaza indirilmiş dosya fark etmez. Uygulama karar veremediğinde (ağ hatası, YouTube tarafında bir değişiklik, bozuk indeks) oynatmayı reddeder; belirsizlik hiçbir zaman çocuğun lehine çözülmez.
+
+<b>Günlük bütçe ve program penceresi.</b> Dakika cinsinden günlük bir süre ve haftanın her günü için izin verilen saatler tanımlarsınız. İndirilmiş bir videoyu izlemek de bütçeden düşer; indirmek bir yetki değildir.
+
+<b>İki sınırı baştan söylüyoruz:</b>
+<ul>
+<li>Uygulama videoları YouTube'dan alır. YouTube özgür olmayan bir hizmettir; uygulama hesapsız, reklamsız ve izlemesiz çalışsa da ona bağlıdır. YouTube kendi tarafında bir şeyi değiştirdiğinde oynatma geçici olarak durabilir — bu durumda uygulama yanlış içerik göstermek yerine reddeder, ayarlarınız ve indirmeleriniz yerinde kalır.</li>
+<li>PIN uygulamayı korur, cihazı korumaz. Android Ayarları'na erişebilen biri uygulama verisini temizlerse PIN, kanal listesi ve bütçe silinir. eytb bir cihaz denetim aracı değildir; çocuğun cihazın tamamında yapabileceklerini kısıtlamaz.</li>
+</ul>
+
+<b>Gizlilik yapısal bir iddia:</b> analitik yok, çökme raporlama yok, hesap yok, reklam yok. Uygulamanın sizin hakkınızda toplayıp gönderebileceği bir veri yoktur.
+
+Video alma işini NewPipeExtractor yapar; uygulama arayüzü özgün ve Compose ile yazıldı. Lisans GPL-3.0-or-later: kaynak kodu açıktır ve bu sayfadaki "Kaynak kodu" bağlantısından indirilebilir. NewPipeExtractor ve LibreTube katkıcılarına teşekkürler.

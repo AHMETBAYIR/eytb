@@ -1,0 +1,8 @@
+İlk sürüm (0.1.0).
+
+- Yalnızca ebeveynin onayladığı kanallar. Sınır her yolda uygulanır: paylaşılan bağlantı, bildirim, öneri, oynatma listesi ve cihazdaki indirme.
+- Günlük dakika bütçesi ve günlük program penceresi. İndirilen videoyu izlemek de bütçeden düşer.
+- Ebeveyn PIN'i; kalıcı deneme merdiveni ve arka planda kaldıktan sonra yeniden kilitlenme.
+- Analitik yok, çökme raporlama yok, hesap yok, reklam yok.
+
+Video alma: NewPipeExtractor v0.27.1

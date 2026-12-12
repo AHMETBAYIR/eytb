@@ -1,0 +1,131 @@
+package dev.eytb.index.room
+
+import androidx.room.ColumnInfo
+import androidx.room.Dao
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.Query
+import androidx.room.Update
+
+/** Arama sonucu satırı — FTS isabetinden gelen, gösterim için gereken en az alan. */
+data class SearchRow(
+    @ColumnInfo(name = "video_id")
+    val videoId: String,
+    @ColumnInfo(name = "channel_id")
+    val channelId: String,
+    val title: String,
+    @ColumnInfo(name = "duration_s")
+    val durationSeconds: Long?,
+    @ColumnInfo(name = "thumbnail_url")
+    val thumbnailUrl: String?,
+    @ColumnInfo(name = "is_short")
+    val isShort: Boolean?,
+)
+
+/**
+ * İndeksin tek SQL yüzeyi.
+ *
+ * Yazma yolu **daima `video` tablosundan** geçer; `video_fts`'e doğrudan yazılmaz —
+ * Room'un harici-içerik senkron trigger'ları indeksi kendisi günceller.
+ *
+ * `ON CONFLICT … DO UPDATE` **kullanılmıyor**: upsert sözdizimi SQLite **3.24.0**
+ * (2018) ile geldi, API 26 ise **3.18.2** taşıyor (rapor §1.1b) → minSdk 26'da
+ * sözdizimi hatası olurdu. Idempotens `INSERT OR IGNORE` ile sağlanıyor; bu komut
+ * her API seviyesinde var.
+ */
+@Dao
+interface IndexDao {
+
+    /**
+     * **kanal allowlist** içindeki videolarda yerel arama.
+     *
+     * `:matchQuery` mutlaka [dev.eytb.index.TurkishFold.toMatchQuery]'den geçmiş olmalı:
+     * katlama çıktısı yalnızca `[a-z0-9 ]` içerdiği için FTS operatörleri (`*`, `"`,
+     * `NEAR`, `OR`, `-`) kullanıcı girdisinden **yapısal olarak** sızamaz.
+     * Değer ayrıca bağlı parametre (`:matchQuery`) — SQL enjeksiyonu da mümkün değil.
+     *
+     * Filtre yok, JOIN yok, "removed_at IS NULL" yok: allowlist dışı kanalın videoları
+     * zaten silinmiş durumda (rapor §6.2 — filtre, kapıyı atlamayı kolaylaştırırdı).
+     */
+    @Query(
+        """
+        SELECT v.video_id, v.channel_id, v.title, v.duration_s, v.thumbnail_url, v.is_short
+        FROM video_fts
+        JOIN video AS v ON v.id = video_fts.rowid
+        WHERE video_fts MATCH :matchQuery
+        ORDER BY v.uploaded_at DESC, v.id DESC
+        LIMIT :limit
+        """,
+    )
+    fun search(matchQuery: String, limit: Int): List<SearchRow>
+
+    /**
+     * Kapının **isteksiz ret** yolu: sahip oynatma yanıtıyla teyit edilmişse kanal kimliği.
+     *
+     * Yalnız `owner_verified = 1` satırlar döner; kanal listesinden yazılmış (teyitsiz)
+     * bir satır buradan **görünmez**, çünkü hatalı atıf hızlı-ret yolunda *yanlış ret*
+     * üretirdi (rapor §7.2).
+     */
+    @Query("SELECT channel_id FROM video WHERE video_id = :videoId AND owner_verified = 1 LIMIT 1")
+    fun verifiedChannelOf(videoId: String): String?
+
+    /** Aynı sayfada daha önce indekslenmiş satırları tek sorguda bulur (durdurma kuralı). */
+    @Query("SELECT video_id FROM video WHERE video_id IN (:videoIds)")
+    fun knownAmong(videoIds: List<String>): List<String>
+
+    /**
+     * Idempotent toplu yazma. Var olan `video_id` sessizce atlanır (`INSERT OR IGNORE`),
+     * yani aynı sayfayı iki kez indekslemek satır sayısını değiştirmez.
+     *
+     * `IGNORE` **her** kısıt ihlalini yutar — buna foreign key de dahil. Bu yüzden kanal
+     * satırı çağrıdan önce var olmak zorunda; [RoomVideoSearchIndex.upsert] bunu açıkça
+     * kontrol eder ve kanal izlenmiyorsa/çıkarılmışsa **hiç satır yazmaz**.
+     */
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    fun insertVideos(rows: List<VideoEntity>): List<Long>
+
+    /** Kapının geri yazması: sahip oynatma yanıtından öğrenildi (izin değil, olgu). */
+    @Query("UPDATE video SET owner_verified = 1 WHERE video_id IN (:videoIds)")
+    fun markVerified(videoIds: List<String>): Int
+
+    // --- kanal durumu -------------------------------------------------------
+
+    @Query("SELECT * FROM channel WHERE channel_id = :channelId")
+    fun channel(channelId: String): ChannelEntity?
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    fun insertChannel(row: ChannelEntity): Long
+
+    @Update
+    fun updateChannel(row: ChannelEntity)
+
+    @Query("SELECT index_state FROM channel WHERE channel_id = :channelId")
+    fun indexStateName(channelId: String): String?
+
+    @Query("DELETE FROM video WHERE channel_id = :channelId")
+    fun deleteVideosOf(channelId: String): Int
+
+    @Query(
+        """
+        UPDATE channel
+        SET removed_at = :removedAt, index_state = 'removed',
+            index_cursor = NULL, index_cursor_at = NULL
+        WHERE channel_id = :channelId
+        """,
+    )
+    fun markRemoved(channelId: String, removedAt: Long): Int
+
+    // --- "indeks boş" ile "sonuç yok" ayrımı (rapor §5.3) -------------------
+
+    @Query("SELECT COUNT(*) FROM video")
+    fun videoCount(): Int
+
+    @Query("SELECT COUNT(*) FROM video WHERE channel_id = :channelId")
+    fun videoCountOf(channelId: String): Int
+
+    @Query("SELECT COUNT(*) FROM channel WHERE removed_at IS NULL")
+    fun trackedChannelCount(): Int
+
+    @Query("SELECT COUNT(*) FROM channel WHERE removed_at IS NULL AND index_state IN ('pending', 'indexing')")
+    fun preparingChannelCount(): Int
+}

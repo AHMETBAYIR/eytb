@@ -1,0 +1,118 @@
+package dev.eytb.index.room
+
+import androidx.room.ColumnInfo
+import androidx.room.Entity
+import androidx.room.ForeignKey
+import androidx.room.Fts4
+import androidx.room.FtsOptions
+import androidx.room.Index
+import androidx.room.PrimaryKey
+
+/**
+ * İndeksin **tek içerik tablosu**. Arama ve `videoId → channelId` haritası buradan gelir.
+ *
+ * Şema: `docs/research/ticket-06-local-index.md` §8. Ölçülen maliyet (50 000 satır,
+ * `:memory:`): tablo 7 172 KiB + FTS 1 068 KiB ≈ **10 MB**.
+ *
+ * Notlar:
+ * - `id` = FTS `docid`'i **ve** kabul sırası: kanal akışı yeniden eskiye geldiği için
+ *   bir kanalın satırları arasında monoton. `AUTOINCREMENT` bilinçli: kanal çıkarılıp
+ *   satırlar silindiğinde rowid yeniden kullanılırsa eşit tarihli satırlarda sıralama
+ *   anahtarı oynar; `AUTOINCREMENT` bunu imkânsız kılar.
+ * - `uploaded_at` **NULL olabilir**: `VideoSummary` bugün yükleme tarihini taşımıyor
+ *   (`gate/.../ContentSource.kt`), uydurulmuş bir tarih yazmıyoruz. Sıralama SQLite'ta
+ *   `uploaded_at DESC` (NULL'lar sonda) + `id DESC` ile yapılıyor; alan dolduğunda
+ *   sıralama kendiliğinden gerçek tarihe döner.
+ * - `is_short` **üç değerli** (`NULL` = bilinmiyor): kanal akışı `lockupViewModel`
+ *   yolundan geldiği için `false` "shorts değil" demek değil (ticket 05 §5).
+ * - `owner_verified` = 1 **yalnızca** oynatıcı yanıtından (`streams().channelId`) yazılır;
+ *   kanal listesinden gelen satır 0 kalır. Bu bayrak **ret** yetkisidir, izin değil
+ *   (bkz. [Ownership]).
+ */
+@Entity(
+    tableName = "video",
+    foreignKeys = [
+        ForeignKey(
+            entity = ChannelEntity::class,
+            parentColumns = ["channel_id"],
+            childColumns = ["channel_id"],
+            onDelete = ForeignKey.CASCADE,
+        ),
+    ],
+    indices = [
+        // "bu videoId biliniyor mu / hangi kanalın" — tek gerçek kimlik + upsert anahtarı.
+        Index(value = ["video_id"], unique = true),
+        // Global feed, yeniden eskiye. Room `DESC` yazamıyor; SQLite bir B-tree'yi
+        // geriye doğru tarayabildiği için artan indeks `ORDER BY … DESC` için de geçerli.
+        Index(value = ["uploaded_at", "id"], name = "idx_video_feed"),
+        // Kanal sayfası + `ON DELETE CASCADE` için gereken `channel_id` öneki.
+        Index(value = ["channel_id", "uploaded_at", "id"], name = "idx_video_channel_feed"),
+    ],
+)
+data class VideoEntity(
+    @PrimaryKey(autoGenerate = true)
+    val id: Long = 0,
+    @ColumnInfo(name = "video_id")
+    val videoId: String,
+    @ColumnInfo(name = "channel_id")
+    val channelId: String,
+    /** Gösterim başlığı — **orijinal** yazımıyla (`Kılıç`). */
+    val title: String,
+    /** Arama başlığı: [dev.eytb.index.TurkishFold.fold] çıktısı (`kilic`). */
+    @ColumnInfo(name = "title_folded")
+    val titleFolded: String,
+    /** `NULL` = canlı yayın/bilinmiyor (`StreamInfoItem.getDuration()` `-1` dönebilir). */
+    @ColumnInfo(name = "duration_s")
+    val durationSeconds: Long?,
+    @ColumnInfo(name = "thumbnail_url")
+    val thumbnailUrl: String?,
+    /** Yaklaşık epoch saniye; `NULL` = kaynak tarih vermedi (bkz. sınıf notu). */
+    @ColumnInfo(name = "uploaded_at")
+    val uploadedAt: Long?,
+    /** "3 yıl önce" — yaklaşıklığın kaynağı (`DateWrapper.isApproximation()`). */
+    @ColumnInfo(name = "uploaded_text")
+    val uploadedText: String?,
+    @ColumnInfo(name = "uploaded_precise")
+    val uploadedPrecise: Boolean,
+    /** `NULL` = bilinmiyor. `false` **"shorts değil" demek değildir.** */
+    @ColumnInfo(name = "is_short")
+    val isShort: Boolean?,
+    /** 1 = sahip oynatma yanıtıyla teyit edildi. Yalnız **ret** için yetkili. */
+    @ColumnInfo(name = "owner_verified")
+    val ownerVerified: Boolean,
+    @ColumnInfo(name = "first_seen_at")
+    val firstSeenAt: Long,
+    @ColumnInfo(name = "last_seen_at")
+    val lastSeenAt: Long,
+)
+
+/**
+ * Türetilmiş tam metin indeksi: **harici içerik** (`contentEntity`), yani metnin ikinci
+ * kopyası yok (50 000 satırda 1 068 KiB'a karşı 5 532 KiB — rapor §1.3).
+ *
+ * Room senkron trigger'larını kendisi kurar; **yazma daima [VideoEntity] üzerinden**
+ * yapılmalıdır, bu tabloya doğrudan `INSERT` yapılmaz.
+ *
+ * `unicode61` `ş/ğ/ü/ö/ç` ve `İ`'yi kendisi katlar; **`ı ↔ i` eşlemesini yapmaz**.
+ * Bu yüzden indekslenen sütun katlanmış gölge sütundur ([VideoEntity.titleFolded]) ve
+ * sorgu da aynı fonksiyondan geçer. Ayrıntı: `TurkishFold.kt`.
+ *
+ * İndeks **tamamen türetilebilir** olduğu için şema değişince migration gerekmez:
+ * `DROP TABLE video_fts` + yeniden kur + `INSERT INTO video_fts(video_fts) VALUES('rebuild')`
+ * (50 000 satırda 0,04 s — ölçüldü).
+ */
+@Fts4(
+    contentEntity = VideoEntity::class,
+    tokenizer = FtsOptions.TOKENIZER_UNICODE61,
+    // Varsayılan `remove_diacritics=1`; açıkça yazmak ucuz belge. `=2` API 30+ (SQLite
+    // 3.27.0) ister ve Türkçede düzelttiği bir şey yok (rapor §2.4).
+    tokenizerArgs = ["remove_diacritics=1"],
+)
+@Entity(tableName = "video_fts")
+data class VideoFtsEntity(
+    @PrimaryKey
+    @ColumnInfo(name = "rowid")
+    val rowId: Long,
+    @ColumnInfo(name = "title_folded")
+    val titleFolded: String,
+)

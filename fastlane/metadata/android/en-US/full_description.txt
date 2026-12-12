@@ -1,0 +1,17 @@
+<b>eytb opens only the YouTube channels you have approved on your child's tablet.</b>
+
+On first launch you set a parent PIN and add the channels you allow. In child mode the app works like an ordinary video client: the feed and the search show only those channels, and only their videos can be played.
+
+<b>The limit is a real limit.</b> A video from a channel that is not on the list cannot be opened by any route — not through a shared link, a notification, a recommendation, a playlist, or a file already downloaded to the device. When the app cannot decide (network error, a change on YouTube's side, a broken index) it refuses to play; uncertainty never resolves in the child's favour.
+
+<b>Daily budget and schedule window.</b> You set a daily allowance in minutes and the hours that are allowed on each day of the week. Watching a downloaded video spends the same budget; downloading is not a permission.
+
+<b>Two limits, stated up front:</b>
+<ul>
+<li>The app gets its videos from YouTube. YouTube is a non-free network service: the app has no account, no ads and no tracking, but it does depend on YouTube. When YouTube changes something on their side, playback can stop for a while — the app then refuses rather than show content it cannot verify, and your settings and downloads stay where they are.</li>
+<li>The PIN protects the app, not the device. Anyone who can reach Android Settings can clear the app's data, which deletes the PIN, the channel list and the budget. eytb is not a device-control tool; it does not restrict what a child can do with the rest of the tablet.</li>
+</ul>
+
+<b>Privacy is a structural claim:</b> no analytics, no crash reporting, no accounts, no ads. There is no data about you that the app could collect and send.
+
+Video extraction is done by NewPipeExtractor; the app's own interface is original and written with Compose. Licensed GPL-3.0-or-later: the source is free and can be downloaded from the "Source code" link on this page. Thanks to the NewPipeExtractor and LibreTube contributors.

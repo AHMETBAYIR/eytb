@@ -1,0 +1,299 @@
+package dev.eytb.download
+
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.os.Build
+import android.os.Handler
+import android.os.HandlerThread
+import android.os.IBinder
+import android.os.Looper
+import android.util.Log
+import dev.eytb.policy.VideoId
+import java.util.concurrent.Executors
+import java.util.concurrent.Future
+import java.util.concurrent.atomic.AtomicBoolean
+
+/**
+ * İndirmenin tek sahibi: **foreground service**, `dataSync`.
+ *
+ * ## Neden `dataSync` (ve neden `mediaProcessing` değil)
+ *
+ * Araştırma §3.4: `dataSync` dokümanı açıkça "Local file processing" ve "Import or export
+ * operations" diyor; mux ikisinin de kapsamında. `mediaProcessing` (API 35+) semantik olarak
+ * daha doğru ve ayrı 6 saat bütçesi veriyor, ama çalışırken FGS tipi değiştirmek
+ * (`dataSync` → `mediaProcessing`, ara `startForeground` çağrısı) cihazda **doğrulanmadı** ve
+ * tek tip / tek bütçe / tip değiştirmeme daha az risk taşıyor. v1: tek servis, tek tip,
+ * indirme **ve** mux aynı canlı serviste — arada boşluk yok, dolayısıyla arka planda ikinci
+ * bir FGS başlatma yasağına (API 31+) yakalanma riski de yok.
+ *
+ * ## Süre bütçesi (`onTimeout`, targetSdk 36)
+ *
+ * `dataSync` için 24 saatlik pencerede **toplam 6 saat**, tip başına ayrı sayaç. Süre dolunca
+ * sistem [onTimeout] çağırır ve servis birkaç saniye içinde `stopSelf()` etmezse
+ * `RemoteServiceException: "A foreground service of type … did not stop within its timeout"`
+ * fırlar. Burada: bayrak kaldırılır, durum kalıcılaştırılır (`QUEUED` — yeniden
+ * başlatılabilir), `stopSelf`. Sayaç, kullanıcı uygulamayı öne getirdiğinde sıfırlanır; 20
+ * dakikalık bir indirme 6 saatin yanına yaklaşmaz, bu yol yalnızca patolojik kuyruklar için.
+ *
+ * ## `RECEIVE_BOOT_COMPLETED` yok
+ *
+ * Android 15+: `dataSync` FGS'i boot alıcısından **başlatılamaz**. Bu yüzden indirmeler boot'ta
+ * otomatik devam etmez; uygulama açıldığında `QUEUED`/`DOWNLOADING` satırlarından devam edilir
+ * (`LocalLibrary.sweep` + `.part` dosyaları bunun için duruyor).
+ *
+ * ## Fail-closed başlangıç
+ *
+ * [DownloadRuntime] kurulmamışsa servis indirmeyi **başlatmaz**. Ve çözümleme her zaman
+ * `GatedContentSource.streams` üzerinden yapılır: allowlist dışı bir video için
+ * `ContentDenied` fırlar, satır `FAILED` olur, tek bayt inmez (ticket 09 son kriteri).
+ */
+class DownloadService : Service() {
+
+    private val notifications by lazy { DownloadNotifications(this) }
+
+    /** İşçi: indirme I/O'sı. Tek thread — aynı anda iki indirme yok. */
+    private val worker = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "eytb-download").apply { isDaemon = true }
+    }
+
+    /** Durum postalaması ve bildirim güncellemesi için; `Transformer`'ın looper'ı ayrı. */
+    private val main = Handler(Looper.getMainLooper())
+
+    private var job: Future<*>? = null
+    private val cancelRequested = AtomicBoolean(false)
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        notifications.ensureChannel()
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        when (intent?.action) {
+            ACTION_CANCEL -> {
+                Log.i(TAG, "iptal istendi")
+                cancelRequested.set(true)
+                return START_NOT_STICKY
+            }
+
+            ACTION_START -> {
+                val videoId = intent.getStringExtra(EXTRA_VIDEO_ID)
+                if (videoId.isNullOrBlank()) {
+                    Log.w(TAG, "video kimliği yok — servis duruyor")
+                    stopSelf(startId)
+                    return START_NOT_STICKY
+                }
+                // Ön plana geçiş ilk bayttan **önce**: kullanıcı arkaya atsa da sürsün.
+                startForegroundCompat(notifications.progress(videoId, DownloadState.QUEUED, null))
+                cancelRequested.set(false)
+                enqueue(VideoId(videoId))
+                return START_NOT_STICKY
+            }
+
+            else -> {
+                Log.w(TAG, "bilinmeyen eylem: ${intent?.action}")
+                stopSelf(startId)
+                return START_NOT_STICKY
+            }
+        }
+    }
+
+    /**
+     * API 35+ (`targetSdk 36`): FGS zaman bütçesi doldu.
+     *
+     * Birkaç saniye içinde `stopSelf()` şart, yoksa sistem `RemoteServiceException` fırlatıyor.
+     * İlerleme kaybolsun istemiyoruz: bayrak kaldırılır, işçi iptal edilir, satır `QUEUED`
+     * olarak kalır (`.part` dosyaları duruyor, yeniden başlatınca kaldığı yerden sürer).
+     */
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        Log.w(TAG, "FGS zaman aşımı (startId=$startId, type=$fgsType): indirme durduruluyor, kuyruğa alınıyor")
+        cancelRequested.set(true)
+        job?.cancel(true)
+        stopSelf(startId)
+    }
+
+    override fun onDestroy() {
+        cancelRequested.set(true)
+        job?.cancel(true)
+        worker.shutdownNow()
+        super.onDestroy()
+    }
+
+    // ------------------------------------------------------------------ iş
+
+    private fun enqueue(video: VideoId) {
+        // Aynı anda tek iş: ikinci bir START gelirse eskisi iptal edilir (tek worker).
+        job?.cancel(true)
+        job = worker.submit { runOne(video) }
+    }
+
+    private fun runOne(video: VideoId) {
+        val deps = DownloadRuntime.depsOrNull()
+        if (deps == null) {
+            failFast(video, "indirme altyapısı kurulmadı (DownloadRuntime yok)")
+            return
+        }
+
+        // 1) Çözümleme **kapıdan**: allowlist dışı video burada ret alır, tek bayt inmez.
+        val spec = try {
+            DownloadRuntime.plan(video)
+        } catch (e: Exception) {
+            Log.w(TAG, "çözümleme reddedildi: ${e.javaClass.simpleName}: ${e.message}")
+            failFast(video, "${e.javaClass.simpleName}: ${e.message}")
+            return
+        }
+
+        val muxer = deps.muxer
+        val library = deps.library
+
+        val pipeline = DownloadPipeline(
+            http = deps.http,
+            muxer = muxer,
+            library = library,
+            freeBytes = deps.freeBytes,
+            maxBytes = deps.maxBytes,
+            log = { message -> Log.i(TAG, message) },
+            refreshUrl = { kind ->
+                // URL ömrü bittiğinde (403/410) yeniden çöz: extractor → kapı. Kapı reddederse
+                // `ContentDenied` fırlar ve indirme başarısız olur — taze URL üretilmez.
+                runCatching {
+                    val fresh = DownloadRuntime.plan(video)
+                    if (kind == TrackKind.VIDEO) fresh.video.url else fresh.audio.url
+                }.onFailure { Log.w(TAG, "URL tazeleme reddedildi: ${it.message}") }.getOrNull()
+            },
+        )
+
+        val record = pipeline.run(
+            spec = spec,
+            stop = {
+                when {
+                    cancelRequested.get() -> Stop.CANCEL
+                    // Kanal indirme sürerken allowlist'ten çıkarıldıysa dosya `READY` olmaz.
+                    // Yalnızca kanal üyeliği: bütçe/saat bitmesi indirmeyi değil **oynatmayı**
+                    // reddeder (araştırma, Açık soru 6 önerisi).
+                    deps.gate.channelRevoked(spec.channelId) -> Stop.REVOKE
+                    else -> Stop.CONTINUE
+                }
+            },
+            onProgress = { progress -> postProgress(spec.title, progress) },
+        )
+
+        Log.i(
+            TAG,
+            "indirme bitti: ${record.videoId.value} ${record.state} ${record.bytes} B " +
+                "(${record.muxPath}, ${record.conversion})",
+        )
+        postTerminal(record)
+    }
+
+    private fun failFast(video: VideoId, reason: String) {
+        val library = DownloadRuntime.depsOrNull()?.library
+        val existing = library?.get(video)
+
+        val record = if (existing != null) {
+            val failed = existing.copy(
+                state = DownloadState.FAILED,
+                error = reason,
+                completedAt = System.currentTimeMillis(),
+            )
+            runCatching { library.put(failed) }
+            failed
+        } else {
+            // Kalıcı satır yok: kaydı olmayan bir video için `channelId` uydurup diske yazmak,
+            // "sahibi bilinmeyen indirme" üretmek olurdu (ADR-0001: `channelId` zorunlu).
+            // Yalnızca bildirim gösterilir.
+            null
+        }
+
+        postError(video, reason, record)
+    }
+
+    private fun postError(video: VideoId, reason: String, record: DownloadRecord?) {
+        main.post {
+            runCatching {
+                val notification = record?.let { notifications.terminal(it) }
+                    ?: notifications.error(video.value, reason)
+                val manager = getSystemService(Context.NOTIFICATION_SERVICE)
+                    as android.app.NotificationManager
+                manager.notify(DownloadNotifications.NOTIFICATION_ID, notification)
+                stopForegroundCompat()
+                stopSelf()
+            }
+        }
+    }
+
+    private fun postProgress(title: String, progress: DownloadProgress) {
+        main.post {
+            val notification = notifications.progress(title.ifBlank { "video" }, progress.state, progress)
+            runCatching { startForegroundCompat(notification) }
+        }
+    }
+
+    private fun postTerminal(record: DownloadRecord) {
+        main.post {
+            runCatching {
+                val manager = getSystemService(Context.NOTIFICATION_SERVICE)
+                    as android.app.NotificationManager
+                manager.notify(DownloadNotifications.NOTIFICATION_ID, notifications.terminal(record))
+                stopForegroundCompat()
+                stopSelf()
+            }
+        }
+    }
+
+    private fun stopForegroundCompat() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            stopForeground(STOP_FOREGROUND_DETACH)
+        } else {
+            @Suppress("DEPRECATION")
+            stopForeground(false)
+        }
+    }
+
+    private fun startForegroundCompat(notification: android.app.Notification) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            startForeground(
+                DownloadNotifications.NOTIFICATION_ID,
+                notification,
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC,
+            )
+        } else {
+            startForeground(DownloadNotifications.NOTIFICATION_ID, notification)
+        }
+    }
+
+    companion object {
+        private const val TAG = "EytbDownloadService"
+
+        const val ACTION_START = "dev.eytb.download.action.START"
+        const val ACTION_CANCEL = "dev.eytb.download.action.CANCEL"
+        const val EXTRA_VIDEO_ID = "dev.eytb.download.extra.VIDEO_ID"
+
+        /**
+         * İndirmeyi başlatır. Statik yardımcı: `:app` servis tipini bilmek zorunda değil.
+         *
+         * API 26+: `startForegroundService`. Çağıran, ön plana geçişi engelleyen bir
+         * durumdaysa (ör. arka plandan başlatma yaşağı) `ForegroundServiceStartNotAllowedException`
+         * alır — yakalanmalı; eytb bunu yalnızca kullanıcı dokunuşundan başlatır.
+         */
+        fun start(context: Context, video: VideoId) {
+            val intent = Intent(context, DownloadService::class.java)
+                .setAction(ACTION_START)
+                .putExtra(EXTRA_VIDEO_ID, video.value)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                context.startForegroundService(intent)
+            } else {
+                context.startService(intent)
+            }
+        }
+
+        fun cancel(context: Context) {
+            context.startService(
+                Intent(context, DownloadService::class.java).setAction(ACTION_CANCEL),
+            )
+        }
+    }
+}
