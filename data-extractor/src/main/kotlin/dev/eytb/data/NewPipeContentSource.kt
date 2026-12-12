@@ -22,8 +22,10 @@ import org.schabi.newpipe.extractor.localization.ContentCountry
 import org.schabi.newpipe.extractor.localization.Localization
 import org.schabi.newpipe.extractor.search.SearchInfo
 import org.schabi.newpipe.extractor.services.youtube.linkHandler.YoutubeSearchQueryHandlerFactory
+import org.schabi.newpipe.extractor.stream.AudioStream
 import org.schabi.newpipe.extractor.stream.StreamInfo
 import org.schabi.newpipe.extractor.stream.StreamInfoItem
+import org.schabi.newpipe.extractor.stream.VideoStream
 import java.util.Locale
 
 /**
@@ -95,16 +97,28 @@ class NewPipeContentSource(
         // DASH-only: muxed akış yok. Ses ve video ayrı ayrı gelir (extractor-spike.md).
         // Her iki parça da bayt aralığıyla sunuluyor ve extractor'ın DASH manifest üreticisi
         // tarafından tek `Representation`'lı bir MPD'ye çevrilebiliyor (DashManifests.kt).
-        val audioStream = info.audioStreams.firstOrNull()
-            ?: throw IllegalStateException("${video.value}: ses akışı yok")
-        val videoOnlyStream = info.videoOnlyStreams.firstOrNull()
+        //
+        // Seçim bilinçli: `firstOrNull()` listenin BAŞINI alır, ki o 240p/48kbps'dir — çocuk
+        // uygulamasında kabul edilemez. Aşağıdaki seçiciler kodek uyumluluğunu ve bir üst
+        // çözünürlük sınırını esas alır.
+        var audioStream: AudioStream? = null
+        var videoOnlyStream: VideoStream? = null
+
+        val audioIndex = TrackSelector.pickAudioIndex(info.audioStreams.map { it.toCandidate() })
+        if (audioIndex != null) audioStream = info.audioStreams[audioIndex]
+
+        val videoIndex = TrackSelector.pickVideoIndex(info.videoOnlyStreams.map { it.toCandidate() })
+        if (videoIndex != null) videoOnlyStream = info.videoOnlyStreams[videoIndex]
+
+        val audio = audioStream ?: throw IllegalStateException("${video.value}: ses akışı yok")
+        val videoTrackSource = videoOnlyStream
             ?: throw IllegalStateException("${video.value}: video akışı yok")
 
-        val audioTrack = DashManifests.of(audioStream, isVideoOnly = false, info.duration)
+        val audioTrack = DashManifests.of(audio, isVideoOnly = false, info.duration)
         // `isVideoOnly` alanı v0.27.1'de deprecated; getter'ı kullan.
         val videoTrack = DashManifests.of(
-            videoOnlyStream,
-            videoOnlyStream.isVideoOnly(),
+            videoTrackSource,
+            videoTrackSource.isVideoOnly(),
             info.duration,
         )
 
@@ -187,6 +201,23 @@ class NewPipeContentSource(
         const val VIDEOS_TAB = "videos"
         const val UC_PREFIX = "UC"
         const val YOUTUBE = "https://www.youtube.com"
+
+        // Parça seçimi kuralları `TrackSelector` içinde: saf, test edilebilir,
+        // extractor tiplerinden bağımsız.
+
+        fun VideoStream.toCandidate(): TrackSelector.Candidate = TrackSelector.Candidate(
+            itag = itagItem?.id ?: 0,
+            codec = codec.orEmpty(),
+            height = TrackSelector.heightOf(resolution),
+            bitrate = bitrate,
+        )
+
+        fun AudioStream.toCandidate(): TrackSelector.Candidate = TrackSelector.Candidate(
+            itag = itagItem?.id ?: 0,
+            codec = codec.orEmpty(),
+            height = 0,
+            bitrate = averageBitrate,
+        )
 
         fun watchUrl(video: VideoId): String = "$YOUTUBE/watch?v=${video.value}"
 
