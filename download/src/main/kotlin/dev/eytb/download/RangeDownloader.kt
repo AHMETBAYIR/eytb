@@ -216,8 +216,13 @@ class RangeDownloader(
                     }
 
                     416 -> {
-                        // İstenen aralık dosyanın dışında: ya bitti ya da konum bozuk.
+                        // İstenen aralık dosyanın dışında. `Content-Range: bytes */N`
+                        // toplamı yine söyler: diskteki dosya ZATEN tam olabilir (bu,
+                        // tamamlanmış bir indirmenin bir kez daha denenmesidir).
+                        val known = res.contentRange?.total ?: -1
+                        if (known > 0) total = known
                         if (total > 0 && have >= total) break
+                        // Değilse konum bozuk (başka bir kaynağın kalıntısı): baştan.
                         if (!part.delete() && !part.createNewFile()) {
                             return TrackDownload.Stopped(DownloadFailure.IO, 0, total, "sıfırlanamadı")
                         }

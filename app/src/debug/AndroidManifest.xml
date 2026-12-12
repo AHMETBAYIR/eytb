@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  DEBUG ONLY — not in release.
+
+  Bu manifest yalnızca `debug` varyantında birleştirilir. Tek içeriği, indirme hattının
+  cihazdaki kanıt noktası olan [dev.eytb.debug.ProbeActivity]: ticket 09'un arayüzü henüz
+  yokken muxlanmış dosyanın ağsız oynadığını ve kanal kaldırıldığında reddedildiğini
+  gösterebilmek için.
+
+  `exported="true"`: `adb shell am start` farklı bir uid'den gelir; `false` olsa etkinlik
+  açılamazdı. Release'te bu bileşen **yok**, dolayısıyla dışa açık bir yüzey de yok.
+-->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <application>
+        <activity
+            android:name="dev.eytb.debug.ProbeActivity"
+            android:exported="true"
+            android:label="eytb indirme probe (debug)"
+            android:theme="@style/Theme.Eytb" />
+    </application>
+
+</manifest>

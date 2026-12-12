@@ -71,7 +71,6 @@ class RoomVideoSearchIndex(
     override fun upsert(channel: ChannelId, videos: List<VideoSummary>, verified: Boolean) {
         if (videos.isEmpty()) return
 
-        var inserted = 0
         db.runInTransaction {
             val row = dao.channel(channel.value)
             // İzlenmeyen ya da çıkarılmış kanal: yazma yok. Sessiz bir "başarı" değil,
@@ -268,12 +267,33 @@ class RoomVideoSearchIndex(
         const val MAX_SEARCH_LIMIT = 100
 
         /**
+         * `TurkishFold.toMatchQuery` iki terimi `" AND "` ile bağlıyor (data-index'in sözleşmesi).
+         * `:data-index` bu modüle ait değil; ayrıştırma burada, **FTS4 gerçeğine** göre yapılıyor.
+         */
+        private const val FOLD_TOKEN_SEPARATOR = " AND "
+
+        /**
          * Kullanıcının yazdığı metni FTS4 `MATCH` ifadesine çevirir; `null` = çalıştırma.
          *
-         * **Tek giriş noktası burasıdır** ve katlama fonksiyonunu ([TurkishFold]) çağırır.
-         * Çıktı `tok1* AND tok2*` biçimindedir: yalnız `[a-z0-9]` parçalar + `*` + `AND`,
-         * yani kullanıcı girdisinden ne bir FTS operatörü ne de SQL parçası sızabilir.
+         * **Tek giriş noktası burasıdır** ve katlama fonksiyonunu ([TurkishFold]) çağırır:
+         * katlama + parçalama + 2 karakterden kısa parçaları atma + `tok*` üretme kuralları
+         * `:data-index`'te kalır (tek kaynak).
+         *
+         * **Neden `AND` yerine boşluk (örtük AND):** Android'in platform SQLite'ında
+         * (API 36, 3.50.6) FTS4 **standart** sorgu sözdizimi kullanılıyor ve burada `AND`
+         * bir **operatör değil**: terim sayılıyor. `MATCH 'kilic* AND ustasi*'` → **0 satır**,
+         * `MATCH 'kilic* ustasi*'` → **1 satır** (cihazda ölçüldü, `verify.sql` §6 ve
+         * `LocalFtsIndexDeviceTest`). Masaüstü SQLite 3.55'te `AND` çalışıyor — yani bu
+         * fark platforma özgü ve JVM testiyle yakalanamaz. `OR`/`NOT`/`NEAR` ise operatör
+         * olarak çalışır, ama katlama çıktısı `[a-z0-9]` + `*` olduğu için kullanıcı girdisi
+         * bu kelimeleri terim olarak üretir (`near*`), operatör olarak değil.
+         *
+         * Çıktı böylece `tok1* tok2* tok3*` biçimindedir: boşlukla ayrılmış terimler,
+         * her biri zorunlu (örtük AND) ve önek aramalı.
          */
-        fun searchMatchQuery(raw: String): String? = TurkishFold.toMatchQuery(raw)
+        fun searchMatchQuery(raw: String): String? =
+            TurkishFold.toMatchQuery(raw)
+                ?.split(FOLD_TOKEN_SEPARATOR)
+                ?.joinToString(" ")
     }
 }

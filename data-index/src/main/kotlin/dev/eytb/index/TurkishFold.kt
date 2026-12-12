@@ -57,8 +57,19 @@ object TurkishFold {
      * Kullanıcının yazdığı sorguyu FTS ifadesine çevirir.
      *
      * Katlar, `[a-z0-9]` parçalara böler, 2 karakterden kısa parçaları atar, her parçayı
-     * önek aramasına (`tok*`) çevirir ve `AND` ile bağlar. Boş sorgu **çalıştırılmaz** —
-     * boş `MATCH` SQLite'ta hata verir.
+     * önek aramasına (`tok*`) çevirir ve **boşlukla** birleştirir. Boş sorgu
+     * **çalıştırılmaz** — boş `MATCH` SQLite'ta hata verir.
+     *
+     * **`AND` KULLANILMAZ.** Android'in platform FTS4'ü standart sorgu sözdizimiyle
+     * derlenmiş (`SQLITE_ENABLE_FTS3_PARENTHESIS` yok): `AND` bir operatör değil, aranan
+     * düz bir kelimedir. Cihazda ölçüldü (2026-12-12):
+     *
+     * ```
+     * MATCH 'kilic* AND baligi*'  →  0 sonuç
+     * MATCH 'kilic* baligi*'      →  1 sonuç   (boşluk = örtük AND)
+     * ```
+     *
+     * Yani `AND` ile birleştirmek çok kelimeli aramayı sessizce boşa çıkarır.
      */
     fun toMatchQuery(raw: String): String? {
         val tokens = fold(raw)
@@ -67,6 +78,6 @@ object TurkishFold {
 
         if (tokens.isEmpty()) return null
 
-        return tokens.joinToString(" AND ") { "$it*" }
+        return tokens.joinToString(" ") { "$it*" }
     }
 }

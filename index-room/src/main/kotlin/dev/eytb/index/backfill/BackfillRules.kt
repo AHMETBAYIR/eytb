@@ -154,7 +154,10 @@ object BackfillRules {
             if (id in accepted) continue // aynı sayfada tekrar: idempotens
             accepted += id
             counted += 1
-            if (counted >= progress.target) {
+            // Hedef kontrolü **yalnızca doldurmada**: hazır bir kanal zaten hedefin üstünde,
+            // tazelemede hedefe bakmak tazelemeyi işlevsiz kılardı (ilk yeni video = hazır?).
+            // Tazelemenin durdurucusu "ilk bilinen video" ve sayfa bütçesidir.
+            if (mode == BackfillMode.FILL && counted >= progress.target) {
                 stop = StopReason.TARGET_REACHED
                 break
             }

@@ -1,6 +1,7 @@
 package dev.eytb.index
 
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertAll
@@ -57,7 +58,21 @@ class TurkishFoldTest {
     @Test
     fun `sorgu onek aramasina cevrilir`() {
         assertEquals("kilic*", TurkishFold.toMatchQuery("Kılıç"))
-        assertEquals("sis* AND li*", TurkishFold.toMatchQuery("şiş li"))
+        assertEquals("sis* li*", TurkishFold.toMatchQuery("şiş li"))
+    }
+
+    @Test
+    fun `sorguda AND gecmemeli cunku platform FTS4 onu operator saymaz`() {
+        // Cihazda ölçüldü (2026-12-12, Android 16 / API 36, SQLite 3.50.6):
+        //   MATCH 'kilic* AND baligi*'  →  0 sonuç
+        //   MATCH 'kilic* baligi*'      →  1 sonuç
+        // Android'in FTS4'ü SQLITE_ENABLE_FTS3_PARENTHESIS olmadan derlenmiş, yani
+        // `AND` aranan düz bir kelime. Boşluk ise örtük AND demek.
+        // Bu test o tuzağa geri dönülmesini engeller.
+        val query = TurkishFold.toMatchQuery("kılıç balığı")
+
+        assertEquals("kilic* baligi*", query)
+        assertFalse(query!!.contains("AND"), "FTS4 sorgusunda AND kullanılamaz: $query")
     }
 
     @Test

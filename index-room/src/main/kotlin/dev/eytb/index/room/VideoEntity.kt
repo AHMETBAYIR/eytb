@@ -100,6 +100,15 @@ data class VideoEntity(
  * İndeks **tamamen türetilebilir** olduğu için şema değişince migration gerekmez:
  * `DROP TABLE video_fts` + yeniden kur + `INSERT INTO video_fts(video_fts) VALUES('rebuild')`
  * (50 000 satırda 0,04 s — ölçüldü).
+ *
+ * **Neden FTS4, gömülü SQLite + FTS5 değil (F-Droid artık kısıt değil, yine de FTS4):**
+ * FTS5'in bize kazandırdığı şey yok — ihtiyaç önek eşleşmesi + terimlerin VE'si, ikisi de
+ * FTS4'te var ve cihazda ölçüldü. Buna karşılık gömülü SQLite (`sqlite-bundled`) iki ABI'de
+ * **≈ +2,4 MiB** APK demek (arm64 1 310 776 B + armv7 1 253 332 B, ölçüldü) ve yayınlanmış
+ * hiçbir Room'da `@Fts5` **yok** → FTS tablosunu ve senkron trigger'larını elle yazmak,
+ * `contentEntity` kolaylığını kaybetmek gerekir. Tetikleyici fark: **sonsuz arama veya
+ * alaka sıralaması (bm25/trigram)** gerekirse hesap değişir; o zaman tek modül, tek
+ * annotation ve tek `MATCH` birleştirmesi değişir (örtük `AND` her iki sözdiziminde geçerli).
  */
 @Fts4(
     contentEntity = VideoEntity::class,

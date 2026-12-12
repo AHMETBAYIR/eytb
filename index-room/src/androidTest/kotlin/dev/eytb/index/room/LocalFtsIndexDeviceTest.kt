@@ -78,6 +78,22 @@ class LocalFtsIndexDeviceTest {
 
         // Önek araması: ekler eşleşmeyi bozmaz.
         assertEquals(listOf("Çocuklar İçin Kodlama"), titles("cocuklar"))
+
+        // Çok kelimeli sorgu: kelimeler **örtük AND** ile bağlanır (`kilic* ustasi*`).
+        // `AND` yazılsaydı bu cihazda 0 satır dönerdi (bkz. asagidaki test).
+        assertEquals(listOf("Kılıç Ustası"), titles("kilic ust"))
+        assertEquals(listOf("Şişli'de Bir Gün"), titles("sisli gun"))
+    }
+
+    @Test
+    fun and_operatoru_bu_platformda_calismiyor() {
+        // Neden `searchMatchQuery` boşlukla birleştiriyor: Android'in FTS4 standart
+        // sözdiziminde `AND` bir **terim**, operatör değil. Bu ölçüm JVM'de alınamaz.
+        index.upsert(channel, listOf(summary("v1", "Kılıç Ustası")), verified = false)
+
+        assertEquals(0, count("SELECT count(*) FROM video_fts WHERE video_fts MATCH 'kilic* AND ustasi*'"))
+        assertEquals(1, count("SELECT count(*) FROM video_fts WHERE video_fts MATCH 'kilic* ustasi*'"))
+        assertEquals(1, count("SELECT count(*) FROM video_fts WHERE video_fts MATCH 'kilic' OR video_fts MATCH 'ustasi'"))
     }
 
     @Test
@@ -116,7 +132,7 @@ class LocalFtsIndexDeviceTest {
     fun kanal_cikarilinca_videolari_silinir_ve_tombstone_kalir() {
         index.upsert(channel, listOf(summary("v1", "Kılıç Ustası"), summary("v2", "IŞIK Hızı")), verified = false)
         assertEquals(2, index.status().videoCount)
-        assertEquals(1, count("SELECT count(*) FROM video_fts")) // trigger'lar indeksi doldurdu
+        assertEquals(2, count("SELECT count(*) FROM video_fts")) // trigger'lar indeksi doldurdu
 
         index.removeChannel(channel)
 
@@ -185,12 +201,18 @@ class LocalFtsIndexDeviceTest {
         val progress = index.load(channel)!!
         assertEquals(BackfillState.PENDING, progress.state)
 
+        index.upsert(channel, listOf(summary("v1", "Kılıç Ustası"), summary("v2", "IŞIK Hızı")), verified = false)
         index.save(progress.copy(state = BackfillState.READY, indexedCount = 500, lastRefreshAt = now))
-        val reloaded = index.load(channel)!!
 
+        val reloaded = index.load(channel)!!
         assertEquals(BackfillState.READY, reloaded.state)
-        assertEquals(500, reloaded.indexedCount)
         assertEquals(IndexState.READY, index.state(channel))
+
+        // `indexed_count` depodaki **gerçek** satır sayısından okunur: sayaç kayarsa
+        // kendini onarır ("hazır" kuralı yanlış sayıya dayanmasın).
+        assertEquals(2, reloaded.indexedCount)
+        // Ham sütunda plan değeri duruyor (UI "indeksleniyor · 412 video" için).
+        assertEquals(500, count("SELECT indexed_count FROM channel WHERE channel_id = '${channel.value}'"))
     }
 
     // --- yardımcılar --------------------------------------------------------

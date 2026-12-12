@@ -64,10 +64,17 @@ dependencies {
     // Oynatma: :app yalnızca MediaController'ı ve PlayerView'ı görür. ExoPlayer,
     // MediaSource ve extractor tipleri :playback içinde kalır (ticket-07 modül sınırı).
     implementation(project(":playback"))
-    // media3-session: MediaController. media3-ui: PlayerView. İkisi de izinli listede;
-    // media3-cast ve media3-decoder-ffmpeg asla (F-Droid ret).
+    // media3-session: MediaController. media3-ui: PlayerView. `media3-exoplayer` yalnızca
+    // **debug** variantında: indirme kanıt ekranı (app/src/debug) yerel dosyayı kendi
+    // oynatıcısıyla açıyor. Release'te ExoPlayer'a doğrudan dokunulmaz (ticket-07 modül sınırı).
     implementation(libs.androidx.media3.session)
     implementation(libs.androidx.media3.ui)
+
+    // İndirme hattı yalnızca debug APK'sına giriyor: ticket 09'un arayüzü (indirme düğmesi,
+    // ilerleme ekranı) yazılana kadar `:download` ürün yüzeyi değil. Ürün yolu açılınca bu
+    // satır `implementation(project(":download"))` olur ve `download/` release'e de girer.
+    debugImplementation(project(":download"))
+    debugImplementation(libs.androidx.media3.exoplayer)
 
     debugImplementation(libs.androidx.compose.ui.tooling)
 }

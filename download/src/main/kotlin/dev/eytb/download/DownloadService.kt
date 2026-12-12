@@ -125,8 +125,19 @@ class DownloadService : Service() {
     // ------------------------------------------------------------------ iş
 
     private fun enqueue(video: VideoId) {
-        // Aynı anda tek iş: ikinci bir START gelirse eskisi iptal edilir (tek worker).
-        job?.cancel(true)
+        // Aynı anda tek iş. Süren bir indirme **yeniden başlatılmaz**: arayüzden iki kez
+        // dokunmak, ya da etkinliğin yeniden kurulması, indirmeyi sıfırdan başlatmamalı —
+        // bu, `.part` dosyalarını iki hat arasında paylaştırır ve kaydı bozar.
+        val running = job?.let { !it.isDone } == true
+        if (running) {
+            Log.i(TAG, "zaten süren bir indirme var, yeni istek yok sayıldı: ${video.value}")
+            return
+        }
+        if (DownloadRuntime.depsOrNull()?.library?.get(video)?.state?.isTerminal == true) {
+            Log.i(TAG, "${video.value} zaten indirilmiş, yeniden indirilmiyor")
+            postTerminal(DownloadRuntime.depsOrNull()!!.library.get(video)!!)
+            return
+        }
         job = worker.submit { runOne(video) }
     }
 

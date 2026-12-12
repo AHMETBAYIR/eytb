@@ -60,6 +60,17 @@ class FakeRangeHttp(
             )
         }
 
+        // Gerçek sunucu gibi: aralık dosyanın dışındaysa `416` + `Content-Range: bytes */N`.
+        // (Tamamlanmış bir dosyanın bir kez daha istenmesi tam bu yanıtı alır.)
+        if (honorRange && range.start >= payload.size) {
+            return RangeHttpResponse(
+                status = 416,
+                contentRange = ContentRange(-1, -1, payload.size.toLong()),
+                contentLength = 0,
+                body = ByteArrayInputStream(ByteArray(0)),
+            )
+        }
+
         require(range.start < payload.size) { "sahte sunucu: aralık dosya dışında (${range})" }
         val end = minOf(range.endInclusive, payload.size - 1L)
         val slice = payload.copyOfRange(range.start.toInt(), end.toInt() + 1)

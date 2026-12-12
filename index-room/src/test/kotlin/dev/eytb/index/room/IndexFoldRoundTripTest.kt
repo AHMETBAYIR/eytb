@@ -30,6 +30,7 @@ class IndexFoldRoundTripTest {
     /** Gerçek Türkçe başlıklar — rapor §2.1 ve ticket'taki örnekler. */
     private val titles = listOf(
         "Kılıç Ustası",
+        "Kılıçlar Vadisi",
         "Şişli'de Bir Gün",
         "İĞDIR'da Kış",
         "IŞIK Hızı",
@@ -42,12 +43,15 @@ class IndexFoldRoundTripTest {
     fun `indekslenen sutun katlanmis basliktir`() {
         val entities = titles.map { summary(it).toEntity(channel, verified = false, now = 1_000) }
 
+        titles.forEachIndexed { i, title ->
+            assertEquals(TurkishFold.fold(title), entities[i].titleFolded, "katlama: $title")
+        }
+
         assertAll(
-            titles.zip(entities) { title, entity ->
-                assertEquals(TurkishFold.fold(title), entity.titleFolded, "katlama: $title")
-            },
             // Gösterim başlığı **orijinal** kalır: çocuk "Kılıç" yazısını bozuk görmez.
             { assertEquals("Kılıç Ustası", entities[0].title) },
+            { assertEquals("sisli de bir gun", entities[2].titleFolded) },
+            { assertEquals("igdir da kis", entities[3].titleFolded) },
         )
     }
 
@@ -61,8 +65,10 @@ class IndexFoldRoundTripTest {
             { assertTrue(matches(indexed, "KILIC"), "KILIC") },
             { assertTrue(matches(indexed, "KİLİÇ"), "KİLİÇ") },
             { assertTrue(matches(indexed, "kilic ust"), "önek + ikinci kelime") },
-            // Ekler: `kılıçlar` → `kiliclar`, `kilic*` eşleşir (sondaki `*` şart).
-            { assertTrue(matches(indexed, "kılıçlar")) },
+            // Ekler: indekste `kılıçlar` var, çocuk `kilic` yazıyor → `kilic*` eşleşir.
+            { assertTrue(matches(TurkishFold.fold("Kılıçlar Vadisi"), "kilic")) },
+            // Ters yön eşleşmez: çocuk `kiliclar` yazarsa `kilic` başlığı bulunmaz.
+            { assertFalse(matches(indexed, "kılıçlar")) },
             { assertFalse(matches(indexed, "kalkan")) },
         )
     }
@@ -107,20 +113,29 @@ class IndexFoldRoundTripTest {
         for (input in hostile) {
             val query = RoomVideoSearchIndex.searchMatchQuery(input)
             if (query == null) continue
-            // Tek geçerli biçim: `tok*` parçaları, aralarında tam olarak ` AND `.
-            for (token in query.split(" AND ")) {
+            // Tek geçerli biçim: boşlukla ayrılmış `tok*` parçaları. Operatör yok, tırnak yok.
+            for (token in query.split(' ')) {
                 assertTrue(safe.matches(token), "sızan operatör: '$input' → '$query'")
             }
+            assertFalse(query.contains("AND"), "AND kullanılmıyor (platformda terim sayılıyor)")
         }
 
         assertAll(
             { assertEquals("near*", RoomVideoSearchIndex.searchMatchQuery("NEAR(")) },
-            { assertEquals("a* AND b*", RoomVideoSearchIndex.searchMatchQuery("a\"b*")) },
+            { assertEquals("ab* cd*", RoomVideoSearchIndex.searchMatchQuery("ab\"cd*")) },
             // `OR` operatör değil, sıradan bir terim olur: indekste "or" geçen başlık varsa bulunur.
-            { assertEquals("cocuk* AND or* AND sark*", RoomVideoSearchIndex.searchMatchQuery("cocuk OR sark*")) },
-            // SQL parçası da FTS operatörü de terimleşir: 'drop' bir arama kelimesi olur.
-            { assertEquals("kilic* AND drop* AND table* AND video*", RoomVideoSearchIndex.searchMatchQuery("kilic; DROP TABLE video;--")) },
+            { assertEquals("cocuk* or* sark*", RoomVideoSearchIndex.searchMatchQuery("cocuk OR sark*")) },
+            // SQL parçası da terimleşir: 'drop' bir arama kelimesi olur.
+            { assertEquals("kilic* drop* table* video*", RoomVideoSearchIndex.searchMatchQuery("kilic; DROP TABLE video;--")) },
         )
+    }
+
+    @Test
+    fun `terimler ortuk AND ile baglanir - AND operatoru kullanilmaz`() {
+        // Cihaz ölçümü: Android platform SQLite'ında FTS4 `MATCH 'a* AND b*'` **0 satır**,
+        // `MATCH 'a* b*'` **1 satır** (FTS4 standart sözdiziminde AND bir terim sayılıyor).
+        assertEquals("kilic* ustasi*", RoomVideoSearchIndex.searchMatchQuery("Kılıç Ustası"))
+        assertEquals("sis* li*", RoomVideoSearchIndex.searchMatchQuery("şiş li"))
     }
 
     @Test
@@ -129,7 +144,7 @@ class IndexFoldRoundTripTest {
         val typed = "'; DELETE FROM video_fts; --"
         val query = RoomVideoSearchIndex.searchMatchQuery(typed)
 
-        assertEquals("delete* AND from* AND video* AND fts*", query)
+        assertEquals("delete* from* video* fts*", query)
     }
 
     private fun summary(title: String): VideoSummary = VideoSummary(
@@ -141,11 +156,11 @@ class IndexFoldRoundTripTest {
         isShort = null,
     )
 
-    /** FTS4 `tok1* AND tok2*` semantiğinin katlanmış metin üzerindeki modeli. */
+    /** FTS4 örtük `AND` semantiğinin katlanmış metin üzerindeki modeli: `tok1* tok2*`. */
     private fun matches(foldedIndexText: String, typed: String): Boolean {
         val query = RoomVideoSearchIndex.searchMatchQuery(typed) ?: return false
         val tokens = foldedIndexText.split(" ").filter { it.isNotEmpty() }
-        return query.split(" AND ").all { term ->
+        return query.split(' ').all { term ->
             val prefix = term.removeSuffix("*")
             tokens.any { it.startsWith(prefix) }
         }
