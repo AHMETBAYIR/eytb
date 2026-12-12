@@ -23,6 +23,12 @@ oyunsu palet, dev ikon veya dev metin yok. Bir yetişkin uygulamayı rahatça ku
 Yoğunluk ve tipografi **normal istemci standardı**: 48 dp dokunma hedefi, normal satır
 yükseklikleri, iki satır başlık. "Çocuk için büyüt" yok (ürün sahibi kararı).
 
+**Görsel dilbilgisi:** uygulama **tanınabilir bir YouTube istemcisi** gibi görünür — tek
+sütun feed, 16:9 thumbnail, altında başlık + "kanal · görüntüleme · tarih", alt navigasyon,
+alışıldık oynatıcı kontrolleri. Deneysel/minimal/monokrom bir arayüz **hedeflenmiyor**.
+Seçilecek dört üslup, dört gerçek istemcinin ölçülmüş görünümüdür (YouTube / LibreTube /
+NewPipe / Flow); ayrıntı `docs/research/ui-variant-design-languages.md`.
+
 ## 1. Navigasyon: sekmeler, kayıp değil
 
 **Karar:** Alt sekme çubuğu, iki üst düzey hedef — **İzle** ve **Ebeveyn** — ve her
