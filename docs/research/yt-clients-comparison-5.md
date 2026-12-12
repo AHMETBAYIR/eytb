@@ -31,6 +31,27 @@ and only corrects them where the source disagrees (§8).
 
 ---
 
+> **Correction 2 (2026-12-12, verified in source by the UI/UX research pass).**
+> §2.3 recorded Flow's daily budget as "none". **That is false.** Flow ships a full
+> wellbeing subsystem: `data/wellbeing/DailyLimitPolicy.kt`, `DailyLimitStore.kt`,
+> `ui/screens/settings/wellbeing/{DailyLimitRows,TimesUpScreen,WatchTimeCard}.kt`,
+> `notification/DailyLimitGuard.kt` — a daily limit plus a week chart.
+>
+> What it lacks is a **gate**: `TimesUpScreen.kt:78-83` calls `guard.extend()` from
+> `keepWatching()` with **no authentication of any kind** — one tap buys fifteen more minutes
+> (`DailyLimitGuard.kt:88-93`: "Keep watching: exactly fifteen more minutes from now").
+> That is an honour system for self-disciplined adults, i.e. exactly the failure mode
+> ADR-0001 exists to prevent. Flow is still the wrong base for us, for a sharper reason.
+>
+> Also corrected here: LibreTube is **not** a plain Views shell — `themes.xml:3` inherits
+> `Theme.Material3Expressive.Light.NoActionBar` with tonal button styles, and its home has
+> five sections including Trending with a region picker. Smallest codebase ≠ smallest
+> surface to delete. And `references/newpipe` is now **KMP** (`settings.gradle.kts:25-27`:
+> `:app`, `:desktopApp`, `shared`), so ADR-0002's upstream-tracking assumption has changed
+> shape — a future extractor bump must be re-checked against that layout.
+
+---
+
 1. **Verdict: fork `libre-tube/LibreTube`.** Not because it is the most featureful — it is the
    *least* featureful for our purpose — but because it is the only candidate where (a) the data
    source sits behind **one Kotlin interface** (`MediaServiceRepository`, 15 content methods,
