@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Arka plan oynatma izinleri ve servis bildirimi.
+
+  Kaynak: docs/research/ticket-07-playback.md §"Manifest ve izinler (tam liste)".
+  Bilerek YOK: RECEIVE_BOOT_COMPLETED (targetSdk 35+ mediaPlayback FGS'i boot'tan
+  başlatamaz), WAKE_LOCK (setWakeMode kullanılmıyor), MODIFY_AUDIO_SETTINGS
+  (audio focus AudioManager üzerinden yürüyor).
+
+  targetSdk 36 notları: foregroundServiceType eksikse startForeground()
+  MissingForegroundServiceTypeException fırlatır; tip bildirilmiş ama
+  FOREGROUND_SERVICE_MEDIA_PLAYBACK izni yoksa SecurityException. İkisi de ilk
+  oynatmada patlar, açılışta değil — bu yüzden burada ikisi birlikte duruyor.
+-->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <!-- API 33+: izin verilmezse oynatma sürer ama bildirim görünmez. :app runtime'da ister. -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
+    <application>
+        <!--
+          `android:exported="false"`: en az yetki. Bluetooth/Android Auto kontrolü
+          istenirse `true` yapılır ve o zaman onConnectAsync'te paket doğrulaması
+          zorunlu hâle gelir (ticket-07 §"Manifest").
+        -->
+        <service
+            android:name="dev.eytb.playback.PlaybackService"
+            android:exported="false"
+            android:foregroundServiceType="mediaPlayback">
+            <intent-filter>
+                <action android:name="androidx.media3.session.MediaSessionService" />
+            </intent-filter>
+        </service>
+    </application>
+
+</manifest>

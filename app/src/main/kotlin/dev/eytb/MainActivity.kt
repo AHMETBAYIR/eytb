@@ -1,31 +1,52 @@
 package dev.eytb
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Text
+import androidx.compose.material3.Surface
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.fillMaxSize
 
 /**
- * Placeholder screen only: ticket 01 is the skeleton everything else attaches to.
- * No features live here.
+ * Tek etkinlik, iki durak: feed ve oynatıcı.
+ *
+ * Navigasyon kütüphanesi bilinçli olarak yok — v1'de iki ekran var ve üçüncü bir
+ * gezinme yolu (deep link, bildirim) **aynı kapıdan geçmek zorunda** olduğu için
+ * bunun tek bir yerde, açıkça yazılı olması isteniyor (ADR-0001).
  */
 class MainActivity : ComponentActivity() {
+
+    /**
+     * API 33+: izin verilmezse oynatma sürer ama **bildirim görünmez** — arka plan
+     * oynatma sessizce "çalışmıyor" gibi görünür (ticket-07 §2.3). Bu yüzden ilk
+     * oynatmadan önce isteniyor; reddedilirse oynatma yine çalışır.
+     */
+    private val requestNotifications =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { /* sonuç kritik değil */ }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
+        val container = (application as EytbApplication).container
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            requestNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+
         setContent {
-            MaterialTheme {
-                Scaffold(modifier = Modifier.fillMaxSize()) { innerPadding ->
-                    SetupPlaceholder(modifier = Modifier.padding(innerPadding))
+            MaterialTheme(colorScheme = lightColorScheme()) {
+                Surface(modifier = Modifier.fillMaxSize()) {
+                    EytbApp(container)
                 }
             }
         }
@@ -33,23 +54,6 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun SetupPlaceholder(modifier: Modifier = Modifier) {
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .padding(24.dp),
-        verticalArrangement = Arrangement.Center,
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Text(
-            text = "eytb",
-            style = MaterialTheme.typography.headlineLarge,
-        )
-        Text(
-            text = "kurulum yok",
-            style = MaterialTheme.typography.bodyLarge,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(top = 8.dp),
-        )
-    }
+private fun EytbApp(container: AppContainer) {
+    EytbRoot(container)
 }

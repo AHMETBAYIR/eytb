@@ -56,5 +56,18 @@ dependencies {
     implementation(libs.androidx.compose.ui.tooling.preview)
     implementation(libs.androidx.compose.material3)
 
+    // Kapı + politika + extractor adaptörü. `:data-extractor` extractor'ı `implementation`
+    // ile tuttuğu için extractor tipleri buraya **derleme zamanında** sızmaz.
+    implementation(project(":gate"))
+    implementation(project(":data-extractor"))
+
+    // Oynatma: :app yalnızca MediaController'ı ve PlayerView'ı görür. ExoPlayer,
+    // MediaSource ve extractor tipleri :playback içinde kalır (ticket-07 modül sınırı).
+    implementation(project(":playback"))
+    // media3-session: MediaController. media3-ui: PlayerView. İkisi de izinli listede;
+    // media3-cast ve media3-decoder-ffmpeg asla (F-Droid ret).
+    implementation(libs.androidx.media3.session)
+    implementation(libs.androidx.media3.ui)
+
     debugImplementation(libs.androidx.compose.ui.tooling)
 }

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!--
+      Medya bildirimi kanalının adı. Metin `DefaultMediaNotificationProvider`'a
+      kaynak kimliğiyle veriliyor (setChannelName), yani kanalı Media3 açıyor.
+    -->
+    <string name="eytb_playback_channel_name">Oynatma</string>
+</resources>

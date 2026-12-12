@@ -24,6 +24,7 @@ dependencyResolutionManagement {
 rootProject.name = "eytb"
 
 include(":app")
+include(":playback")
 include(":policy")
 include(":gate")
 include(":data-extractor")

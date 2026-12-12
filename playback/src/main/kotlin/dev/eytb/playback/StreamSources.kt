@@ -1,0 +1,139 @@
+package dev.eytb.playback
+
+import android.net.Uri
+import androidx.media3.common.MediaItem
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DataSource
+import androidx.media3.exoplayer.dash.DashMediaSource
+import androidx.media3.exoplayer.dash.manifest.DashManifestParser
+import androidx.media3.exoplayer.source.MediaSource
+import androidx.media3.exoplayer.source.MergingMediaSource
+import androidx.media3.exoplayer.source.ProgressiveMediaSource
+import dev.eytb.gate.VideoStreams
+import java.io.ByteArrayInputStream
+
+/**
+ * [VideoStreams]'ten oynatılabilir [MediaSource] üretir. Oynatıcı modülünün kalbi.
+ *
+ * ## Yol (docs/research/ticket-07-playback.md §1.3, §"eytb için öneri")
+ *
+ * YouTube muxed akış vermiyor ve **DASH manifest URL'i de vermiyor**
+ * (`getDashMpdUrl()` = `""`, ölçüldü). Elimizde yalnızca bayt aralığıyla sunulan iki
+ * tek-parça dosya var. Bu yüzden `:data-extractor`, extractor'ın kendi üreticisiyle
+ * (`YoutubeProgressiveDashManifestCreator`) her parça için **tek `Representation`'lı**
+ * bir MPD üretiyor ve [VideoStreams] içinde taşıyor. Burada o iki metin Media3'ün
+ * kendi ayrıştırıcısıyla parse edilip iki `DashMediaSource`'a, sonra
+ * `MergingMediaSource(true, true, video, audio)` ile tek zaman çizelgesine dönüşüyor.
+ *
+ * `clipDurations = true` ölçülmüş bir gereklilik: aynı videonun sesi 19.133 s, videosu
+ * 18.933 s (ticket-07 §1.3) — kırpılmazsa `MergingMediaSource` uyumsuz sürelerle
+ * çalışır. `adjustPeriodTimeOffsets = true` ise iki ayrı manifestin period kaymasını
+ * hizalar. İki manifestin de tek period'u var, yani "eşit period sayısı" koşulu sağlanır.
+ *
+ * ## `sidx` ofsetleri hakkında doğrulanmış not (Media3 1.11.1 kaynağından okundu)
+ *
+ * Üretilen MPD'de `SegmentBase@indexRange` **dosya içi mutlak** bayt aralığıdır
+ * (`indexStart-indexEnd`). Media3 bunu iki yerde kullanır:
+ *
+ * 1. `DashManifestParser.parseSegmentBase` → `SingleSegmentBase(indexStart, indexLength)`;
+ *    `getIndex()` → `RangedUri(null, indexStart, indexLength)`, `DashUtil.buildDataSpec`
+ *    bu aralığı `DataSpec.position` yapar. Yani `indexStart` yalnızca **indeks isteğinin**
+ *    başlangıcıdır.
+ * 2. `InitializationChunk` `DefaultExtractorInput`'u `loadDataSpec.position` ile kurar,
+ *    dolayısıyla `ExtractorInput.getPosition()` dosya içi mutlaktır.
+ *    `FragmentedMp4Extractor.onLeafAtomRead` → `parseSidx(data, input.getPosition())`
+ *    (`FragmentedMp4Extractor.java` 1.11.1, satır ~772) ve orada
+ *    `offset = inputPosition + first_offset`, sonra her referansta `offset += size`.
+ *    Yani `sidx`'ten çıkan segment ofsetleri zaten **dosya mutlağı**;
+ *    `DashWrappingSegmentIndex.getSegmentUrl` onları doğrudan `RangedUri` yapar.
+ *
+ * **Sonuç: `indexRange.start` ikinci kez eklenmiyor.** Bu, canary'nin
+ * (`canary/…/DashManifestProbe.kt`) elle yaptığı hesabın aynısı — orada da
+ * `indexStart + boxSize + firstOffset` kullanılıyor. Manifesti "düzeltmek" için
+ * `indexRange`'e ofset eklemek oynatmayı bozar.
+ *
+ * ## Yedek yol
+ *
+ * DASH kurulumu (parse ya da kaynak oluşturma) herhangi bir nedenle patlarsa iki
+ * `ProgressiveMediaSource` aynı şekilde merge edilir ve hangi yolun kullanıldığı
+ * loglanır. YouTube progressive GET'leri kısıyor (ticket-07 §1.2/b), yani bu yol
+ * *çalışabilir ama yavaş*; birincil yol değil, teşhis yedeği.
+ */
+@UnstableApi
+internal class StreamSources(private val dataSourceFactory: DataSource.Factory) {
+
+    class Built(val source: MediaSource, val path: SourcePath)
+
+    /** Önce DASH, olmazsa progressive. Asla `null`, asla yarım kaynak. */
+    fun build(streams: VideoStreams, mediaItem: MediaItem): Built =
+        try {
+            Built(dash(streams, mediaItem), SourcePath.DASH_MERGED)
+        } catch (e: Exception) {
+            // Sessiz düşüş yok: hangi yolun kullanıldığı ve DASH'in neden kurulamadığı
+            // hem logda hem sonuçta görünür (SourcePath).
+            android.util.Log.w(TAG, "DASH kaynağı kurulamadı, progressive'e düşülüyor", e)
+            Built(progressive(streams, mediaItem), SourcePath.PROGRESSIVE_MERGED)
+        }
+
+    private fun dash(streams: VideoStreams, mediaItem: MediaItem): MediaSource {
+        val parser = DashManifestParser()
+
+        // BaseURI olarak `Uri.EMPTY` geçiliyor: üretilen MPD'nin `<BaseURL>`'ü mutlaktır
+        // ve extractor onu tırnaksız yazıyor (canary bunu doğruluyor:
+        // "BaseURL akış adresiyle aynı değil" assertion'ı). Yani göreli çözümleme yok.
+        val audioManifest = ByteArrayInputStream(streams.audioDashManifest.toByteArray(Charsets.UTF_8))
+            .use { parser.parse(Uri.EMPTY, it) }
+        val videoManifest = ByteArrayInputStream(streams.videoDashManifest.toByteArray(Charsets.UTF_8))
+            .use { parser.parse(Uri.EMPTY, it) }
+
+        val factory = DashMediaSource.Factory(dataSourceFactory)
+
+        // Sıra önemli: `MergingMediaSource` birincil kaynağın metadata'sını görünür yüzey
+        // olarak kullanır; video birincil olsun.
+        val video = factory.createMediaSource(videoManifest, mediaItem)
+        val audio = factory.createMediaSource(audioManifest, mediaItem)
+
+        return MergingMediaSource(
+            /* adjustPeriodTimeOffsets= */ true,
+            /* clipDurations= */ true,
+            video,
+            audio,
+        )
+    }
+
+    /**
+     * Yedek: aynı iki dosya, DASH manifesti olmadan.
+     *
+     * Dikkat: bu yolda `MediaItem`'ın `localConfiguration`'ında **imzalı akış adresi**
+     * taşınır. Adres yalnızca süreç içinde, oynatıcının kendi nesnesinde durur;
+     * kalıcılaştırılmaz ve oturum üzerinden denetleyiciye *verilmez* — `prepare()`
+     * komutunun taşıdığı `MediaItem` yalnızca `mediaId` taşır.
+     */
+    private fun progressive(streams: VideoStreams, mediaItem: MediaItem): MediaSource {
+        val factory = ProgressiveMediaSource.Factory(dataSourceFactory)
+
+        val video = factory.createMediaSource(
+            mediaItem.buildUpon()
+                .setUri(streams.videoUrl)
+                .setMimeType(streams.video.mimeType)
+                .build(),
+        )
+        val audio = factory.createMediaSource(
+            mediaItem.buildUpon()
+                .setUri(streams.audioUrl)
+                .setMimeType(streams.audio.mimeType)
+                .build(),
+        )
+
+        return MergingMediaSource(
+            /* adjustPeriodTimeOffsets= */ true,
+            /* clipDurations= */ true,
+            video,
+            audio,
+        )
+    }
+
+    private companion object {
+        const val TAG = "EytbStreamSources"
+    }
+}

@@ -1,0 +1,120 @@
+package dev.eytb.playback
+
+import android.os.Bundle
+import androidx.media3.session.SessionResult
+import dev.eytb.policy.DenyReason
+
+/**
+ * Oynatma isteğinin **üç ayrı** sonucu.
+ *
+ * Bu üçlü, ürünün en kolay bozulan değişmezi: *izin reddi* ile *teknik arıza* asla
+ * birbirine karışmamalı (ADR-0001; `docs/research/ticket-07-playback.md` §5.4).
+ * Karışırsa ebeveyn "kapı çalışıyor" sanır, çocuk "hata verdi" sanır.
+ *
+ * Kural, kod incelemesinde aranan iki cümle:
+ * 1. [Refused] **yalnızca** `:gate`'in `ContentDenied`'ından üretilir.
+ * 2. Hiçbir `PlaybackException` kodu [Refused]'a eşlenmez — `ERROR_CODE_PERMISSION_DENIED`
+ *    (-4) ve `ERROR_CODE_PARENTAL_CONTROL_RESTRICTED` (-105) dahil. Onlar "bir komut
+ *    yasak" / "cihaz ebeveyn denetimiyle kısıtlı" demek; bizim kapımızla ilgisi yok.
+ *    Bu yüzden [Unavailable]'a düşerler.
+ */
+sealed interface PlaybackOutcome {
+
+    /**
+     * Kaynak hazır ve oynatıcıya verildi. [sourcePath] hangi yolun kullanıldığını söyler:
+     * DASH (birincil) mı, progressive (yedek) mı. Teşhis için loglanır, kullanıcıya gösterilmez.
+     */
+    data class Prepared(val videoId: String, val sourcePath: SourcePath) : PlaybackOutcome
+
+    /** **İçerik kapısı** reddetti. Gerekçe taşınır ki arayüz "neden"i anlatabilsin. */
+    data class Refused(val reason: DenyReason) : PlaybackOutcome
+
+    /** Teknik olarak oynatılamıyor: 403/410, extractor hatası, kodek yetersizliği, bozuk manifest. */
+    data class Unavailable(val detail: String) : PlaybackOutcome
+
+    /** Ağ yok / zaman aşımı. Otomatik yeniden denenebilir. */
+    data object NetworkUnavailable : PlaybackOutcome
+}
+
+/** Kaynağın hangi yoldan kurulduğu — logda ve raporda görünür. */
+enum class SourcePath {
+    /** İki tek-`Representation`'lı DASH kaynağı + `MergingMediaSource` (birincil yol). */
+    DASH_MERGED,
+
+    /** İki `ProgressiveMediaSource` + `MergingMediaSource` (DASH kurulamazsa yedek). */
+    PROGRESSIVE_MERGED,
+}
+
+/**
+ * [PlaybackOutcome]'ı oturum komutunun `Bundle`'ı üzerinden taşır.
+ *
+ * Neden `SessionResult.resultCode` ile değil: resultCode Media3'ün *taşıma* protokolüne
+ * ait (`RESULT_SUCCESS`, `RESULT_ERROR_*`). Bizim üçlümüz ise *ürün* sonucu; ikisini
+ * aynı tamsayıda birleştirmek "izin reddi" ile "komut desteklenmiyor"u tekrar
+ * karıştırırdı. Bu yüzden taşıma her zaman başarılı sayılır, sonuç gövdede taşınır.
+ *
+ * Çözülemeyen gövde [Unavailable] olur, [Refused] **asla**: bilinmeyen bir yanıtı
+ * "izin yok" diye göstermek, yanlış güven yönünde yanılmak olurdu.
+ */
+object PlaybackOutcomes {
+
+    private const val KEY_KIND = "dev.eytb.playback.outcome.KIND"
+    private const val KEY_VIDEO_ID = "dev.eytb.playback.outcome.VIDEO_ID"
+    private const val KEY_SOURCE_PATH = "dev.eytb.playback.outcome.SOURCE_PATH"
+    private const val KEY_DENY_REASON = "dev.eytb.playback.outcome.DENY_REASON"
+    private const val KEY_DETAIL = "dev.eytb.playback.outcome.DETAIL"
+
+    private const val KIND_PREPARED = "PREPARED"
+    private const val KIND_REFUSED = "REFUSED"
+    private const val KIND_UNAVAILABLE = "UNAVAILABLE"
+    private const val KIND_NETWORK = "NETWORK_UNAVAILABLE"
+
+    fun encode(outcome: PlaybackOutcome): SessionResult = SessionResult(
+        SessionResult.RESULT_SUCCESS,
+        when (outcome) {
+            is PlaybackOutcome.Prepared -> Bundle().apply {
+                putString(KEY_KIND, KIND_PREPARED)
+                putString(KEY_VIDEO_ID, outcome.videoId)
+                putString(KEY_SOURCE_PATH, outcome.sourcePath.name)
+            }
+            is PlaybackOutcome.Refused -> Bundle().apply {
+                putString(KEY_KIND, KIND_REFUSED)
+                putString(KEY_DENY_REASON, outcome.reason.name)
+            }
+            is PlaybackOutcome.Unavailable -> Bundle().apply {
+                putString(KEY_KIND, KIND_UNAVAILABLE)
+                putString(KEY_DETAIL, outcome.detail)
+            }
+            PlaybackOutcome.NetworkUnavailable -> Bundle().apply {
+                putString(KEY_KIND, KIND_NETWORK)
+            }
+        },
+    )
+
+    fun decode(result: SessionResult): PlaybackOutcome {
+        val extras = result.extras
+        return when (val kind = extras.getString(KEY_KIND)) {
+            KIND_PREPARED -> {
+                val videoId = extras.getString(KEY_VIDEO_ID).orEmpty()
+                val path = SourcePath.entries
+                    .firstOrNull { it.name == extras.getString(KEY_SOURCE_PATH) }
+                    ?: SourcePath.DASH_MERGED
+                PlaybackOutcome.Prepared(videoId, path)
+            }
+            KIND_REFUSED -> {
+                // Bilinmeyen gerekçe adı `UNDECIDABLE`'a düşer: fail-closed, ret rettir.
+                val reason = DenyReason.entries
+                    .firstOrNull { it.name == extras.getString(KEY_DENY_REASON) }
+                    ?: DenyReason.UNDECIDABLE
+                PlaybackOutcome.Refused(reason)
+            }
+            KIND_UNAVAILABLE -> PlaybackOutcome.Unavailable(
+                extras.getString(KEY_DETAIL).orEmpty(),
+            )
+            KIND_NETWORK -> PlaybackOutcome.NetworkUnavailable
+            else -> PlaybackOutcome.Unavailable(
+                "oturum yanıtı çözülemedi (kind=$kind, resultCode=${result.resultCode})",
+            )
+        }
+    }
+}

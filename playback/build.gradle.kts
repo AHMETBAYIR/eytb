@@ -1,0 +1,67 @@
+plugins {
+    alias(libs.plugins.android.library)
+    alias(libs.plugins.kotlin.android)
+}
+
+// Oynatma katmanı: servis, oturum, kaynak kurucu, hata eşleyici, devam konumu.
+//
+// Modül sınırı bilinçli (docs/research/ticket-07-playback.md, "eytb için öneri"):
+// ExoPlayer, MediaSource ve extractor tipleri yalnızca burada yaşar; :app yalnızca
+// Compose ekranlarını ve bir MediaController'ı tutar. Böylece "ikinci yol yok"
+// kuralı (ADR-0001) derleyiciyle de desteklenir: :app, ExoPlayer'a adıyla bile
+// dokunamaz.
+//
+// Media3 artifact listesi kapalıdır: media3-cast (proprietary Google Cast SDK) ve
+// media3-decoder-ffmpeg (non-free) asla eklenmez — F-Droid ikisini de reddeder.
+// media3-datasource burada **ayrıca** ilan edilmez; media3-exoplayer onu `compile`
+// kapsamında getiriyor (POM doğrulandı), yani ayrı bir artifact değil, onaylı
+// grafiğin parçası. media3-transformer şimdilik gerekmiyor: muxing bir *indirme*
+// işi, oynatma iki ayrı kaynağı merge ederek yapılıyor.
+android {
+    namespace = "dev.eytb.playback"
+    compileSdk = 36
+    // Reference machine only has 35.0.0 (same reason as :app).
+    buildToolsVersion = "35.0.0"
+
+    defaultConfig {
+        minSdk = 26
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+
+    buildTypes {
+        release {
+            isMinifyEnabled = false
+        }
+    }
+}
+
+kotlin {
+    compilerOptions {
+        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+    }
+}
+
+dependencies {
+    // :gate (ve onun `api`'si olan :policy) — kapı kararı ve DTO'lar.
+    api(project(":gate"))
+
+    implementation(libs.androidx.media3.exoplayer)
+    implementation(libs.androidx.media3.exoplayer.dash)
+    implementation(libs.androidx.media3.session)
+
+    testImplementation(platform(libs.junit.bom))
+    testImplementation(libs.junit.jupiter)
+    testRuntimeOnly(libs.junit.platform.launcher)
+    testImplementation(kotlin("test"))
+}
+
+tasks.withType<Test>().configureEach {
+    useJUnitPlatform()
+    testLogging {
+        events("passed", "skipped", "failed")
+    }
+}
