@@ -1,0 +1,124 @@
+# eytb v1 — 5 ekranın tasarımı
+
+Bu doküman, üç araştırma raporunun sentezidir ve uygulanacak kararları taşır:
+`yt-clients-ui.md` (yapı), `yt-clients-features.md` (özellik seti),
+`yt-clients-ux-sentiment.md` (kullanıcıların gerçekte ne dediği).
+
+Kapsam: **5 ekran** (spec'teki hedef). Her karar bir kaynağa bağlı.
+
+## 1. Navigasyon: sekmeler, kayıp değil
+
+**Karar:** Alt sekme çubuğu, iki üst düzey hedef — **İzle** ve **Ebeveyn** — ve her
+sekmenin kendi geri yığını.
+
+**Gerekçe:** LibreTube'ın sekme sözleşmesi (`MainActivity.kt:195-231`): `popUpTo(start){saveState}`
++ `restoreState`, sekmeye tekrar dokunmak yeniden gitmek yerine başa kaydırır. "Neredeyim"
+sorununu kökten çözer; bizim 5 ekranımız birebir oturur.
+
+**Kaçınılan:** 5 bölümlü ana ekran (LibreTube), çekmece menü, 10 ayar grubu.
+Bizde ayar **tek ekran** ve ebeveyn modunun arkasında.
+
+## 2. Çocuk ekranı: allowlist feed'i, tazelik şeridiyle
+
+**Karar:** Tek yüzey — allowlist kanallarının son videoları. En üstte
+**"Son güncelleme: 12 dk önce"** şeridi ve varsa **"Yeni videolar"** düğmesi.
+
+**Gerekçe:** NewPipe'ın tazelik şeridi (`strings.xml:714` `feed_oldest_subscription_update`,
+`:718` `feed_new_items`) doğrulandı. Allowlist feed'i trending'den **daha iyi** bir ana ekran;
+bunu ekranda söylemek, çocuğun "yeni bir şey var mı" sorusunu cevaplar ve sonsuz kaydırmayı
+gereksiz kılar.
+
+**Kaçınılan:** trending/kiosk (tanımı gereği allowlist dışı), otomatik oynatma zinciri
+(bütçeyi karar verilmeden harcar, kanallar arası zincir = bypass), abonelik keşfi.
+
+**Feed satırı:** küçük thumbnail (16:9), **iki satır** başlık, kanal adı, süre rozeti,
+izlenme ilerleme çubuğu. Yoğunluk: liste, ızgara değil — çocuk parmağı için satır yüksekliği
+≥ 72 dp, dokunma hedefi ≥ 48 dp.
+
+## 3. Oynatıcı: sessiz ve tek kararlı
+
+**Karar:** Media3 `PlayerView` + `MediaController`; çift dokunma ±10 sn; kontrol paneli
+3 saniyede kaybolur; **kalite seçimi yok** (v1), altyazı varsayılan kapalı, hız 1×.
+
+**Gerekçe:** Sentiment raporunun en net bulgusu — kullanıcılar "reklamsız" diye övmüyor,
+**"hiç fark etmiyorum"** diye övüyor. Bizim kapımız tap ile oynatma arasına bir karar
+sokuyor; o karar, yerine geçtiği çıkarma kadar **sessiz** olmalı.
+
+**Ekranda kalıcı tek bilgi:** kalan süre rozeti (`21 dk kaldı`). Kalan süre, oynatma
+sırasında bir kez değişen tek şey olmalı — yanıp sönen sayaç değil.
+
+## 4. Duruş ekranı: azarlamayan, tek cümle, gerekçeli
+
+**Karar:** Oynatma bittiğinde tam ekran değil, oynatıcının üstünde bir kart:
+**ne oldu** + **ne zaman devam eder** + tek düğme ("Tamam"). Ses yok, kırmızı yok, ikon yok.
+
+Gerekçe metinleri (kullanıcıya gösterilecek):
+
+| `DenyReason` | Ekranda |
+|---|---|
+`BUDGET_EXHAUSTED` | "Bugünlük izleme süren doldu. Yarın 07:00'de yeniden açılır." |
+`OUTSIDE_SCHEDULE` | "Şu an izleme saati değil. Bugün 07:00–22:00 arasında izleyebilirsin." |
+`CHANNEL_NOT_ALLOWED` | "Bu video artık izinli listede değil." |
+`NO_BUDGET_CONFIGURED` / `NO_SCHEDULE_CONFIGURED` | "Kurulum tamamlanmamış. Bir ebeveynin ayarları açması gerekiyor." |
+`UNDECIDABLE` | "Şu an karar veremedim. Birazdan tekrar dene." |
+
+**Gerekçe:** Rakiplerin en çok tekrar eden hatası burada — NewPipe
+`player_http_403`: *"HTTP error 403 received from server while playing, likely caused by
+streaming URL expiration or an IP ban"* (`strings.xml:897`), LibreTube jenerik
+`unknown_error`: *"Network error."* (`strings.xml:34`). İkisi de **extractor'ın dili**.
+Bizim retlerimiz ise **karar** — ve karar anlatılabilir. Teknik ayrıntı logcat'e, kullanıcıya
+tek cümle.
+
+**Ayrım korunur:** `Refused(DenyReason)` (karar) ≠ `Unavailable` (403/410, codec, bozuk
+manifest) ≠ `NetworkUnavailable`. Ret asla ağ hatası gibi görünmez; ağ hatası asla ret gibi
+görünmez.
+
+## 5. Ebeveyn ekranı: dört bölüm, tek sayfa
+
+PIN'in arkasında. Sıra, velinin gerçek iş sırasına göre:
+
+1. **Kanallar** — ekle (handle/URL yapıştır **veya** adla ara), avatar + ad, çıkar.
+2. **Süre** — günlük dakika (kaydırıcı + sayı) ve program penceresi (başlangıç/bitiş).
+3. **Bugün** — kalan bütçe, tüketilen süre. (İleride: haftalık grafik — Flow'un
+   `WatchTimeCard`'ı şekil olarak iyi, mekanizması değil.)
+4. **Kilitle** — ebeveyn modunu hemen kapat.
+
+**Kaçınılan:** Flow'un `TimesUpScreen`'i — "İzlemeye devam et" tek dokunuşla +15 dk veriyor,
+**sıfır kimlik doğrulama** (`TimesUpScreen.kt:78-83` → `guard.extend()`). Onur sistemi;
+bizim ürünümüzde bu bir hata. Bizde süre uzatmak = PIN + Süre bölümü.
+
+## 6. İlk açılış: üç adım, atlanamaz
+
+1. **PIN belirle** (6 hane, tekrar) — ekranda: *"PIN uygulamayı korur, cihazı değil."*
+2. **Kanal ekle** — en az bir kanal olmadan devam yok.
+3. **Süre ver** — varsayılan 120 dk / 07:00–22:00 önerilir, veli değiştirebilir.
+
+**Gerekçe:** Rakiplerin hiçbirinde onboarding yok (5/5); ilk açılışta boş bir ana ekran
+görüyorlar. Bizde boş allowlist = hiçbir şey izlenemez, bu doğru ama **açıklanmalı**.
+
+## 7. Erişilebilirlik: ucuz olan, atlanmaz
+
+- Her thumbnail ve düğmede `contentDescription`; **süre rozeti metne dahil** ("Me at the zoo, 19 saniye").
+- Dokunma hedefi ≥ 48 dp, feed satırı ≥ 72 dp.
+- `fontScale` 2.0'da düzen kırılmamalı — tek satır başlık kesilmemeli, satır yüksekliği büyümeli.
+- Altyazı: v1'de varsayılan **kapalı** ama ayar tek dokunuş (SONRA: varsayılan açık seçeneği).
+
+## 8. Türkçe: arayüz dili Türkçe, çeviri borcu yok
+
+Arayüz metinleri doğrudan Türkçe yazılır (çeviri katmanı yok). `TurkishFold` aramada
+`ı↔i` sorununu çözdüğü gibi, metinlerde de `İ/ı` doğru kullanılmalı — "izleme saati",
+"PIN'i" (kesme işareti), "07:00'de".
+
+## 9. Yapılmayacaklar (bu dokümanın en kesin kısmı)
+
+Autoplay/kuyruk · yorumlar/canlı sohbet · trending · çocuk modunda kanal arama + abone ol ·
+yeni video bildirimi · SponsorBlock · DeArrow · Google hesabı · uygulama sabitleme/kiosk ·
+tarayıcı taklidi. Her biri bir değişmezi bozuyor; gerekçeler `AGENTS.md` ve ADR'lerde.
+
+## Açık karar
+
+**İlgili videolar:** kapı zaten yalnızca allowlist kanallarını geçiriyor
+(`GatedContentSource.kt:79-80`, test: `ilgili videolar allowlist disina cikmaz`). Araştırma
+"v1'de hiç gösterme" diyor ama o öneri *filtrelenmemiş* raylar için. Tek kanallı bir
+allowlist'te filtrelenmiş ray, o kanalın diğer videolarını gösterir — faydalı olabilir.
+**Karar bekliyor:** göster (filtreli) veya gizle.
