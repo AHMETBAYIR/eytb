@@ -267,33 +267,25 @@ class RoomVideoSearchIndex(
         const val MAX_SEARCH_LIMIT = 100
 
         /**
-         * `TurkishFold.toMatchQuery` iki terimi `" AND "` ile bağlıyor (data-index'in sözleşmesi).
-         * `:data-index` bu modüle ait değil; ayrıştırma burada, **FTS4 gerçeğine** göre yapılıyor.
-         */
-        private const val FOLD_TOKEN_SEPARATOR = " AND "
-
-        /**
          * Kullanıcının yazdığı metni FTS4 `MATCH` ifadesine çevirir; `null` = çalıştırma.
          *
-         * **Tek giriş noktası burasıdır** ve katlama fonksiyonunu ([TurkishFold]) çağırır:
-         * katlama + parçalama + 2 karakterden kısa parçaları atma + `tok*` üretme kuralları
-         * `:data-index`'te kalır (tek kaynak).
+         * **Tek giriş noktası burasıdır** ve katlama/sorgu kurma fonksiyonunu ([TurkishFold])
+         * çağırır: katlama + parçalama + 2 karakterden kısa parçaları atma + `tok*` üretme +
+         * terimleri birleştirme kuralları tek yerde, `:data-index`'te kalır. Burada
+         * yeniden uygulanmaz (iki kopya = iki farklı arama davranışı).
          *
-         * **Neden `AND` yerine boşluk (örtük AND):** Android'in platform SQLite'ında
-         * (API 36, 3.50.6) FTS4 **standart** sorgu sözdizimi kullanılıyor ve burada `AND`
-         * bir **operatör değil**: terim sayılıyor. `MATCH 'kilic* AND ustasi*'` → **0 satır**,
-         * `MATCH 'kilic* ustasi*'` → **1 satır** (cihazda ölçüldü, `verify.sql` §6 ve
-         * `LocalFtsIndexDeviceTest`). Masaüstü SQLite 3.55'te `AND` çalışıyor — yani bu
-         * fark platforma özgü ve JVM testiyle yakalanamaz. `OR`/`NOT`/`NEAR` ise operatör
-         * olarak çalışır, ama katlama çıktısı `[a-z0-9]` + `*` olduğu için kullanıcı girdisi
-         * bu kelimeleri terim olarak üretir (`near*`), operatör olarak değil.
+         * **Boşluk = örtük AND, ve `AND` kullanılmıyor.** Android'in platform SQLite'ında
+         * (API 36, 3.50.6) FTS4 `SQLITE_ENABLE_FTS3_PARENTHESIS` olmadan derlenmiş:
+         * `AND` bir **operatör değil, aranan düz bir kelime**. Ölçüm (cihaz):
+         * `MATCH 'kilic* AND ustasi*'` → **0 satır**, `MATCH 'kilic* ustasi*'` → **1 satır**.
+         * Masaüstü SQLite 3.55'te `AND` çalışıyor → bu fark **platforma özgü**, JVM testiyle
+         * yakalanamaz; bu yüzden sözleşme burada ve `LocalFtsIndexDeviceTest`'te ayrıca
+         * kilitli. `OR`/`NOT`/`NEAR` operatör olarak çalışır, ama katlama çıktısı
+         * `[a-z0-9]` + `*` olduğu için kullanıcı girdisi bu kelimeleri **terim** olarak üretir
+         * (`near*`), operatör olarak değil.
          *
-         * Çıktı böylece `tok1* tok2* tok3*` biçimindedir: boşlukla ayrılmış terimler,
-         * her biri zorunlu (örtük AND) ve önek aramalı.
+         * Çıktı: `tok1* tok2* tok3*` — boşlukla ayrılmış, her biri zorunlu, önek aramalı.
          */
-        fun searchMatchQuery(raw: String): String? =
-            TurkishFold.toMatchQuery(raw)
-                ?.split(FOLD_TOKEN_SEPARATOR)
-                ?.joinToString(" ")
+        fun searchMatchQuery(raw: String): String? = TurkishFold.toMatchQuery(raw)
     }
 }
