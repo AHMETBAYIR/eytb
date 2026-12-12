@@ -17,11 +17,13 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -44,61 +46,173 @@ import kotlinx.coroutines.withContext
 
 private const val TAG = "EytbUi"
 
-/** İki ekran. Bildirim/deep link geldiğinde üçüncü bir yol değil, aynı kapı. */
+/**
+ * Tek etkinlik, dört durak. Navigasyon kütüphanesi yok; rotalar burada açıkça yazılı.
+ *
+ * Sıra bilinçli:
+ * 1. **İlk çalıştırma** — yalnızca `setup_done` false iken.
+ * 2. **Kilitli** — `setup_done` var ama PIN kaydı okunamıyor (fail-closed).
+ * 3. **Çocuk modu** — soğuk açılışın her zaman düştüğü yer.
+ * 4. **Kapı → Ebeveyn modu** — PIN ile.
+ *
+ * Soğuk açılış **her zaman** çocuk modudur: ebeveyn modunun açık olup olmadığı bellekte
+ * durur ([ParentSession]), diske yazılmaz.
+ */
 private sealed interface Screen {
-    data object Feed : Screen
+    data object Child : Screen
     data class Player(val videoId: String, val title: String) : Screen
+    data object Gate : Screen
+    data object Parent : Screen
 }
 
 @Composable
-fun EytbRoot(container: AppContainer) {
-    var screen: Screen by remember { mutableStateOf(Screen.Feed) }
+fun EytbRoot(container: AppContainer, onPinScreenVisible: (Boolean) -> Unit) {
+    // Sürümü oku: PIN kurulumu da ayar yazımı da buradan görünür.
+    container.revision
+    val pinState = container.pinState()
+
+    var screen: Screen by remember { mutableStateOf<Screen>(Screen.Child) }
+
+    val pinVisible = when (pinState) {
+        PinState.NeedsSetup, PinState.Broken -> true
+        is PinState.Ready -> screen is Screen.Gate
+    }
+    LaunchedEffect(pinVisible) { onPinScreenVisible(pinVisible) }
+
+    when (pinState) {
+        PinState.NeedsSetup -> FirstRunScreen(container, onDone = { screen = Screen.Child })
+        PinState.Broken -> FailClosedScreen()
+        is PinState.Ready -> ChildFlow(
+            container = container,
+            screen = screen,
+            setScreen = { screen = it },
+        )
+    }
+}
+
+@Composable
+private fun ChildFlow(
+    container: AppContainer,
+    screen: Screen,
+    setScreen: (Screen) -> Unit,
+) {
+    val session = container.session
+    val unlocked = session.unlocked
+
+    // Yeniden kilitlenme (arka plandan dönüş ya da "Kilitle") ebeveyn ekranını kapatır.
+    // Doğrudan çocuk moduna düşmek yerine kapı gösteriliyor: çocuk, ebeveynin yarım
+    // bıraktığı ekranın üstüne düşmesin.
+    LaunchedEffect(unlocked) {
+        if (!unlocked && screen is Screen.Parent) setScreen(Screen.Gate)
+    }
 
     when (val current = screen) {
-        Screen.Feed -> FeedScreen(
+        Screen.Child -> ChildFeed(
             container = container,
-            onOpen = { video -> screen = Screen.Player(video.videoId.value, video.title) },
+            onOpen = { video -> setScreen(Screen.Player(video.videoId.value, video.title)) },
+            onParent = { setScreen(Screen.Gate) },
         )
+
         is Screen.Player -> PlayerScreen(
             videoId = current.videoId,
             title = current.title,
-            onBack = { screen = Screen.Feed },
+            onBack = { setScreen(Screen.Child) },
         )
+
+        Screen.Gate -> PinGateScreen(
+            container = container,
+            onUnlocked = { setScreen(Screen.Parent) },
+            onCancel = { setScreen(Screen.Child) },
+        )
+
+        Screen.Parent -> if (unlocked) {
+            ParentScreen(
+                container = container,
+                onLock = {
+                    // Önce rotayı çocuğa al, sonra kilitle: LaunchedEffect kapıya savurmasın.
+                    setScreen(Screen.Child)
+                    session.lock()
+                },
+            )
+        } else {
+            PinGateScreen(
+                container = container,
+                onUnlocked = { },
+                onCancel = { setScreen(Screen.Child) },
+            )
+        }
     }
 }
 
 // ---------------------------------------------------------------------------- feed
 
+/**
+ * **Çocuk modu** feed'i — **kanal allowlist**'teki kanalların son videoları.
+ *
+ * Video listesi kapıdan geçer ([AppContainer.content]); liste boşsa **neden** boş olduğu
+ * yazılır. Dört ayrı durum, dört ayrı metin: kanal yok, ret gerekçesi var, ağ hatası,
+ * gerçekten video yok. "Boş liste" ile "izin yok" asla aynı görünmez.
+ */
 @Composable
-private fun FeedScreen(container: AppContainer, onOpen: (VideoSummary) -> Unit) {
-    val channel = container.channels.firstOrNull()
+private fun ChildFeed(
+    container: AppContainer,
+    onOpen: (VideoSummary) -> Unit,
+    onParent: () -> Unit,
+) {
+    val revision = container.revision
+    val channels = remember(revision) { container.allowlist() }
+
     var videos by remember { mutableStateOf<List<VideoSummary>?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
+    var denyReason by remember { mutableStateOf<DenyReason?>(null) }
     var loading by remember { mutableStateOf(false) }
 
-    LaunchedEffect(channel) {
-        if (channel == null) {
+    LaunchedEffect(revision) {
+        error = null
+        denyReason = null
+
+        if (channels.isEmpty()) {
             videos = emptyList()
             return@LaunchedEffect
         }
+
         loading = true
-        try {
-            // Ağ + extraction: ana thread'de değil. `latestUploads` zaten kapıdan geçiyor.
-            videos = withContext(Dispatchers.IO) {
-                container.content.latestUploads(channel, max = 25)
+        // Kanal başına ayrı: bir kanalın hatası diğerlerini düşürmesin.
+        val fetched = withContext(Dispatchers.IO) {
+            channels.map { channel ->
+                channel to runCatching { container.content.latestUploads(channel, max = 25) }
             }
-        } catch (e: Exception) {
-            Log.e(TAG, "feed yüklenemedi", e)
-            error = "${e.javaClass.simpleName}: ${e.message}"
-        } finally {
-            loading = false
         }
+        val collected = fetched.flatMap { (_, result) -> result.getOrDefault(emptyList()) }
+        val failures = fetched.mapNotNull { (_, result) -> result.exceptionOrNull() }
+
+        if (collected.isEmpty()) {
+            // Liste boş: gerekçeyi kapıdan sor, tahmin etme.
+            denyReason = channels
+                .mapNotNull { channel -> container.decisionFor(channel) as? dev.eytb.policy.PolicyDecision.Denied }
+                .firstOrNull()
+                ?.reason
+            failures.firstOrNull()?.let {
+                Log.e(TAG, "feed yüklenemedi", it)
+                error = "${it.javaClass.simpleName}: ${it.message}"
+            }
+        }
+
+        videos = collected
+        loading = false
     }
 
     Column(modifier = Modifier.fillMaxSize().systemBarsPadding().padding(16.dp)) {
-        Text("eytb", style = MaterialTheme.typography.headlineMedium)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text("eytb", style = MaterialTheme.typography.headlineMedium)
+            OutlinedButton(onClick = onParent) { Text("Ebeveyn modu") }
+        }
         Text(
-            text = channel?.let { "kanal: ${it.value}" } ?: "kanal yok (allowlist boş)",
+            text = if (channels.isEmpty()) "kanal listesi boş" else "${channels.size} kanal",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(top = 4.dp, bottom = 12.dp),
@@ -110,20 +224,32 @@ private fun FeedScreen(container: AppContainer, onOpen: (VideoSummary) -> Unit) 
                 horizontalArrangement = Arrangement.Center,
             ) { CircularProgressIndicator() }
 
-            error != null -> Text(
-                text = "Feed yüklenemedi\n$error",
-                color = MaterialTheme.colorScheme.error,
-                style = MaterialTheme.typography.bodyMedium,
+            channels.isEmpty() -> EmptyState(
+                title = "Henüz kanal eklenmedi",
+                body = "Çocuk modunda hiçbir video görünmez. Ebeveyn modunu açıp " +
+                    "izlenecek kanalları ekle.",
+                action = "Ebeveyn modu",
+                onAction = onParent,
             )
 
-            videos?.isEmpty() == true -> Text(
-                text = "Gösterilecek video yok — kanal allowlist'te değil ya da kanal akışı boş.",
-                style = MaterialTheme.typography.bodyMedium,
+            videos.isNullOrEmpty() -> EmptyState(
+                title = denyReason?.let { refusalText(it) } ?: "Gösterilecek video yok",
+                body = denyReason?.let {
+                    "Kanal listede; izleme şu an kapalı. Pencere ve günlük süre " +
+                        "ebeveyn modundan değiştirilir."
+                } ?: error?.let { "Ağ ya da kaynak hatası:\n$it" }
+                    ?: "Kanalların son video listesi boş döndü.",
+                action = "Ebeveyn modu",
+                onAction = onParent,
             )
 
             else -> LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(videos.orEmpty(), key = { it.videoId.value }) { video ->
-                    VideoRow(video = video, onClick = { onOpen(video) })
+                    VideoRow(
+                        video = video,
+                        channelName = container.channelName(video.channelId),
+                        onClick = { onOpen(video) },
+                    )
                 }
             }
         }
@@ -131,12 +257,38 @@ private fun FeedScreen(container: AppContainer, onOpen: (VideoSummary) -> Unit) 
 }
 
 @Composable
-private fun VideoRow(video: VideoSummary, onClick: () -> Unit) {
+private fun EmptyState(
+    title: String,
+    body: String,
+    action: String?,
+    onAction: () -> Unit,
+) {
+    Column(
+        modifier = Modifier.fillMaxWidth().padding(top = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(title, style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
+        Text(
+            text = body,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
+        )
+        if (action != null) Button(onClick = onAction) { Text(action) }
+    }
+}
+
+@Composable
+private fun VideoRow(video: VideoSummary, channelName: String?, onClick: () -> Unit) {
     Card(modifier = Modifier.fillMaxWidth().clickable(onClick = onClick)) {
         Column(modifier = Modifier.padding(12.dp)) {
             Text(text = video.title, style = MaterialTheme.typography.titleMedium)
             Text(
-                text = "${video.videoId.value} · ${formatDuration(video.durationSeconds)}",
+                text = listOfNotNull(
+                    channelName ?: video.channelId.value,
+                    formatDuration(video.durationSeconds),
+                ).joinToString(" · "),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -153,6 +305,9 @@ private fun PlayerScreen(videoId: String, title: String, onBack: () -> Unit) {
     var connectionError by remember { mutableStateOf<String?>(null) }
     var outcome by remember { mutableStateOf<PlaybackOutcome?>(null) }
 
+    /** "Tekrar dene": kaynağı **yeniden** çözer, yani kapı yeniden karar verir. */
+    var attempt by remember { mutableIntStateOf(0) }
+
     // Bağlantı bir kez kurulur, ekran kapanınca bırakılır. **Oynatma durdurulmaz**:
     // oynatıcı serviste yaşar (ticket-07 §3.3).
     DisposableEffect(Unit) {
@@ -165,7 +320,7 @@ private fun PlayerScreen(videoId: String, title: String, onBack: () -> Unit) {
     }
 
     // Kaynağı **servis** kurar: burada yalnızca video kimliği gidiyor (URL değil).
-    LaunchedEffect(controller, videoId) {
+    LaunchedEffect(controller, videoId, attempt) {
         val ready = controller ?: return@LaunchedEffect
         Playback.prepare(
             controller = ready,
@@ -202,8 +357,18 @@ private fun PlayerScreen(videoId: String, title: String, onBack: () -> Unit) {
                 text = title,
                 color = Color.White,
                 style = MaterialTheme.typography.titleSmall,
-                modifier = Modifier.padding(start = 12.dp),
+                modifier = Modifier.padding(start = 12.dp).weight(1f),
             )
+            // "Yenile" her zaman duruyor, yalnızca hata banner'ında değil: video bittikten
+            // sonra da kaynağı yeniden çözmek gerekebilir ve o an **kapı yeniden karar
+            // verir** (kanal bu arada listeden çıkarıldıysa "izin yok" görünür).
+            OutlinedButton(
+                onClick = {
+                    outcome = null
+                    connectionError = null
+                    attempt++
+                },
+            ) { Text("Yenile") }
         }
 
         // Sonuç katmanı: üç durum, üç ayrı metin. "İzin yok" ile "oynatılamıyor"
@@ -218,12 +383,13 @@ private fun PlayerScreen(videoId: String, title: String, onBack: () -> Unit) {
         }
 
         if (banner != null) {
-            Box(
+            Column(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(Color(0xCC000000))
                     .padding(24.dp),
-                contentAlignment = Alignment.Center,
+                verticalArrangement = Arrangement.Center,
+                horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 Text(
                     text = banner,
@@ -231,6 +397,16 @@ private fun PlayerScreen(videoId: String, title: String, onBack: () -> Unit) {
                     textAlign = TextAlign.Center,
                     style = MaterialTheme.typography.bodyLarge,
                 )
+                Button(
+                    modifier = Modifier.padding(top = 16.dp),
+                    onClick = {
+                        // Kapı yeniden karar verir: kanal bu arada listeden çıkarıldıysa
+                        // burada "izin yok" görünür, "teknik hata" değil.
+                        outcome = null
+                        connectionError = null
+                        attempt++
+                    },
+                ) { Text("Tekrar dene") }
             }
         }
 

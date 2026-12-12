@@ -33,6 +33,11 @@ sealed interface ClockAnomaly {
  *    kurulur ve **asla geri gitmez** (kapalı cihazda izleme sayılmaz).
  *
  * Bu sınıf saati yorumlar; kalıcılık uygulama katmanının işidir (T08 §7).
+ *
+ * **İş parçacığı güvenliği**: `tick()` ve `anchor()` durumu değiştirir. Uygulamada bu
+ * saat hem oynatma servisinden hem arayüzdeki geri sayımdan okunuyor; senkronize
+ * olmasa iki okuma birbirinin `lastElapsed` değerini ezer ve bütçe muhasebesi
+ * sessizce kayar (bir okuyucu ilerlemeyi saymaz, diğeri iki kez sayar).
  */
 class TrustedClock private constructor(
     val zone: ZoneId,
@@ -61,6 +66,7 @@ class TrustedClock private constructor(
         val wallOffset: Duration,
     )
 
+    @Synchronized
     fun tick(): Tick {
         val elapsed = elapsedNow()
         val boot = bootNow()
@@ -103,6 +109,7 @@ class TrustedClock private constructor(
     }
 
     /** Şu anın kalıcılaştırılabilir hâli. */
+    @Synchronized
     fun anchor(): Anchor = Anchor(trusted, lastElapsed, lastBoot, wallOffset)
 
     companion object {

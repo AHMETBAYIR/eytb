@@ -88,4 +88,34 @@ class TrustedClockTest {
 
         assertEquals(monday(20, 15), reborn.tick().local)
     }
+
+    @Test
+    fun `es zamanli okumalar zaman kaybetmez`() {
+        // Gerçek uygulamada saat hem oynatma servisinden hem arayüz geri sayımından
+        // okunuyor. Her okuma 1 ms ilerleyen bir sayaçla, 4 iş parçacığı x 500 okuma:
+        // senkronizasyon yoksa iki okuma aynı `lastElapsed`'i görür ve ilerleme kaybolur.
+        val atom = java.util.concurrent.atomic.AtomicLong(0)
+        val base = monday(20, 0)
+        val clock = TrustedClock.fresh(
+            zone = TEST_ZONE,
+            wallNow = { base.atZone(TEST_ZONE).toInstant() },
+            elapsedNow = { Duration.ofMillis(atom.incrementAndGet()) },
+        )
+        val threads = 4
+        val perThread = 500
+        val workers = (1..threads).map {
+            Thread {
+                repeat(perThread) { clock.tick() }
+            }
+        }
+        workers.forEach { it.start() }
+        workers.forEach { it.join() }
+
+        val expected = Duration.ofMillis((threads * perThread).toLong())
+        val elapsed = clock.anchor().trusted.toEpochMilli() - base.atZone(TEST_ZONE).toInstant().toEpochMilli()
+
+        // `fresh()` sayacı bir kez okur; sonrasındaki her okuma 1 ms ilerletir,
+        // dolayısıyla toplam ilerleme tam olarak okuma sayısı kadar olmalı.
+        assertEquals(expected.toMillis(), elapsed, "eş zamanlı okumalarda zaman kaybı var")
+    }
 }

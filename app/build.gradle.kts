@@ -61,6 +61,16 @@ dependencies {
     implementation(project(":gate"))
     implementation(project(":data-extractor"))
 
+    // PIN doğrulama, deneme merdiveni ve yeniden kilitlenme kuralları (ADR-0004).
+    // `:auth` Android'siz saf Kotlin; buradaki tek işi SharedPreferences adaptörü.
+    implementation(project(":auth"))
+
+    // `ProcessLifecycleOwner` — **ebeveyn modu**'nun arka plandan dönüşte kilitlenmesi
+    // (ticket-04 §4). Etkinliklerin bileşimi sayıldığı için arka plan oynatma servisi
+    // ebeveyn modunu açık tutamaz. Katalogda alias yok (libs.versions.toml bu ticket'ın
+    // sahipliği dışında); aynı sürüm hattı lifecycle-runtime ile geliyor.
+    implementation("androidx.lifecycle:lifecycle-process:2.8.7")
+
     // Oynatma: :app yalnızca MediaController'ı ve PlayerView'ı görür. ExoPlayer,
     // MediaSource ve extractor tipleri :playback içinde kalır (ticket-07 modül sınırı).
     implementation(project(":playback"))
