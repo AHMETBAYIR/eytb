@@ -283,6 +283,34 @@ def main():
                  "text": "±10 sn **görünür düğme** olarak kalsın mı? Agent'ın notu: 'çocuk jesti keşfetmez'. "
                          "Görünür tutmak kalabalık yapar, gizlemek keşfedilmez bırakır. Ben görünürden yanayım."},
             ]},
+            {"id": "kid", "label": "06 — Çocuk kanıtı", "title": "Yoğunluk normal kalıyor — kanıtla", "blocks": [
+                {"type": "p", "text": "Ürün sahibi \"büyük olmasın, normal istemciler gibi\" dedi. Araştırma bunu **destekliyor**: 48 dp zaten ≈9 mm ve çocuk-HCI literatürü boyut **çarpanı** istemiyor [S5]."},
+                {"type": "quote", "text": "The only child-HCI guidance that touches size asks for forgiveness — out-of-bounds hits, spacing, edge avoidance — not scale. Children's targeting does not even obey Fitts' law, so there is no model behind \"make it 25 % bigger\".", "cite": "ui-variant-kid-and-player.md, K1 #48/#52/#53, K3"},
+                {"type": "table", "head": ["Kural", "Genel", "Çocuk için", "Bizim karar"], "rows": [
+                    ["Dokunma hedefi", "48×48 dp ≈9 mm", "mm normalizasyonu yok, **alanı büyüt**", "48 dp — değişmiyor"],
+                    ["Aralık", "≥8 dp", "daha fazla (hedef hatasını emer)", "8–12 dp; iki ikon bitişik olmaz"],
+                    ["Kenar", "serbest", "kaçın", "oynatıcıda ≥16 dp iç boşluk"],
+                    ["Hedef hatası", "~0", "10 mm kayma kabul edilir", "tüm satır tıklanabilir"],
+                    ["Çift dokunma", "sorun yok", "kaçın", "**asla tek yol değil**"],
+                    ["Metin", "14–16 sp", "≥14 pt (7–11 yaş)", "çocuğun okuduğu hiçbir metin 12 sp altı değil"],
+                ]},
+                {"type": "callout", "tone": "bad", "title": "Kodumuzda bulunan gerçek kusur",
+                 "text": "`DenyTexts.kt:22-24` — süre/pencere reddi şu cümleyle bitiyor: **\"Program penceresi dışındasın.\"** "
+                         "Bu **veli sözlüğü**, çocuğun ekranında. Çocuk 'program penceresi' bilmez. Değiştirilecek: "
+                         "\"Şimdi izleme saati değil. Saat 17.00'de açılır.\""},
+                {"type": "table", "head": ["Durum", "Bugün", "Olması gereken"], "rows": [
+                    ["Süre bitti", "Bugünlük izleme süren doldu.", "Bugünlük süre bitti. Yarın yine izleyebilirsin."],
+                    ["Pencere dışı", "…Program penceresi dışındasın.", "Şimdi izleme saati değil. Saat 17.00'de açılır."],
+                    ["Kanal izinsiz", "Bu video artık izinli listede değil.", "Bu video izinli kanallarda yok."],
+                ], "caption": "Kural: eylem başına tek cümle, geniş zaman, ≤6 kelime, 10'dan küçük sayılar yazıyla."},
+                {"type": "p", "text": "**Süre hissi:** 6 yaşındaki bir çocuk geçen süreyi hissedemiyor (4.5 yaşında 'zaman nasıl geçti' yargısı duyguya bağlı; ancak 8–9'da yetişkine benziyor) [S5]. Bu yüzden kalan süre **dakika olarak** yazılmalı, ince bir çubuk tek başına yetmez."},
+                {"type": "callout", "tone": "note", "title": "Çocuk uygulamalarında gerçek zarar nerede",
+                 "text": "3–5 yaş, 160 çocukla yapılan bir çalışmada uygulamaların **yalnızca %20'sinde** manipülatif tasarım yoktu; "
+                         "zararın yoğunlaştığı yer: **otomatik oynatma, uydurma zaman baskısı, satın alma baskısı** — tipografi değil. "
+                         "Yani bizim yasak listemiz (autoplay, bildirim, satın alma) tam doğru yerden vuruyor."},
+                {"type": "p", "text": "**Hız için en ucuz iyi yer:** alt barda **hep görünen `1×` hapı** → tek sheet, altı çip = **2 dokunuş**, iç içe menü yok. "
+                                     "(NewPipe 3, LibreTube 4 dokunuş.) Ve **±10 sn görünür düğme kalmalı** — çift dokunma tek yol olamaz [S5]."},
+            ]},
             {"id": "q", "label": "05 — Sorular", "title": "Sana sorduklarım", "blocks": [
                 {"type": "list", "items": [
                     "**Hangi üslup?** A / B / C / D — ya da karışım (\"A feed + D oynatıcı\").",
@@ -301,6 +329,7 @@ def main():
             {"text": "İstemci UI yapısı karşılaştırması", "url": "docs/research/yt-clients-ui.md", "why": "navigasyon ve ekran envanteri"},
             {"text": "Özellik matrisi", "url": "docs/research/yt-clients-features.md", "why": "hangi özellik var/yok"},
             {"text": "Ekran planı", "url": "docs/design/v1-screens.md", "why": "5 ekran ve ilkeler"},
+            {"text": "Çocuk arayüzü + oynatıcı kanıtı (K1..K14)", "url": "docs/research/ui-variant-kid-and-player.md", "why": "TIDRC/IDC'19 çerçevesi, Fitts çalışması, zaman algısı, manipülatif tasarım taraması"},
         ],
         "provenance": [
             {"label": "Mockup'lar", "text": "`reports/ui-variants/build_spec.py` tarafından, araştırma notundaki token'lardan üretildi; elle çizilmedi."},
