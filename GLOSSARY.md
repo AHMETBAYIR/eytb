@@ -21,8 +21,12 @@ PIN ile açılan, **kanal allowlist**, **günlük bütçe** ve **program pencere
 _Avoid_: admin, yönetici modu, ayarlar
 
 **Günlük bütçe**:
-Çocuğun bir günde izleyebileceği toplam süre. İndirilmiş içerik de bu bütçeyi tüketir.
-_Avoid_: limit, kota, süre sınırı
+Çocuğun bir günde **uygulamada** geçirebileceği toplam süre. Uygulamanın önplanda olduğu süre ile arka planda ses çaldığı süre birleşir; video izlerken de, feed'de gezinirken de sayılır. İndirilmiş içerik de bu bütçeyi tüketir.
+_Avoid_: limit, kota, süre sınırı, izleme süresi
+
+**Kanal başına kullanım**:
+Bir döngü içinde belirli bir **kanal**dan geçirilen süre. **Günlük bütçe**'nin alt kümesidir; kanal bilinmeyen süre (feed'de gezinme) yalnızca toplama yazılır, kanal dağılımına girmez.
+_Avoid_: kanal istatistiği, rapor
 
 **Bütçe penceresi**:
 **Günlük bütçe**'nin sayılmaya başladığı aralık. Gece yarısından değil, o günün **program penceresi** açıldığında başlar.
