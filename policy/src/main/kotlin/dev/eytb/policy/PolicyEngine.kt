@@ -48,7 +48,13 @@ class PolicyEngine(
     private val clock: TrustedClock,
 ) {
 
-    fun decide(video: VideoId, channel: ChannelId): PolicyDecision {
+    fun decide(video: VideoId, channel: ChannelId): PolicyDecision = decideChannel(channel)
+
+    /**
+     * Yalnızca kanal biliniyorken karar — liste filtrelemesi için. Video kimliği
+     * karar için gereksizdir; gereken tek şey kanalın **kanal allowlist** üyeliğidir.
+     */
+    fun decideChannel(channel: ChannelId): PolicyDecision {
         if (!allowList.contains(channel)) {
             return PolicyDecision.Denied(DenyReason.CHANNEL_NOT_ALLOWED)
         }

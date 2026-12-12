@@ -77,6 +77,16 @@ class Schedule(private val perDay: Map<DayOfWeek, List<Window>>) {
     companion object {
         /** Bir hafta + bugün: geriye doğru taranacak en fazla gün sayısı. */
         private const val LOOKBACK_DAYS = 8
+
         val EMPTY = Schedule(emptyMap())
+
+        /**
+         * Haftanın her günü aynı **program penceresi**. Testler ve "her gün aynı saat"
+         * kurulumu için kısayol.
+         */
+        fun everyDay(fromHour: Int, fromMinute: Int, toHour: Int, toMinute: Int): Schedule {
+            val window = Window(TimeOfDay(fromHour, fromMinute), TimeOfDay(toHour, toMinute))
+            return Schedule(DayOfWeek.values().associateWith { listOf(window) })
+        }
     }
 }
