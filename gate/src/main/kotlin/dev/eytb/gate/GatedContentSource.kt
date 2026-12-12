@@ -20,13 +20,20 @@ class GatedContentSource(
     private val engine: PolicyEngine,
 ) : ContentSource {
 
-    override fun channelUploads(channel: ChannelId, page: Int): List<VideoSummary> {
+    override fun channelUploads(channel: ChannelId, cursor: UploadsCursor?): UploadsPage {
         // Allowlist dışı kanal için kaynağa hiç gitmiyoruz: ağ isteği bile yok.
-        if (!isAllowed(channel)) return emptyList()
+        if (!isAllowed(channel)) return UploadsPage(emptyList(), next = null)
 
-        // Yine de savunmacı filtre: kanal feed'i başka kanalların önerilerini
-        // karıştırabilir, tek bir satır bile sızmayacak.
-        return delegate.channelUploads(channel, page).filter { isAllowed(it.channelId) }
+        val page = delegate.channelUploads(channel, cursor)
+
+        // Savunmacı filtre: kanal akışı başka kanalların önerilerini karıştırabilir;
+        // tek bir satır bile sızmamalı.
+        return page.copy(items = page.items.filter { isAllowed(it.channelId) })
+    }
+
+    override fun latestUploads(channel: ChannelId, max: Int): List<VideoSummary> {
+        if (!isAllowed(channel)) return emptyList()
+        return delegate.latestUploads(channel, max).filter { isAllowed(it.channelId) }
     }
 
     override fun streams(video: VideoId): VideoStreams {

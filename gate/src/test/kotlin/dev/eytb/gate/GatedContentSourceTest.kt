@@ -10,11 +10,9 @@ import dev.eytb.policy.Schedule
 import dev.eytb.policy.TrustedClock
 import dev.eytb.policy.VideoId
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import java.time.Duration
-import java.time.Instant
 import java.time.LocalDateTime
 import java.time.ZoneId
 
@@ -31,7 +29,7 @@ class GatedContentSourceTest {
     private val zone: ZoneId = ZoneId.of("Europe/Istanbul")
     private val now: LocalDateTime = LocalDateTime.of(2026, 12, 14, 12, 0)
 
-    /** Her gün 00:00-23:59 açık; bütçe bol. Kapının *zaman* değil *üyelik* testi için. */
+    /** Her gün 06:00-23:59 açık; bütçe bol. Kapının *zaman* değil *üyelik* testi için. */
     private fun motor(
         allowList: AllowList = AllowList(setOf(izinli)),
         budget: Minutes? = Minutes(120),
@@ -51,7 +49,7 @@ class GatedContentSourceTest {
         title = "başlık $id",
         durationSeconds = 60,
         thumbnailUrl = null,
-        isShort = false,
+        isShort = null,
     )
 
     private fun streamsFor(channel: ChannelId) = VideoStreams(
@@ -68,9 +66,9 @@ class GatedContentSourceTest {
         val kaynak = RecordingSource()
         val kapi = GatedContentSource(kaynak, motor())
 
-        val sonuc = kapi.channelUploads(yabanci, page = 0)
+        val sonuc = kapi.channelUploads(yabanci)
 
-        assertEquals(emptyList<VideoSummary>(), sonuc)
+        assertEquals(emptyList<VideoSummary>(), sonuc.items)
         assertEquals(0, kaynak.totalCalls, "allowlist dışı kanal için ağ isteği bile olmamalı")
     }
 
@@ -89,21 +87,35 @@ class GatedContentSourceTest {
         val kaynak = RecordingSource().apply { streamsResult = streamsFor(izinli) }
         val kapi = GatedContentSource(kaynak, motor())
 
-        val sonuc = kapi.streams(video)
-
-        assertEquals("https://media.example/audio", sonuc.audioUrl)
+        assertEquals("https://media.example/audio", kapi.streams(video).audioUrl)
     }
 
     @Test
     fun `feed baska kanallarin videolarini sizdirmaz`() {
         val kaynak = RecordingSource().apply {
-            uploadsResult = listOf(summary(izinli, "a"), summary(yabanci, "b"), summary(izinli, "c"))
+            pageResult = UploadsPage(
+                items = listOf(summary(izinli, "a"), summary(yabanci, "b"), summary(izinli, "c")),
+                next = null,
+            )
         }
         val kapi = GatedContentSource(kaynak, motor())
 
-        val sonuc = kapi.channelUploads(izinli, page = 0)
+        val sonuc = kapi.channelUploads(izinli)
 
-        assertEquals(listOf(VideoId("a"), VideoId("c")), sonuc.map { it.videoId })
+        assertEquals(listOf(VideoId("a"), VideoId("c")), sonuc.items.map { it.videoId })
+    }
+
+    @Test
+    fun `sonraki sayfa imleci korunur`() {
+        val imlec = UploadsCursor("https://www.youtube.com/x", listOf("id"), byteArrayOf(1, 2))
+        val kaynak = RecordingSource().apply {
+            pageResult = UploadsPage(items = listOf(summary(izinli, "a")), next = imlec)
+        }
+        val kapi = GatedContentSource(kaynak, motor())
+
+        val sonuc = kapi.channelUploads(izinli)
+
+        assertEquals(imlec, sonuc.next)
     }
 
     @Test
@@ -119,13 +131,13 @@ class GatedContentSourceTest {
     @Test
     fun `bos allowlist hicbir sey dondurmez`() {
         val kaynak = RecordingSource().apply {
-            uploadsResult = listOf(summary(izinli, "a"))
+            pageResult = UploadsPage(listOf(summary(izinli, "a")), null)
             relatedResult = listOf(summary(izinli, "a"))
             streamsResult = streamsFor(izinli)
         }
         val kapi = GatedContentSource(kaynak, motor(allowList = AllowList.EMPTY))
 
-        assertEquals(emptyList<VideoSummary>(), kapi.channelUploads(izinli, page = 0))
+        assertEquals(emptyList<VideoSummary>(), kapi.channelUploads(izinli).items)
         assertEquals(emptyList<VideoSummary>(), kapi.related(video))
         assertThrows<ContentDenied> { kapi.streams(video) }
     }
@@ -133,7 +145,7 @@ class GatedContentSourceTest {
     @Test
     fun `butce tukendiginde indirilmis icerik dahil adres verilmez`() {
         val kaynak = RecordingSource().apply { streamsResult = streamsFor(izinli) }
-        val kapi = GatedContentSource(kaynak, motor(allowList = AllowList(setOf(izinli)), budget = Minutes(0)))
+        val kapi = GatedContentSource(kaynak, motor(budget = Minutes(0)))
 
         val hata = assertThrows<ContentDenied> { kapi.streams(video) }
 
@@ -173,15 +185,21 @@ class GatedContentSourceTest {
     /** Çağrıları sayan sahte kaynak: "kaynaga hiç gidilmedi" iddiasını kanıtlar. */
     private class RecordingSource : ContentSource {
         var totalCalls = 0
-        var uploadsResult: List<VideoSummary> = emptyList()
+        var pageResult: UploadsPage = UploadsPage(emptyList(), null)
+        var latestResult: List<VideoSummary> = emptyList()
         var relatedResult: List<VideoSummary> = emptyList()
         var streamsResult: VideoStreams? = null
         var channelResult: ChannelSummary? = null
         var failOnStreams = false
 
-        override fun channelUploads(channel: ChannelId, page: Int): List<VideoSummary> {
+        override fun channelUploads(channel: ChannelId, cursor: UploadsCursor?): UploadsPage {
             totalCalls++
-            return uploadsResult
+            return pageResult
+        }
+
+        override fun latestUploads(channel: ChannelId, max: Int): List<VideoSummary> {
+            totalCalls++
+            return latestResult
         }
 
         override fun streams(video: VideoId): VideoStreams {

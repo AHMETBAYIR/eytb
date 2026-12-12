@@ -19,7 +19,11 @@ application {
 }
 
 dependencies {
-    // Declared here, pinned once in gradle/libs.versions.toml.
+    // Canary artık ham extractor'ı değil, ürünün **gerçek yolunu** test eder:
+    // GatedContentSource → NewPipeContentSource → extractor.
+    implementation(project(":gate"))
+    implementation(project(":data-extractor"))
+    // Sürüm numarasını katalogdan okumak için (kaynakta ikinci bir kopya olmasın).
     implementation(libs.newpipe.extractor)
 }
 
