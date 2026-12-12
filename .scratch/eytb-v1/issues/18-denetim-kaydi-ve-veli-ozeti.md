@@ -1,0 +1,14 @@
+# 18: Denetim kaydı ve veli özeti
+
+**What to build:** Veli, bugünün kullanımını kanal bazında görür ve reddedilen denemeleri okuyabilir; çocukla konuşacak somut bir zemin olur.
+
+**Blocked by:** 08 (bütçe/oturum), 05 (allowlist)
+
+**Status:** ready-for-agent
+
+- [ ] "Bugün" bölümü: toplam süre + kanal başına dağılım (çoktan aza)
+- [ ] Kanalsız geçen süre ayrı satırda ("gezinme")
+- [ ] Son N reddedilen deneme: zaman, gerekçe, video/kanal (varsa)
+- [ ] Kayıt yalnızca cihazda; hiçbir yere gönderilmez, analytics yok
+- [ ] Kayıt, PIN arkasında; çocuk modunda erişilemez
+- [ ] Silme: veli tek düğmeyle geçmişi temizleyebilir

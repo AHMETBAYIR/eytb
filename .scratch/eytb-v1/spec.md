@@ -101,14 +101,33 @@ Bu repoda önceki örnek yok — proje sıfırdan. En yakın referans, araştır
 ## Kapsam dışı
 
 - **Escape guard**: cihazdaki resmî YouTube uygulamasını engelleme veya gizleme. Erişilebilirlik ya da device-owner yetkisi gerektiriyor ve v1 için açıkça reddedildi.
-- Çoklu çocuk profili, çocuk başına bütçe veya allowlist.
+- Çoklu çocuk profili, çocuk başına bütçe veya allowlist. (**Abonelik grupları** v1 sonrası: allowlist küçükken anlamlı değil.)
 - PIN kurtarma, uygulama içi PIN sıfırlama, hesapla kurtarma.
 - Yorumlar, canlı sohbet, trending ve allowlist dışına taşan abonelik akışı.
 - Google hesabıyla giriş, YouTube aboneliklerini senkronize etme.
-- SponsorBlock, DeArrow, sadece-ses modu, varsayılan dışı oynatma hızı.
+- SponsorBlock, DeArrow, sadece-ses modu. (**Oynatma hızı artık kapsam İÇİ** — ticket 16.)
 - Chromecast, Android TV, çoklu kullanıcılı tablet, Wear, iOS.
 - Play Store dağıtımı.
 - Sunucu bileşeni: eytb yalnızca yerel çalışan bir istemcidir.
+
+## Kabul edilen v1 kapsamı
+
+Ürün sahibi ek özellikleri onayladı; hepsi ticket'laştırıldı:
+
+| Ticket | Özellik | Neyin yerine |
+|---|---|---|
+12 | Geçmiş + kaldığı yerden devam + **"Tekrar izle"** | autoplay |
+13 | **Tazelik şeridi** + "Yeni videolar" | trending |
+14 | **Kalan süre rozeti** + duruş/kilit ekranı | sonsuz kaydırma dürtüsü |
+16 | **Oynatma hızı**, altyazı varsayılanı, ekranı açık tut | — |
+17 | Karanlık mod, liste/ızgara, veri tasarrufu, thumbnail kalitesi | — |
+15 | **Kanal listesi içe aktarma** | onboarding sürtünmesi |
+18 | Denetim kaydı + veli özeti (kanal bazında) | — |
+
+Filtrelenmiş ilgili videolar zaten kapıda çalışıyor (`GatedContentSource.related`).
+
+Yoğunluk kuralı: **normal istemci yoğunluğu** — çocuk için büyütülmüş dokunma hedefi veya
+dev metin **yok** (ürün sahibi kararı). İki satır başlık korunur.
 
 ## Notlar
 
