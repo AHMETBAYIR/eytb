@@ -1,0 +1,13 @@
+# Cloned third-party repos kept for study only — never committed.
+references/
+
+# Build outputs
+build/
+.gradle/
+node_modules/
+__pycache__/
+*.apk
+*.aab
+
+# Local scratch
+*.log

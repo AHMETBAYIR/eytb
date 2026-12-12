@@ -1,0 +1,15 @@
+# Fail-closed kanal allowlist tek içerik kapısıdır
+
+Bir video **yalnızca ve yalnızca** yayıncı kanalı allowlist'te ise oynatılabilir. Kontrol liste render'ında değil, **stream çözümleme anında** yapılır: allowlist dışı bir video için oynatılabilir URL hiç üretilmez. Varsayılan ret; "allowlist = muafiyet" yorumu yok.
+
+## Considered Options
+
+- **Listeyi UI'da filtrele** (WizeStream'in `ContentBlockingHelper` yaklaşımı). Daha az kod, ama ilgili videolar, karışık playlist, paylaşılan link, bildirimden açılış ve indirme gibi yollardan bypass edilir. Üstelik o varyant allowlist'i *muafiyet* olarak işliyor: fail-open, yani ebeveyne yanlış yönde güven veriyor.
+- **Android seviyesinde engelle** (erişilebilirlik servisi / Device Owner). "Şu kanal" kavramını ifade edemez, izin gerektirir, ve Device Owner pratikte elde edilemiyor (factory reset veya ADB).
+
+## Consequences
+
+- Arama, öneriler ve ilgili videolar ya kaldırılır ya allowlist'e filtrelenir. Arama için ADR-0003.
+- **İndirme de aynı kapıdan geçer.** Çevrimdışı bir video, kanalı allowlist'ten çıkarıldığında oynatılamaz hale gelir; cihazda dosya bulunması bir yetki değildir. İndirilen içerik oynatılırken **günlük bütçe**'yi de tüketir, yoksa "bugün indir, yarın sınırsız izle" bir bypass olur.
+- Politika saf bir fonksiyon olduğu için JVM testinde emülatörsüz doğrulanabilir.
+- Yeni bir içerik yolu (indirme, bildirim, deep link, playlist) eklenirse **aynı kapıdan geçmek zorunda**. Kapıyı atlayan yol bir bug'dır, bir özellik değil.
