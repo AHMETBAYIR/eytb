@@ -315,6 +315,9 @@ private fun PlayerScreen(videoId: String, title: String, onBack: () -> Unit) {
             context = context,
             onReady = { controller = it },
             onError = { connectionError = "${it.javaClass.simpleName}: ${it.message}" },
+            // Oynatma **sürerken** verilen durdurma kararı (bütçe bitti, kanal listeden
+            // çıkarıldı): aynı `PlaybackOutcome` ailesi, aynı banner metni.
+            onEnforced = { outcome = it },
         )
         onDispose { connection.release(context) }
     }

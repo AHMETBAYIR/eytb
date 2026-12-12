@@ -94,6 +94,12 @@ class AppContainer(private val context: Context) {
     init {
         // Servisler `ContentSource`'u buradan okur. Aynı örnek olması şart.
         PlaybackRuntime.install(content)
+
+        // Oynatma servisi bütçe muhasebesini ve **oynatma sürerken** verilen kararı bu
+        // tedarikçi üzerinden yapar. Tek örnek değil tedarikçi: `engine()` her çağrıda
+        // o anki allowlist/bütçe/pencereyi okur, yoksa ebeveynin kaldırdığı kanal
+        // oynatma sürerken görülmezdi (bkz. sınıf KDoc'u, 2. tuzak).
+        PlaybackRuntime.installPolicy { engine() }
     }
 
     // ------------------------------------------------------------------- motor

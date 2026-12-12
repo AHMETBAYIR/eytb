@@ -1,6 +1,7 @@
 package dev.eytb.playback
 
 import dev.eytb.gate.ContentSource
+import dev.eytb.policy.PolicyEngine
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -47,6 +48,16 @@ object PlaybackRuntime {
     @Volatile
     private var content: ContentSource? = null
 
+    /**
+     * Politika **tedarikçisi** — tek örnek değil, tedarikçi.
+     *
+     * `AllowList` bir snapshot; uzun ömürlü tek motor ebeveynin kaldırdığı kanalı görmez ve
+     * video oynamaya devam eder (`:gate/GatedContentSource` KDoc'undaki tuzak). Oynatma
+     * sürerken verilen karar ve süre muhasebesi bu yüzden her seferinde taze motor ister.
+     */
+    @Volatile
+    private var policy: (() -> PolicyEngine)? = null
+
     /** Devam konumları; uygulama ömrü boyunca yaşar. */
     val resume: ResumeStore = ResumeStore()
 
@@ -58,5 +69,15 @@ object PlaybackRuntime {
         content = source
     }
 
+    /**
+     * Servisin bütçe/karar bağı. `:app`'in tek motor tedarikçisi (`AppContainer.engine()`)
+     * buraya verilir; kurulmamışsa servis hiçbir şey oynatmaz (fail-closed).
+     */
+    fun installPolicy(engineProvider: () -> PolicyEngine) {
+        policy = engineProvider
+    }
+
     internal fun contentSourceOrNull(): ContentSource? = content
+
+    internal fun policyOrNull(): (() -> PolicyEngine)? = policy
 }

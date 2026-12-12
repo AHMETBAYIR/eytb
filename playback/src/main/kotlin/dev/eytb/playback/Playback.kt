@@ -2,11 +2,14 @@ package dev.eytb.playback
 
 import android.content.ComponentName
 import android.content.Context
+import android.os.Bundle
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionCommand
+import androidx.media3.session.SessionResult
 import androidx.media3.session.SessionToken
-import com.google.common.util.concurrent.MoreExecutors
+import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
+import com.google.common.util.concurrent.MoreExecutors
 
 /**
  * `:app`'in oynatıcıya bakan **tek** yüzeyi.
@@ -25,6 +28,16 @@ object Playback {
      */
     const val ACTION_PREPARE = "dev.eytb.playback.action.PREPARE_VIDEO"
 
+    /**
+     * Servis, oynatma **sürerken** verdiği durdurma kararını bu komutla yayınlar.
+     *
+     * Neden ayrı bir komut: [ACTION_PREPARE]'in yanıtı yalnızca bir `streams()`
+     * çağrısına bağlı. Bütçe bitince ya da kanal listeden çıkınca bekleyen bir istek
+     * yoktur — oynatma zaten sürüyordur. Gövde aynı [PlaybackOutcomes] kodlamasını
+     * kullanır, dolayısıyla arayüzde "izin yok" metni iki yerden de aynı çıkar.
+     */
+    const val ACTION_ENFORCEMENT_STOPPED = "dev.eytb.playback.action.ENFORCEMENT_STOPPED"
+
     /** `String` — hazırlanacak videonun kimliği. URL **değil**. */
     const val EXTRA_VIDEO_ID = "dev.eytb.playback.extra.VIDEO_ID"
 
@@ -42,9 +55,12 @@ object Playback {
         context: Context,
         onReady: (MediaController) -> Unit,
         onError: (Exception) -> Unit,
+        onEnforced: (PlaybackOutcome) -> Unit = {},
     ): Connection {
         val token = SessionToken(context, ComponentName(context, PlaybackService::class.java))
-        val future = MediaController.Builder(context.applicationContext, token).buildAsync()
+        val future = MediaController.Builder(context.applicationContext, token)
+            .setListener(EnforcementListener(onEnforced))
+            .buildAsync()
         future.addListener(
             {
                 try {
@@ -56,6 +72,28 @@ object Playback {
             MoreExecutors.directExecutor(),
         )
         return Connection(future)
+    }
+
+    /**
+     * Oynatma sürerken gelen durdurma kararı — *aynı* üç sonuç ailesi içinde.
+     *
+     * `Refused` = politika reddetti; `Unavailable` = karar verilemedi/teknik. Ağ hatası
+     * bu yoldan **hiç** gelmez: burada ağ yok, yalnızca kapının cevabı var.
+     */
+    private class EnforcementListener(
+        private val onEnforced: (PlaybackOutcome) -> Unit,
+    ) : MediaController.Listener {
+
+        override fun onCustomCommand(
+            controller: MediaController,
+            customCommand: SessionCommand,
+            args: Bundle,
+        ): ListenableFuture<SessionResult> {
+            if (customCommand.customAction == ACTION_ENFORCEMENT_STOPPED) {
+                onEnforced(PlaybackOutcomes.decodeBundle(args))
+            }
+            return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+        }
     }
 
     /** Bağlantı tutamacı: ekran kapanırken bırakılır, **oynatma durdurulmaz**. */
@@ -83,13 +121,13 @@ object Playback {
         startPositionMs: Long,
         onOutcome: (PlaybackOutcome) -> Unit,
     ) {
-        val args = android.os.Bundle().apply {
+        val args = Bundle().apply {
             putString(EXTRA_VIDEO_ID, videoId)
             putLong(EXTRA_START_POSITION_MS, startPositionMs)
         }
 
         val future = controller.sendCustomCommand(
-            SessionCommand(ACTION_PREPARE, android.os.Bundle.EMPTY),
+            SessionCommand(ACTION_PREPARE, Bundle.EMPTY),
             args,
         )
 

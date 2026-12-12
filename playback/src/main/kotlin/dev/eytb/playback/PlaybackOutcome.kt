@@ -55,6 +55,13 @@ enum class SourcePath {
  *
  * Çözülemeyen gövde [Unavailable] olur, [Refused] **asla**: bilinmeyen bir yanıtı
  * "izin yok" diye göstermek, yanlış güven yönünde yanılmak olurdu.
+ *
+ * ## Oynatma sürerken verilen karar
+ *
+ * Aynı gövde iki yolda taşınır: `SessionResult` (istem → servis yanıtı) ve
+ * `MediaSession.sendCustomCommand` (servis → denetleyici yayını,
+ * [Playback.ACTION_ENFORCEMENT_STOPPED]). İkisi de [encodeToBundle]/[decodeBundle]
+ * kullanır; "izin yok" metni iki ayrı yerde yazılsaydı biri diğerinden sapardı.
  */
 object PlaybackOutcomes {
 
@@ -71,29 +78,38 @@ object PlaybackOutcomes {
 
     fun encode(outcome: PlaybackOutcome): SessionResult = SessionResult(
         SessionResult.RESULT_SUCCESS,
-        when (outcome) {
-            is PlaybackOutcome.Prepared -> Bundle().apply {
-                putString(KEY_KIND, KIND_PREPARED)
-                putString(KEY_VIDEO_ID, outcome.videoId)
-                putString(KEY_SOURCE_PATH, outcome.sourcePath.name)
-            }
-            is PlaybackOutcome.Refused -> Bundle().apply {
-                putString(KEY_KIND, KIND_REFUSED)
-                putString(KEY_DENY_REASON, outcome.reason.name)
-            }
-            is PlaybackOutcome.Unavailable -> Bundle().apply {
-                putString(KEY_KIND, KIND_UNAVAILABLE)
-                putString(KEY_DETAIL, outcome.detail)
-            }
-            PlaybackOutcome.NetworkUnavailable -> Bundle().apply {
-                putString(KEY_KIND, KIND_NETWORK)
-            }
-        },
+        encodeToBundle(outcome),
     )
 
-    fun decode(result: SessionResult): PlaybackOutcome {
-        val extras = result.extras
-        return when (val kind = extras.getString(KEY_KIND)) {
+    /**
+     * Aynı gövde, oturumdan **denetleyiciye** giden yol için: oynatma sürerken verilen
+     * durdurma kararı bir `SessionResult` vaadi taşımaz, yayınlanır. Kodlama tek yerde
+     * kalsın diye iki yol da bu yöntemi kullanır.
+     */
+    fun encodeToBundle(outcome: PlaybackOutcome): Bundle = when (outcome) {
+        is PlaybackOutcome.Prepared -> Bundle().apply {
+            putString(KEY_KIND, KIND_PREPARED)
+            putString(KEY_VIDEO_ID, outcome.videoId)
+            putString(KEY_SOURCE_PATH, outcome.sourcePath.name)
+        }
+        is PlaybackOutcome.Refused -> Bundle().apply {
+            putString(KEY_KIND, KIND_REFUSED)
+            putString(KEY_DENY_REASON, outcome.reason.name)
+        }
+        is PlaybackOutcome.Unavailable -> Bundle().apply {
+            putString(KEY_KIND, KIND_UNAVAILABLE)
+            putString(KEY_DETAIL, outcome.detail)
+        }
+        PlaybackOutcome.NetworkUnavailable -> Bundle().apply {
+            putString(KEY_KIND, KIND_NETWORK)
+        }
+    }
+
+    fun decode(result: SessionResult): PlaybackOutcome = decodeBundle(result.extras)
+
+    /** [encodeToBundle]'in tersi. Bilinmeyen gövde [Unavailable], **asla** [Refused]. */
+    fun decodeBundle(extras: Bundle): PlaybackOutcome =
+        when (val kind = extras.getString(KEY_KIND)) {
             KIND_PREPARED -> {
                 val videoId = extras.getString(KEY_VIDEO_ID).orEmpty()
                 val path = SourcePath.entries
@@ -113,8 +129,7 @@ object PlaybackOutcomes {
             )
             KIND_NETWORK -> PlaybackOutcome.NetworkUnavailable
             else -> PlaybackOutcome.Unavailable(
-                "oturum yanıtı çözülemedi (kind=$kind, resultCode=${result.resultCode})",
+                "oturum yanıtı çözülemedi (kind=$kind)",
             )
         }
-    }
 }
