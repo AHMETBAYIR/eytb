@@ -252,7 +252,7 @@ def main():
                          "\"A'nın feed'i + D'nin oynatıcısı\" gibi. Mockup'lar gerçek token'larla üretildi; "
                          "seçtiğin üslubun sayıları doğrudan koda gider."},
                 {"type": "table", "head": ["", "Üslup", "Ne hissettiriyor", "Risk"], "rows": [
-                    ["A", "YouTube gibi", "Tanıdık, 'bu YouTube'", "Tam kanamalı satır bir ekrana 1,2 video sığdırıyor"],
+                    ["A", "YouTube gibi [S2]", "Tanıdık, 'bu YouTube'", "Tam kanamalı satır bir ekrana 1,2 video sığdırıyor"],
                     ["B", "LibreTube gibi", "Renkli, yumuşak, ürün gibi", "Tonal renkler çocuk için fazla 'kurumsal' olabilir"],
                     ["C", "NewPipe gibi", "Sade, hızlı okunan", "Köşesiz ve düz; 'dizilmemiş' hissi verebilir"],
                     ["D", "Flow gibi", "Ferah, kart = dokunulacak şey", "En çok boşluk tüketen; kaydırma artar"],
