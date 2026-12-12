@@ -54,11 +54,12 @@ audio url          206 audio/mp4  content-range: bytes 0-1023/117526   mime=audi
                     expire=1797098869  ttl=21598s = 6.00h   has_pot=false  has_sig=true
 videoOnly url      206 video/mp4  content-range: bytes 0-1023/433081    mime=video/mp4 itag=133
                     expire=1797098869  ttl=21598s = 6.00h
-ranges             video init=0-738 index=739-806   audio init=0-731 index=732-787
-durations          audio dur=19.133  video dur=18.933   (≈200 ms apart)
-HLS master         200 application/vnd.apple.mpegurl, 22 lines, audio group "233"/"234", VTT subs
-HLS media playlist 200, #EXT-X-PLAYLIST-TYPE:VOD, #EXT-X-ENDLIST, TARGETDURATION 7, 251 lines
-HLS ladder (4K v)  144p 240p 360p 480p 720p 1080p 1440p 2160p
+ranges (jNQ)       video init=0-738 index=739-806   audio init=0-731 index=732-787
+durations (jNQ)    audio dur=19.133  video dur=18.933   (≈200 ms apart)
+HLS master         (jNQ) 200 application/vnd.apple.mpegurl, 22 lines, audio group "233"/"234", VTT subs
+                   (aqz) 200, ladder 144p 240p 360p 480p 720p 1080p 1440p 2160p
+HLS media playlist (jNQ) 200, VOD, #EXT-X-ENDLIST, TARGETDURATION 7, 11 lines
+                   (aqz) 200, VOD, #EXT-X-ENDLIST, 251 lines
 aqz ladder         18 video rungs (MP4/AVC **and** WebM/VP9 incl. 2160p60 itag 315), 5 audio rungs
 extraction         1.6–1.9 s
 ```
@@ -76,8 +77,9 @@ Four facts that decide §1:
    `VideoStream`/`AudioStream`, `.../stream/VideoStream.java:394-424`), so a *from-scratch* MPD could
    be built. But we don't have to: the extractor publishes a generator (§1.3).
 4. **HLS exists, is VOD, and is one URL.** `getHlsUrl()` is non-empty for both videos, the master
-   playlist is `200`, the media playlist is `#EXT-X-PLAYLIST-TYPE:VOD` with `#EXT-X-ENDLIST`, and the
-   4K film's HLS ladder covers 144p–2160p. This is a genuinely playable single-`MediaItem` source
+   playlist is `200`, the media playlist is `#EXT-X-PLAYLIST-TYPE:VOD` with `#EXT-X-ENDLIST` (11 lines
+   for the 19 s clip, 251 for the 10-minute film), and the 4K film's HLS ladder covers 144p–2160p. This
+   is a genuinely playable single-`MediaItem` source
    today. It is also the surface *no one in `references/` trusts*: NewPipe's `StreamExtractor`
    javadoc says the frontend has no HLS support and asks to be proven wrong
    (`StreamExtractor.java:297-303`); LibreTube uses HLS only as the last fallback, behind a custom
@@ -529,7 +531,7 @@ kalıcılaştırılmaz; `expire` altı saat olduğu için her devam bir yeniden 
 (403/410, extractor hatası, codec yetersizliği, bozuk manifest), `NetworkUnavailable` (2001/2002/1003).
 `ERROR_CODE_PERMISSION_DENIED (-4)` ve `ERROR_CODE_PARENTAL_CONTROL_RESTRICTED (-105)` dahil hiçbir
 `PlaybackException` kodu `Refused`'a eşlenmez — bu, kod incelemesinde aranacak iki kuraldan biri.
-Bütçe oynatma sırasında biter­se bu da `Refused(BUDGET_EXHAUSTED)`'dır ama "hata" değil "durunca ne
+Bütçe oynatma sırasında biterse bu da `Refused(BUDGET_EXHAUSTED)`'dır ama "hata" değil "durunca ne
 olacağını söyleyen" bir mesajdır (hikâye 22).
 
 **İleri video.** Oynatıcıya tek `MediaSource` verilir; zaman çizelgesinde ikinci öğe yoktur, dolayısıyla

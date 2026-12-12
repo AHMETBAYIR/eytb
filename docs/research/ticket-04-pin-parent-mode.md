@@ -619,14 +619,17 @@ Proposed shape. No full code, just the seams and the numbers.
   - `AttemptLimiter` — pure state machine over `(failedCount, lockedUntil)` with the ladder in
     constant form (`FREE_ATTEMPTS = 5`, `LADDER_MS = [30s, 1m, 2m, 5m, 10m, 30m]`, cap 30 min);
   - `RelockPolicy` — pure: `shouldLock(awayAt, now, timeoutMs)`;
-  - interfaces `PinStore`, `AttemptStore`, `Clock` implemented by `:app`.
+  - interfaces `PinStore` and `AttemptStore` implemented by `:app`; both methods take the trusted
+    `Instant` as a parameter (no clock abstraction of its own — the caller passes
+    `TrustedClock.tick().instant`), so the limiter stays testable with a fake `Instant`.
   Alternative: put all of it in `:policy` if we would rather not add a module. Do not put it in
   `:app`: the whole point of the repo's test strategy is that this logic is verifiable without
   Android `[src: .scratch/eytb-v1/spec.md, "Test kararları"]`.
 - **`:app`** gets the thin adapters: `PrefsPinStore` (two prefs files), `PrefsAttemptStore`
-  (`commit()` on increment), `TrustedClockPersistence` (wraps `:policy.TrustedClock`, persists
-  anchor + boot id), `ParentSession` (in-memory), `ProcessLifecycleOwner` observer, and the Compose
-  screens.
+  (`commit()` on increment), a flush hook that writes `:policy.TrustedClock.anchor()` on every change
+  and feeds it back through `fromAnchor(...)` at startup (this half already exists from ticket 08 —
+  the limiter only has to *use* that clock, not build persistence), `ParentSession` (in-memory),
+  `ProcessLifecycleOwner` observer, and the Compose screens.
 
 ### Behaviour, concretely
 
@@ -754,8 +757,10 @@ Proposed shape. No full code, just the seams and the numbers.
 - `docs/research/parental-control-oss.md` §3 (clear-data/DO table), §4 (fail-closed store, the
   Curbox hash), §8.3.
 - `app/src/main/AndroidManifest.xml:7` — `android:allowBackup="false"`.
-- `policy/src/main/kotlin/dev/eytb/policy/TrustedClock.kt:24,26-70` — pure clock, persistence is the
-  app's job.
+- `policy/src/main/kotlin/dev/eytb/policy/TrustedClock.kt:21-46,56-62,72-78,105-131` — pure clock;
+  `Anchor` + `fromAnchor` + `anchor()`; `elapsedRealtime` (not `nanoTime`) requirement; the reboot
+  bridge that only forbids going backwards. (Line numbers from the working tree as of 2026-12-12;
+  the file is being modified by the ticket-08 implementation.)
 - `.scratch/eytb-v1/spec.md` — the PIN line and the test-decision section.
 
 **Measurements** — §1.1; JDK 21.0.13.1 on aarch64, OnePlus `PJZ110`, API 36, 2026-12-12. Benchmark

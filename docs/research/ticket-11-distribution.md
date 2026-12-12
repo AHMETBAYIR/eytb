@@ -245,8 +245,21 @@ NDK issues. The problems are all in the toolchain, not the code.
 | 10 | `versionCode` / `versionName` | literals in `app/build.gradle.kts` (`1`, `"0.1.0"`) | F-Droid scrapes these; computed version numbers break its update checker | Keep them literal; if they ever move to `libs.versions.toml`, add `UpdateCheckData` |
 | 11 | Signing key handling | n/a | Not part of reproducibility, but signing *after* `zipalign` and using v2/v3 changes bytes outside the ZIP entries | Let `apksigner` do alignment; do not re-zipalign after signing |
 
-Not a risk, for the record: `ndk { abiFilters … }` with no native code only filters; `:canary`'s
-`processResources` is not in the APK; JUnit 5 does not ship.
+Explicitly checked, currently benign:
+
+* **ZIP timestamps.** AGP zeroes them: F-Droid's docs note "starting with Gradle Android Plugin
+  v2.2.2, timestamps in the APK file's ZIP metadata are automatically zeroed out." We must not
+  reintroduce one (no build-time `BuildConfig` timestamp, no generated file with a date).
+* **ZIP entry ordering and `@aar` resolution order.** Non-deterministic ZIP ordering was an Android
+  Studio bug fixed in AGP 7.1+ (we are on 8.13.2); dependency/AAR ordering only becomes visible if
+  resolution order changes, which a clean build from a pinned catalog avoids. This is the "sensitive
+  to sort order" class the docs warn about, and it is the reason to compare two clean builds rather
+  than trusting the first one.
+* **D8.** We are not minifying, so only dexing runs; F-Droid documents CPU-count sensitivity as rare
+  (see row 7) — test once on a 1-core machine.
+* **NDK.** None. "Anything built using the NDK will be much more sensitive" does not apply.
+* **`:canary`'s `processResources`.** Not in the APK. JUnit 5 does not ship either.
+* **`local.properties`.** Gitignored and supplied by the builder; F-Droid writes its own.
 
 ### 2.3 Pin list (make these explicit and machine-checked)
 
@@ -257,11 +270,11 @@ Not a risk, for the record: `ndk { abiFilters … }` with no native code only fi
 * Build-tools: let AGP choose, or pin one version that F-Droid's buildserver ships; do not pin a
   version that only exists on the author's phone.
 * JitPack artifact: tag + Gradle verification metadata.
-* JDK: 21 for the build, bytecode 17 — both ours and F-Droid's (the buildserver installs Debian's
-  `default-jdk-headless` and selects the highest installed JDK via `update-java-alternatives`, per
-  `fdroidserver/buildserver/provision-apt-get-install`, fetched 2026-12-12; Debian's *bookworm*
-  recipe used by NewPipe installs `openjdk-17-jdk-headless` explicitly, which is the escape hatch
-  if a JDK is missing).
+* JDK: 17 or newer. We run the build on 21 with bytecode target 17; Gradle 9.2.1, AGP 8.13 and
+  Kotlin 2.2 all accept JDK 17, and NewPipe builds on Gradle 9.9.1 with an explicitly installed
+  `openjdk-17-jdk-headless` on the buildserver (its fdroiddata recipe, fetched 2026-12-12). So
+  F-Droid's default JDK should suffice — confirm with the first test build rather than pinning a
+  JDK version in the recipe.
 * The commit being built: full 40-char hash in F-Droid metadata, and a clean tree.
 
 ### 2.4 Strip list
@@ -324,8 +337,8 @@ fastlane/metadata/android/tr/changelogs/<versionCode>.txt      (new file, option
 CHANGELOG.md                     (optional, human-readable)
 ```
 
-There is no separate "dependency release" concept. The release notes say the extractor version, so
-support can ask "which extractor are you on?" and get an answer from the versionName.
+There is no separate "dependency release" concept. The release notes and the About screen say the
+extractor version, so support can ask "which extractor are you on?" and get a definite answer.
 
 ### 3.3 Automated vs human
 
@@ -641,8 +654,9 @@ the installer. Anything less is worse than asking the parent to open F-Droid.
 ## 6. GPL compliance mechanics
 
 `eytb` links NewPipeExtractor (GPL-3.0-or-later) and will contain adapted LibreTube code
-(GPL-3.0-or-later). The whole app is therefore distributed under GPL-3.0-or-later. What that
-requires in practice, from the licence text in this repo (`LICENSE`, GPLv3):
+(GPL-3.0-or-later). The whole app is therefore distributed under GPL-3.0-or-later. The following is
+a reading of the licence text in this repo (`LICENSE`, GPLv3) and of the upstream projects, not
+legal advice. What it requires in practice:
 
 ### 6.1 What must ship
 
@@ -677,8 +691,10 @@ request".
 * F-Droid publishes its own source tarball and build log for the version it ships, which is *extra*
   assurance, not a substitute: the obligation is on the party conveying the binary, and we convey it
   from GitHub and from our repo.
-* Our own F-Droid repo's `index.xml` links the APK; the README next to it must point at the source
-  (a one-liner: "Source for every release: <repo>/tree/vX.Y.Z").
+* Our own F-Droid repo's generated index carries the APK and its listing text; the app's metadata
+  `description` (which becomes that listing) must contain the source pointer, because GPLv3 §6(d)
+  wants "clear directions next to the object code". Text files cannot be dropped into `repo/`
+  itself — they belong in the metadata/description.
 
 ### 6.3 Attribution for the LibreTube-derived code
 
@@ -827,8 +843,8 @@ Vocabulary trap to avoid: the `summary.txt`/`description.txt` naming is for a **
    for key loss, channel switch, or a signing mistake, and `android:allowBackup="false"` removes all
    other recovery paths. It changes the ticket scope; it should be decided explicitly, not by
    omission.
-3. **Where does our F-Droid repo live?** GitHub Pages (zero ops, but a proprietary host and a
-   soft 1 GB limit), Codeberg Pages, or a small VPS. Also: does the repo index key stay on the same
+3. **Where does our F-Droid repo live?** GitHub Pages (zero ops, but a proprietary host and a site
+   size limit), Codeberg Pages, or a small VPS. Also: does the repo index key stay on the same
    device as the APK key, or is it split?
 4. **Do we ever want f-droid.org?** It requires ~3 months of public history, a successful metadata
    review, and (for a single signature) reproducibility. If the answer is no, section 2 collapses to
