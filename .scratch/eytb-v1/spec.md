@@ -80,7 +80,7 @@ Sınır gerçek bir sınırdır: kanalı allowlist'te olmayan bir video **hiçbi
 - **Arama yerel indekste** (ADR-0003): YouTube'un `search` endpoint'ine çağrı yok. Kanalların uploads akışı geriye dönük doldurulur ve yerel olarak indekslenir; arama kutusu yalnızca bu indeksi sorgular.
 - **İndirme**: Media3 `DownloadManager` + foreground service (`dataSync` tipi) + uygulamaya özel harici depolama (depolama izni gerekmez). DASH akışlarında ses ve video ayrı geldiği için bir birleştirme adımı zorunlu; önce Media3 Transformer, olmazsa NewPipe'ın `Mp4FromDashWriter`'ı.
 - **PO token**: bu extractor sürümünde (`v0.27.1`) **gerekmiyor** — akışlar `VISIONOS` istemcisinden geliyor ve URL'lerde `pot=` yok (spike, 2026-12-12, `docs/research/extractor-spike.md`). Bu yüzden v1'de WebView/BotGuard yolu **yok**; `PoTokenProvider` seam'i yalnızca ileride gerekirse diye açık kalıyor. Kırılma alarmı: extractor yükseltmesinden sonra bu seam'in hâlâ no-op olduğunu doğrula.
-- **PIN**: bcrypt özeti (cost ≥ 12) Keystore destekli şifreli tercihlerde; asla düz metin veya tuzsuz SHA-256 değil. Denemeler sınırlı, bekleme süresi artan. Kurtarma yolu yok: PIN unutulursa uygulama verisi silinir.
+- **PIN**: **6 hane** (ADR-0004). PBKDF2-HMAC-SHA256, 600.000 iterasyon, 16 bayt rastgele tuz; kayıt biçimi algoritmayı ve iterasyonu taşır ki parametre değişse bile eski kayıt doğrulanabilsin. Düz uygulama-özel tercihlerde saklanır — `EncryptedSharedPreferences` deprecated ve bir *hash* sır değildir. Denemeler kalıcı sayaçla sınırlı (5 ücretsiz, sonra 30s→30dk merdiven); sayaç **doğrulamadan önce** yazılır ki süreç öldürmek ücretsiz deneme kazandırmasın. Kurtarma yolu yok.
 - **Gizlilik duruşu**: hesap yok, giriş yok, analytics yok, çökme raporlama yok, reklam yok. Tüm durum cihazda.
 - **Dağıtım**: GPL-3.0-or-later, APK ve F-Droid. YouTube'dan içerik çeken hiçbir istemci Play Store'da yayınlanamadığı için Play hedef değil.
 
@@ -115,5 +115,7 @@ Bu repoda önceki örnek yok — proje sıfırdan. En yakın referans, araştır
 **Baskın risk upstream kırılması, bizim kodumuz değil.** YouTube'un InnerTube yüzeyi değişiyor ve çıkarma bozuluyor (PO token, SABR, 403 dalgaları). Projenin sağlığı bu yüzden bir özellik kümesine değil bir **bakım ritmine** bağlı: bilinen bir videoyu çözen günlük canary, tek satırlık extractor yükseltmesi, hızlı release. Bu ritim v1'den sonra değil, ilk kilometre taşında kurulmalı.
 
 **Hukuki duruş.** Yetkisiz istemcilerin takip edilen bir kaldırılma geçmişi var ve resmî Data API bu ürünün ihtiyaç duyduğu özellikleri (arka planda çalma, çevrimdışı kopya, oynatıcı değişikliği) yasaklıyor. Extractor GPL-3.0 gerektirdiği için lisans GPL-3.0-or-later; kaynak yayınlanır.
+
+**PIN'in gerçekten koruduğu şey.** "Uygulama verisini temizle" PIN'i, **kanal allowlist**'i ve **günlük bütçe**'yi sıfırlar; çocuk sonra kendi PIN'ini kurar. **İçerik kapısı, uygulamayı kullanan çocuğa karşı korur; Ayarlar'a erişebilen çocuğa karşı korumaz.** Bu sınır ürün metninde açıkça yazılmalı — yanlış güven vermek, korumamaktan kötüdür (ADR-0004).
 
 **Açıkça reddedilen alternatifler** üç ADR'de: `docs/adr/0001`, `0002`, `0003`. İçerik kapısının etrafından dolaşan bir kısayol önermeden önce onları okuyun — neden reddedildikleri orada yazıyor.
