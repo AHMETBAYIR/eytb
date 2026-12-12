@@ -350,6 +350,8 @@ Extractor'ın kanal videosu sayfalaması: `getInitialPage()` + devam token'ı (`
 
 `removed` = `removed_at IS NOT NULL`; satır silinmez (bkz. §6).
 
+**Adlandırma uyarısı:** ticket 05 §6 aynı makineyi `İLK_SAYFA / DOLDURULUYOR(n) / HAZIR / HATA` olarak adlandırıyor. İki ayrı sözlük üretmeyelim — ticket 05'in adları ekran metnine daha yakın; şema `index_state` bunlarla eşleşmeli (`pending`→`İLK_SAYFA`, `indexing`→`DOLDURULUYOR`, `ready`→`HAZIR`, `error`→`HATA`).
+
 ### 5.2 Dürüstçe ne raporlanabilir
 
 | Raporlanabilir | Neden |
@@ -638,7 +640,7 @@ SELECT channel_id, owner_verified FROM video WHERE video_id = :videoId;   -- UNI
 ## 11. Kanıt dizini
 
 **Bu repoda ölçülen/okunan**
-`app/build.gradle.kts:16,25` · `gradle/libs.versions.toml:8-9` (Room/KSP yok) · `build.gradle.kts:1-6` · `settings.gradle.kts:29` · `gate/.../ContentSource.kt:11-35,58-62,81,87` · `gate/.../GatedContentSource.kt:39-49` · `policy/.../PolicyEngine.kt:51,57` · `policy/.../Types.kt:5,13` · `docs/adr/0001`, `docs/adr/0003` · `.scratch/eytb-v1/issues/06-yerel-arama-indeksi.md` · `docs/research/extractor-spike.md:8` (oynatma başına 6 istek)
+`app/build.gradle.kts:16,25` · `gradle/libs.versions.toml:8-9` (Room/KSP yok) · `build.gradle.kts:1-6` · `settings.gradle.kts:29` · `gate/.../ContentSource.kt:11-35,58-62,81,87` · `gate/.../GatedContentSource.kt:39-49` · `policy/.../PolicyEngine.kt:51,57` · `policy/.../Types.kt:5,13` · `docs/adr/0001`, `docs/adr/0003` · `.scratch/eytb-v1/issues/06-yerel-arama-indeksi.md` · `docs/research/extractor-spike.md:8` (oynatma başına 6 istek) · `docs/research/ticket-05-channels.md` (§3 ilk sayfa bedava, §4 sayfa zinciri paralelleştirilemez, §5 `isShort` üç değerli, §6 RSS + durum adları, §7 oynatıcı yanıtı kuralı)
 
 **`references/` (salt okunur)**
 `newpipeextractor/.../ListExtractor.java:22,34` (`ITEM_COUNT_UNKNOWN`, `ITEM_COUNT_MORE_THAN_100`) · `.../channel/ChannelInfo.java:195-245` (video sayısı yok) · `.../services/youtube/extractors/YoutubeChannelExtractor.java:283-299` (metadata `[1]` = video sayısı okunmuyor) · `.../stream/StreamInfoItem.java:81,115,124,140` · `.../localization/DateWrapper.java:82` (`isApproximation`) · `.../services/youtube/extractors/YoutubeChannelTabExtractor.java:120,526` · `.../YoutubeStreamInfoItemExtractor.java:434-459` (`isShort`)

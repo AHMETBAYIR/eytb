@@ -15,20 +15,22 @@ verify is explicitly marked **(unverified)**. Policy changes; all F-Droid claims
 
 ## TL;DR — the recommended distribution path
 
-1. **Sign `dev.eytb` with our own key, starting at versionCode 1, and never publish a second
-   signer for that package id.** Android only allows in-place updates signed by the same
-   certificate; the first signature is a permanent identity decision, and F-Droid's own docs say
-   it "can't easily [be switched] later because Android doesn't allow updates with a different
-   signing key, meaning users would have to reinstall" (F-Droid *Submitting… Quick Start Guide*,
-   fetched 2026-12-12).
+1. **Sign `dev.eytb` with our own key, starting at versionCode 1.** Android only allows in-place
+   updates signed by the same certificate; the first signature is a permanent identity decision.
+   F-Droid's own guide says: "one can't easily switch to them later because Android doesn't allow
+   updates with a different signing key, meaning users would have to reinstall" (*Submitting…
+   Quick Start Guide*, fetched 2026-12-12). The rule that follows is not "only one signer ever"
+   (F-Droid can ship a second one, §1.1c) but: **never distribute an APK whose signature F-Droid
+   will not also publish.**
 2. **Primary channel: our own F-Droid-compatible binary repo** (`fdroidserver`, static hosting,
    `AllowedAPKSigningKeys` pinned to our certificate), **plus GitHub Releases carrying the
    identical APK**. Same signer on both, so they are interchangeable for users.
 3. **f-droid.org is a discovery channel, not the primary one.** Submit after the project has
-   ≥3 months of public history and a reproducible build, and ask for the
-   *developer-signature* path ("publish both", F-Droid *Security Model* / *Reproducible Builds*).
-   Never let f-droid.org be the only source: its build cycle is measured in days, which is exactly
-   the latency `eytb` cannot afford when the extractor breaks.
+   ≥3 months of public history and a reproducible build, in the *exclusively developer-signed*
+   mode (`Binaries` + `AllowedAPKSigningKeys`), so f-droid.org hands out our APK and a fresh
+   install there updates from our repo without a wipe. Never let f-droid.org be the only source:
+   its build cycle is measured in days, which is exactly the latency `eytb` cannot afford when the
+   extractor breaks.
 4. **No in-app APK installer in v1.** It requires `REQUEST_INSTALL_PACKAGES`, it makes the app a
    self-updater, and F-Droid's inclusion policy only tolerates it as *opt-in* consent that
    "clearly explains to users that they're choosing to bypass F-Droid's checks". A manual
@@ -43,7 +45,7 @@ verify is explicitly marked **(unverified)**. Policy changes; all F-Droid claims
 
 | Decision | Value | Why (one line) |
 |---|---|---|
-| APK signer | eytb release key (RSA-4096, ~27 y validity) | Only way to serve both GitHub and F-Droid users in place |
+| APK signer | eytb release key (RSA-4096, ~27 y validity) | The one signer we control; F-Droid can copy it, never the reverse |
 | Repo signature | separate repo-index key (`fdroid init`) | F-Droid repos are identified by their index key |
 | Primary update channel | our own F-Droid repo | hours, not days; no "unknown sources" per update |
 | Secondary | GitHub Releases (same APK) | bootstrap + verifiability + GPL source location |
@@ -88,8 +90,15 @@ shipped. In the official F-Droid client app, the developer's own signature is th
 fresh installs."
 
 Reproducible builds are **not** an inclusion requirement — same FAQ: "Are reproducible builds
-required? No. But we do consider them best practice." They are, however, the *only* route to mode
-(c) and therefore the only route to one signature across channels.
+required? No. But we do consider them best practice." They are, however, the *only* route to modes
+(b) and (c), and therefore the only route to shipping our own signature through f-droid.org.
+
+One nuance worth getting right, because it changes the recommendation: in mode (c) two signatures
+*do* coexist under one package id, and that is not a conflict. index-v2 records the signer per APK,
+the client only offers an update whose certificate matches the one installed, and "the developer's
+own signature is the default for fresh installs" (*Security Model*). Each user stays in their own
+signature lineage; nobody uninstalls. Mode (b) is simply the cleaner variant for a new app that has
+no pre-existing F-Droid-signed users.
 
 ### 1.2 The "we signed it ourselves **and** submitted to F-Droid" conflict
 
@@ -104,16 +113,19 @@ tablet:
   PIN, the channel allowlist, the budget ledger and the downloads — everything the product is.
   `app/src/main/AndroidManifest.xml` currently sets `android:allowBackup="false"`, so there is not
   even an ADB/cloud backup fallback.
-* Therefore "we ship our own signed APK" and "f-droid.org ships its own signed APK" are both
-  legitimate, but they are **two products that happen to share a package name**. Users cannot cross
-  between them without a wipe.
+* In the default mode, therefore, "we ship our own signed APK" and "f-droid.org ships its own
+  signed APK" are both legitimate, but they are **two products that happen to share a package
+  name**. Users cannot cross between them without a wipe.
 
-The fix is mode (c): make F-Droid ship *our* signature too. That is the only configuration in
-which the sentence "install it from GitHub or from F-Droid, whichever you prefer" is true.
+The fix is mode (b) or (c): make F-Droid ship *our* signature. That is the only configuration in
+which the sentence "install it from GitHub or from F-Droid, whichever you prefer" is true. It is
+also why this decision cannot be deferred: if we ship an F-Droid-signed build first and only later
+produce a reproducible one, every existing user is locked into F-Droid's key.
 
 ### 1.3 Recommendation for a small GPL project
 
-**Own key from versionCode 1; own repo + GitHub now; f-droid.org later in mode (c).**
+**Own key from versionCode 1; own repo + GitHub now; f-droid.org later in mode (b), falling back
+to (c) if the maintainers prefer to keep their own signer as well.**
 
 Reasoning:
 
@@ -121,18 +133,20 @@ Reasoning:
   F-Droid's build cycle is documented as batch-based: "it may take a few days to make it into the
   repository as the build process has several steps and runs only once a day" (*FAQ – App
   Developers*); "This build process is not running on a schedule, a cycle is started after the
-  previous one has been published" (*Submitting… Quick Start Guide*). All three fetched
+  previous one has been published" (*Submitting… Quick Start Guide*). Both fetched
   2026-12-12. If mode (a) is the only channel, an extractor break lasts as long as F-Droid's
   queue, not as long as our fix takes.
 * Mode (a) also means we have **no key at all**. That sounds like a benefit (nothing to lose) and
   is actually a dependency: we can never hand a user a build ourselves, and we can never migrate
   off f-droid.org without another wipe.
-* Mode (c) costs one hard engineering task — byte-identical builds (section 2) — and buys a single
-  upgrade path across every channel, which is precisely what a non-technical parent needs.
+* Modes (b)/(c) cost one hard engineering task — byte-identical builds (section 2) — and buy an
+  upgrade path for every user regardless of which build they installed, with no wipe. That is
+  precisely what a non-technical parent needs.
 * Both peer projects are reproducible on F-Droid's verification server today: LibreTube v32.1
-  (versionCode 72, `compileSdk 36`, Gradle 9.4.1 wrapper) verified 2026-10-19, NewPipe 0.29.3
-  verified 2026-10-14 (`verification.f-droid.org/packages/…`, fetched 2026-12-12). A Kotlin/Compose
-  app of this shape is demonstrably reproducible; the risk is our toolchain, not the platform.
+  (versionCode 72, `compileSdk 36`, Gradle 9.4.1 wrapper) verified 2026-10-19; NewPipe 0.28.8
+  (versionCode 1013) verified 2026-10-14 (`verification.f-droid.org/packages/…`, fetched
+  2026-12-12). A Kotlin/Compose app of this shape is demonstrably reproducible; the risk is our
+  toolchain, not the platform.
 
 What we should **not** do: publish a debug-signed or locally-signed APK "just to get something
 out", and only later decide the identity. That is the one irreversible mistake in this ticket.
@@ -220,9 +234,9 @@ NDK issues. The problems are all in the toolchain, not the code.
 | # | Item | Today | Effect | Action |
 |---|---|---|---|---|
 | 1 | `android.aapt2FromMavenOverride` in `~/.gradle/gradle.properties` | points at Termux's aapt2 | **Fatal.** A different aapt2 binary compiles/links resources differently; `resources.arsc` bytes differ → no signature copy, no reproducible build | Never set for release. Build releases in a clean environment (CI container / x86_64 VM) where the Maven aapt2 runs |
-| 2 | `buildToolsVersion = "35.0.0"` hard-coded in `app/build.gradle.kts` | a local workaround for the Termux SDK | Build fails on any machine without that exact build-tools; and signatures made by `apksigner` from build-tools ≥ 35.0.0-rc1 are, per F-Droid's docs, "unverifiable" by `apksigcopier` (fdroidserver#3299, still stated on the page fetched 2026-12-12) | Remove the constant, use AGP's default; if a pin is unavoidable, keep it out of the committed file. Sign with an `apksigner` that F-Droid documents as compatible, and *test with `apksigcopier`* |
+| 2 | `buildToolsVersion = "35.0.0"` hard-coded in `app/build.gradle.kts` | a local workaround for the Termux SDK | The build now depends on that exact build-tools being installed or auto-downloadable wherever it runs; and signatures made by `apksigner` from build-tools ≥ 35.0.0-rc1 are, per F-Droid's docs, "unverifiable" by `apksigcopier` (fdroidserver#3299, still stated on the page fetched 2026-12-12) | Remove the constant, use AGP's default; if a pin is unavoidable, keep it out of the committed file. Sign with an `apksigner` that F-Droid documents as compatible, and *test with `apksigcopier`* |
 | 3 | Signing tool | Termux `apksigner` in `$PATH` (`apksigner --version` → `0.9`, i.e. no usable version signal) | Signing procedure is not pinned; different ZIP alignment/signature block layout | Pin the absolute path to a known `build-tools/<ver>/apksigner`; use `apksigner`, never `jarsigner` (v1 only) |
-| 4 | `local.properties` | gitignored, `sdk.dir=…` | Harmless for the APK, but a dirty/untracked file at build time changes `META-INF/version-control-info.textproto` (AGP ≥ 8.3 emits VCS info by default) | Build only from a clean checkout at the tag; never ship an APK built from a dirty tree |
+| 4 | `local.properties` | gitignored, `sdk.dir=…` | Harmless for the APK bytes, but AGP ≥ 8.3 embeds VCS info (`META-INF/version-control-info.textproto`, including the revision). Building from a dirty tree means the APK no longer corresponds to the revision it claims | Build only from a clean checkout at the tag; never ship an APK built from a dirty tree |
 | 5 | Gradle wrapper | `gradle-9.2.1-bin.zip`, **no `distributionSha256Sum`** | Version *is* honoured by F-Droid (buildserver symlinks `gradle` → `gradlew-fdroid`, a wrapper reimplementation that downloads the official distribution and verifies it against F-Droid's Gradle transparency log), but our own CI/download is unverified | Add `distributionSha256Sum` (NewPipe pins it) so local, CI and F-Droid all use the same, verified distribution |
 | 6 | JitPack extractor | `com.github.TeamNewPipe:NewPipeExtractor:v0.27.1` | JitPack is an on-demand build service; an artifact is not checksum-pinned in our tree, and no `verification-metadata.xml` exists | Pin the tag (already done), and add Gradle dependency verification so a swapped jar fails the build. JitPack **is** an allowed source for F-Droid ("trusted Maven repositories … Maven Central, Google Maven, OSS Sonatype, OSS JFrog, **JitPack.io** and Clojars", *Inclusion Policy*, 2026-12-12) |
 | 7 | `org.gradle.parallel=true`, `org.gradle.caching=true` | enabled | Rarely affects `.dex` ordering; F-Droid documents CPU-count sensitivity as a known (rare) cause | Keep, but compare rebuilds on a 1-core and multi-core machine once; drop `parallel` if diffs appear |
@@ -243,10 +257,11 @@ Not a risk, for the record: `ndk { abiFilters … }` with no native code only fi
 * Build-tools: let AGP choose, or pin one version that F-Droid's buildserver ships; do not pin a
   version that only exists on the author's phone.
 * JitPack artifact: tag + Gradle verification metadata.
-* JDK: 21 for the build, bytecode 17 — both ours and F-Droid's (Debian trixie's default JDK is 21;
-  the buildserver installs `default-jdk-headless` and selects the highest via
-  `update-java-alternatives`, per `fdroidserver/buildserver/provision-apt-get-install`, fetched
-  2026-12-12).
+* JDK: 21 for the build, bytecode 17 — both ours and F-Droid's (the buildserver installs Debian's
+  `default-jdk-headless` and selects the highest installed JDK via `update-java-alternatives`, per
+  `fdroidserver/buildserver/provision-apt-get-install`, fetched 2026-12-12; Debian's *bookworm*
+  recipe used by NewPipe installs `openjdk-17-jdk-headless` explicitly, which is the escape hatch
+  if a JDK is missing).
 * The commit being built: full 40-char hash in F-Droid metadata, and a clean tree.
 
 ### 2.4 Strip list
@@ -263,8 +278,9 @@ Not a risk, for the record: `ndk { abiFilters … }` with no native code only fi
    `sha256sum` of the **unsigned** APK.
 2. Compare our signed APK against an F-Droid rebuild with `apksigcopier` / `diffoscope`
    (F-Droid recommends exactly these tools on *Reproducible Builds*).
-3. Only then ask fdroiddata maintainers for mode (c). If step 2 fails, stay in our own repo; do not
-   ship a second signer.
+3. Only then ask fdroiddata maintainers for mode (b) — or (c) if they prefer to keep an
+   F-Droid-signed build alongside ours. If step 2 fails, stay in our own repo; do not ship a second
+   signer.
 
 Open risk, flagged: the current `fdroidserver` provisioning script (fetched 2026-12-12) installs SDK
 platforms only up to `android-33` and build-tools up to `33.0.0`; `compileSdk 36` therefore depends
@@ -348,9 +364,10 @@ Rules:
    (`ContentNotAvailable`, 403, empty stream list, `pot=` present). Classify it: upstream extraction
    vs. YouTube client change vs. our environment.
 4. Day 1: open a pinned issue titled with the date and symptom, and put a one-paragraph status at the
-   top of the README. Update the f-droid.org description's "Known issues" via an fdroiddata MR if we
-   are listed there (descriptions are updated independently of releases), otherwise the repo README
-   is the canonical status page.
+   top of the README (the canonical status page; it needs no release). If we are listed on
+   f-droid.org, the same note can go into the fdroiddata description via MR — but note that a
+   fdroiddata `description.txt` *overrides* the fastlane description, so it has to be removed again
+   once the outage is over, or the two texts silently diverge.
 5. Day 7: post a dated status update with what changed since. If there is an upstream issue, link it.
    Say plainly that no update exists yet.
 6. Day 14: if there is a candidate fix that only partially works, ship it as a **clearly labelled
@@ -428,9 +445,10 @@ fastlane/metadata/android/
     └── changelogs/100.txt
 ```
 
-* The directory may be `metadata/<locale>/` instead of `fastlane/metadata/android/<locale>/`, at the
-  repo root or under the `subdir`. Our `subdir` will be `app`, so `app/fastlane/...` also works —
-  pick one location and never move it, because the update checker scans the latest tag.
+* The fastlane tree may also live at the repo root as `metadata/<locale>/` (no `fastlane/` prefix),
+  or under the declared `subdir` as `<subdir>/fastlane/metadata/android/<locale>/`. Our `subdir`
+  will be `app`, so `app/fastlane/...` is valid too. Pick one location and never move it, because
+  the update checker scans the repository at the latest tagged version.
 * HTML in `full_description.txt` is a whitelist: `b, big, blockquote, br, cite, em, i, li, ol,
   small, strike, strong, sub, sup, tt, u, ul` plus `a href` "currently allowed, but might be removed
   without notice". `<img>`, `<script>`, `<style>`, `<iframe>` are forbidden. A newline becomes `<br>`.

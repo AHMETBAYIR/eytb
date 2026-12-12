@@ -60,7 +60,7 @@ Every claim is tagged:
    the weak point — the escape hatch is (§1.4, §6.3). This is a scope statement for v1, not a bug
    we can fix without Device Owner.
 
-9. **Spec corrections** (details in §7): (a) "bcrypt cost ≥ 12 in Keystore-backed encrypted
+9. **Spec corrections** (details in §1.5, §2.1, §5.4): (a) "bcrypt cost ≥ 12 in Keystore-backed encrypted
    preferences" names an API path that is now deprecated and a cost factor whose justification does
    not hold for 10 000 possibilities; (b) the spec says "PIN" without a length, which is where the
    real entropy decision lives.
@@ -132,10 +132,10 @@ Two Android-specific footnotes:
 
 Arithmetic, using the mid-range estimate of ~250 ms per guess (bcrypt-12 or PBKDF2-600k on ART):
 
-| PIN space | candidates | worst case @ 250 ms | average | with the §3 limiter (30 min cap) |
+| PIN space | candidates | worst case @ 250 ms | average | worst case with the §3 limiter (30 min cap) |
 |---|---|---|---|---|
-| 4 digits | 10⁴ | **42 minutes** | 21 min | ~104 days average |
-| 6 digits | 10⁶ | **69 hours** (2.9 days) | 1.4 days | ~57 years |
+| 4 digits | 10⁴ | **42 minutes** | 21 min | ~208 days (average ~104) |
+| 6 digits | 10⁶ | **69 hours** (2.9 days) | 1.4 days | ~57 years (average ~28.5) |
 
 On this flagship's measured 71 ms (PBKDF2-600k): 4 digits = **11.8 minutes**, 6 digits = 19.7 hours.
 
@@ -321,20 +321,24 @@ whole point is "setting the phone's date or time forward doesn't bring it any cl
 `elapsedRealtime`, and across reboots it anchors on the wall clock minus accumulated manual offsets,
 never moving backwards `[src: …/TrustedClock.kt:52-73]`.
 
-eytb already has the pure half of this: `:policy/TrustedClock` with a `wallNow`/`monotonicNow`
-seam and a recorded `ClockAnomaly` `[src: policy/src/main/kotlin/dev/eytb/policy/TrustedClock.kt:26-70]`,
-and its KDoc says persistence is the app layer's job
-`[src: policy/.../TrustedClock.kt:24]`. **The PIN limiter and the budget ledger must share that one
-persisted anchor** — two clock truths is how you get a lockout that disagrees with the budget after
-a reboot. The anchor to persist is the DetoxDroid triplet: trusted instant + `elapsedRealtime` +
-boot identifier (`Settings.Global.BOOT_COUNT`, readable without a permission
-`[src: references/detoxdroid/.../TrustedClock.kt:25-29]`).
+eytb already has the pure half of this, and it now carries the persistence model too, not just a
+`wallNow`/`monotonicNow` seam plus a recorded `ClockAnomaly`: `:policy/TrustedClock` exposes a
+persistable `Anchor(trusted, elapsed, bootCount, wallOffset)`, a `fromAnchor(...)` constructor and
+`anchor()`, and its KDoc demands `SystemClock.elapsedRealtime()` rather than `nanoTime` precisely
+because `nanoTime` stalls in deep sleep `[src: policy/src/main/kotlin/dev/eytb/policy/TrustedClock.kt:21-46,56-62,105-131]`.
+**The PIN limiter and the budget ledger must share that one anchor** — two clock truths is how you
+get a lockout that disagrees with the budget after a reboot. (Shape for comparison: DetoxDroid
+persists the same triplet — trusted instant + `elapsedRealtime` + boot identifier
+(`Settings.Global.BOOT_COUNT`, readable without a permission)
+`[src: references/detoxdroid/.../TrustedClock.kt:25-29]`.)
 
 Honest residual hole: **a forward wall-clock change made while the device is off cannot be
-distinguished from real elapsed time after a reboot.** DetoxDroid's `maxOf(wall - wallOffset, anchor)`
-degrades exactly this way `[src: …/TrustedClock.kt:60-64]`: a child can power off, set the clock
-ahead, reboot and cut the cooldown short by at most the amount he dialled in — at the cost of a
-~45 s reboot, which is itself longer than the first rungs of the ladder. Accept it, document it.
+distinguished from real elapsed time after a reboot.** Both implementations bridge a reboot from the
+wall clock and only forbid going *backwards* — DetoxDroid via `maxOf(wall - wallOffset, anchor)`
+`[src: …/TrustedClock.kt:60-64]`, eytb via `bridged = Duration.between(wallReference, wall).coerceAtLeast(ZERO)`
+`[src: policy/.../TrustedClock.kt:72-78]`. So a child can power off, set the clock ahead, reboot and
+cut the cooldown short by at most the amount he dialled in — at the cost of a ~45 s reboot, which is
+itself longer than the first rungs of the ladder. Accept it, document it.
 (Backward changes are the safe direction: the clock stalls, the wait gets *longer* — fail-closed.)
 
 ### 3.3 Concrete numbers
