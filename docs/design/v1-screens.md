@@ -6,6 +6,23 @@ Bu doküman, üç araştırma raporunun sentezidir ve uygulanacak kararları ta�
 
 Kapsam: **5 ekran** (spec'teki hedef). Her karar bir kaynağa bağlı.
 
+## 0. İlke: bu bir çocuk uygulaması gibi **görünmez**
+
+eytb, normal ve iyi tasarlanmış bir video istemcisi gibi görünür. Ebeveyn denetimi bir
+**görsel tema değil, bir kapıdır**: ayrı bir "çocuk modu" estetiği, maskot, illüstrasyon,
+oyunsu palet, dev ikon veya dev metin yok. Bir yetişkin uygulamayı rahatça kullanabilmeli.
+
+Çocuk bağlamının gerçekten değiştirdiği dört şey:
+
+1. **Otomatik oynatma yok** — sıradaki video kendiliğinden başlamaz.
+2. **Süre bittiğinde metin anlaşılır ve azarlamaz** — "Bugünlük süren doldu. Yarın 07:00'de
+   yeniden açılır." Ne kırmızı, ne ünlem, ne "yasak".
+3. **Dil okuma seviyesine uygun** — kısa cümle, geniş zaman, jargon yok.
+4. **Geri dönüşü olan akışlar** — yanlışlıkla bir şey bozulmaz; silme ve çıkarma onay ister.
+
+Yoğunluk ve tipografi **normal istemci standardı**: 48 dp dokunma hedefi, normal satır
+yükseklikleri, iki satır başlık. "Çocuk için büyüt" yok (ürün sahibi kararı).
+
 ## 1. Navigasyon: sekmeler, kayıp değil
 
 **Karar:** Alt sekme çubuğu, iki üst düzey hedef — **İzle** ve **Ebeveyn** — ve her
