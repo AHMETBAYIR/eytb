@@ -1,7 +1,7 @@
 /*
  * Kaynak: Flow-Tube/Flow (GPL-3.0), ui/theme/FlowPalettes.kt
  * eytb'ye uyarlanmıştır: paket adı, veri modeli, özellik çıkarımı.
- * eytb GPL-3.0-or-later. Ayrıntı: docs/ATTRIBUTION.md
+ * eytb GPL-3.0. Ayrıntı: docs/ATTRIBUTION.md
  */
 package dev.eytb.ui.flow.ui.theme
 

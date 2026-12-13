@@ -14,4 +14,4 @@ On first launch you set a parent PIN and add the channels you allow. In child mo
 
 <b>Privacy is a structural claim:</b> no analytics, no crash reporting, no accounts, no ads. There is no data about you that the app could collect and send.
 
-Video extraction is done by NewPipeExtractor; the app's own interface is original and written with Compose. Licensed GPL-3.0-or-later: the source is free and can be downloaded from the "Source code" link on this page. Thanks to the NewPipeExtractor and LibreTube contributors.
+Video extraction is done by NewPipeExtractor; the app's own interface is original and written with Compose. Licensed GPL-3.0 — exactly version 3, with no automatic upgrade to later versions: the source is free and can be downloaded from the "Source code" link on this page. Thanks to the NewPipeExtractor and LibreTube contributors.

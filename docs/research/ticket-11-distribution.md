@@ -11,6 +11,14 @@ branch), `references/pipepipe`, `references/wizestream`. F-Droid build recipes f
 `gitlab.com/fdroid/fdroiddata/-/raw/master/metadata/…` on the same day. Anything I could not
 verify is explicitly marked **(unverified)**. Policy changes; all F-Droid claims are dated.
 
+> **Superseded in one respect (2026-12-13).** This document was written while eytb's licence
+> was still `GPL-3.0-or-later`. ADR-0005 settled it on **GPL-3.0, exactly v3**, because the
+> copied Flow/LibreTube code is v3-only — so every place below that describes *eytb's own*
+> licence now reads `GPL-3.0` (F-Droid identifier `GPL-3.0-only`). Statements about *upstream*
+> projects' licences (NewPipeExtractor is `GPL-3.0-or-later`) are facts and stay as they are.
+> Signing status is measured and documented in `docs/release/signing.md`; the fingerprint is in
+> `metadata/dev.eytb.yml`.
+
 ---
 
 ## TL;DR — the recommended distribution path
@@ -39,7 +47,7 @@ verify is explicitly marked **(unverified)**. Policy changes; all F-Droid claims
 5. **Declare `NonFreeNet`.** It is not optional framing; NewPipe and LibreTube both carry it with
    the reason "Depends on Youtube…" in fdroiddata. `Tracking`, `Ads`, `NonFreeDep`,
    `TetheredNet` do **not** apply.
-6. **GPL-3.0-or-later is satisfied structurally**: tag → source tarball at the same download
+6. **GPL-3.0 is satisfied structurally**: tag → source tarball at the same download
    location as the APK → `NOTICE` + About screen → no extra terms. F-Droid's own rebuild is
    additional evidence, not a substitute for our obligation.
 
@@ -523,7 +531,7 @@ Categories:
   - Internet
   - Multimedia
   - Online Media Player
-License: GPL-3.0-or-later
+License: GPL-3.0-only
 AuthorName: <maintainer>
 WebSite: https://<project site>
 SourceCode: https://github.com/<org>/eytb
@@ -579,8 +587,10 @@ Notes on the fields:
   proven to have some users / the author has been maintaining other apps on F-Droid / … only for an
   event." The repository's first commit is 2026-12-12, so an f-droid.org inclusion request before
   ~2027-03 would be premature. Our own repo has no such rule and can start immediately.
-* **License field** must be an SPDX-ish string F-Droid recognises: `GPL-3.0-or-later` (that is what
-  NewPipe and LibreTube use, and what our `LICENSE` + file headers say).
+* **License field** must be an SPDX identifier F-Droid recognises: `GPL-3.0-only` for us —
+  exactly v3, which is what `LICENSE`, the fastlane description and ADR-0005 say. (NewPipe
+  and LibreTube use `GPL-3.0-or-later`; that is their grant, not one we can pass on now that
+  v3-only code is in the combined work.)
 * **Changelog filename** must be the versionCode with no padding (`101.txt`, not `0101.txt`), ≤500
   characters, at the tag.
 * **Screenshots/content suitable for children.** F-Droid's mission text says decisions consider "if
@@ -653,8 +663,9 @@ the installer. Anything less is worse than asking the parent to open F-Droid.
 
 ## 6. GPL compliance mechanics
 
-`eytb` links NewPipeExtractor (GPL-3.0-or-later) and will contain adapted LibreTube code
-(GPL-3.0-or-later). The whole app is therefore distributed under GPL-3.0-or-later. The following is
+`eytb` links NewPipeExtractor (GPL-3.0-or-later; its grant is satisfied by v3) and will contain
+adapted LibreTube/Flow code (GPL-3.0 *only*). The whole app is therefore distributed under
+**GPL-3.0, exactly v3** (ADR-0005), identified on F-Droid as `GPL-3.0-only`. The following is
 a reading of the licence text in this repo (`LICENSE`, GPLv3) and of the upstream projects, not
 legal advice. What it requires in practice:
 
@@ -718,7 +729,7 @@ Therefore, when we port:
 2. Add a `NOTICE` entry naming the upstream project, URL, the exact commit we took it from, the file
    paths, and "modified for eytb on <date>". Without per-file headers upstream, this record is the
    only precise attribution that exists — treat it as required, not decorative.
-3. Keep the derived files GPL-3.0-or-later; keep the app-level licence GPL-3.0-or-later.
+3. Keep the derived files GPL-3.0; keep the app-level licence GPL-3.0 (exactly v3 — ADR-0005).
 4. List NewPipeExtractor separately in NOTICE and in the About screen: it is a *dependency*, not
    copied code, but its GPL notice must accompany the APK. Same for the permissive components
    (jsoup MIT, protobuf BSD-3, Rhino MPL-2.0, kotlin-stdlib/AndroidX/Media3 Apache-2.0) — a
@@ -817,7 +828,7 @@ Copy-pasteable prose, in order. Paths assume the repository root; `<X.Y.Z>` is t
 | `fastlane/metadata/android/tr/short_description.txt` | recommended | ≤80 | first language of the product |
 | `fastlane/metadata/android/tr/full_description.txt` | recommended | ≤4000 | semantic parity with en-US |
 | `fastlane/metadata/android/tr/changelogs/<versionCode>.txt` | optional | ≤500 | falls back to en-US |
-| `metadata/dev.eytb.yml` (fdroiddata MR) | yes for f-droid.org | YAML | `License: GPL-3.0-or-later`, `AntiFeatures: NonFreeNet`, `Builds`, `Binaries`, `AllowedAPKSigningKeys`, `AutoUpdateMode`, `UpdateCheckMode` |
+| `metadata/dev.eytb.yml` (fdroiddata MR) | yes for f-droid.org | YAML | `License: GPL-3.0-only`, `AntiFeatures: NonFreeNet`, `Builds`, `Binaries`, `AllowedAPKSigningKeys`, `AutoUpdateMode`, `UpdateCheckMode` |
 | our repo: `fdroid/config.yml` | yes | YAML | `repo_url`, `repo_name`, repo keystore + passwords (never committed) |
 | our repo: `fdroid/metadata/dev.eytb.yml` | yes | YAML | note: the same fields as fdroiddata minus `Builds` |
 | our repo: `fdroid/metadata/dev.eytb/en-US/summary.txt` | yes | ≤80 | **different filename** from fastlane (`summary.txt`, not `short_description.txt`) |

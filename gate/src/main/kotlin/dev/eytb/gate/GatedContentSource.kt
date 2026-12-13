@@ -28,22 +28,38 @@ import dev.eytb.policy.VideoId
  * Aynı tuzağın indirme tarafındaki ikizi: `download/.../LocalPlaybackGate.kt`
  * ("Neden `engine: () -> PolicyEngine`"). İki dosya aynı gerekçeyi taşır; biri
  * değişirse diğeri de okunmalı.
+ *
+ * ## Denetim kaydı (ticket 18)
+ *
+ * Ret, isteğe bağlı bir [DenialRecorder] ile **bildirilir** ([denial]) — karar aynı kalır:
+ * yazıcı fırlatsa bile aşağıdaki `ContentDenied` fırlar. Kayıt yalnız
+ * [streams]'te, yani **gerçek bir içerik denemesinde** yazılır; [isAllowed] (liste süzgeci)
+ * her karede onlarca kez çağrıldığı için oraya kayıt koymak denetim kaydını kullanılmaz
+ * hâle getirirdi. Süzgecin reddi deneme değil, satır görünürlüğüdür.
  */
 class GatedContentSource private constructor(
     private val delegate: ContentSource,
     private val engine: PolicyEngine?,
     private val engineProvider: (() -> PolicyEngine)?,
+    private val denial: DenialRecorder,
 ) : ContentSource {
 
     /** Sabit motor: kurulumdan sonra politika değişmiyorsa (testler, tek ayarlı yollar). */
-    constructor(delegate: ContentSource, engine: PolicyEngine) : this(delegate, engine, null)
+    constructor(
+        delegate: ContentSource,
+        engine: PolicyEngine,
+        denial: DenialRecorder = DenialRecorder.NONE,
+    ) : this(delegate, engine, null, denial)
 
     /**
      * Üretim yolu: politika **her kararda** yeniden okunur (yukarıdaki KDoc).
      * Tedarikçi ucuz olmalı — motor kurmak yalnızca birkaç nesne ayırmaktır, ağ yok.
      */
-    constructor(delegate: ContentSource, engineProvider: () -> PolicyEngine) :
-        this(delegate, null, engineProvider)
+    constructor(
+        delegate: ContentSource,
+        engineProvider: () -> PolicyEngine,
+        denial: DenialRecorder = DenialRecorder.NONE,
+    ) : this(delegate, null, engineProvider, denial)
 
     private fun policy(): PolicyEngine = engineProvider?.invoke() ?: requireNotNull(engine) {
         "GatedContentSource: motor ya da tedarikçi verilmeli"
@@ -72,14 +88,35 @@ class GatedContentSource private constructor(
 
         return when (val decision = policy().decide(video, streams.channelId)) {
             is PolicyDecision.Allowed -> streams
-            is PolicyDecision.Denied -> throw ContentDenied(video, decision.reason)
+            is PolicyDecision.Denied -> {
+                record(video, streams.channelId, decision.reason)
+                throw ContentDenied(video, decision.reason)
+            }
         }
+    }
+
+    /**
+     * Denetim kaydı — **yan etki, karar değil** ([DenialRecorder] sözleşmesi).
+     *
+     * `runCatching` bilinçli: yazıcı patlarsa (disk dolu, kapanmış veritabanı) ret yine
+     * ret olarak kalmalı. Kaydı fırlatmaya bırakmak, ya reddi teknik bir hataya çevirirdi
+     * (tasarım §4: "ret asla ağ hatası gibi görünmez") ya da daha kötüsü, çağıranın
+     * hatayı "belki izin vardır" diye yorumlamasına yol açardı (fail-open).
+     */
+    private fun record(video: VideoId, channel: ChannelId, reason: DenyReason) {
+        runCatching { denial.record(DeniedAttempt(video, channel, reason)) }
     }
 
     override fun related(video: VideoId): List<VideoSummary> =
         delegate.related(video).filter { isAllowed(it.channelId) }
 
-    /** Ebeveyn modu: kanal çözmek izinli. Çocuk modu bu yolu çağırmaz. */
+    /**
+     * Ebeveyn modu: kanal çözmek izinli. Çocuk modu bu yolu çağırmaz.
+     *
+     * Aşağıdaki iki metot **kapıya tabi değil** ve denetim kaydına da girmez: kanal arama
+     * bir video denemesi değildir. İzin verdikleri şey yalnız bir kanal **künyesi**dir;
+     * içerik bu yoldan çıkmaz (ADR-0001).
+     */
     override fun resolveChannel(handleOrUrl: String): ChannelSummary? =
         delegate.resolveChannel(handleOrUrl)
 

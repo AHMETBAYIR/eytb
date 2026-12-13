@@ -36,3 +36,22 @@ internal fun refusalText(reason: DenyReason, window: Window? = null): String = w
 
     DenyReason.UNDECIDABLE -> "Şu an karar veremedim. Birazdan tekrar dene."
 }
+
+/**
+ * **Sütun etiketi** — denetim kaydında gerekçenin kısa adı (ticket 18).
+ *
+ * [refusalText]'ten ayrı, çünkü o cümle **çocuğa** konuşur ("Yarın 07:00'de yine
+ * izleyebilirsin") ve bir satırın sağına sığmaz. Buradaki metin **veliye** aittir:
+ * tek bakışta "hangi sınıra takıldı" der, sütun genişliğinde kalır, ünlem ve azarlama
+ * taşımaz. İkisi de aynı enum'dan türüyor; yeni bir `DenyReason` eklenirse iki `when`
+ * birden derlenmez, yani etiketsiz bir gerekçe kalmaz.
+ */
+internal fun denialLabel(reason: DenyReason): String = when (reason) {
+    DenyReason.CHANNEL_NOT_ALLOWED -> "kanal izinli değil"
+    DenyReason.NO_SCHEDULE_CONFIGURED -> "izleme saati yok"
+    DenyReason.OUTSIDE_SCHEDULE -> "saat dışı"
+    DenyReason.NO_BUDGET_CONFIGURED -> "günlük süre yok"
+    DenyReason.BUDGET_EXHAUSTED -> "günlük süre bitti"
+    DenyReason.CHANNEL_BUDGET -> "kanal süresi bitti"
+    DenyReason.UNDECIDABLE -> "karar verilemedi"
+}

@@ -5,7 +5,7 @@
  *
  * Yol verisi Material Icons'tan (Apache-2.0) alınmıştır; Apache-2.0 → GPL-3.0-uyumlu.
  * Ayrıntı: docs/ATTRIBUTION.md
- * eytb GPL-3.0-or-later.
+ * eytb GPL-3.0.
  */
 package dev.eytb.ui.flow.ui.components.shared
 

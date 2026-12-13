@@ -1,7 +1,7 @@
 /*
  * Kaynak: Flow (GPL-3.0), ui/components/shared/SegmentedList.kt
  * eytb'ye uyarlanmıştır: paket adı, veri modeli, özellik çıkarımı.
- * eytb GPL-3.0-or-later. Ayrıntı: docs/ATTRIBUTION.md
+ * eytb GPL-3.0. Ayrıntı: docs/ATTRIBUTION.md
  */
 /*
  * Copyright (C) 2025-2026 Flow | A-EDev

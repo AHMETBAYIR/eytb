@@ -2,7 +2,7 @@
  * Kaynak: Flow (GPL-3.0), ui/components/shared/MediaPlaybackSpeedSlider.kt
  * (yalnızca hız **seviyeleri** ve etiket yardımcıları alındı)
  * eytb'ye uyarlanmıştır: paket adı, veri modeli, özellik çıkarımı.
- * eytb GPL-3.0-or-later. Ayrıntı: docs/ATTRIBUTION.md
+ * eytb GPL-3.0. Ayrıntı: docs/ATTRIBUTION.md
  */
 package dev.eytb.ui.flow.ui.components.shared
 

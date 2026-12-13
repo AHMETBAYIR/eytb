@@ -14,7 +14,7 @@
  *
  * **Fark:** 1.5.0'ın basışta köşe Morph'u yok — 1.4.0'da o API bulunmuyor.
  *
- * eytb GPL-3.0-or-later. Ayrıntı: docs/ATTRIBUTION.md
+ * eytb GPL-3.0. Ayrıntı: docs/ATTRIBUTION.md
  */
 package dev.eytb.ui.flow.ui.components.shared
 

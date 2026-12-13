@@ -15,7 +15,7 @@
  *
  * Flow'da bu üç liste extractor'ın verdiği formatlardan geliyordu; bizde o veri `:app`'e
  * ulaşmıyor (ulaşmamalı da). Veri modelimizde olmayan tek şey burada adıyla yazılı.
- * eytb GPL-3.0-or-later. Ayrıntı: docs/ATTRIBUTION.md
+ * eytb GPL-3.0. Ayrıntı: docs/ATTRIBUTION.md
  */
 package dev.eytb.ui.flow.ui.components.videoplayer.settings
 

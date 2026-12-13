@@ -51,3 +51,7 @@ _Avoid_: geçmiş listesi, watch history, son izlenenler
 **Tekrar izle**:
 Feed'in üstündeki şerit: yarıda bırakılan videoların en son izlenenden geriye sıralanmış hâli (%3–%90 arası). **Otomatik oynatma**'nın yerine geçer: sıradaki videoyu üretmez, yalnız çocuğun kendi bıraktığı yerlere döner. Video bitirilince şeritten düşer, **izleme geçmişi**'nde kalır.
 _Avoid_: autoplay, öneriler, sıradaki video, kaldığın yerden
+
+**Denetim kaydı**:
+**İçerik kapısı**'nın reddettiği denemelerin kaydı: zaman, ret gerekçesi, video ve kanal. Kapı kararının **yan etkisidir** — kaydın yazılıp yazılmaması kararı değiştirmez. Yalnız cihazda tutulur, **profil** başına son N satırla sınırlıdır, yalnız **ebeveyn modu**'nda görünür ve veli tek düğmeyle siler. **İzleme geçmişi**'nden ayrı bir dosyadır: biri silinince diğeri değişmez.
+_Avoid_: log, audit trail, olay kaydı, günlük, analytics, telemetri

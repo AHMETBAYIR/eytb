@@ -4,6 +4,11 @@ plugins {
     alias(libs.plugins.kotlin.compose)
 }
 
+// Release signing lives outside the repository (signing.gradle.kts at the root):
+// it reads the keystore path and the passwords from the environment and, when
+// they are absent, leaves the release build unsigned and says so in one line.
+apply(from = rootProject.file("signing.gradle.kts"))
+
 android {
     namespace = "dev.eytb"
     compileSdk = 36
@@ -38,6 +43,36 @@ android {
     buildTypes {
         release {
             isMinifyEnabled = false
+        }
+    }
+}
+
+// Release signing, second half of signing.gradle.kts: that script reads the
+// keystore path and the passwords from the environment and puts them in the
+// `eytbReleaseSigning` extra property — or logs one line and leaves it unset,
+// in which case the release build stays unsigned. AGP types are only usable
+// here, not in the script plugin, hence the split.
+(extra.properties["eytbReleaseSigning"] as Map<*, *>?)?.let { signing ->
+    android {
+        val releaseSigning = signingConfigs.create("release") {
+            storeFile = signing["storeFile"] as File
+            storeType = "jks"
+            storePassword = signing["storePassword"] as String
+            keyAlias = signing["keyAlias"] as String
+            keyPassword = signing["keyPassword"] as String
+            // v2 + v3 only. minSdk 26 means no device that can install this APK
+            // needs the v1 JAR signature, and leaving it out keeps the file smaller.
+            // AGP zipaligns before signing — never zipalign afterwards, it strips the
+            // signing block (docs/release-runbook.md §2.6). Measured on the signed
+            // APK: v2 true, v3 true, v1 false.
+            enableV1Signing = false
+            enableV2Signing = true
+            enableV3Signing = true
+        }
+        buildTypes {
+            getByName("release") {
+                signingConfig = releaseSigning
+            }
         }
     }
 }

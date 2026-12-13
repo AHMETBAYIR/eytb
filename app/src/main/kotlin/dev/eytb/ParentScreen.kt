@@ -116,6 +116,15 @@ internal fun ParentScreen(container: AppContainer, onLock: () -> Unit, onSelectT
     var confirmClearHistory by remember { mutableStateOf(false) }
     var historyStatus by remember { mutableStateOf<String?>(null) }
 
+    // **Denetim kaydı** (ticket 18): reddedilen denemeler + tek düğmeyle temizleme.
+    //
+    // İki durum bayrağı, iki **yazma**; okuma (aşağıdaki kartta) her kompozisyonda tazeleniyor.
+    // Kapı bir deneme yazdığında `revision` **artmaz** (kapı ayar yazmıyor, karar veriyor) —
+    // ama veli bu ekranı her açtığında yeni kompozisyon olduğu için taze okuma zaten oluyor.
+    // Silme ise `clearDenials` → `bump()` ile aynı karede ekrana yansıyor.
+    var confirmClearDenials by remember { mutableStateOf(false) }
+    var denialStatus by remember { mutableStateOf<String?>(null) }
+
     // **Profiller** (ADR-0006): ayarlar **aktif** profile yazılır; ebeveyn profil
     // değiştirmek için üst bardaki göstergeden geçer. Buradaki işlemler liste yönetimidir.
     val profiles = remember(revision) { container.profiles() }
@@ -307,6 +316,36 @@ internal fun ParentScreen(container: AppContainer, onLock: () -> Unit, onSelectT
                     },
                     dismissButton = {
                         TextButton(onClick = { confirmClearHistory = false }) { Text("Vazgeç") }
+                    },
+                )
+            }
+
+            // **Denetim kaydını temizle** onayı (ticket 18). Sayaç **silmeden önce** okunuyor:
+            // onay ekranı ne kaybedileceğini söylemeli, `clearDenials` sonrası sayı zaten 0.
+            if (confirmClearDenials) {
+                val pending = container.denialCount()
+                AlertDialog(
+                    onDismissRequest = { confirmClearDenials = false },
+                    title = { Text("Denetim kaydını temizle") },
+                    text = {
+                        Text(
+                            "${activeProfile.name} profilinin $pending reddedilen deneme kaydı " +
+                                "silinir. İzleme geçmişi, süre ve bütçe değişmez.",
+                        )
+                    },
+                    confirmButton = {
+                        TextButton(
+                            onClick = {
+                                // Yalnız denetim dosyası (`eytb_audit.db`): geçmiş, bütçe ve
+                                // listeler başka dosyalarda, bu çağrı onlara dokunamıyor.
+                                val removed = container.clearDenials()
+                                confirmClearDenials = false
+                                denialStatus = "$removed deneme silindi."
+                            },
+                        ) { Text("Temizle") }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { confirmClearDenials = false }) { Text("Vazgeç") }
                     },
                 )
             }
@@ -528,6 +567,95 @@ internal fun ParentScreen(container: AppContainer, onLock: () -> Unit, onSelectT
                             text = "kanal bilinmeyen: $channelLess dk (feed'de gezinme)",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+
+            // ------------------------------------------------------- denetim kaydı (18)
+            //
+            // **Reddedilen denemeler**: çocuğun denenip kapıda reddedilen videoları —
+            // zaman, gerekçe, video/kanal. Velinin "bugün ne oldu" sorusunun ikinci yarısı
+            // (birincisi yukarıdaki süre dağılımı): "40 dk izlemiş" + "3 kez izinli
+            // olmayan bir video denemiş" birlikte bir konuşma zemini olur.
+            //
+            // Kayıt **cihazda** ve **PIN arkasında**: bu ekranın tek yolu `ParentSession`,
+            // çocuk modunda ne çağrılıyor ne gösteriliyor. Hiçbir yere gönderilmiyor.
+            val denials = container.denials()
+            val deniedTotal = container.denialCount()
+            val nowStamp = container.now()
+            EytbCard {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    EytbSectionTitle("Reddedilen denemeler")
+                    Text(
+                        text = buildString {
+                            append(if (deniedTotal == 0) "Kayıt yok" else "$deniedTotal deneme")
+                            append(" · son ${SqliteDenialLog.KEPT_PER_PROFILE} tanesi tutuluyor")
+                        },
+                        style = MaterialTheme.typography.bodyLarge,
+                    )
+                    Text(
+                        text = "İzin verilmeyen bir video açılmaya çalışıldığında kaydedilir. " +
+                            "Bu kayıt yalnız bu cihazda durur; hiçbir sunucuya gönderilmez ve " +
+                            "çocuk modunda görünmez.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+
+                    if (denials.isEmpty()) {
+                        Text(
+                            text = "Bugüne kadar reddedilen bir deneme yok.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+
+                    for (denial in denials) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                text = formatAttemptTime(denial.at, nowStamp, container.clock.zone),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                // Başlık **geçmişten** çözülür; yoksa yalnız kimlik yazılıyor —
+                                // uydurma başlık, veliye yanlış bir cümle kurmak olurdu.
+                                Text(
+                                    text = denial.title ?: denial.video.value,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = denial.channelName ?: denial.channel.value,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            Text(
+                                text = denialLabel(denial.reason),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+
+                    // **Tek düğmeyle temizleme** (ticket 18). Onay **gerekiyor**: geri
+                    // dönüşü yok ve kaydın kendisi velinin konuşma zemini.
+                    OutlinedButton(
+                        enabled = deniedTotal > 0,
+                        onClick = { confirmClearDenials = true },
+                    ) { Text("Denetim kaydını temizle") }
+                    denialStatus?.let {
+                        Text(
+                            it,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary,
                         )
                     }
                 }

@@ -73,10 +73,21 @@ keytool -genkeypair -v \
   `keystore.properties` so a stray copy in the tree cannot be committed.
 * Passwords: two distinct secrets (keystore and key), stored in the password manager,
   never in the repo, never in shell history. Pass them to `apksigner` as environment
-  variables (see 2.4) so they never appear in `ps` or `~/.bash_history`.
+  variables (see 2.3) so they never appear in `ps` or `~/.bash_history`.
 * Publish the **certificate** — never the key. `apksigner verify --print-certs` prints
   the SHA-256 digest; that digest goes into the README, every release note, and both
   copies of the F-Droid metadata (`AllowedAPKSigningKeys`).
+
+As of 2026-12-13 the key exists and has been used once for real:
+
+* keystore `~/.eytb-keys/eytb-release.jks`, alias `eytb`, RSA 4096, valid until 2054-04-30
+* certificate SHA-256 `dba0b010e79dde3d61888c42e74fdaab418cc4c02a6437c0f832edbe91513b03`
+* secrets in `~/.eytb-keys/passwords.env` (mode 600, outside the tree) **and** in the owner's
+  password manager — the value itself is written nowhere else
+
+`docs/release/signing.md` is the page you open when you sign: build steps, the measured
+`apksigner` output, where each copy of the fingerprint belongs, and the seven things only a
+human can do.
 
 ### 1.4 What is lost if the key is lost — say it plainly
 
@@ -126,20 +137,36 @@ export ANDROID_HOME=/data/data/com.termux/files/usr/opt/android-sdk
 It must print `RESULT: PASS` and the extractor version you intend to ship. If it does
 not, stop and read section 4. There is no exception to this step.
 
-### 2.2 Build the unsigned release APK from a clean tree
+### 2.2 Build and sign in one step (the measured path)
+
+`app/build.gradle.kts` applies the repository's `signing.gradle.kts`, which reads the key
+from the environment and lets AGP align and sign during `assembleRelease`:
 
 ```bash
-git status --porcelain     # must print nothing
+. ~/.eytb-keys/passwords.env   # EYTB_KEYSTORE, EYTB_KEY_ALIAS, both secrets
+./gradlew --stop               # a daemon keeps the environment it was started with
 ./gradlew --no-daemon clean :app:assembleRelease
 ```
 
-Output: `app/build/outputs/apk/release/app-release-unsigned.apk` (12,272,093 bytes for
-versionCode 1 on 2026-12-12 — the number will differ, its existence will not).
+Output: `app/build/outputs/apk/release/app-release.apk` — **already aligned and signed**
+(13,075,110 bytes for versionCode 1 on 2026-12-13; the number will differ, its existence
+will not). The build prints one line naming the keystore and the certificate SHA-256, so
+the fingerprint is visible in the log you will paste into the release note.
+
+With no `EYTB_KEYSTORE_PASSWORD` in the environment the same command prints a SKIPPED line
+and produces `app-release-unsigned.apk` instead. A password that is present but wrong is a
+**build failure**, not a skip — deliberately, because an APK signed by another certificate
+cannot be installed over the previous one. Full semantics and the exact output:
+`docs/release/signing.md` §1–§2.
 
 Building from a dirty tree is not a release: AGP embeds VCS information, so the file
 would claim a revision that does not describe it.
 
-### 2.3 Align first
+### 2.3 Align first (only for an artefact built elsewhere)
+
+Use §2.3–§2.4 only when the APK was built on another machine — the CI produces **unsigned**
+APKs on purpose, because the key must never be in CI. Order is fixed: `zipalign` first,
+`apksigner` second, never the other way round.
 
 ```bash
 zipalign -p -f 4 \
@@ -162,7 +189,8 @@ unset EYTB_KS_PASS EYTB_KEY_PASS
 ```
 
 Use `apksigner`, never `jarsigner`: `jarsigner` produces only the v1 (JAR) scheme, which
-is not what modern devices verify.
+is not what modern devices verify. The APK §2.2 produces has v2 and v3 signatures and no
+v1 — expected at `minSdk 26`, and what `apksigner verify --verbose` should show.
 
 ### 2.5 Verify before publishing
 
@@ -524,7 +552,11 @@ The recipe draft is `metadata/dev.eytb.yml`; its TODOs are the checklist. Precon
 3. **A reproducible build proven locally**, not assumed: build the same tagged commit
    twice in a clean container and compare the SHA-256 of the *unsigned* APK. Without it,
    `Binaries` + `AllowedAPKSigningKeys` cannot work, and dropping them means F-Droid signs
-   with its own key and locks out everyone who installed ours.
+   with its own key and locks out everyone who installed ours. Measured 2026-12-13 on the
+   reference phone, this is **not** satisfied yet: two builds of the same tree produced the
+   same byte size (13,075,110) and different digests (`63c29ec9…`, `0d45286e…`). Do not open
+   the MR expecting `Binaries` to verify until a clean x86_64 container reproduces byte for
+   byte.
 4. **A real fingerprint** in `AllowedAPKSigningKeys` (lowercase hex, no colons) from
    `apksigner verify --print-certs`. The draft carries a `<TODO:` marker on purpose.
 5. **Metadata inside the tag**: the fastlane tree, `NOTICE`, and the changelog file for
@@ -538,6 +570,94 @@ software can be trusted.
 
 ---
 
+## 7. Runtime audit — what the shipped APK may contain
+
+The feed's promise is structural, not a policy: **no analytics, no crash reporting, no
+account, no ads**. Ticket 11 asks for that to be provable, so here is the audit, measured on
+the release build of 2026-12-13 (versionCode 1). Run it again before tagging; it takes a
+minute and it is the only thing standing between a dependency bump and a false claim in the
+store description.
+
+### 7.1 Permissions the release APK actually requests
+
+```bash
+f=app/build/intermediates/merged_manifests/release/processReleaseManifest/AndroidManifest.xml
+grep -o 'uses-permission[^/]*' "$f" | sort -u
+```
+
+Measured:
+
+```
+uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"
+uses-permission android:name="android.permission.FOREGROUND_SERVICE"
+uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK"
+uses-permission android:name="android.permission.INTERNET"
+uses-permission android:name="android.permission.POST_NOTIFICATIONS"
+uses-permission android:name="android.permission.WAKE_LOCK"
+uses-permission android:name="dev.eytb.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"
+```
+
+Six real permissions plus the signature-level permission AndroidX generates for itself.
+What is **absent** matters more than what is present: no `AD_ID` (it would only arrive with
+an ads or measurement SDK, and §7.2 shows none is on the classpath), no
+`REQUEST_INSTALL_PACKAGES` (the app is not a self-updater), no `READ/WRITE_EXTERNAL_STORAGE`,
+no `GET_ACCOUNTS`, no location, no contacts, no `READ_PHONE_STATE`. If any of those appears,
+the answer is not a comment in the manifest — it is removing the dependency that pulled it in.
+
+### 7.2 No analytics, crash-reporting or account SDK on the runtime classpath
+
+```bash
+./gradlew -q :app:dependencies --configuration releaseRuntimeClasspath \
+  | grep -Ei 'firebase|crashlytics|play-services|analytics|sentry|bugsnag|appcenter|instabug|datadog|amplitude|mixpanel'
+```
+
+Measured: **no output** out of 702 resolved configuration lines. The runtime classpath is
+Media3, AndroidX/Room/Compose, the extractor and its own transitive jars — nothing that
+phones home. `allowBackup="false"` in the manifest, so the app's state is not copied off the
+device either.
+
+### 7.3 The debug surfaces do not ship
+
+`app/src/debug` holds the debug bridge (an exported broadcast receiver) and the download
+probe screen. Both must be absent from a release APK, and this is how you check that instead
+of assuming it:
+
+```bash
+APK=app/build/outputs/apk/release/app-release.apk
+for d in $(unzip -l $APK | awk '/\.dex$/{print $4}'); do
+  printf '%s main=%s debug=%s\n' "$d" \
+    "$(unzip -p $APK $d | strings | grep -c 'dev/eytb/MainActivity')" \
+    "$(unzip -p $APK $d | strings | grep -c 'dev/eytb/debug/DebugBridge')"
+done
+```
+
+Measured on the signed 4-dex release APK: `dev/eytb/MainActivity` present (control), 
+`dev/eytb/debug/DebugBridge` **0 in every dex**; the same grep against `app-debug.apk` finds
+31 hits, so the check is sensitive, not vacuous. The merged release manifest contains no
+`DebugBridge`, `ProbeActivity` or `DownloadProbe` component either.
+
+### 7.4 Licence and attribution
+
+* `LICENSE` is the GPLv3 text; the app is **GPL-3.0, exactly v3** — no automatic upgrade
+  to later versions (ADR-0005). `metadata/dev.eytb.yml` says `GPL-3.0-only`; the fastlane
+  descriptions say GPL-3.0; the 75 adapted Flow-file headers say `eytb GPL-3.0`. All of them
+  must keep saying the same thing.
+* `NOTICE` names every bundled component and every project whose code was adapted, and
+  `docs/ATTRIBUTION.md` is the detailed record (file → file, with line counts).
+* Before tagging, confirm the two agree with the dependency list you are actually shipping:
+
+  ```bash
+  grep -rn "or later" --include=*.md --include=*.txt --include=*.yml --include=*.kts . \
+    | grep -v '^./references/' | grep -v '/build/'
+  ```
+
+  Hits are only acceptable where the sentence is about an **upstream** project's own licence
+  (NewPipeExtractor is `GPL-3.0-or-later`). A hit that describes eytb is a bug: ADR-0005 fixed
+  the licence at v3 and the copied Flow/LibreTube code forces it. `docs/research/` keeps the
+  pre-ADR-0005 analysis, including this phrase, on purpose — that is a record, not a claim.
+
+---
+
 ## Appendix A — invariants
 
 1. `zipalign` before `apksigner`. **Never** align after signing; `zipalign` exits 0 while
@@ -548,6 +668,11 @@ software can be trusted.
 5. No release built with `android.aapt2FromMavenOverride` set.
 6. The signing key never enters the repository and never enters CI.
 7. Only one signer for `dev.eytb` exists, and F-Droid publishes that signature or nothing.
+8. The certificate fingerprint is `dba0b010e79dde3d61888c42e74fdaab418cc4c02a6437c0f832edbe91513b03`
+   and it never changes. An APK with a different digest is not ours (`docs/release/signing.md`).
+9. eytb is **GPL-3.0, exactly v3**. A later-version clause describes upstream projects only
+   (ADR-0005).
+10. No analytics, no crash reporting, no account, no ads — prove it with §7, do not assume it.
 
 ## Appendix B — command index
 
@@ -556,12 +681,16 @@ export ANDROID_HOME=/data/data/com.termux/files/usr/opt/android-sdk
 
 ./gradlew :app:assembleDebug                  # dev build
 ./gradlew :canary:run                         # the sensor; must print RESULT: PASS
-./gradlew :app:assembleRelease                # unsigned release APK
+./gradlew :app:assembleRelease                # signed if EYTB_KEYSTORE_PASSWORD is set,
+                                              # otherwise app-release-unsigned.apk + one log line
+. ~/.eytb-keys/passwords.env                  # then ./gradlew --stop, then assembleRelease
+./gradlew :app:signingReport                  # fingerprint, independent of apksigner
+apksigner verify --print-certs app/build/outputs/apk/release/app-release.apk   # expected fingerprint
+apksigner verify --verbose app/build/outputs/apk/release/app-release.apk       # v2 true, v3 true
 
 zipalign -p -f 4 <unsigned>.apk <aligned>.apk  # 1. align
 apksigner sign --ks … --out <signed>.apk <aligned>.apk   # 2. sign
 apksigner verify --print-certs <signed>.apk    # 3. verify + fingerprint
-
 ./gradlew --write-verification-metadata sha256 --refresh-dependencies \
   :app:assembleRelease :app:assembleDebug :canary:run \
   :policy:test :gate:test :auth:test :data-index:test :data-extractor:test

@@ -14,4 +14,4 @@
 
 <b>Gizlilik yapısal bir iddia:</b> analitik yok, çökme raporlama yok, hesap yok, reklam yok. Uygulamanın sizin hakkınızda toplayıp gönderebileceği bir veri yoktur.
 
-Video alma işini NewPipeExtractor yapar; uygulama arayüzü özgün ve Compose ile yazıldı. Lisans GPL-3.0-or-later: kaynak kodu açıktır ve bu sayfadaki "Kaynak kodu" bağlantısından indirilebilir. NewPipeExtractor ve LibreTube katkıcılarına teşekkürler.
+Video alma işini NewPipeExtractor yapar; uygulama arayüzü özgün ve Compose ile yazıldı. Lisans GPL-3.0'dır (tam olarak sürüm 3, "veya sonrası" değil): kaynak kodu açıktır ve bu sayfadaki "Kaynak kodu" bağlantısından indirilebilir. NewPipeExtractor ve LibreTube katkıcılarına teşekkürler.

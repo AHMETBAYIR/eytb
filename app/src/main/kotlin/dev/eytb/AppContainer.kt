@@ -137,6 +137,15 @@ class AppContainer(private val context: Context) {
     private val playlistJournal: PlaylistStore = SqlitePlaylistStore(context)
 
     /**
+     * **Denetim kaydı** deposu (ticket 18) — ayrı dosya (`eytb_audit.db`).
+     *
+     * Kapının reddettiği denemeleri yazan taraf burasıdır: `:gate` olayı bildirir
+     * ([dev.eytb.gate.DenialRecorder]), saat ve profil buradan gelir. [content]'ten **önce**
+     * kuruluyor çünkü kapı kurulurken yazıcı olarak bu alan geçiyor.
+     */
+    private val denialLog = SqliteDenialLog(context)
+
+    /**
      * Bellekteki tek kopya — arayüz buradan okur, servis buraya yazar.
      *
      * `PlaybackRuntime.watch` ile **aynı** örnek: ikinci bir örnek, oynatmanın yazdığı
@@ -252,7 +261,16 @@ class AppContainer(private val context: Context) {
      * daraltıyor — izin/ret kararı hâlâ `GatedContentSource`'ta (ADR-0001).
      */
     val content: ContentSource =
-        GatedContentSource(NewPipeContentSource(fetcher) { streamHeightCap() }) { engine() }
+        GatedContentSource(
+            delegate = NewPipeContentSource(fetcher) { streamHeightCap() },
+            engineProvider = { engine() },
+            // **Denetim kaydı** (ticket 18): kapı reddi bildirir, karar değişmez. Profil ve
+            // zaman **o anda** okunur: kayıt, denemenin yapıldığı profile yazılmalı.
+            denial = dev.eytb.gate.DenialRecorder { attempt ->
+                runCatching { denialLog.record(store.activeProfileId(), now(), attempt) }
+                    .onFailure { android.util.Log.e("EytbApp", "denetim kaydı", it) }
+            },
+        )
 
     init {
         // Geri yükleme: diske yazılmış dakikalar ve dakika kırpıntısı deftere geri oynatılır.
@@ -360,6 +378,50 @@ class AppContainer(private val context: Context) {
     /** Verilen profilin kullanımı — silme onayı ve "hangi çocuk ne kadar" için. */
     fun usageOf(profile: ProfileId): Usage = store.profile(profile)?.let { engineFor(it).usage() }
         ?: Usage(cycleStart = null, total = Minutes.ZERO, perChannel = emptyMap(), budget = null)
+
+    // ------------------------------------------------------------ denetim kaydı (18)
+
+    /**
+     * **Reddedilen denemeler** — veli özetinin ikinci yarısı (ticket 18).
+     *
+     * Yalnız **aktif** profilin satırları, en yeni önce. Başlık **geçmişten** çözülüyor:
+     * ret anında `VideoStreams` doğmadığı için başlık kapıdan gelmiyor; geçmişte yoksa
+     * `null` kalır ve ekran yalnız kimliği yazar. Uydurma başlık yazılmaz (aynı kural:
+     * `VideoSummary.uploadedAt` "uydurma tarih yazılmaz").
+     *
+     * Bu okuma **PIN arkasındadır**: yüzeyi yalnız [ParentScreen]. Çocuk modunda çağıran
+     * yok, dolayısıyla denetim kaydı çocuğa hiçbir yoldan görünmez.
+     */
+    fun denials(limit: Int = SqliteDenialLog.SHOWN): List<DenialView> {
+        val profile = store.activeProfileId()
+        return denialLog.rows(profile, limit).map { row ->
+            DenialView(
+                at = row.at,
+                video = row.video,
+                channel = row.channel,
+                channelName = store.channelName(row.channel),
+                title = watch.row(profile, row.video)?.title,
+                reason = row.reason,
+            )
+        }
+    }
+
+    /** Depoda tutulan deneme sayısı (ekranda gösterilenden fazla olabilir). */
+    fun denialCount(): Int = denialLog.count(store.activeProfileId())
+
+    /**
+     * **Denetim kaydını temizle** — tek düğme, yalnız aktif profil.
+     *
+     * Üç şeye **dokunmaz**, çünkü üçü başka dosyada: izleme geçmişi (`eytb_watch.db`),
+     * bütçe (`eytb_budget.db`), listeler (`eytb_playlists.db`). Silinen satır sayısını
+     * döndürür ki ekran "n kayıt silindi" diyebilsin — sessiz silme, velinin "sildim mi"
+     * sorusunu cevapsız bırakırdı.
+     */
+    fun clearDenials(): Int {
+        val removed = denialLog.clear(store.activeProfileId())
+        bump()
+        return removed
+    }
 
     /**
      * **Geçmiş** kayıt sayısı — profil **silme onayı**'nın sayısı (ADR-0006).
@@ -735,6 +797,11 @@ class AppContainer(private val context: Context) {
         // Altıncı depo (ticket 13): son feed ziyareti damgası. Kalırsa silinen profilin
         // "gördüm" anı hiçbir yere bağlı olmadan durur; zararsız görünür ama yeni profil
         // aynı kimliği almadığı için o satır **hiç** temizlenmez.
+        //
+        // **Yedinci depo (ticket 18): denetim kaydı.** Atlanırsa silinen profilin reddedilen
+        // denemeleri hiçbir profile bağlı olmadan durur — aynı gerekçe: kimlik yeniden
+        // kullanılmadığı için o satırlar hiç silinmez (ADR-0006 silme onayı).
+        denialLog.deleteProfile(id)
         // Silinen profil aktifse bellek ondan kurtulmalı: yeni aktif profil diskten gelir.
         if (watch.activeProfile() == id) watch.hydrate(store.activeProfileId())
         bump()

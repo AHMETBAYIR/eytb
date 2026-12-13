@@ -1,7 +1,12 @@
 # eytb neyin üzerine kurulu
 
 Bu dosya, projenin hangi koda ve hangi fikre dayandığını kaydeder. Lisans uyumu için
-de gereklidir: eytb **GPL-3.0-or-later**'dır ve extractor GPL-3 olduğu için bu değiştirilemez.
+de gereklidir: eytb **GPL-3.0**'dır (tam olarak sürüm 3; sonraki sürümlere otomatik
+geçiş klozu **yok**) ve extractor GPL-3 olduğu için bu değiştirilemez. Sonraki-sürüm
+klozu bu depoda yalnız **üst kaynak projelerin kendi lisanslarını** anlatırken görünür
+(aşağıdaki tabloda olduğu gibi); eytb'nin kendi lisansı hiçbir yerde öyle değildir.
+Gerekçe: ADR-0005 — Flow ve LibreTube v3-only, dolayısıyla birleşik eser v3 ile dağıtılır.
+F-Droid metadata'sındaki karşılığı `GPL-3.0-only`, `LICENSE` dosyası GPLv3 metnidir.
 
 ## Çalışma zamanı bağımlılıkları
 
@@ -239,4 +244,4 @@ yolu + beş durum), `IndexDao.searchScoped` (allowlist süzgeci SQL'de), `EytbSe
 ### Lisans sonucu
 
 LibreTube ve Flow **GPL-3.0 (yalnız v3)** olduğu için eytb'nin lisansı **`GPL-3.0`**
-olarak bildirilir; "or later" ifadesi ADR-0005 ile kaldırıldı.
+olarak bildirilir; sonraki sürümlere otomatik geçiş klozu ADR-0005 ile kaldırıldı.

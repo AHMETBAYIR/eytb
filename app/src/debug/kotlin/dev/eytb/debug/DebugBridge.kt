@@ -395,6 +395,52 @@ class DebugBridge : BroadcastReceiver() {
                         respond(context, container, dump(container, note = "profil: değişiklik yok"))
                     }
                 }
+                // **Denetim kaydı** (ticket 18). İki biçim:
+                //   --es op denial-probe --es video <id>  -> o videoyu **gerçek kapıdan** dener
+                //   --es op denial-clear                  -> aktif profilin kaydını siler
+                //
+                // `denial-probe` neden var: "reddedilen deneme kaydediliyor" iddiasının cihazda
+                // kanıtı, bir videoyu açıp reddedilmeyi beklemeyi gerektiriyordu — ve reddin
+                // hangi sınıra takıldığı (allowlist / bütçe / saat) ele gelmiyordu. Bu op
+                // **aynı kapıyı** ([dev.eytb.AppContainer.content]) çağırıyor, yani ayrı bir
+                // içerik yolu açmıyor: dönen `VideoStreams` **yazılmıyor**, yalnız ret
+                // gerekçesi dönüyor. `feed` op'uyla aynı sınıf (ADR-0001).
+                //
+                // Yön bilinçli: bu op **izin vermiyor**. Reddi tetikliyor; kapı reddetmezse
+                // "kayıt yok" diyor ve hiçbir şey yazmıyor.
+                "denial-probe" -> {
+                    val raw = intent.getStringExtra("video")
+                    if (raw.isNullOrBlank()) {
+                        respond(context, container, "{\"error\":\"video eksik\"}")
+                    } else {
+                        // Ağ okuması: `HttpURLConnection` ana thread'de patlar, broadcast de
+                        // `finish()` çağrılınca kapanır.
+                        val pending = goAsync()
+                        Thread {
+                            try {
+                                val result = runCatching {
+                                    container.content.streams(dev.eytb.policy.VideoId(raw))
+                                }
+                                val denial = result.exceptionOrNull() as? dev.eytb.gate.ContentDenied
+                                val note = when {
+                                    denial != null ->
+                                        "denial-probe=$raw reddedildi=${denial.reason.name}"
+                                    // Akış **yazılmıyor**: imzalı adresler köprüden çıkmaz.
+                                    result.isSuccess -> "denial-probe=$raw izinli (kayıt yok)"
+                                    else -> "denial-probe=$raw karar verilemedi: " +
+                                        (result.exceptionOrNull()?.javaClass?.simpleName ?: "?")
+                                }
+                                respond(context, container, dump(container, note = note))
+                            } finally {
+                                pending.finish()
+                            }
+                        }.start()
+                    }
+                }
+                "denial-clear" -> {
+                    val removed = container.clearDenials()
+                    respond(context, container, dump(container, note = "denial-clear=$removed"))
+                }
                 else -> respond(
                     context,
                     container,
@@ -402,7 +448,8 @@ class DebugBridge : BroadcastReceiver() {
                         "\"dump\",\"budget\",\"cap\",\"lock\",\"unallow\",\"allow\",\"pin\"," +
                         "\"window\",\"profile\",\"flush\",\"feed\",\"visit\",\"history-clear\",\"history-delete\"," +
                         "\"playlists\",\"playlist-create\",\"playlist-rename\",\"playlist-delete\"," +
-                        "\"playlist-move\",\"playlist-add\",\"playlist-remove\",\"playlist-queue\"]}",
+                        "\"playlist-move\",\"playlist-add\",\"playlist-remove\",\"playlist-queue\"," +
+                        "\"denial-probe\",\"denial-clear\"]}",
                 )
             }
         } catch (e: Throwable) {
@@ -622,6 +669,28 @@ class DebugBridge : BroadcastReceiver() {
             else append("{\"start\":\"${window.start}\",\"end\":\"${window.end}\"}")
             append("},")
             append("\"feedVisit\":\"${container.lastFeedVisit() ?: "-"}\",")
+            // **Denetim kaydı** (ticket 18): veli ekranının "reddedilen denemeler" bölümünün
+            // sayısal kanıtı. `count` depodaki satır sayısı, `rows` ekranın gördüğü son satırlar
+            // (en yeni önce). Gerekçe **enum adı** olarak yazılıyor: ekrandaki kısa etiketin
+            // (`denialLabel`) hangi gerekçeden türrediği böylece birebir karşılaştırılabilir.
+            val denials = container.denials()
+            append("\"audit\":{")
+            append("\"kept\":${dev.eytb.SqliteDenialLog.KEPT_PER_PROFILE},")
+            append("\"shown\":${dev.eytb.SqliteDenialLog.SHOWN},")
+            append("\"count\":${container.denialCount()},")
+            append(
+                "\"rows\":[" +
+                    denials.joinToString(",") { denial ->
+                        "{\"at\":\"${denial.at}\"," +
+                            "\"reason\":\"${denial.reason.name}\"," +
+                            "\"label\":\"${esc(dev.eytb.denialLabel(denial.reason))}\"," +
+                            "\"video\":\"${esc(denial.video.value)}\"," +
+                            "\"channel\":\"${esc(denial.channel.value)}\"," +
+                            "\"channelName\":\"${esc(denial.channelName ?: "-")}\"," +
+                            "\"title\":\"${esc(denial.title ?: "-")}\"}"
+                    } +
+                    "]},",
+            )
             // **Görünüm tercihleri** (ticket 17): dört anahtar + oynatmaya uygulanan tavan.
             // Ekrandaki seçim ile depodaki değerin aynı olduğunun sayısal kanıtı buradan
             // alınıyor; `cap` veri tasarrufu anahtarının **gerçekten** 480'e indiğini gösterir.

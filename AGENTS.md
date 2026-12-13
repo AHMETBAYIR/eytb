@@ -30,7 +30,7 @@ Kapsam ve kararlar: `.scratch/eytb-v1/spec.md`, `docs/adr/`, `GLOSSARY.md`.
   kısılmaz; yalnızca "politikaya aykırı olduğu için" kısılır.
 - **Beş sekme sabittir**: `İzle` · `Kanallar` · `Geçmiş` · `Listeler` · `Ebeveyn`.
   Kanallar, Geçmiş ve Listeler **ürün sahibi zorunluluğu** (ticket 19/20/21).
-- **Lisans GPL-3.0** (extractor gereği). Kaynak yayınlanır. "or later" **yok**: LibreTube ve Flow yalnız v3 (ADR-0005).
+- **Lisans GPL-3.0** (extractor gereği). Kaynak yayınlanır. Sonraki sürümlere otomatik geçiş klozu **yok**: LibreTube ve Flow yalnız v3 (ADR-0005).
 - **Dağıtım: F-Droid artık zorunlu değil.** Ürün sahibi F-Droid'i kritik saymıyor; imzalı APK'lar doğrudan GitHub Releases'ten de çıkabilir. F-Droid'e girmek *istenirse* yapılır — kodu o kısıtlara göre eğmeyiz. Play Store ise kapalı: YouTube'dan içerik çeken hiçbir istemci orada yayınlanamıyor.
 - **x86 yok**: `abiFilters` yalnızca `arm64-v8a`, `armeabi-v7a`.
 - **`media3-cast` yasak — sebep F-Droid değil, LİSANS:** Google Cast SDK kapalı kaynaktır, GPL-3.0 lisanslı bir uygulamayla birleştirilemez. `media3-decoder-ffmpeg` ise artık **serbest** (LGPL/GPL, GPL-3 ile uyumlu) — gerekiyorsa kullanılır, ama APK boyutu ve derleme yükü yüzünden önce Media3 `Transformer` tercih edilir.

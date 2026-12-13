@@ -101,10 +101,15 @@ class GatedContentSourceProviderTest {
     fun `allowlist degisikligi kapi yeniden kurulmadan gorulur`() {
         var izinli = true
         var motorCagrisi = 0
-        val kapi = GatedContentSource(SahteKaynak(kanal)) {
-            motorCagrisi++
-            motor(izinli)
-        }
+        // Trailing lambda **artık** `engineProvider`'a bağlanmıyor: `denial` son parametre
+        // olduğu için adıyla veriliyor (ikisi de SAM arayüzü, karışmasın).
+        val kapi = GatedContentSource(
+            delegate = SahteKaynak(kanal),
+            engineProvider = {
+                motorCagrisi++
+                motor(izinli)
+            },
+        )
 
         // 1) İzinliyken akış var.
         assertEquals(kanal, kapi.streams(video).channelId)

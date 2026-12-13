@@ -27,9 +27,13 @@ Categories:
   - Multimedia
   - Online Media Player
 
-# F-Droid only accepts SPDX-ish identifiers it knows. This one matches LICENSE and
-# the file headers; the extractor is GPL-3.0 too, so this is not a choice.
-License: GPL-3.0-or-later
+# F-Droid only accepts SPDX identifiers it knows. `GPL-3.0-only` is the identifier for
+# the licence eytb actually carries: exactly v3, with no automatic upgrade to later
+# versions. That is not a preference, it is what the copied code forces (ADR-0005):
+# LibreTube and Flow are v3-only, so the combined work can only be distributed under v3.
+# The extractor's own later-version grant is satisfied by v3 — it is the floor, not a
+# promise we pass on. Keep it in step with LICENSE and docs/ATTRIBUTION.md.
+License: GPL-3.0-only
 
 AuthorName: "<TODO: maintainer name>"
 WebSite: "<TODO: https://github.com/<org>/eytb>"
@@ -71,11 +75,13 @@ Builds:
 Binaries: "<TODO: https://github.com/<org>/eytb/releases/download/v%v/eytb-%v.apk>"
 
 # The fingerprint(s) our APKs are allowed to be signed with: lowercase hex SHA-256 of
-# the signing certificate, no colons, no spaces. Anything signed by another key is
-# not published. Get it with the command in the placeholder and paste the value here
-# AND in the README (users are told to compare it before installing).
+# the signing certificate, no colons, no spaces. Anything signed by another key is not
+# published. This is the value `apksigner verify --print-certs` and
+# `./gradlew :app:signingReport` both report for ~/.eytb-keys/eytb-release.jks
+# (docs/release/signing.md §0). It is the identity, not a checksum of one APK: it stays
+# the same for every release, forever.
 AllowedAPKSigningKeys:
-  - "<TODO: apksigner verify --print-certs eytb-<X.Y.Z>.apk | sed -n 's/^Signer #1 certificate SHA-256 digest: //p'>"
+  - "dba0b010e79dde3d61888c42e74fdaab418cc4c02a6437c0f832edbe91513b03"
 
 # Auto-add a Builds block when UpdateCheckMode sees a new tag; with UpdateCheckMode
 # Tags this must be plain `Version`, no pattern.
@@ -105,3 +111,8 @@ MaintainerNotes: |
   documented in the description on purpose.
   Known pre-submission task: app/build.gradle.kts pins buildToolsVersion = "35.0.0";
   it must be dropped before the first fdroiddata build.
+  Screenshots are captured on the reference tablet at 1080x2376 and letterboxed to
+  9:16, because F-Droid rejects aspect ratios outside 9:16..16:9; see
+  fastlane/metadata/android/en-US/images/phoneScreenshots/ and docs/release/signing.md.
+  The APK we publish is signed by our own key (allowed keys above); F-Droid rebuilds from
+  the tag only to verify, and publishes our binary when the rebuild matches.

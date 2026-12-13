@@ -1,0 +1,82 @@
+eytb — a parent-controlled YouTube client
+Copyright (C) 2026 the eytb contributors
+
+This program is free software: you can redistribute it and/or modify it under the terms of
+the GNU General Public License, version 3 — and version 3 only. There is no "any later
+version" clause, because part of this program is adapted from projects that grant version 3
+only (see "Adapted code" below).
+
+The full licence text is in `LICENSE` in this repository. The complete corresponding source
+of every released version is published as a source tarball next to the APK on the release
+page, as GPL-3.0 section 6 requires. `docs/ATTRIBUTION.md` records, file by file, what was
+copied and adapted and under which licence.
+
+eytb is not affiliated with, endorsed by, or sponsored by YouTube or Google. "YouTube" is a
+trademark of Google LLC and is used here only to describe what the software interoperates
+with. eytb extracts publicly available streams itself and does not use the YouTube player,
+the YouTube application, or the YouTube Data API.
+
+--------------------------------------------------------------------------------
+Bundled third-party components (compiled into the APK)
+--------------------------------------------------------------------------------
+
+NewPipeExtractor v0.27.1                                  GPL-3.0-or-later
+  https://github.com/TeamNewPipe/NewPipeExtractor
+  The only path to YouTube data; held inside the `:data-extractor` module, never exposed
+  to the UI. Its "or later" grant is satisfied by distributing under version 3.
+
+Media3 / ExoPlayer 1.11.1                                 Apache-2.0
+  https://github.com/androidx/media
+
+Jetpack Compose, Material3, AndroidX (activity, lifecycle, room)   Apache-2.0
+  https://developer.android.com/jetpack
+
+Kotlin standard library                                   Apache-2.0
+  https://kotlinlang.org
+
+jsoup (pulled in by NewPipeExtractor)                     MIT
+  https://jsoup.org
+
+protobuf-javalite (pulled in by NewPipeExtractor)         BSD-3-Clause
+  https://github.com/protocolbuffers/protobuf
+
+Rhino and rhino-engine (pulled in by NewPipeExtractor)     MPL-2.0
+  https://github.com/mozilla/rhino
+
+nanojson (pulled in by NewPipeExtractor)                  Apache-2.0
+  https://github.com/mmastrac/nanojson
+
+Not bundled, listed so the inventory is not silently incomplete: Cronet is declared in the
+build but not connected, `media3-cast` and `media3-decoder-ffmpeg` are permanently excluded
+(proprietary Cast SDK; unnecessary FFmpeg), and JUnit 5 is test-only.
+
+--------------------------------------------------------------------------------
+Adapted code (copied and modified, not merely linked)
+--------------------------------------------------------------------------------
+
+Flow (Flow-Tube/Flow), GPL-3.0, pinned at commit 1ee128f
+  https://github.com/Flow-Tube/Flow
+  UI theme, card/badge/seekbar components and player controls were copied and adapted:
+  Flow's package names, data model and view models were replaced with eytb's, and every
+  feature that opens a content path outside the content gate was deleted. Every adapted
+  file carries a header naming its source path, its licence and what was removed;
+  `docs/ATTRIBUTION.md` is the file-by-file record with line counts.
+
+LibreTube, GPL-3.0
+  https://github.com/libre-tube/LibreTube
+  Ideas and interface shape only — no copied code. Measured 2026-12-12: eytb's
+  `NewPipeContentSource.kt` and LibreTube's `NewPipeMediaServiceRepository.kt` share three
+  long lines in total, all of them `import` statements.
+
+NewPipe, GPL-3.0
+  https://github.com/TeamNewPipe/NewPipe
+  Ideas only (channel tabs, the canary concept, the freshness strip). No copied code.
+
+--------------------------------------------------------------------------------
+Privacy
+--------------------------------------------------------------------------------
+
+No analytics, no crash reporting, no account, no advertising identifier. The released APK
+requests six permissions — INTERNET, ACCESS_NETWORK_STATE, WAKE_LOCK, FOREGROUND_SERVICE,
+FOREGROUND_SERVICE_MEDIA_PLAYBACK, POST_NOTIFICATIONS — and `docs/release-runbook.md`
+section 7 records the command that proves it on each release.

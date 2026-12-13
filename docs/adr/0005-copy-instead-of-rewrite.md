@@ -4,20 +4,22 @@
 
 Bugüne kadar politika tersiydi: *"bir fikir alınacaksa kaynak okunur, kod yazılmaz."* Bu ADR onu değiştiriyor.
 
-## Lisans sonucu — ve neden GPL-3.0 "or later" bırakılıyor
+## Lisans sonucu — ve neden yalnızca v3
 
 Kopyalanacak projelerin lisansları **aynı değil**:
 
 | Proje | Lisans | Kaynak |
 |---|---|---|
-NewPipe | GPL-3.0 (başlıklarda "or later" geleneği) | `references/newpipe` |
-**LibreTube** | **GPL-3.0 (yalnız v3)** | kaynak başlıklarında "or later" yok |
+NewPipe | GPL-3.0 (başlıklarda "sonraki sürümler" klozu) | `references/newpipe` |
+**LibreTube** | **GPL-3.0 (yalnız v3)** | kaynak başlıklarında sonraki sürüm klozu yok |
 **Flow** | **GPL-3.0 (yalnız v3)** | `README.md` "GNU General Public License v3 (GPLv3)" |
 WizeStream | GPL-3.0-or-later | `README.md` "version 3 or later" |
 
-"Yalnız v3" kod birleşik esere girdiğinde, eser **v3 ile** dağıtılabilir; "or later" bildirimi artık doğru olmaz. Flow'un UI'ı bizim asıl almak istediğimiz şey olduğu için:
+"Yalnız v3" kod birleşik esere girdiğinde, eser **v3 ile** dağıtılabilir; "sonraki sürümlere otomatik geçiş" bildirimi artık doğru olmaz. Flow'un UI'ı bizim asıl almak istediğimiz şey olduğu için:
 
-> **eytb'nin lisansı `GPL-3.0` (tam olarak v3) olarak bildirilir.** "or later" ifadesi kaldırılır.
+> **eytb'nin lisansı `GPL-3.0` (tam olarak v3) olarak bildirilir.** Sonraki sürümlere otomatik geçiş klozu kaldırılır.
+
+Karşılıkları birbiriyle aynı olmalı: F-Droid metadata'sı `GPL-3.0-only` ("tam olarak v3"nün SPDX karşılığı), `LICENSE` GPLv3 metni, kopyalanan dosyaların başlığı `eytb GPL-3.0 (tam olarak v3)`, fastlane açıklaması "GPL-3.0 (tam olarak sürüm 3)".
 
 Bunun pratik maliyeti yok: proje özgür yazılım kalır, kaynak yayınlanır, extractor'ın GPL-3 şartı karşılanır. Tek kayıp, ileride GPL-4 çıkarsa otomatik geçiş hakkı — ki bu bir üstünlük değil, bir tercih.
 
@@ -39,12 +41,12 @@ Bunun pratik maliyeti yok: proje özgür yazılım kalır, kaynak yayınlanır, 
 
 ## Considered Options
 
-- **Yalnız `-or-later` projelerden kopyala** (NewPipe, WizeStream): lisans bildirimi değişmez, ama Flow'un UI'ı — asıl istediğimiz — dışarıda kalır.
+- **Yalnız sonraki sürüm klozu olan projelerden kopyala** (NewPipe, WizeStream): lisans bildirimi değişmez, ama Flow'un UI'ı — asıl istediğimiz — dışarıda kalır.
 - **Hiç kopyalamadan token'lardan yeniden yaz** (bugüne kadarki yol): lisans sorunu yok, görsel kalite düşük ve her ekran yeniden hata fırsatı. Reddedildi.
 
 ## Consequences
 
-- `AGENTS.md` ve ADR-0002'deki "GPL-3.0-or-later" ibareleri **`GPL-3.0`** olarak düzeltilir.
+- `AGENTS.md` ve ADR-0002'deki eski lisans bildirimi (sonraki sürümlere geçiş klozlu) **`GPL-3.0`** olarak düzeltilir.
 - Kopyalama listesi büyüdükçe `docs/ATTRIBUTION.md` bakım yükü olur; her kopyalama commit'inde güncellenmelidir.
 - Bir istemcinin kodu bizim mimarimize uymuyorsa (ör. Hilt enjeksiyonu), **sunumsal parçalar** alınır, ekranın kendisi yazılır. Kopyalama bir dogma değil, varsayılan.
 
