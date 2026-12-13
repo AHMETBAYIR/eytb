@@ -27,6 +27,12 @@ object DownloadRuntime {
         val muxer: TrackMuxer,
         val freeBytes: () -> Long,
         val maxBytes: Long = DownloadPipeline.DEFAULT_MAX_BYTES,
+        /**
+         * **Canlı** ilerleme tahtası (ticket 27): arayüzün `%42` ve "kalan MB"yı
+         * okuyabildiği tek yer. Defter (.kitap.tsv) durumu tutar, ilerlemeyi tutmaz —
+         * her %1 için dosyanın tamamını yeniden yazmak yarım yazma riski demekti.
+         */
+        val progress: DownloadProgressBoard = DownloadProgressBoard(),
     )
 
     @Volatile
@@ -43,7 +49,21 @@ object DownloadRuntime {
      * `GatedContentSource.streams` üzerinden gider, yani allowlist dışı bir video için
      * `ContentDenied` fırlar ve indirme hiç başlamaz (ticket 09'un son kriteri).
      */
-    fun plan(video: VideoId): DownloadSpec = DownloadSpec.from(deps.require().content.streams(video))
+    fun plan(video: VideoId): DownloadSpec = planWith(deps.require(), video)
+
+    /**
+     * [plan]'ın bağımlılığı **açıkça** alan hâli.
+     *
+     * Neden gerekli: `DownloadService` artık işi kuyruğa alırken `Deps`i yakalıyor. Aksi
+     * hâlde indirme sürerken profil değiştirilirse `plan()` **yeni** profilin kapısından
+     * (ve yeni profilin allowlist'inden) çözerdi — yani bir çocuğun indirmesi diğerinin
+     * izniyle başlar, kaydı da diğerinin defterine yazılırdı. Yakalanan `Deps` kuyruktaki
+     * işin **kimliğini** sabitliyor.
+     */
+    fun planWith(
+        deps: Deps,
+        video: VideoId,
+    ): DownloadSpec = DownloadSpec.from(deps.content.streams(video))
 
     private fun Deps?.require(): Deps =
         this ?: throw IllegalStateException(

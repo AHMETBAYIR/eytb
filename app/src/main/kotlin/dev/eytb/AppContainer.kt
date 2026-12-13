@@ -12,11 +12,14 @@ import androidx.compose.runtime.setValue
 import dev.eytb.auth.PinHasher
 import dev.eytb.data.NewPipeContentSource
 import dev.eytb.download.AndroidDownloads
+import dev.eytb.download.DownloadProgressBoard
 import dev.eytb.download.DownloadRuntime
 import dev.eytb.download.DownloadService
 import dev.eytb.download.DownloadSpec
+import dev.eytb.download.DownloadState
 import dev.eytb.download.HttpUrlRangeHttp
 import dev.eytb.download.LocalLibrary
+import dev.eytb.download.LocalPlaybackDecision
 import dev.eytb.download.LocalPlaybackGate
 import dev.eytb.download.TransformerTrackMuxer
 import dev.eytb.gate.ChannelSummary
@@ -271,7 +274,10 @@ class AppContainer(private val context: Context) {
      */
     val content: ContentSource =
         GatedContentSource(
-            delegate = NewPipeContentSource(fetcher) { streamHeightCap() },
+            // **Adlandırılmış argüman** bilinçli: `supportedVideoCodecs` son parametre ve
+            // `:app` onu geçmiyor (varsayılan VP9+H264). Sondaki lambda konumsal verilince
+            // `Set<String>`e bağlanmaya çalışılıyor — çıplak derlemede kırılan bir tuş.
+            delegate = NewPipeContentSource(fetcher, videoHeightCap = { streamHeightCap() }),
             engineProvider = { engine() },
             // **Denetim kaydı** (ticket 18): kapı reddi bildirir, karar değişmez. Profil ve
             // zaman **o anda** okunur: kayıt, denemenin yapıldığı profile yazılmalı.
@@ -282,21 +288,61 @@ class AppContainer(private val context: Context) {
         )
 
     /**
-     * İndirme kütüphanesi — **tek** örnek: defter (`.kitap.tsv`) ve `.part` dosyaları tek
-     * sahipli. Temizlik (yarım dosya süpürmesi) açılışta bir kez buradan yapılır.
+     * İndirme kütüphaneleri — **profil başına bir tane** (ADR-0006).
      *
-     * `lazy`: ilk erişim `installDownloads()` (init) ya da indirme durumunu soran arayüz.
-     * İkisi de aynı örneği görür — ikinci bir `LocalLibrary` iki ayrı defter demek olurdu.
+     * Ayrı kök, ayrı defter (`.kitap.tsv`), ayrı `.part` dosyaları: "sil" ve "tümünü sil"
+     * yalnız o çocuğun kopyalarına dokunur. Dosya adı video kimliği olduğu için paylaşılan
+     * tek kök, iki profilin aynı videoyu indirmesinde tek dosyayı paylaştırırdı
+     * (`:download/LibraryRoots` dosya başlığındaki gerekçe).
+     *
+     * Tembel: ilk erişim `installDownloads()` (init) ya da indirme durumunu soran arayüz.
+     * Aynı profil için **tek** örnek: ikinci bir `LocalLibrary` iki ayrı defter demek olurdu.
+     * Yarım dosya süpürmesi ([LocalLibrary.sweep]) kütüphane ilk açıldığında bir kez.
      */
-    val downloads: LocalLibrary by lazy {
-        LocalLibrary(AndroidDownloads.root(context)).also { library ->
-            library.ensure()
-            val swept = library.sweep()
-            if (swept.isNotEmpty()) {
-                android.util.Log.i("EytbApp", "süpürülen yarım indirme: ${swept.map { it.name }}")
+    private val libraries = HashMap<ProfileId, LocalLibrary>()
+
+    /** İndirme başına "bu indirme oynatılabilir mi" — kütüphane başına bir tane. */
+    private val localGates = HashMap<ProfileId, LocalPlaybackGate>()
+
+    /**
+     * **Canlı** indirme ilerlemesi (ticket 27). Defter durumu tutar, ilerlemeyi tutmaz;
+     * arayüzün `%42`yı okuyabildiği tek yer bu tahta (`:download/DownloadProgressBoard`).
+     *
+     * Tek örnek: `DownloadService` aynı anda tek iş çalıştırıyor, yani tek tahta yeter.
+     * Profiller arasında paylaşılması bilinçli — satır zaten yalnız **aktif** profilin
+     * defterinden geliyor, başka profilin ilerlemesi listeye girmiyor.
+     */
+    private val downloadProgress = DownloadProgressBoard()
+
+    /** Aktif profilin (ya da verilen profilin) indirme kütüphanesi. Diske dokunur: **IO**'da. */
+    fun downloadLibrary(profile: ProfileId = store.activeProfileId()): LocalLibrary =
+        synchronized(libraries) {
+            libraries.getOrPut(profile) {
+                LocalLibrary(AndroidDownloads.profileRoot(context, profile)).also { library ->
+                    library.ensure()
+                    val swept = library.sweep()
+                    if (swept.isNotEmpty()) {
+                        android.util.Log.i("EytbApp", "süpürülen yarım indirme: ${swept.map { it.name }}")
+                    }
+                }
             }
         }
-    }
+
+    /**
+     * Bir indirmenin oynatılabilirlik kapısı — kütüphane başına, motor her kararda tazen
+     * (`LocalPlaybackGate` KDoc'u). Arayüz bununla "kanal çıktı mı" sorusunu **karar**
+     * olarak soruyor; listeyi süzen şey [downloadRows].
+     */
+    fun localGate(profile: ProfileId = store.activeProfileId()): LocalPlaybackGate =
+        synchronized(localGates) {
+            localGates.getOrPut(profile) {
+                LocalPlaybackGate(
+                    engine = { engine() },
+                    library = downloadLibrary(profile),
+                    log = { message -> android.util.Log.i("EytbApp", message) },
+                )
+            }
+        }
 
     init {
         // Geri yükleme: diske yazılmış dakikalar ve dakika kırpıntısı deftere geri oynatılır.
@@ -361,22 +407,25 @@ class AppContainer(private val context: Context) {
      *
      * Uygulamaya özel kök dizin: depolama izni istemez (`:download/AndroidDownloads`),
      * `sweep()` yarım kalan `.part` dosyalarını açılışta temizler.
+     *
+     * ## Neden profil değişiminde **yeniden** kuruluyor
+     *
+     * `Deps`, aktif profilin kütüphanesini ve kapısını taşıyor (ADR-0006: indirme bir
+     * profile ait). Kurulum yapılmasaydı yeni profilin çocuğu bir indirme başlattığında
+     * kayıt **eski** profilin defterine yazılırdı. Süren bir iş etkilenmez: `DownloadService`
+     * kuyruğa alırken `Deps`i yakalıyor (`planWith`).
      */
     private fun installDownloads() {
-        val library = downloads
+        val library = downloadLibrary()
         DownloadRuntime.install(
             DownloadRuntime.Deps(
                 content = content,
                 library = library,
-                gate =
-                    LocalPlaybackGate(
-                        engine = { engine() },
-                        library = library,
-                        log = { message -> android.util.Log.i("EytbApp", message) },
-                    ),
+                gate = localGate(),
                 http = HttpUrlRangeHttp(),
                 muxer = TransformerTrackMuxer(context),
                 freeBytes = { AndroidDownloads.freeBytes(library.root) },
+                progress = downloadProgress,
             ),
         )
     }
@@ -389,7 +438,7 @@ class AppContainer(private val context: Context) {
      * Aynı video iki kez indirilmez kuralı burada değil `DownloadService.enqueue`'da; burası
      * yalnızca arayüzün "İndirildi" diyebilmesi için durumu söylüyor.
      */
-    fun downloadStatus(videoId: VideoId): DownloadStatus = DownloadStatus.of(downloads.get(videoId))
+    fun downloadStatus(videoId: VideoId): DownloadStatus = DownloadStatus.of(downloadLibrary().get(videoId))
 
     /**
      * Bir videonun indirme planı — **kapıdan**: `DownloadRuntime.plan` →
@@ -404,6 +453,9 @@ class AppContainer(private val context: Context) {
      * Çözümleme **servis içinde** yeniden ve yine kapıdan yapılır; buradaki plan yalnızca
      * arayüzün ne göstereceğini bilmesi için. Böylece arayüz ile hat arasında "kimin
      * çözdüğü" çelişkisi olamaz.
+     *
+     * Bütçe **harcamaz**: indirme bir oynatma değil (ticket 27). İndirilen video
+     * **oynatılınca** harcar — muhasebe oynatma yolunda, tek yerde (`:playback`).
      */
     fun startDownload(videoId: VideoId) {
         runCatching { DownloadService.start(context, videoId) }
@@ -412,6 +464,100 @@ class AppContainer(private val context: Context) {
                 // çağrıldığı için normalde olmaz, ama sessizce yutulmaz.
                 android.util.Log.w("EytbApp", "indirme servisi başlatılamadı", error)
             }
+    }
+
+    /**
+     * Süren indirmeyi iptal eder. `.part` dosyaları **korunur** ve satır `QUEUED`'a döner
+     * (`:download/DownloadPipeline` `Stop.CANCEL`), yani "devam et" ile sürdürülebilir.
+     */
+    fun cancelDownload() {
+        runCatching { DownloadService.cancel(context) }
+            .onFailure { android.util.Log.w("EytbApp", "indirme iptal edilemedi", it) }
+        downloadProgress.clearAll()
+    }
+
+    /**
+     * Tek indirmeyi siler: dosya(lar) + defter satırı. **Yetki değil, yer politikası**
+     * (ADR-0001: asıl güvence kapı). Süren bir indirmeyi silmek yarış üretir — arayüz bunu
+     * `DownloadRow.canDelete` ile engelliyor.
+     */
+    fun deleteDownload(videoId: VideoId): Boolean {
+        downloadProgress.clear(videoId)
+        return downloadLibrary().delete(videoId)
+    }
+
+    /**
+     * Aktif profilin **bütün** indirmelerini siler; silinen satır sayısını döndürür.
+     *
+     * **Süren** bir indirmenin altından dosya çekilmiyor — `DownloadRow.canDelete` ile aynı
+     * kural: hat iki saniye sonra kaydı yeniden yazar, yani silinmiş satır geri gelirdi.
+     * İptal ayrı bir eylem ([cancelDownload]); "tümünü sil" onu kendiliğinden yapmaz.
+     */
+    fun deleteAllDownloads(): Int {
+        val library = downloadLibrary()
+        val running =
+            library.all().map { it.videoId }.filterTo(HashSet()) { videoId ->
+                downloadProgress.get(videoId)?.state?.let { it != DownloadState.QUEUED } == true
+            }
+        val ids = library.all().map { it.videoId }.filterNot { it in running }
+        downloadProgress.clearAll()
+        return ids.count { library.delete(it) }
+    }
+
+    /** Profil silme onayındaki sayı (ADR-0006: "ne kaybedileceğini sayıyla söyler"). */
+    fun downloadCount(profile: ProfileId): Int = downloadLibrary(profile).all().size
+
+    /**
+     * **İndirilenler** sayfasının satırları (ticket 27). Diske dokunur: **IO**'da çağrılmalı.
+     *
+     * ## İzin geri alındıysa satır **yok**
+     *
+     * Kanal allowlist'ten çıkarıldığında o kanalın indirmeleri listeden **düşer** — kayıt
+     * silinmez, gösterilmez (ticket 10'un "görünürlük" maddesi; `LocalLibrary.delete`
+     * silmiyor, karar türetiliyor). Karar [LocalPlaybackGate]'te: aynı `PolicyEngine`, aynı
+     * allowlist. Kanal geri eklendiğinde satır **kendiliğinden** geri gelir, yeniden indirme
+     * olmadan.
+     *
+     * ## Neden oynatılabilirlik bayrağı taşınmıyor
+     *
+     * Liste "izinli olduğunu" iddia etmiyor: yalnızca izinli olanları **gösteriyor**.
+     * Oynatma kararı yine `Screen.Player` → kapı'da veriliyor (ADR-0001). Bu sayfa yeni bir
+     * oynatma yolu açmıyor.
+     */
+    internal fun downloadRows(): List<DownloadRow> {
+        val library = downloadLibrary()
+        val gate = localGate()
+        return library
+            .all()
+            .mapNotNull { record ->
+                val decision = gate.decide(record.videoId)
+                val revoked =
+                    decision is LocalPlaybackDecision.Refused &&
+                        decision.reason == DenyReason.CHANNEL_NOT_ALLOWED
+                if (revoked) return@mapNotNull null
+
+                downloadRowOf(
+                    record = record,
+                    channelName = channelName(record.channelId),
+                    progress = downloadProgress.get(record.videoId),
+                )
+            }.sortedByDescending { it.dateMillis }
+    }
+
+    /**
+     * **Silinmeyen ama gösterilmeyen** indirmeler — izni geri alınmış kanallar.
+     *
+     * Yalnızca teşhis için (debug köprüsü): "gizlendi, silinmedi" farkının sayısal kanıtı.
+     * Arayüzde yüzeyi yok: çocuğun göreceği bir "erişim geri alındı" listesi, ADR-0001'in
+     * görünürlük kuralının ikinci bir kopyasını yazmak olurdu.
+     */
+    fun hiddenDownloadCount(): Int {
+        val library = downloadLibrary()
+        val gate = localGate()
+        return library.all().count { record ->
+            val decision = gate.decide(record.videoId)
+            decision is LocalPlaybackDecision.Refused && decision.reason == DenyReason.CHANNEL_NOT_ALLOWED
+        }
     }
 
     // --------------------------------------------------------------- yaşam döngüsü
@@ -926,6 +1072,11 @@ class AppContainer(private val context: Context) {
         // bellekten bırakılır. Bu yapılmazsa şerit bir çocuğun videolarını diğerine
         // gösterirdi (ADR-0006).
         watch.hydrate(id)
+        // **İndirmeler de profille değişir** (ticket 27): kütüphane, defter ve kapı yeni
+        // profilin. Kurulum yapılmasaydı yeni profilin çocuğunun başlattığı indirme eski
+        // profilin defterine yazılırdı. Süren bir iş etkilenmez: `DownloadService` kuyruğa
+        // alırken `Deps`i yakalıyor.
+        installDownloads()
         bump()
         // Kilit bu profile bağlı: süpervizör hemen yeniden karar versin.
         supervisor.poke()
@@ -974,8 +1125,21 @@ class AppContainer(private val context: Context) {
         // denemeleri hiçbir profile bağlı olmadan durur — aynı gerekçe: kimlik yeniden
         // kullanılmadığı için o satırlar hiç silinmez (ADR-0006 silme onayı).
         denialLog.deleteProfile(id)
+        // **Sekizinci depo (ticket 27): indirmeler.** İndirme artık profil başına bir
+        // dizinde (ADR-0006). Atlanırsa silinen profilin video dosyaları diskte kalır:
+        // hiçbir profile bağlı olmayan, hiçbir listede görünmeyen ve **hiç silinmeyen**
+        // megabaytlar. Profil kimliği yeniden kullanılmadığı için bu artık orada durur.
+        val downloadRoot = downloadLibrary(id).root
+        synchronized(libraries) { libraries.remove(id) }
+        synchronized(localGates) { localGates.remove(id) }
+        downloadProgress.clearAll()
+        if (downloadRoot.exists() && !downloadRoot.deleteRecursively()) {
+            android.util.Log.w("EytbApp", "profil indirmeleri silinemedi: $downloadRoot")
+        }
         // Silinen profil aktifse bellek ondan kurtulmalı: yeni aktif profil diskten gelir.
         if (watch.activeProfile() == id) watch.hydrate(store.activeProfileId())
+        // Bağımlılıklar yeni aktif profile göre yeniden kurulur (kütüphane + kapı).
+        installDownloads()
         bump()
         supervisor.poke()
         return true

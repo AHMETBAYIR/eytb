@@ -271,6 +271,29 @@ sonuç/"hazırlanıyor" durumları, alan altı tek satır), `index-room/…/Vide
 yolu + beş durum), `IndexDao.searchScoped` (allowlist süzgeci SQL'de), `EytbSearchEntry`
 (`İzle` başlığındaki hap).
 
+**Ticket 27 — İndirilenler sayfası** (başlık + özellik çıkarımı; kaynak commit `1ee128f`).
+Flow'un indirme ekranı **ızgara + şerit + koleksiyon + seçim modu + müzik** taşıyor; eytb'de
+yalnız satır anatomisi, "tümünü sil" onayı ve boş durum karşılık buldu — gerisi dosya
+başlığındaki çıkarım listesinde.
+
+| Kaynak (Flow) | Hedef (eytb) | Satır |
+|---|---|---|
+| `ui/screens/library/DownloadsScreen.kt` (sayfa iskeleti) | `app/…/DownloadsScreen.kt` | 470 (hedef dosya) |
+| `ui/components/library/DownloadRows.kt` (satır anatomisi) | `app/…/DownloadsScreen.kt` (aynı dosya) | — |
+
+Ticket 27'de **kopyalanmayanlar** (gerekçeler hedef dosyanın başlığında): müzik indirmeleri,
+koleksiyon/çalma listesi indirmeleri, seçim modu + araç çubuğu, depolama izni ve klasör
+yeniden bağlama (`StorageAccess`/`OpenDocumentTree`/`DownloadsRecoveryCard`), çekme ile
+yenileme (liste yerel defterden), sıralama/süzgeç/arama, durakla-devam ve "tümünü iptal",
+`formatYouTubeRelativeTime` (tarih biçimi tek yerden: `formatAttemptTime`), satırda uzun
+basma menüsü (paylaş/YouTube'da aç kapıyı atlardı — ADR-0001).
+
+Ticket 27'de **elle yazılanlar**: `app/…/DownloadRows.kt` (satır modeli + durum/boyut
+metinleri; hiçbir istemcide böyle bir ayrım yok, Flow'un `DownloadProgressUpdate`i Room'a
+bağlı), `:download/DownloadProgressBoard.kt` (canlı ilerleme tahtası — defter durumu tutar,
+ilerleme tutmaz), `:download/LibraryRoots.kt` (profil kökü + tek seferlik devralma, ADR-0006),
+`EytbDownloadsEntry` (`İzle` başlığındaki simge).
+
 ### Lisans sonucu
 
 LibreTube ve Flow **GPL-3.0 (yalnız v3)** olduğu için eytb'nin lisansı **`GPL-3.0`**

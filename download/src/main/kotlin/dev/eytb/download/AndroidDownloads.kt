@@ -3,6 +3,7 @@ package dev.eytb.download
 import android.content.Context
 import android.os.StatFs
 import android.util.Log
+import dev.eytb.policy.ProfileId
 import java.io.File
 
 /**
@@ -62,6 +63,24 @@ object AndroidDownloads {
 
     /** `filesDir/downloads` — araştırmanın tercih ettiği yol (hardened). */
     fun internalRoot(context: Context): File = File(context.filesDir, DIRECTORY)
+
+    /**
+     * **Bir profilin** indirme kökü (ADR-0006): `<kök>/<profilId>`.
+     *
+     * İndirme profil başına ayrıdır: ayrı defter, ayrı dosyalar. Böylece "sil" ve "tümünü
+     * sil" yalnız o çocuğun kopyalarına dokunur ve iki profilin aynı videoyu indirmesi tek
+     * dosyayı paylaşmaz (`LibraryRoots` dosya başlığındaki gerekçe).
+     *
+     * Eski tek köklü dönemin indirmeleri ilk açan profile **devredilir** ([LibraryRoots]):
+     * profil katmanı eklenirken mevcut indirmelerin görünmez olması sessiz veri kaybı olurdu.
+     */
+    fun profileRoot(
+        context: Context,
+        profile: ProfileId,
+        mode: Mode = Mode.EXTERNAL,
+    ): File = LibraryRoots.profileDirectory(root(context, mode), profile.value) { message ->
+        Log.i(TAG, message)
+    }
 
     fun freeBytes(root: File): Long = runCatching {
         val stat = StatFs(root.absolutePath)

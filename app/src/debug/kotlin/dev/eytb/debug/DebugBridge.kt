@@ -490,6 +490,48 @@ class DebugBridge : BroadcastReceiver() {
                     val removed = container.clearDenials()
                     respondDump(context, container, note = "denial-clear=$removed")
                 }
+                // **İndirmeler** (ticket 27). Dört biçim:
+                //   --es op download        --es video <id>  → o videoyu indirmeyi başlatır
+                //   --es op download-cancel                 → süren indirmeyi iptal eder
+                //   --es op download-delete --es video <id>  → tek indirmeyi siler
+                //   --es op download-delete-all              → profilin bütün indirmelerini siler
+                //
+                // Neden köprüde: "indirilen satır listede" iddiasının cihazda kanıtı, feed'de
+                // bir videoyu bulup uzun basmak + "İndir"e dokunmak demek — ve cihazın sahibi
+                // onu kullanıyor. `dump` de indirmenin durumunu, boyutunu ve **kapının
+                // oynatma kararını** veriyor.
+                //
+                // Yön bilinçli: bu op'lar **içerik izni vermiyor**. `download` hattın kendi
+                // yolunu kullanıyor (`DownloadService` → `DownloadRuntime.planWith` →
+                // `GatedContentSource`): allowlist dışı video için `ContentDenied` fırlar, tek
+                // bayt inmez. `download-delete` yalnız **daraltır** (`history-delete` ile aynı
+                // sınıf).
+                "download" -> {
+                    val raw = intent.getStringExtra("video")
+                    if (raw.isNullOrBlank()) {
+                        respond(context, container, "{\"error\":\"video eksik\"}")
+                    } else {
+                        container.startDownload(dev.eytb.policy.VideoId(raw))
+                        respondDump(context, container, note = "download=$raw")
+                    }
+                }
+                "download-cancel" -> {
+                    container.cancelDownload()
+                    respondDump(context, container, note = "download-cancel")
+                }
+                "download-delete" -> {
+                    val raw = intent.getStringExtra("video")
+                    if (raw.isNullOrBlank()) {
+                        respond(context, container, "{\"error\":\"video eksik\"}")
+                    } else {
+                        val deleted = container.deleteDownload(dev.eytb.policy.VideoId(raw))
+                        respondDump(context, container, note = "download-delete=$raw silindi=$deleted")
+                    }
+                }
+                "download-delete-all" -> {
+                    val deleted = container.deleteAllDownloads()
+                    respondDump(context, container, note = "download-delete-all=$deleted")
+                }
                 else -> respond(
                     context,
                     container,
@@ -498,7 +540,8 @@ class DebugBridge : BroadcastReceiver() {
                         "\"window\",\"profile\",\"flush\",\"feed\",\"visit\",\"history-clear\",\"history-delete\"," +
                         "\"playlists\",\"playlist-create\",\"playlist-rename\",\"playlist-delete\"," +
                         "\"playlist-move\",\"playlist-add\",\"playlist-remove\",\"playlist-queue\"," +
-                        "\"denial-probe\",\"denial-clear\",\"index\",\"index-reset\"]}",
+                        "\"denial-probe\",\"denial-clear\",\"index\",\"index-reset\"," +
+                        "\"download\",\"download-cancel\",\"download-delete\",\"download-delete-all\"]}",
                 )
             }
         } catch (e: Throwable) {
@@ -583,6 +626,55 @@ class DebugBridge : BroadcastReceiver() {
             append("\"incomplete\":${status.incompleteChannels},")
             append("\"partial\":${status.partial},")
             append("\"bound\":${dev.eytb.IndexSweeper.BOUND_PER_CHANNEL},")
+            append("\"rows\":[$rows]")
+        }
+    }
+
+    /**
+     * **İndirmeler** (ticket 27): defterdeki her kayıt + kapının o dosya için kararı.
+     *
+     * "listed" = arayüzün gösterdiği (izni geri alınmış kanalların satırı gizlenir),
+     * "playable" = `LocalPlaybackGate.decide` sonucu (`Playable` mi). İkisi **ayrı** tutuluyor:
+     * kanal allowlist'ten çıktığında satır gizlenir ama kayıt **silinmez** — "kaybolur,
+     * silinmez" iddiasının cihazdaki tek kanıtı `records` sayısının sabit kalması.
+     *
+     * Kapı **burada** soruluyor, ekranda değil: aynı `PolicyEngine`, aynı allowlist. Köprü
+     * yeni bir içerik yolu açmıyor; yalnız kararı okuyor (ADR-0001).
+     */
+    private fun downloadsJson(container: AppContainer): String {
+        val library = container.downloadLibrary()
+        val gate = container.localGate()
+        val records = library.all()
+        val rows = records.joinToString(",") { record ->
+            val decision = runCatching { gate.decide(record.videoId) }.getOrNull()
+            val playable = decision is dev.eytb.download.LocalPlaybackDecision.Playable
+            // "Gizlenme" nedeni yalnız kanal üyeliğidir: bütçe/saat bitmesi oynatmayı
+            // reddeder ama satırı **gizlemez** (çocuk yarın yine görebilsin).
+            val refused = decision as? dev.eytb.download.LocalPlaybackDecision.Refused
+            val hidden = refused != null && refused.reason == dev.eytb.policy.DenyReason.CHANNEL_NOT_ALLOWED
+            // Kaçış dizisi **şablonun içinde** kullanılmıyor: `${x ?: "-"}` Kotlin'de
+            // ayrıştırmayı bozuyor (bu dosyada daha önce de aynı tuzağa düşüldü).
+            val reason = refused?.reason?.name ?: "-"
+            val error = record.error ?: "-"
+            val files = library.files(record).count { it.isFile }
+            "{\"video\":\"${esc(record.videoId.value)}\"," +
+                "\"title\":\"${esc(record.title)}\"," +
+                "\"channel\":\"${esc(record.channelId.value)}\"," +
+                "\"state\":\"${record.state.name}\"," +
+                "\"status\":\"${dev.eytb.DownloadStatus.of(record).name}\"," +
+                "\"bytes\":${record.bytes}," +
+                "\"quality\":\"${esc(record.quality)}\"," +
+                "\"listed\":${!hidden}," +
+                "\"playable\":$playable," +
+                "\"reason\":\"${esc(reason)}\"," +
+                "\"files\":$files," +
+                "\"error\":\"${esc(error)}\"}"
+        }
+        return buildString {
+            append("\"profile\":\"${esc(container.activeProfile().id.value)}\",")
+            append("\"records\":${records.size},")
+            append("\"hidden\":${container.hiddenDownloadCount()},")
+            append("\"usedBytes\":${library.usedBytes()},")
             append("\"rows\":[$rows]")
         }
     }
@@ -876,6 +968,14 @@ class DebugBridge : BroadcastReceiver() {
             // ebeveyn ekranındaki satırların birebir aynısı (aktif profilin kanalları).
             append(",\"index\":{")
             append(indexJson(container))
+            append("}")
+            // **İndirmeler** (ticket 27): ekranın gördüğü satırlar ("listed") ve **kapının**
+            // o diskteki dosya için verdiği karar ("playable"). İkisi ayrı yazılıyor çünkü
+            // kanal allowlist'ten çıkarıldığında olan tam olarak bu: satır gizlenir
+            // (listed=false), dosya silinmez, karar Refused'a döner (playable=false).
+            // "Silmeden gizleme" iddiasının sayısal kanıtı `records` sayısının sabit kalması.
+            append(",\"downloads\":{")
+            append(downloadsJson(container))
             append("}")
             if (note != null) append(",\"note\":\"${esc(note)}\"")
             append("}")

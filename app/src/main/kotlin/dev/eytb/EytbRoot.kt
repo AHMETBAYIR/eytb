@@ -146,6 +146,13 @@ private sealed interface Screen {
     /** **Arama** (ticket 26) — sekme değil: İzle başlığındaki alandan açılan tam ekran. */
     data object Search : Screen
 
+    /**
+     * **İndirilenler** (ticket 27) — sekme değil (beş sekme sabit): İzle'nin başlığındaki
+     * indirme simgesinden açılan tam ekran. Çocuğa **bir dokunuş** uzakta, çünkü indirdiği
+     * videoyu izlemek meşru bir istek ve çevrimdışıyken tek yol bu sayfa.
+     */
+    data object Downloads : Screen
+
     data object Gate : Screen
 
     data object Parent : Screen
@@ -164,7 +171,8 @@ private val Screen.isChild: Boolean
             this is Screen.ChannelVideos ||
             this is Screen.Player ||
             this is Screen.PlaylistDetail ||
-            this is Screen.Search
+            this is Screen.Search ||
+            this is Screen.Downloads
 
 @Composable
 fun EytbRoot(container: AppContainer, onPinScreenVisible: (Boolean) -> Unit) {
@@ -295,6 +303,8 @@ private fun ChildFlow(
                     )
                 },
                 onOpenSearch = { setScreen(Screen.Search) },
+                // **İndirilenler** (ticket 27): İzle başlığındaki simge, tek dokunuş.
+                onOpenDownloads = { setScreen(Screen.Downloads) },
                 onSelectTab = selectTab,
             )
 
@@ -383,6 +393,17 @@ private fun ChildFlow(
             onSelectTab = selectTab,
         )
 
+        // **İndirilenler** (ticket 27). Oynatma yolu değişmiyor: satır yine `Screen.Player`
+        // → kapı. Sayfa dosya yolu (URI) taşımıyor, yalnız video **kimliği**.
+        Screen.Downloads -> DownloadsScreen(
+            container = container,
+            onOpen = { videoId, title ->
+                setScreen(Screen.Player(videoId, title, back = Screen.Downloads))
+            },
+            onBack = { setScreen(Screen.Tab(EytbTab.Watch)) },
+            onSelectTab = selectTab,
+        )
+
         Screen.Gate -> PinGateScreen(
             container = container,
             onUnlocked = { setScreen(Screen.Parent) },
@@ -460,6 +481,8 @@ private fun ChildFlow(
 private fun ChildFeed(
     container: AppContainer,
     onOpenSearch: () -> Unit,
+    /** **İndirilenler** (ticket 27): İzle başlığındaki simge. */
+    onOpenDownloads: () -> Unit,
     onOpen: (VideoSummary) -> Unit,
     onOpenVideo: (videoId: String, title: String) -> Unit,
     /** "Kanala git" (ticket 31): aynı [Screen.ChannelVideos] durağı, kapıdan okunuyor. */
@@ -615,6 +638,8 @@ private fun ChildFeed(
         tab = EytbTab.Watch,
         onSelect = onSelectTab,
         actions = {
+            // **İndirilenler** (ticket 27): tek dokunuş, çocuğun kendi indirmeleri.
+            EytbDownloadsEntry(onClick = onOpenDownloads)
             // **Arama girişi** (ticket 26): sekme değil, başlıkta bir alan.
             EytbSearchEntry(onClick = onOpenSearch)
             // Kalan bütçe rozeti: kalıcı tek bilgi (spec §3).

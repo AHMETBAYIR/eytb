@@ -284,6 +284,7 @@ internal fun ParentScreen(container: AppContainer, onLock: () -> Unit, onSelectT
                     spentLabel = formatSpent(container.usageOf(profile.id).total.value),
                     historyCount = container.historyCount(profile.id),
                     playlistCount = container.playlistCount(profile.id),
+                    downloadCount = container.downloadCount(profile.id),
                     onConfirm = {
                         container.deleteProfile(profile.id)
                         deleteTarget = null

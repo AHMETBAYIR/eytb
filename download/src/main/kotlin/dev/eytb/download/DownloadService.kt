@@ -76,6 +76,17 @@ class DownloadService : Service() {
             ACTION_CANCEL -> {
                 Log.i(TAG, "iptal istendi")
                 cancelRequested.set(true)
+                // Canlı ilerleme satırı hemen düşsün: arayüz "İndiriliyor %42" yazmaya
+                // devam ederse iptal **çalışmamış** gibi görünür. Defterdeki durum işçi
+                // thread'inde yazılıyor; tahtadaki sayı yalnızca gösterim.
+                DownloadRuntime.depsOrNull()?.progress?.clearAll()
+                // **Süren iş yoksa servis kapanır.** `ACTION_CANCEL` `startService` ile
+                // gönderiliyor; iş yokken yaşayan bildirimsiz bir arka plan servisi
+                // bırakmak, "iptal ettim ama servis duruyor" demek olurdu.
+                if (job?.let { !it.isDone } != true) {
+                    stopForegroundCompat()
+                    stopSelf(startId)
+                }
                 return START_NOT_STICKY
             }
 
@@ -133,6 +144,15 @@ class DownloadService : Service() {
      * yt-dlp'nin arşiv kontrolüyle aynı yerde duruyor: **çözümlemeden (ağdan) önce**.
      */
     private fun enqueue(video: VideoId) {
+        // **Bağımlılık burada yakalanıyor** (ticket 27): indirme sürerken profil değişirse
+        // `DownloadRuntime` yeni profilin kütüphanesini/kapısını gösterir. Yakalanan `Deps`
+        // işin kimliğini sabitliyor: kayıt, indirmeyi **isteyen** profilin defterine yazılır.
+        val deps = DownloadRuntime.depsOrNull()
+        if (deps == null) {
+            failFast(video, "indirme altyapısı kurulmadı (DownloadRuntime yok)")
+            return
+        }
+
         // Aynı anda tek iş. Süren bir indirme **yeniden başlatılmaz**: arayüzden iki kez
         // dokunmak, ya da etkinliğin yeniden kurulması, indirmeyi sıfırdan başlatmamalı —
         // bu, `.part` dosyalarını iki hat arasında paylaştırır ve kaydı bozar.
@@ -141,27 +161,25 @@ class DownloadService : Service() {
             Log.i(TAG, "zaten süren bir indirme var, yeni istek yok sayıldı: ${video.value}")
             return
         }
-        if (DownloadRuntime.depsOrNull()?.library?.get(video)?.state?.isTerminal == true) {
+        val existing = deps.library.get(video)
+        if (existing?.state?.isTerminal == true) {
             Log.i(TAG, "${video.value} zaten indirilmiş, yeniden indirilmiyor")
-            postTerminal(DownloadRuntime.depsOrNull()!!.library.get(video)!!)
+            postTerminal(existing)
             return
         }
-        job = worker.submit { runOne(video) }
+        job = worker.submit { runOne(deps, video) }
     }
 
-    private fun runOne(video: VideoId) {
-        val deps = DownloadRuntime.depsOrNull()
-        if (deps == null) {
-            failFast(video, "indirme altyapısı kurulmadı (DownloadRuntime yok)")
-            return
-        }
-
+    private fun runOne(
+        deps: DownloadRuntime.Deps,
+        video: VideoId,
+    ) {
         // 1) Çözümleme **kapıdan**: allowlist dışı video burada ret alır, tek bayt inmez.
         val spec = try {
-            DownloadRuntime.plan(video)
+            DownloadRuntime.planWith(deps, video)
         } catch (e: Exception) {
             Log.w(TAG, "çözümleme reddedildi: ${e.javaClass.simpleName}: ${e.message}")
-            failFast(video, "${e.javaClass.simpleName}: ${e.message}")
+            failFast(video, "${e.javaClass.simpleName}: ${e.message}", deps)
             return
         }
 
@@ -179,7 +197,7 @@ class DownloadService : Service() {
                 // URL ömrü bittiğinde (403/410) yeniden çöz: extractor → kapı. Kapı reddederse
                 // `ContentDenied` fırlar ve indirme başarısız olur — taze URL üretilmez.
                 runCatching {
-                    val fresh = DownloadRuntime.plan(video)
+                    val fresh = DownloadRuntime.planWith(deps, video)
                     if (kind == TrackKind.VIDEO) fresh.video.url else fresh.audio.url
                 }.onFailure { Log.w(TAG, "URL tazeleme reddedildi: ${it.message}") }.getOrNull()
             },
@@ -197,8 +215,16 @@ class DownloadService : Service() {
                     else -> Stop.CONTINUE
                 }
             },
-            onProgress = { progress -> postProgress(spec.title, progress) },
+            onProgress = { progress ->
+                // Arayüz için tek yol (ticket 27): satır `%42` ve "kalan MB"yı buradan okuyor.
+                deps.progress.update(video, progress)
+                postProgress(spec.title, progress)
+            },
         )
+
+        // Kayıt bitti (başarı, hata ya da iptal): canlı ilerleme düşer, satır defterdeki
+        // durumdan okunur. Silinmezse "İndirildi · %73" gibi çelişkili bir satır kalırdı.
+        deps.progress.clear(video)
 
         Log.i(
             TAG,
@@ -208,8 +234,17 @@ class DownloadService : Service() {
         postTerminal(record)
     }
 
-    private fun failFast(video: VideoId, reason: String) {
-        val library = DownloadRuntime.depsOrNull()?.library
+    private fun failFast(
+        video: VideoId,
+        reason: String,
+        // **Yakalanan** bağımlılık geçilebiliyor: iş sürerken profil değiştiyse hata satırı
+        // indirmeyi **isteyen** profilin defterine yazılmalı, yenisine değil.
+        deps: DownloadRuntime.Deps? = DownloadRuntime.depsOrNull(),
+    ) {
+        val library = deps?.library
+        // Başarısız deneme de "bitti": tahtadaki ilerleme düşmezse satır "Hata · %42"
+        // gibi iki şeyi birden söylerdi.
+        deps?.progress?.clear(video)
         val existing = library?.get(video)
 
         val record = if (existing != null) {

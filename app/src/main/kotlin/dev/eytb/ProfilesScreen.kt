@@ -205,6 +205,8 @@ internal fun DeleteProfileDialog(
     spentLabel: String,
     historyCount: Int,
     playlistCount: Int,
+    /** İndirme sayısı (ticket 27): silme videoları da diskten söker. */
+    downloadCount: Int,
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -214,7 +216,8 @@ internal fun DeleteProfileDialog(
         text = {
             Text(
                 "$spentLabel kullanım, $historyCount geçmiş kaydı, " +
-                    "$playlistCount liste silinecek. Bu işlem geri alınamaz.",
+                    "$playlistCount liste, $downloadCount indirme silinecek. " +
+                    "Bu işlem geri alınamaz.",
             )
         },
         confirmButton = {
