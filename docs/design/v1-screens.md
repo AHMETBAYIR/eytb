@@ -218,7 +218,9 @@ Süre rozeti | **11 sp SemiBold**, %72 scrim, 4 dp köşe | `FW MediaBadges.kt:3
 
 1. **Hız gizli jestte değil, görünen `1×` hapında.** Flow basılı tutup kaydırmayı kullanıyor; çocuk bu jesti keşfetmez.
    Ürün sahibi hızı istedi; ölçüm: görünür hap = **2 dokunuş** (Flow 2 ama yalnız jest açıksa; NewPipe 3, LibreTube 4).
-2. **±10 sn görünür düğme.** Çocuk-HCI: çift dokunma tek yol olamaz.
+2. **±10 sn hem görünür düğme hem çift dokunma.** Çocuk-HCI'nın dediği "çift dokunma **tek** yol olmasın"dır;
+   jest yasak değildir — çocuk çift dokunmayı keşfeder. İkisi birlikte: sol üçte bir = 10 sn geri,
+   sağ üçte bir = 10 sn ileri, orta = oynat/duraklat; ayrıca hapın içinde görünür ±10 sn düğmeleri.
 3. Ayrıca **kalan bütçe rozeti** (Flow'da yok, bizim ürünümüz) scrub'ın sağında: `11 dk`.
 
 ---

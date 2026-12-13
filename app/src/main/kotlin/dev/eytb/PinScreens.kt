@@ -1,5 +1,6 @@
 package dev.eytb
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -42,6 +43,9 @@ import kotlinx.coroutines.delay
  *
  * PIN hiçbir yerde ekrana yazılmaz, `rememberSaveable`'a konmaz, loglanmaz. Ekranlar
  * arası taşınan tek şey deneme sonucudur.
+ *
+ * Chrome üslup D: düz app bar (`titleLarge` bold), sıcak `background`, 12 dp yan boşluk,
+ * 16 dp köşeli `elevation 0` kart. **Mantık ve metinler değişmedi.**
  */
 
 // ------------------------------------------------------------------ ilk çalıştırma
@@ -60,78 +64,92 @@ fun FirstRunScreen(container: AppContainer, onDone: () -> Unit) {
     val setter: (String) -> Unit = { if (step == Step.Set) first = it else second = it }
 
     Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .systemBarsPadding()
-            .verticalScroll(rememberScrollState())
-            .padding(20.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        modifier =
+            Modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.background)
+                .systemBarsPadding(),
     ) {
-        Text("eytb", style = MaterialTheme.typography.headlineMedium)
-        Text(
-            text = when (step) {
-                Step.Set -> "Ebeveyn PIN'i belirle (6 hane)"
-                Step.Confirm -> "PIN'i tekrar gir"
-            },
-            style = MaterialTheme.typography.titleMedium,
-        )
-        Text(
-            text = when (step) {
-                Step.Set ->
-                    "Bu PIN ebeveyn modunu açar: kanal listesi, günlük süre ve izleme saati " +
-                        "yalnızca buradan değişir. PIN kaybolursa kurtarma yolu yoktur."
-                Step.Confirm -> "İki giriş aynı olmalı."
-            },
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        EytbTopBar(title = "eytb")
+        Column(
+            modifier =
+                Modifier
+                    .weight(1f)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = EytbMetrics.SideInset, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            EytbCard {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(
+                        text = when (step) {
+                            Step.Set -> "Ebeveyn PIN'i belirle (6 hane)"
+                            Step.Confirm -> "PIN'i tekrar gir"
+                        },
+                        style = MaterialTheme.typography.titleMedium,
+                    )
+                    Text(
+                        text = when (step) {
+                            Step.Set ->
+                                "Bu PIN ebeveyn modunu açar: kanal listesi, günlük süre ve izleme saati " +
+                                    "yalnızca buradan değişir. PIN kaybolursa kurtarma yolu yoktur."
+                            Step.Confirm -> "İki giriş aynı olmalı."
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
 
-        PinField(value = current, onValueChange = setter)
-        PinPad(
-            onDigit = { d -> if (current.length < PinHasher.PIN_LENGTH) setter(current + d) },
-            onBackspace = { setter(current.dropLast(1)) },
-            onClear = { setter("") },
-        )
+                    PinField(value = current, onValueChange = setter)
+                    PinPad(
+                        onDigit = { d -> if (current.length < PinHasher.PIN_LENGTH) setter(current + d) },
+                        onBackspace = { setter(current.dropLast(1)) },
+                        onClear = { setter("") },
+                    )
 
-        error?.let {
-            Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
-        }
-
-        Button(
-            modifier = Modifier.fillMaxWidth().height(56.dp),
-            enabled = current.length == PinHasher.PIN_LENGTH,
-            onClick = {
-                error = null
-                when (step) {
-                    Step.Set -> {
-                        step = Step.Confirm
-                        second = ""
+                    error?.let {
+                        Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
                     }
 
-                    Step.Confirm -> {
-                        if (first == second) {
-                            container.completeSetup(first)
-                            onDone()
-                        } else {
-                            error = "PIN'ler eşleşmedi. Baştan dene."
-                            step = Step.Set
-                            first = ""
-                            second = ""
-                        }
+                    Button(
+                        modifier = Modifier.fillMaxWidth().height(56.dp),
+                        enabled = current.length == PinHasher.PIN_LENGTH,
+                        onClick = {
+                            error = null
+                            when (step) {
+                                Step.Set -> {
+                                    step = Step.Confirm
+                                    second = ""
+                                }
+
+                                Step.Confirm -> {
+                                    if (first == second) {
+                                        container.completeSetup(first)
+                                        onDone()
+                                    } else {
+                                        error = "PIN'ler eşleşmedi. Baştan dene."
+                                        step = Step.Set
+                                        first = ""
+                                        second = ""
+                                    }
+                                }
+                            }
+                        },
+                    ) {
+                        Text(if (step == Step.Set) "Devam" else "PIN'i kaydet")
                     }
                 }
-            },
-        ) {
-            Text(if (step == Step.Set) "Devam" else "PIN'i kaydet")
-        }
+            }
 
-        Text(
-            text = "PIN uygulamayı korur, cihazı değil: Ayarlar'dan uygulama verisi " +
-                "temizlenirse PIN, kanal listesi ve süre birlikte silinir.",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(top = 8.dp),
-        )
+            Text(
+                text = "PIN uygulamayı korur, cihazı değil: Ayarlar'dan uygulama verisi " +
+                    "temizlenirse PIN, kanal listesi ve süre birlikte silinir.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 4.dp),
+            )
+
+            Spacer(Modifier.height(12.dp))
+        }
     }
 }
 
@@ -148,7 +166,12 @@ private enum class Step { Set, Confirm }
  * hiç çalışmaz.
  */
 @Composable
-fun PinGateScreen(container: AppContainer, onUnlocked: () -> Unit, onCancel: () -> Unit) {
+fun PinGateScreen(
+    container: AppContainer,
+    onUnlocked: () -> Unit,
+    onCancel: () -> Unit,
+    onWatchTab: () -> Unit = onCancel,
+) {
     val session = container.session
 
     var pin by remember { mutableStateOf("") }
@@ -182,106 +205,117 @@ fun PinGateScreen(container: AppContainer, onUnlocked: () -> Unit, onCancel: () 
         }
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .systemBarsPadding()
-            .verticalScroll(rememberScrollState())
-            .padding(20.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+    EytbScreenScaffold(
+        title = "Ebeveyn modu",
+        tab = EytbTab.Parent,
+        onSelect = { if (it == EytbTab.Watch) onWatchTab() },
     ) {
-        Text("Ebeveyn modu", style = MaterialTheme.typography.headlineSmall)
-        Text(
-            text = "6 haneli PIN'i gir.",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        Column(
+            modifier =
+                Modifier
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = EytbMetrics.SideInset, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            EytbCard {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "6 haneli PIN'i gir.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
 
-        PinField(
-            value = pin,
-            enabled = !locked,
-            onValueChange = { entered -> if (!locked) pin = entered },
-        )
+                    PinField(
+                        value = pin,
+                        enabled = !locked,
+                        onValueChange = { entered -> if (!locked) pin = entered },
+                    )
 
-        PinPad(
-            enabled = !locked,
-            onDigit = { d -> if (!locked && pin.length < PinHasher.PIN_LENGTH) pin += d },
-            onBackspace = { if (!locked) pin = pin.dropLast(1) },
-            onClear = { if (!locked) pin = "" },
-        )
+                    PinPad(
+                        enabled = !locked,
+                        onDigit = { d -> if (!locked && pin.length < PinHasher.PIN_LENGTH) pin += d },
+                        onBackspace = { if (!locked) pin = pin.dropLast(1) },
+                        onClear = { if (!locked) pin = "" },
+                    )
 
-        // Merdiven metni: kaç ücretsiz deneme kaldı, ya da bekleme.
-        Text(
-            text = when {
-                remaining != null -> "Kilitli — ${remaining.mmss()} sonra tekrar dene."
-                failedCount < AttemptLimiter.FREE_ATTEMPTS ->
-                    "${AttemptLimiter.FREE_ATTEMPTS - failedCount} deneme kaldı."
-                failedCount == AttemptLimiter.FREE_ATTEMPTS ->
-                    "Sonraki hatalı denemede bekleme başlar."
-                else -> "Sonraki hatalı deneme 30 sn bekletir."
-            },
-            style = MaterialTheme.typography.bodyMedium,
-            color = if (locked) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+                    // Merdiven metni: kaç ücretsiz deneme kaldı, ya da bekleme.
+                    Text(
+                        text = when {
+                            remaining != null -> "Kilitli — ${remaining.mmss()} sonra tekrar dene."
+                            failedCount < AttemptLimiter.FREE_ATTEMPTS ->
+                                "${AttemptLimiter.FREE_ATTEMPTS - failedCount} deneme kaldı."
+                            failedCount == AttemptLimiter.FREE_ATTEMPTS ->
+                                "Sonraki hatalı denemede bekleme başlar."
+                            else -> "Sonraki hatalı deneme 30 sn bekletir."
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = if (locked) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
 
-        message?.let {
-            Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
-        }
-
-        Text(
-            text = "Hatalı denemeler kaydedilir; uygulamayı kapatmak bekleme süresini kısaltmaz.",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Button(
-                modifier = Modifier.weight(1f).height(56.dp),
-                enabled = !locked && pin.length == PinHasher.PIN_LENGTH,
-                onClick = {
-                    when (val result = session.attempt(pin)) {
-                        AttemptResult.Unlocked -> {
-                            pin = ""
-                            onUnlocked()
-                        }
-
-                        AttemptResult.Incomplete -> message = "PIN 6 hane olmalı."
-
-                        is AttemptResult.Cooling -> {
-                            pin = ""
-                            lockedUntil = session.now().plus(result.remaining)
-                            message = "Çok fazla hatalı deneme."
-                        }
-
-                        is AttemptResult.Wrong -> {
-                            pin = ""
-                            failedCount = result.failedCount
-                            if (result.cooldown > Duration.ZERO) {
-                                lockedUntil = session.now().plus(result.cooldown)
-                                message = "Hatalı PIN. ${result.cooldown.mmss()} bekle."
-                            } else {
-                                message = "Hatalı PIN."
-                            }
-                        }
-
-                        AttemptResult.Unavailable -> message = "PIN kaydı okunamadı; uygulama kilitli."
+                    message?.let {
+                        Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
                     }
-                },
-            ) { Text("Giriş") }
 
-            OutlinedButton(
-                modifier = Modifier.height(56.dp),
-                onClick = onCancel,
-            ) { Text("Vazgeç") }
+                    Text(
+                        text = "Hatalı denemeler kaydedilir; uygulamayı kapatmak bekleme süresini kısaltmaz.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Button(
+                            modifier = Modifier.weight(1f).height(56.dp),
+                            enabled = !locked && pin.length == PinHasher.PIN_LENGTH,
+                            onClick = {
+                                when (val result = session.attempt(pin)) {
+                                    AttemptResult.Unlocked -> {
+                                        pin = ""
+                                        onUnlocked()
+                                    }
+
+                                    AttemptResult.Incomplete -> message = "PIN 6 hane olmalı."
+
+                                    is AttemptResult.Cooling -> {
+                                        pin = ""
+                                        lockedUntil = session.now().plus(result.remaining)
+                                        message = "Çok fazla hatalı deneme."
+                                    }
+
+                                    is AttemptResult.Wrong -> {
+                                        pin = ""
+                                        failedCount = result.failedCount
+                                        if (result.cooldown > Duration.ZERO) {
+                                            lockedUntil = session.now().plus(result.cooldown)
+                                            message = "Hatalı PIN. ${result.cooldown.mmss()} bekle."
+                                        } else {
+                                            message = "Hatalı PIN."
+                                        }
+                                    }
+
+                                    AttemptResult.Unavailable -> message = "PIN kaydı okunamadı; uygulama kilitli."
+                                }
+                            },
+                        ) { Text("Giriş") }
+
+                        OutlinedButton(
+                            modifier = Modifier.height(56.dp),
+                            onClick = onCancel,
+                        ) { Text("Vazgeç") }
+                    }
+                }
+            }
+
+            Text(
+                text = "Günlük süre: ${container.budget()?.value ?: "ayarlanmadı"} dk · " +
+                    "pencere: ${container.window()?.let { "${it.start}-${it.end}" } ?: "ayarlanmadı"}",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 4.dp),
+            )
+
+            Spacer(Modifier.height(12.dp))
         }
-
-        Text(
-            text = "Günlük süre: ${container.budget()?.value ?: "ayarlanmadı"} dk · " +
-                "pencere: ${container.window()?.let { "${it.start}-${it.end}" } ?: "ayarlanmadı"}",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(top = 4.dp),
-        )
     }
 }
 
@@ -294,26 +328,36 @@ fun PinGateScreen(container: AppContainer, onUnlocked: () -> Unit, onCancel: () 
 @Composable
 fun FailClosedScreen() {
     Column(
-        modifier = Modifier.fillMaxSize().systemBarsPadding().padding(24.dp),
+        modifier =
+            Modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.background)
+                .systemBarsPadding()
+                .padding(24.dp),
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Text("Uygulama kilitli", style = MaterialTheme.typography.headlineSmall)
-        Spacer(Modifier.height(12.dp))
-        Text(
-            text = "PIN kaydı okunamadı. Güvenlik gereği uygulama açılmıyor: kaydı bozan " +
-                "birinin yeni PIN belirlemesine izin verilmez.",
-            textAlign = TextAlign.Center,
-            style = MaterialTheme.typography.bodyMedium,
-        )
-        Spacer(Modifier.height(12.dp))
-        Text(
-            text = "Tek çıkış: Ayarlar → Uygulamalar → eytb → Depolama → Verileri temizle. " +
-                "Bu işlem PIN'i, kanal listesini ve günlük süreyi birlikte siler.",
-            textAlign = TextAlign.Center,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        EytbCard {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Text("Uygulama kilitli", style = MaterialTheme.typography.titleLarge)
+                Text(
+                    text = "PIN kaydı okunamadı. Güvenlik gereği uygulama açılmıyor: kaydı bozan " +
+                        "birinin yeni PIN belirlemesine izin verilmez.",
+                    textAlign = TextAlign.Center,
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                Text(
+                    text = "Tek çıkış: Ayarlar → Uygulamalar → eytb → Depolama → Verileri temizle. " +
+                        "Bu işlem PIN'i, kanal listesini ve günlük süreyi birlikte siler.",
+                    textAlign = TextAlign.Center,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
     }
 }
 

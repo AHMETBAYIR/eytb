@@ -1,0 +1,55 @@
+/*
+ * Kaynak: Flow-Tube/Flow (GPL-3.0), ui/theme/FlowPalettes.kt
+ * eytb'ye uyarlanmıştır: paket adı, veri modeli, özellik çıkarımı.
+ * eytb GPL-3.0-or-later. Ayrıntı: docs/ATTRIBUTION.md
+ */
+package dev.eytb.ui.flow.ui.theme
+
+import androidx.compose.ui.graphics.Color
+
+/**
+ * Flow'un yerleşik palet kataloğu — **tek palete indirildi**.
+ *
+ * eytb v1'de tema seçici yok: sıcak "Cream Paper" varsayılan, dinamik renk opt-in
+ * (`docs/design/v1-screens.md` §"Seçilen üslup: D"). Flow'un diğer 25 paleti, özel tema
+ * editörü ve tema kataloğu kapsam dışı olduğu için çıkarıldı; **değerler** Flow'un kendi
+ * `ThemeMode.CREAM_LIGHT` girdisinden birebir alındı (`FlowPalettes.kt:717-748`).
+ */
+object FlowPalettes {
+    private val palettes: Map<ThemeMode, PalettePair> =
+        mapOf(
+            ThemeMode.CREAM_LIGHT to
+                PalettePair(
+                    id = "cream-paper",
+                    light =
+                        PaletteSeed(
+                            primary = Color(0xFF7F6157),
+                            onPrimary = Color(0xFFFFFFFF),
+                            secondary = Color(0xFFA1887F),
+                            background = Color(0xFFFFFBF0),
+                            surface = Color(0xFFF5F5DC),
+                            onSurface = Color(0xFF3E2723),
+                            onSurfaceVariant = Color(0xFF6D5C52),
+                            outline = Color(0xFFDCD3BD),
+                            error = Color(0xFFB3261E),
+                        ),
+                    dark =
+                        PaletteSeed(
+                            primary = Color(0xFFD7B7A8),
+                            onPrimary = Color(0xFF3B2620),
+                            secondary = Color(0xFFBCAAA4),
+                            background = Color(0xFF1A1712),
+                            surface = Color(0xFF25211A),
+                            onSurface = Color(0xFFF1EBDF),
+                            onSurfaceVariant = Color(0xFFCFC4B3),
+                            outline = Color(0xFF4A4336),
+                            error = Color(0xFFFFB4AB),
+                        ),
+                ),
+        )
+
+    /** The palette behind [mode], or Cream Paper for a mode eytb does not ship. */
+    fun forMode(mode: ThemeMode): PalettePair = palettes[mode] ?: default
+
+    val default: PalettePair get() = palettes.getValue(ThemeMode.CREAM_LIGHT)
+}

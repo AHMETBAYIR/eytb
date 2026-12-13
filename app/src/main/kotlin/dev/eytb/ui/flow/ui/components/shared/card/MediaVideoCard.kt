@@ -1,0 +1,58 @@
+/*
+ * Kaynak: Flow-Tube/Flow (GPL-3.0), ui/components/shared/card/MediaVideoCard.kt
+ * eytb'ye uyarlanmıştır: paket adı, veri modeli, özellik çıkarımı.
+ * eytb GPL-3.0-or-later. Ayrıntı: docs/ATTRIBUTION.md
+ */
+package dev.eytb.ui.flow.ui.components.shared.card
+
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import dev.eytb.gate.VideoSummary
+
+/*
+ * Özellik çıkarımı: Flow'daki `VideoCardLayout.Row` (yan yana), `VideoCardDensity` (3 sütun
+ * yoğun kart), `FeedCardSpec` (ızgara planı), `reason`/`whyShown` (öneri gerekçesi) ve
+ * `VideoCardDefaults.AvatarSize` çıkarıldı — eytb'de tek sütun, tek yoğunluk, avatar yok.
+ * `Video` → `VideoSummary` eşlemesi: id, başlık, kanal, süre, thumbnail, izleme ilerlemesi.
+ * Görüntüleme, beğeni, yorum, co-watch, oynatma listesi ve indirme durumu **yok**.
+ */
+
+object VideoCardDefaults {
+    /** The card's side inset, and the gap between its thumbnail and text. */
+    val Inset: Dp = 12.dp
+
+    /** The gap above and below a card's content — Flow's 8 dp row rhythm. */
+    val RowVerticalPadding: Dp = 8.dp
+
+    /** The gap between a stacked card's title and the line under it. */
+    val StackedTextSpacing: Dp = 6.dp
+}
+
+/**
+ * One video as a card. Every screen that lists videos draws them through here, so a video looks
+ * and behaves the same wherever it appears.
+ *
+ * `channelName` and `watchProgress` come from the app, not from [VideoSummary]: the gate's
+ * summary carries ids, the title, the duration and the thumbnail only, and the resume position
+ * belongs to the playback layer.
+ */
+@Composable
+fun MediaVideoCard(
+    video: VideoSummary,
+    channelName: String?,
+    watchProgress: Float?,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    contentDescription: String? = null,
+) {
+    VideoCardStacked(
+        video = video,
+        channelName = channelName,
+        watchProgress = watchProgress,
+        onClick = onClick,
+        modifier = modifier,
+        contentDescription = contentDescription,
+    )
+}

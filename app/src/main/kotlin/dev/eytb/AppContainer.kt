@@ -335,6 +335,16 @@ class AppContainer(private val context: Context) {
 
     fun schedule(): Schedule = store.schedule()
 
+    // ---------------------------------------------------------------------- görünüm
+
+    /** Dinamik renk opt-in; varsayılan kapalı (sıcak Cream Paper paleti). */
+    fun dynamicColor(): Boolean = store.dynamicColor()
+
+    fun saveDynamicColor(enabled: Boolean) {
+        store.saveDynamicColor(enabled)
+        bump()
+    }
+
     fun pinState(): PinState = store.pinState()
 
     private fun bootCount(): Int = runCatching {

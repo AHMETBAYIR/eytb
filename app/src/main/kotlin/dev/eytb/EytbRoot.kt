@@ -2,46 +2,44 @@ package dev.eytb
 
 import android.util.Log
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.viewinterop.AndroidView
-import androidx.media3.session.MediaController
-import androidx.media3.ui.PlayerView
 import dev.eytb.gate.VideoSummary
-import dev.eytb.playback.Playback
-import dev.eytb.playback.PlaybackOutcome
-import dev.eytb.playback.SourcePath
+import dev.eytb.playback.PlaybackRuntime
 import dev.eytb.policy.DenyReason
+import dev.eytb.ui.flow.ui.components.shared.animateMediaListItem
+import dev.eytb.ui.flow.ui.components.shared.card.MediaVideoCard
+import dev.eytb.ui.flow.ui.components.shared.card.VideoCardDefaults
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
 private const val TAG = "EytbUi"
@@ -131,10 +129,10 @@ private fun ChildFlow(
             onParent = { setScreen(Screen.Gate) },
         )
 
-        is Screen.Player -> PlayerScreen(
+        is Screen.Player -> EytbPlayerScreen(
+            container = container,
             videoId = current.videoId,
             title = current.title,
-            window = container.window(),
             onBack = { setScreen(Screen.Child) },
         )
 
@@ -142,6 +140,7 @@ private fun ChildFlow(
             container = container,
             onUnlocked = { setScreen(Screen.Parent) },
             onCancel = { setScreen(Screen.Child) },
+            onWatchTab = { setScreen(Screen.Child) },
         )
 
         Screen.Parent -> if (unlocked) {
@@ -152,12 +151,14 @@ private fun ChildFlow(
                     setScreen(Screen.Child)
                     session.lock()
                 },
+                onWatchTab = { setScreen(Screen.Child) },
             )
         } else {
             PinGateScreen(
                 container = container,
                 onUnlocked = { },
                 onCancel = { setScreen(Screen.Child) },
+                onWatchTab = { setScreen(Screen.Child) },
             )
         }
     }
@@ -171,6 +172,10 @@ private fun ChildFlow(
  * Video listesi kapıdan geçer ([AppContainer.content]); liste boşsa **neden** boş olduğu
  * yazılır. Dört ayrı durum, dört ayrı metin: kanal yok, ret gerekçesi var, ağ hatası,
  * gerçekten video yok. "Boş liste" ile "izin yok" asla aynı görünmez.
+ *
+ * Görsel dil üslup D: tam genişlikte 16:9 thumbnail (12 dp yan boşluk, 16 dp köşe),
+ * iki satır başlık, `kanal · tarih`, süre rozeti ve izleme ilerlemesi — kart bileşeni
+ * Flow'dan kopyalandı (`ui/flow/.../card/MediaVideoCard.kt`). Avatar ve görüntüleme yok.
  */
 @Composable
 private fun ChildFeed(
@@ -185,8 +190,19 @@ private fun ChildFeed(
     var error by remember { mutableStateOf<String?>(null) }
     var denyReason by remember { mutableStateOf<DenyReason?>(null) }
     var loading by remember { mutableStateOf(false) }
+    var refreshedAt by remember { mutableLongStateOf(0L) }
+    var refresh by remember { mutableIntStateOf(0) }
 
-    LaunchedEffect(revision) {
+    // "Son güncelleme: 12 dk önce" yaşlanmalı: şerit 30 sn'de bir yeniden çiziliyor.
+    var clockTick by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(30_000L)
+            clockTick = System.currentTimeMillis()
+        }
+    }
+
+    LaunchedEffect(revision, refresh) {
         error = null
         denyReason = null
 
@@ -218,62 +234,131 @@ private fun ChildFeed(
         }
 
         videos = collected
+        refreshedAt = System.currentTimeMillis()
         loading = false
     }
 
-    Column(modifier = Modifier.fillMaxSize().systemBarsPadding().padding(16.dp)) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Text("eytb", style = MaterialTheme.typography.headlineMedium)
-            OutlinedButton(onClick = onParent) { Text("Ebeveyn modu") }
-        }
-        Text(
-            text = if (channels.isEmpty()) "kanal listesi boş" else "${channels.size} kanal",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(top = 4.dp, bottom = 12.dp),
-        )
-
-        when {
-            loading -> Row(
-                modifier = Modifier.fillMaxWidth().padding(top = 24.dp),
-                horizontalArrangement = Arrangement.Center,
-            ) { CircularProgressIndicator() }
-
-            channels.isEmpty() -> EmptyState(
-                title = "Henüz kanal eklenmedi",
-                body = "Çocuk modunda hiçbir video görünmez. Ebeveyn modunu açıp " +
-                    "izlenecek kanalları ekle.",
-                action = "Ebeveyn modu",
-                onAction = onParent,
+    EytbScreenScaffold(
+        title = "eytb",
+        tab = EytbTab.Watch,
+        onSelect = { if (it == EytbTab.Parent) onParent() },
+        actions = {
+            // Kalan bütçe rozeti: kalıcı tek bilgi (spec §3).
+            EytbBudgetChip(remainingMinutes = container.usageToday().remaining?.value)
+        },
+    ) {
+        Column(modifier = Modifier.fillMaxSize()) {
+            FreshnessStrip(
+                channelCount = channels.size,
+                lastUpdatedMillis = refreshedAt.takeIf { it > 0L },
+                nowMillis = clockTick,
+                loading = loading,
+                onRefresh = { refresh++ },
             )
 
-            videos.isNullOrEmpty() -> EmptyState(
-                title = denyReason?.let { refusalText(it, container.window()) }
-                    ?: "Gösterilecek video yok",
-                body = denyReason?.let {
-                    "Kanal listede; izleme şu an kapalı. Pencere ve günlük süre " +
-                        "ebeveyn modundan değiştirilir."
-                } ?: error?.let { "Ağ ya da kaynak hatası:\n$it" }
-                    ?: "Kanalların son video listesi boş döndü.",
-                action = "Ebeveyn modu",
-                onAction = onParent,
-            )
+            when {
+                loading && videos.isNullOrEmpty() -> Box(
+                    modifier = Modifier.fillMaxWidth().padding(top = 48.dp),
+                    contentAlignment = Alignment.Center,
+                ) { CircularProgressIndicator() }
 
-            else -> LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(videos.orEmpty(), key = { it.videoId.value }) { video ->
-                    VideoRow(
-                        video = video,
-                        channelName = container.channelName(video.channelId),
-                        onClick = { onOpen(video) },
-                    )
+                channels.isEmpty() -> EmptyState(
+                    title = "Henüz kanal eklenmedi",
+                    body = "Çocuk modunda hiçbir video görünmez. Ebeveyn modunu açıp " +
+                        "izlenecek kanalları ekle.",
+                    action = "Ebeveyn modu",
+                    onAction = onParent,
+                )
+
+                videos.isNullOrEmpty() -> EmptyState(
+                    title = denyReason?.let { refusalText(it, container.window()) }
+                        ?: "Gösterilecek video yok",
+                    body = denyReason?.let {
+                        "Kanal listede; izleme şu an kapalı. Pencere ve günlük süre " +
+                            "ebeveyn modundan değiştirilir."
+                    } ?: error?.let { "Ağ ya da kaynak hatası:\n$it" }
+                        ?: "Kanalların son video listesi boş döndü.",
+                    action = "Ebeveyn modu",
+                    onAction = onParent,
+                )
+
+                else -> LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(bottom = 8.dp),
+                ) {
+                    items(videos.orEmpty(), key = { it.videoId.value }) { video ->
+                        MediaVideoCard(
+                            video = video,
+                            channelName = container.channelName(video.channelId),
+                            watchProgress = watchProgressOf(video),
+                            onClick = { onOpen(video) },
+                            contentDescription = accessibilityLabel(video, container),
+                            modifier = animateMediaListItem(),
+                        )
+                    }
                 }
             }
         }
     }
+}
+
+/**
+ * **Tazelik şeridi** — "Son güncelleme: 12 dk önce". NewPipe'ın
+ * `feed_oldest_subscription_update` şeridinin karşılığı; sağda "Yenile".
+ *
+ * "Yeni videolar" sayısı gösterilmiyor: yeni/görülmüş ayrımı yok, olmayan bir sayıyı
+ * uydurmak yanlış bilgi olurdu.
+ */
+@Composable
+private fun FreshnessStrip(
+    channelCount: Int,
+    lastUpdatedMillis: Long?,
+    nowMillis: Long,
+    loading: Boolean,
+    onRefresh: () -> Unit,
+) {
+    val summary =
+        buildString {
+            append("${channelCount} kanal")
+            if (lastUpdatedMillis != null) {
+                append(DOT)
+                append("son güncelleme ${elapsedLabel(nowMillis - lastUpdatedMillis)}")
+            }
+        }
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = summary,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            modifier = Modifier.weight(1f),
+        )
+        TextButton(onClick = onRefresh, enabled = !loading) {
+            Text(if (loading) "Yükleniyor" else "Yenile")
+        }
+    }
+}
+
+/** İzleme ilerlemesi oynatma katmanının **var olan** devam konumundan gelir. */
+private fun watchProgressOf(video: VideoSummary): Float? {
+    if (video.durationSeconds <= 0L) return null
+    val position = PlaybackRuntime.resume.positionOf(video.videoId.value)
+    if (position <= 0L) return null
+    val fraction = position.toFloat() / (video.durationSeconds * 1000f)
+    return fraction.takeIf { it in 0.01f..0.97f }
+}
+
+/** Süre rozeti de `contentDescription`'a dahil (spec §7): "Me at the zoo, 19 saniye". */
+private fun accessibilityLabel(video: VideoSummary, container: AppContainer): String {
+    val channel = container.channelName(video.channelId)
+    return listOfNotNull(
+        video.title,
+        channel,
+        formatDuration(video.durationSeconds).takeUnless { it == "--:--" },
+    ).joinToString(", ")
 }
 
 @Composable
@@ -284,7 +369,7 @@ private fun EmptyState(
     onAction: () -> Unit,
 ) {
     Column(
-        modifier = Modifier.fillMaxWidth().padding(top = 24.dp),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 24.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
@@ -295,7 +380,7 @@ private fun EmptyState(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,
         )
-        if (action != null) Button(onClick = onAction) { Text(action) }
+        if (action != null) OutlinedButton(onClick = onAction) { Text(action) }
     }
 }
 
@@ -308,8 +393,7 @@ private fun EmptyState(
  * Ses yok, kırmızı yok, ikon yok. Tek ek eylem **ebeveyn modu**: süreyi uzatmanın tek yolu
  * PIN'dir; "devam et" gibi kimlik doğrulamasız bir kısayol **bilinçli olarak yok**.
  *
- * Kiosk değil: bu bir Compose ekranı, sistem kilidi değil. Çocuk ana ekrana ya da başka bir
- * uygulamaya gidebilir — orada video oynayamaz, çünkü oynatmanın tek yolu bu uygulamadır.
+ * Kiosk değil: bu bir Compose ekranı, sistem kilidi değil.
  */
 @Composable
 private fun LockScreen(
@@ -318,192 +402,34 @@ private fun LockScreen(
     onParent: () -> Unit,
 ) {
     Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
-            .systemBarsPadding()
-            .padding(28.dp),
+        modifier =
+            Modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.background)
+                .systemBarsPadding()
+                .padding(24.dp),
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Text(
-            text = "mola",
-            style = MaterialTheme.typography.labelLarge,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Text(
-            text = refusalText(reason, window),
-            style = MaterialTheme.typography.titleLarge,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.padding(top = 12.dp),
-        )
-        OutlinedButton(
-            modifier = Modifier.padding(top = 28.dp),
-            onClick = onParent,
-        ) { Text("Ebeveyn modu") }
-    }
-}
-
-@Composable
-private fun VideoRow(video: VideoSummary, channelName: String?, onClick: () -> Unit) {
-    Card(modifier = Modifier.fillMaxWidth().clickable(onClick = onClick)) {
-        Column(modifier = Modifier.padding(12.dp)) {
-            Text(text = video.title, style = MaterialTheme.typography.titleMedium)
-            Text(
-                text = listOfNotNull(
-                    channelName ?: video.channelId.value,
-                    formatDuration(video.durationSeconds),
-                ).joinToString(" · "),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-    }
-}
-
-// ---------------------------------------------------------------------------- player
-
-@Composable
-private fun PlayerScreen(
-    videoId: String,
-    title: String,
-    window: dev.eytb.policy.Window?,
-    onBack: () -> Unit,
-) {
-    val context = LocalContext.current
-    var controller by remember { mutableStateOf<MediaController?>(null) }
-    var connectionError by remember { mutableStateOf<String?>(null) }
-    var outcome by remember { mutableStateOf<PlaybackOutcome?>(null) }
-
-    /** "Tekrar dene": kaynağı **yeniden** çözer, yani kapı yeniden karar verir. */
-    var attempt by remember { mutableIntStateOf(0) }
-
-    // Bağlantı bir kez kurulur, ekran kapanınca bırakılır. **Oynatma durdurulmaz**:
-    // oynatıcı serviste yaşar (ticket-07 §3.3).
-    DisposableEffect(Unit) {
-        val connection = Playback.connect(
-            context = context,
-            onReady = { controller = it },
-            onError = { connectionError = "${it.javaClass.simpleName}: ${it.message}" },
-            // Oynatma **sürerken** verilen durdurma kararı (bütçe bitti, kanal listeden
-            // çıkarıldı): aynı `PlaybackOutcome` ailesi, aynı banner metni.
-            onEnforced = { outcome = it },
-        )
-        onDispose { connection.release(context) }
-    }
-
-    // Kaynağı **servis** kurar: burada yalnızca video kimliği gidiyor (URL değil).
-    LaunchedEffect(controller, videoId, attempt) {
-        val ready = controller ?: return@LaunchedEffect
-        Playback.prepare(
-            controller = ready,
-            videoId = videoId,
-            startPositionMs = Playback.START_FROM_RESUME,
-            onOutcome = { outcome = it },
-        )
-    }
-
-    Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
-        val playerView = remember {
-            PlayerView(context).apply {
-                setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
-                setControllerShowTimeoutMs(4_000)
-            }
-        }
-
-        AndroidView(
-            modifier = Modifier.fillMaxSize(),
-            factory = { playerView },
-            update = { view -> view.player = controller },
-        )
-
-        // Üst şerit: başlık + geri.
-        Row(
-            // Edge-to-edge targetSdk 36'da zorunlu: içerik sistem çubuklarının altına
-            // çiziliyor, bu yüzden "Geri" düğmesi durum çubuğunun altında kalmasın.
-            modifier = Modifier.fillMaxWidth().systemBarsPadding().padding(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Button(onClick = onBack) { Text("Geri") }
-            Text(
-                text = title,
-                color = Color.White,
-                style = MaterialTheme.typography.titleSmall,
-                modifier = Modifier.padding(start = 12.dp).weight(1f),
-            )
-            // "Yenile" her zaman duruyor, yalnızca hata banner'ında değil: video bittikten
-            // sonra da kaynağı yeniden çözmek gerekebilir ve o an **kapı yeniden karar
-            // verir** (kanal bu arada listeden çıkarıldıysa "izin yok" görünür).
-            OutlinedButton(
-                onClick = {
-                    outcome = null
-                    connectionError = null
-                    attempt++
-                },
-            ) { Text("Yenile") }
-        }
-
-        // Sonuç katmanı: üç durum, üç ayrı metin. "İzin yok" ile "oynatılamıyor"
-        // asla aynı görünmez (ticket-07 §5.4).
-        val current = outcome
-        val banner = connectionError ?: when (current) {
-            is PlaybackOutcome.Refused -> refusalText(current.reason, window)
-            is PlaybackOutcome.Unavailable -> "Video şu an oynatılamıyor — tekrar dene\n(${current.detail})"
-            PlaybackOutcome.NetworkUnavailable -> "İnternet yok — bağlantı gelince tekrar dene"
-            is PlaybackOutcome.Prepared -> null
-            null -> null
-        }
-
-        if (banner != null) {
+        EytbCard {
             Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color(0xCC000000))
-                    .padding(24.dp),
-                verticalArrangement = Arrangement.Center,
+                modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 Text(
-                    text = banner,
-                    color = Color.White,
-                    textAlign = TextAlign.Center,
-                    style = MaterialTheme.typography.bodyLarge,
+                    text = "mola",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                Button(
-                    modifier = Modifier.padding(top = 16.dp),
-                    onClick = {
-                        // Kapı yeniden karar verir: kanal bu arada listeden çıkarıldıysa
-                        // burada "izin yok" görünür, "teknik hata" değil.
-                        outcome = null
-                        connectionError = null
-                        attempt++
-                    },
-                ) { Text("Tekrar dene") }
+                Text(
+                    text = refusalText(reason, window),
+                    style = MaterialTheme.typography.titleLarge,
+                    textAlign = TextAlign.Center,
+                )
+                Spacer(Modifier.height(4.dp))
+                OutlinedButton(onClick = onParent) { Text("Ebeveyn modu") }
             }
         }
-
-        if (current is PlaybackOutcome.Prepared) {
-            Text(
-                text = "kaynak: ${current.sourcePath.humanName()}",
-                color = Color(0x99FFFFFF),
-                style = MaterialTheme.typography.labelSmall,
-                modifier = Modifier.align(Alignment.BottomStart).padding(12.dp).systemBarsPadding(),
-            )
-        }
     }
-}
-
-/** Ret gerekçesi → kullanıcıya söylenecek cümle: tek kaynak [refusalText]. */
-
-private fun SourcePath.humanName(): String = when (this) {
-    SourcePath.DASH_MERGED -> "DASH (ses+video ayrı, merge)"
-    SourcePath.PROGRESSIVE_MERGED -> "progressive (DASH kurulamadı)"
-}
-
-private fun formatDuration(seconds: Long): String {
-    if (seconds <= 0) return "--:--"
-    val minutes = seconds / 60
-    val rest = seconds % 60
-    return "%d:%02d".format(minutes, rest)
 }

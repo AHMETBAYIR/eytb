@@ -55,9 +55,28 @@ ADR-0005: UI kodu ve ek özellikler **kopyalanarak** alınır; sıfırdan yazıl
 
 ### Kopyalanan dosyalar
 
-| Kaynak | Hedef | Satır | Not |
-|---|---|---|---|
-_(agent raporu gelince doldurulacak — Flow UI kopyası devam ediyor)_
+| Kaynak (Flow) | Hedef (eytb) | Satır |
+|---|---|---|
+| `ui/theme/FlowPalettes.kt` | `ui/flow/ui/theme/FlowPalettes.kt` | 55 |
+| `ui/theme/PaletteColors.kt` | `ui/flow/ui/theme/PaletteColors.kt` | 184 |
+| `ui/theme/Type.kt` | `ui/flow/ui/theme/Type.kt` | 156 |
+| `ui/theme/ArtworkScrimColors.kt` | `ui/flow/ui/theme/ArtworkScrimColors.kt` | 41 |
+| `ui/theme/PlayerScrimColors.kt` | `ui/flow/ui/theme/PlayerScrimColors.kt` | 55 |
+| `ui/theme/Theme.kt (enum'lar)` | `ui/flow/ui/theme/ThemeMode.kt + ThemeVariant.kt` | 34 |
+| `ui/components/shared/MediaBadges.kt` | `ui/flow/ui/components/shared/MediaBadges.kt` | 70 |
+| `ui/components/shared/WatchProgressIndicators.kt` | `…/shared/WatchProgressIndicators.kt` | 52 |
+| `ui/components/shared/VideoMetadataLine.kt` | `…/shared/VideoMetadataLine.kt` | 31 |
+| `ui/components/shared/MediaSeekBar.kt` | `…/shared/MediaSeekBar.kt` | 151 |
+| `ui/components/shared/MediaSeekTrackDrawing.kt` | `…/shared/MediaSeekTrackDrawing.kt` | 76 |
+| `ui/components/shared/FlowInteractionModifiers.kt` | `…/shared/FlowInteractionModifiers.kt` | 107 |
+| `ui/components/shared/FlowLoadingIndicator.kt` | `…/shared/FlowLoadingIndicator.kt` | 48 |
+| `ui/components/shared/card/MediaVideoCard.kt` | `…/card/MediaVideoCard.kt` | 58 |
+| `ui/components/shared/card/VideoCardStacked.kt` | `…/card/VideoCardStacked.kt` | 85 |
+| `ui/components/shared/card/VideoCardThumbnail.kt` | `…/card/VideoCardThumbnail.kt` | 134 |
+| `ui/components/videoplayer/controls/PlayerTransportControls.kt` | `…/videoplayer/controls/PlayerTransportControls.kt` | 304 |
+| `ui/components/videoplayer/controls/PlayerTimePill.kt` | `…/videoplayer/controls/PlayerTimePill.kt` | 105 |
+| **toplam** | **19 dosya** | **1746** |
+
 
 ### Lisans sonucu
 

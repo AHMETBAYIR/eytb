@@ -155,6 +155,18 @@ class ParentStore(context: Context) : AttemptStore {
         Schedule.everyDay(it.start.hour, it.start.minute, it.end.hour, it.end.minute)
     } ?: Schedule.EMPTY
 
+    // -------------------------------------------------------------------- görünüm
+
+    /**
+     * **Dinamik renk opt-in** (`FW Theme.kt:219-226`): varsayılan `false`, yani sıcak
+     * Cream Paper paleti. Açıkken ve API ≥ 31'de sistem (duvar kâğıdı) renkleri kullanılır.
+     */
+    fun dynamicColor(): Boolean = prefs.getBoolean(KEY_DYNAMIC_COLOR, false)
+
+    fun saveDynamicColor(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_DYNAMIC_COLOR, enabled).commit()
+    }
+
     private fun timeOfDay(key: String): TimeOfDay? {
         if (!prefs.contains(key)) return null
         val packed = prefs.getInt(key, -1)
@@ -203,6 +215,9 @@ class ParentStore(context: Context) : AttemptStore {
         const val KEY_WINDOW_END = "window_end"
         const val KEY_FAILED_COUNT = "failed_count"
         const val KEY_LOCKED_UNTIL = "locked_until"
+
+        /** Görünüm: sistem renkleri (varsayılan kapalı, sıcak palet). */
+        const val KEY_DYNAMIC_COLOR = "dynamic_color"
     }
 }
 

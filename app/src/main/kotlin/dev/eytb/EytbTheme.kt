@@ -1,0 +1,70 @@
+package dev.eytb
+
+import android.os.Build
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.dynamicLightColorScheme
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import dev.eytb.ui.flow.ui.theme.FlowFontFamily
+import dev.eytb.ui.flow.ui.theme.FlowPalettes
+import dev.eytb.ui.flow.ui.theme.ThemeMode
+import dev.eytb.ui.flow.ui.theme.ThemeVariant
+import dev.eytb.ui.flow.ui.theme.flowTypography
+import dev.eytb.ui.flow.ui.theme.toColorScheme
+
+/**
+ * Üslup: **D — Flow**. Renk, tipografi ve şekiller Flow'dan **kopyalanmış** dosyalardan
+ * geliyor (`app/src/main/kotlin/dev/eytb/ui/flow/`), elle yazılmış token'lardan değil:
+ *
+ * - Palet: `FlowPalettes.kt` → `ThemeMode.CREAM_LIGHT` ("Cream Paper", sıcak kâğıt).
+ *   Konteyner merdiveni `PaletteSeed.expand` ve `PaletteColors.toColorScheme` ile aynı
+ *   üründen türetiliyor.
+ * - Tipografi: `Type.kt` → `flowTypography(FlowFontFamily)`; `cardTitle` 16/20,
+ *   `bodySmall` 12/16, `labelSmall` 11/16.
+ * - Şekiller: Material varsayılanı; Flow shapes override etmiyor, yani `large` = **16 dp**
+ *   (kart/thumbnail) ve `extraSmall` = **4 dp** (süre rozeti) — tasarımın istediği sayılar.
+ *
+ * **Dinamik renk opt-in.** Flow'da dinamik renk bir *mod*dur (`Theme.kt:219-226`), varsayılan
+ * değil; burada da öyle: varsayılan Cream Paper, ebeveyn modundaki "Görünüm" anahtarı
+ * açıksa ve API ≥ 31 ise sistem paleti.
+ *
+ * Karanlık mod v1 kapsamı dışında; palet dosyası Flow'un karanlık Cream Paper değerlerini
+ * taşıyor ama arayüz onu seçmiyor.
+ */
+@Composable
+internal fun EytbTheme(dynamicColor: Boolean, content: @Composable () -> Unit) {
+    val context = LocalContext.current
+    val cream = FlowPalettes.forMode(ThemeMode.CREAM_LIGHT).colorsFor(ThemeVariant.LIGHT).toColorScheme(ThemeVariant.LIGHT)
+    val scheme =
+        if (dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            dynamicLightColorScheme(context)
+        } else {
+            cream
+        }
+
+    MaterialTheme(
+        colorScheme = scheme,
+        typography = flowTypography(FlowFontFamily),
+        content = content,
+    )
+}
+
+/**
+ * Ölçü sabitleri — ekranların ihtiyaç duyduğu birkaç karar tek yerde; her biri kaynağını taşır.
+ * Bileşenlerin kendi ölçüleri kopyalanan dosyaların içinde (ör. `VideoCardDefaults.Inset`).
+ */
+internal object EytbMetrics {
+    /** Yan boşluk: `FW MediaVideoCard.kt:34,41` → kopyada `VideoCardDefaults.Inset`. */
+    val SideInset = 12.dp
+
+    /** Dokunma hedefi: `docs/design/v1-screens.md` §0 — normal istemci yoğunluğu, 48 dp. */
+    val TouchTarget = 48.dp
+
+    /** Kontrol katmanı 3 sn sonra kaybolur — `FW PlayerControlsAutoHideEffects.kt:9`. */
+    const val ControlsAutoHideMs = 3_000L
+
+    /** Oynatıcı yüzeyi: siyah (`docs/design/v1-screens.md` Ek: "Tam ekran, siyah"). */
+    val PlayerSurface = Color(0xFF000000)
+}

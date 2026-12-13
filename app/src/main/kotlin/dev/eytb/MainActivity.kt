@@ -9,9 +9,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
-import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -72,7 +70,9 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            MaterialTheme(colorScheme = lightColorScheme()) {
+            // Sürümü oku: ebeveyn "Görünüm" anahtarını çevirdiğinde tema yeniden kurulur.
+            container.revision
+            EytbTheme(dynamicColor = container.dynamicColor()) {
                 Surface(modifier = Modifier.fillMaxSize()) {
                     EytbRoot(
                         container = container,
