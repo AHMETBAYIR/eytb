@@ -4,16 +4,23 @@
 
 **Blocked by:** 23 (profil — veri modeli), 08 (bütçe/oturum), 05 (allowlist)
 
-**Status:** ready-for-agent
+**Status:** done
 
 **Kısmen yapıldı:** Kısmen: ebeveyn ekranında 'bugün' özeti var (toplam + kanal başına). Eksik: reddedilen denemelerin denetim kaydı (zaman, gerekçe, video).
 
-- [ ] "Bugün" bölümü: toplam süre + kanal başına dağılım (çoktan aza)
-- [ ] Kanalsız geçen süre ayrı satırda ("gezinme")
-- [ ] Son N reddedilen deneme: zaman, gerekçe, video/kanal (varsa)
-- [ ] Kayıt yalnızca cihazda; hiçbir yere gönderilmez, analytics yok
-- [ ] Kayıt, PIN arkasında; çocuk modunda erişilemez
-- [ ] Silme: veli tek düğmeyle geçmişi temizleyebilir
+**Tamamlandı (2026-12-13):** Eksik olan parça yazıldı — "bugün" özeti zaten vardı
+(`ParentScreen` §Bugün: toplam, kanal başına dağılım, "kanal bilinmeyen: N dk (feed'de gezinme)").
+Eklenen: kapının reddi bir **`DenialRecorder`** yan etkisi olarak yazılıyor (`:gate`),
+satırlar `:app/SqliteDenialLog` ile `eytb_audit.db`'de tutuluyor (profil başına son 100),
+ve ebeveyn ekranında **"Reddedilen denemeler"** kartı var (zaman · başlık/kanal · gerekçe,
+tek düğmeyle temizleme + onay). Cihaz kanıtı: `reports/ticket-18/`.
+
+- [x] "Bugün" bölümü: toplam süre + kanal başına dağılım (çoktan aza) — **zaten vardı**
+- [x] Kanalsız geçen süre ayrı satırda ("gezinme") — **zaten vardı**
+- [x] Son N reddedilen deneme: zaman, gerekçe, video/kanal (varsa)
+- [x] Kayıt yalnızca cihazda; hiçbir yere gönderilmez, analytics yok
+- [x] Kayıt, PIN arkasında; çocuk modunda erişilemez
+- [x] Silme: veli tek düğmeyle geçmişi temizleyebilir
 
 ## Kopyalama kuralı (ADR-0005 — varsayılan yol)
 
@@ -29,3 +36,24 @@ Bu işi yaparken **önce mevcut istemcilerde karşılığını ara**: `reference
 
 **Karşılığı yoksa** sıfırdan yaz — ama raporunda **"şu istemcilere baktım, karşılığı yok / uymuyor,
 şu yüzden"** diye tek cümle yaz. Bu cümle yoksa iş eksik sayılır.
+
+## Comments
+
+**2026-12-13 — kopyalama kararı.** Baktığım istemciler: Flow (`ui/screens/settings/wellbeing/`,
+`WatchTimeCard.kt`/`WatchTimeStats.kt`), LibreTube (`app/src/main/java`) ve NewPipe
+(`app/src/main/java`) → **karşılığı yok**, çünkü hiçbiri *reddedilen denemeyi* kaydetmiyor:
+Flow'un "wellbeing" ekranı **izleme süresini** raporluyor (haftalık grafik; tasarım §5'te
+"ileride, şekli iyi, mekanizması değil" diye not edilmiş), LibreTube ve NewPipe'ta ebeveyn
+kapısı/kaydı hiç yok. Kayıt, ürünün farkı olduğu için (`:policy`/`:gate` sınıfı, ADR-0005 §6)
+sıfırdan yazıldı; kartın **kabuğu** zaten var olan Flow türevi bileşenleri kullanıyor
+(`EytbCard`, `EytbSectionTitle`, `EytbScreenScaffold`) — yeni kopya yok, `docs/ATTRIBUTION.md`
+değişmedi.
+
+**Cihazda kalan yan etki:** denetim kaydında 1 gerçek satır bırakıldı (kalıcılık testi);
+"Denetim kaydını temizle" ile silinir. PIN değiştirilmedi (ticket 24'ün bıraktığı `246810`).
+
+**Görülen, dokunulmayan (bu ticket'ın dışı):** `AppContainer.deleteProfile` içinde
+"Altıncı depo (ticket 13): son feed ziyareti damgası" yorumu var ama **çağrısı yok** —
+`feedVisits.forget(id)` yazılmamış. Silinen bir profilin "gördüm" anı diskte kalıyor
+(zararsız: kimlik yeniden kullanılmıyor). Denetim kaydı bu tuzağa düşmesin diye
+`denialLog.deleteProfile(id)` açıkça çağrıldı; feed ziyareti satırı ayrı bir ticket'ın işi.

@@ -97,13 +97,13 @@ Sınır gerçek bir sınırdır: kanalı allowlist'te olmayan bir video **hiçbi
 37. Bir geliştirici olarak, bilinen bir video üzerinde günlük otomatik çıkarma kontrolü istiyorum; böylece upstream kırılmasını kullanıcılar bildirmeden önce görürüm.
 38. Bir geliştirici olarak, extractor bağımlılığını tek satırda yükseltebilmek istiyorum; böylece upstream düzeltmesi uygulama koduna dokunmadan gelir.
 39. Bir geliştirici olarak, uygulamanın hiç analytics, çökme raporlama veya hesap içermemesini istiyorum; böylece gizlilik iddiası yapısal olarak doğru olur.
-40. Bir geliştirici olarak, kaynağın GPL-3.0-or-later altında yayınlanmasını istiyorum; böylece dağıtım uyumlu olur ve fork upstream'e dönebilir.
+40. Bir geliştirici olarak, kaynağın GPL-3.0 (tam olarak v3) altında yayınlanmasını istiyorum; böylece dağıtım uyumlu olur ve fork upstream'e dönebilir.
 
 ## Uygulama kararları
 
 - **Platform**: Android, Kotlin, Jetpack Compose + Material3. `minSdk 26`, `compileSdk 36`, `targetSdk 36` — en yakın iki analog istemcinin (LibreTube, Flow) hâlihazırda kullandığı eşik.
 - **Build şekli**: mevcut bir istemcinin fork'u değil, **sürümlenmiş extractor bağımlılığı** üzerine ince uygulama (ADR-0002). Extractor upstream release olarak tüketilir; extraction düzeltmeleri **yalnızca** bağımlılık yükseltmesiyle gelir, kod kopyalayarak değil.
-- **Yeniden kullanılan kod** (GPL-3.0-or-later, atıfla): LibreTube'un `MediaServiceRepository` arayüzü (55 satır) ve extractor→model eşleme implementasyonu (520 satır). XML layout'ları, Fragment'ları ve navigasyonu **kullanılmaz**.
+- **Yeniden kullanılan kod** (GPL-3.0, atıfla): LibreTube'un `MediaServiceRepository` arayüzü (55 satır) ve extractor→model eşleme implementasyonu (520 satır). XML layout'ları, Fragment'ları ve navigasyonu **kullanılmaz**.
 - **İçerik kapısı bir filtre değil, decorator'dır** (ADR-0001): her içerik okuması tek bir Kotlin arayüzünden geçer ve politika, extractor'a dayanan implementasyonun **üstünde** bir decorator'dır — yani extractor'a yalnızca kapıdan ulaşılır. İkinci bir stream çözümleme yolu olmamalı; decorator dışında doğrudan extractor çağrısı bir kusurdur.
 - **`PolicyEngine`** (saf, Android'siz): bir **kanal allowlist**, bir **program penceresi**, bir bütçe defteri ve bir **güvenilir saat** verildiğinde, bir video için izin/ret kararı verir ve gerekçesini bildirir. Varsayılan ret: çözülemeyen her girdi reddeder.
 - **`TrustedClock`**: açılıştan bu yana monoton zaman, kalıcı bir duvar saati referansına çıpalanır; ileri veya geri sıçrama kaydedilir ve bütçeyi geri vermez. Bütçe muhasebesi gece yarısına değil **program penceresi**'nin açılışına çıpalanır.
@@ -112,7 +112,7 @@ Sınır gerçek bir sınırdır: kanalı allowlist'te olmayan bir video **hiçbi
 - **PO token**: bu extractor sürümünde (`v0.27.1`) **gerekmiyor** — akışlar `VISIONOS` istemcisinden geliyor ve URL'lerde `pot=` yok (spike, 2026-12-12, `docs/research/extractor-spike.md`). Bu yüzden v1'de WebView/BotGuard yolu **yok**; `PoTokenProvider` seam'i yalnızca ileride gerekirse diye açık kalıyor. Kırılma alarmı: extractor yükseltmesinden sonra bu seam'in hâlâ no-op olduğunu doğrula.
 - **PIN**: **6 hane** (ADR-0004). PBKDF2-HMAC-SHA256, 600.000 iterasyon, 16 bayt rastgele tuz; kayıt biçimi algoritmayı ve iterasyonu taşır ki parametre değişse bile eski kayıt doğrulanabilsin. Düz uygulama-özel tercihlerde saklanır — `EncryptedSharedPreferences` deprecated ve bir *hash* sır değildir. Denemeler kalıcı sayaçla sınırlı (5 ücretsiz, sonra 30s→30dk merdiven); sayaç **doğrulamadan önce** yazılır ki süreç öldürmek ücretsiz deneme kazandırmasın. Kurtarma yolu yok.
 - **Gizlilik duruşu**: hesap yok, giriş yok, analytics yok, çökme raporlama yok, reklam yok. Tüm durum cihazda.
-- **Dağıtım**: GPL-3.0-or-later, APK ve F-Droid. YouTube'dan içerik çeken hiçbir istemci Play Store'da yayınlanamadığı için Play hedef değil.
+- **Dağıtım**: GPL-3.0 (tam olarak v3, "or later" yok — ADR-0005), imzalı APK. F-Droid artık zorunlu değil: APK'lar doğrudan GitHub Releases'ten çıkar, F-Droid'e girmek *istenirse* yapılır. YouTube'dan içerik çeken hiçbir istemci Play Store'da yayınlanamadığı için Play hedef değil.
 
 ## Kod kopyalama (ADR-0005)
 
@@ -175,7 +175,7 @@ dev metin **yok** (ürün sahibi kararı). İki satır başlık korunur.
 
 **Baskın risk upstream kırılması, bizim kodumuz değil.** YouTube'un InnerTube yüzeyi değişiyor ve çıkarma bozuluyor (PO token, SABR, 403 dalgaları). Projenin sağlığı bu yüzden bir özellik kümesine değil bir **bakım ritmine** bağlı: bilinen bir videoyu çözen günlük canary, tek satırlık extractor yükseltmesi, hızlı release. Bu ritim v1'den sonra değil, ilk kilometre taşında kurulmalı.
 
-**Hukuki duruş.** Yetkisiz istemcilerin takip edilen bir kaldırılma geçmişi var ve resmî Data API bu ürünün ihtiyaç duyduğu özellikleri (arka planda çalma, çevrimdışı kopya, oynatıcı değişikliği) yasaklıyor. Extractor GPL-3.0 gerektirdiği için lisans GPL-3.0-or-later; kaynak yayınlanır.
+**Hukuki duruş.** Yetkisiz istemcilerin takip edilen bir kaldırılma geçmişi var ve resmî Data API bu ürünün ihtiyaç duyduğu özellikleri (arka planda çalma, çevrimdışı kopya, oynatıcı değişikliği) yasaklıyor. Extractor GPL-3.0 gerektirdiği için lisans GPL-3.0 (tam olarak v3; ADR-0005); kaynak yayınlanır.
 
 **PIN'in gerçekten koruduğu şey.** "Uygulama verisini temizle" PIN'i, **kanal allowlist**'i ve **günlük bütçe**'yi sıfırlar; çocuk sonra kendi PIN'ini kurar. **İçerik kapısı, uygulamayı kullanan çocuğa karşı korur; Ayarlar'a erişebilen çocuğa karşı korumaz.** Bu sınır ürün metninde açıkça yazılmalı — yanlış güven vermek, korumamaktan kötüdür (ADR-0004).
 

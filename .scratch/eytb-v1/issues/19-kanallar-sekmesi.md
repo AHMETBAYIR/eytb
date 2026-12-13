@@ -7,7 +7,7 @@
 **Ön çalışma:** `docs/briefs/19.md` — uygulamadan önce oku (dosya haritası, kopyalanacak
 kaynak satırlarıyla, riskler, açık sorular).
 
-**Status:** ready-for-agent
+**Status:** done
 
 - [ ] Alt navigasyon **beş** sekme: `İzle` · `Kanallar` · `Geçmiş` · `Listeler` · `Ebeveyn`
       (bu ticket yalnız ikisini doldurur; Geçmiş = ticket 20, Listeler = ticket 21)

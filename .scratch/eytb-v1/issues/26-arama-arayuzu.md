@@ -7,7 +7,7 @@ verilmeyen içeriğe giden yol yok" kuralının arama tarafındaki karşılığ�
 
 **Blocked by:** 06 (indeks), 23 (profil), **29 (tam indeksleme — sayfalama onarımı)**
 
-**Status:** ready-for-agent
+**Status:** done
 
 - [ ] `İzle` başlığında arama alanı; dokununca tam ekran arama görünümü (sekme eklenmez)
 - [ ] Sorgu **yalnız yerel indekse** gider; ağ isteği **yok** (test: ağ katmanı çağrılmıyor)

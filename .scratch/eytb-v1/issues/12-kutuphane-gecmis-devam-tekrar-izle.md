@@ -7,7 +7,7 @@
 **Ön çalışma:** `docs/briefs/12.md` — uygulamadan önce oku (dosya haritası, kopyalanacak
 kaynak satırlarıyla, riskler, açık sorular).
 
-**Status:** ready-for-agent
+**Status:** done
 
 - [ ] İzleme geçmişi tutulur ve **yalnızca allowlist içindeki** videolardan oluşur
 - [ ] Konum kalıcıdır (süreç ölümünde kaybolmaz) ve oynatma 10 sn'de bir tek transaction'da yazar

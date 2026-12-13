@@ -9,7 +9,7 @@ kaçınılmaz dikişlerde.
 **Kapsam:** 16 (hız seviyeleri + altyazı) ve 28 (kalite menüsü) **bu ticket'a devredildi.**
 Ürün sahibi kararı: oynatıcı "direkt kopyası" olsun — menüler de kopyayla gelir.
 
-**Status:** ready-for-agent
+**Status:** done
 
 ## Kopya manifesti (ölçülmüş)
 
