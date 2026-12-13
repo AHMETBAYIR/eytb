@@ -40,8 +40,10 @@ import java.util.concurrent.atomic.AtomicBoolean
  * ## `RECEIVE_BOOT_COMPLETED` yok
  *
  * Android 15+: `dataSync` FGS'i boot alıcısından **başlatılamaz**. Bu yüzden indirmeler boot'ta
- * otomatik devam etmez; uygulama açıldığında `QUEUED`/`DOWNLOADING` satırlarından devam edilir
- * (`LocalLibrary.sweep` + `.part` dosyaları bunun için duruyor).
+ * otomatik devam etmez; uygulama açıldığında [LocalLibrary.recover] süreç ölümünden kalan
+ * satırları `FAILED` + "kesintiye uğradı" hâline getirir ("Yeniden dene" ile kaldığı yerden
+ * sürer) ve `.part` dosyalarını ya korur ya süpürür. Geçici ağ hataları ise burada değil
+ * `DownloadPipeline` içinde [DownloadRetryPolicy] ile 3 denemeye kadar emilir.
  *
  * ## Fail-closed başlangıç
  *

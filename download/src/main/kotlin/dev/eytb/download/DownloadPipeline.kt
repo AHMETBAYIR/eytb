@@ -72,6 +72,17 @@ data class DownloadProgress(
  * indirmede fark yaratmıyor (araştırma §"eytb için öneri": "iki `.part` dosyası sırayla
  * (veya iki paralel akışla)").
  *
+ * ## Üç aşamalı akış (parite planı P4)
+ *
+ * 1. **Ön kontrol** ([DownloadPreflight]): ilk bayttan önce iki izin toplam boyutu `0-0`
+ *    aralık sorgusuyla öğrenilir ve boş alan/üst sınır karşılaştırılır. Sığmıyorsa hiç
+ *    bayt inmez — eskiden 300 MB indirilip sonra "yer yok" deniyordu.
+ * 2. **İndirme** ([DownloadRetryPolicy]): geçici hatalar (`NETWORK`, `5xx/429`) 3 denemeye
+ *    kadar, artan beklemeyle ve **aynı `.part`** üzerinden tekrarlanır; kalıcı hatalar ve
+ *    durdurma kararları (`CANCEL`/`REVOKE`) asla tekrarlanmaz.
+ * 3. **Mux öncesi yeniden kontrol**: indirme sürerken disk dolmuş olabilir; mux tepe
+ *    tüketimi (2×) bir kez daha sorulur.
+ *
  * ## `Stop` her parça başına sorulur
  *
  * Kanal indirme sırasında allowlist'ten çıkarılırsa dosya `READY` olmamalı; bu, ADR-0001'in
@@ -95,6 +106,11 @@ class DownloadPipeline(
     private val log: (String) -> Unit = {},
     /** URL ömrü bittiğinde (403/410) yeni adres üretir; `null` → tazeleme yok. */
     private val refreshUrl: (TrackKind) -> String? = { null },
+    /**
+     * Yeniden deneme beklemesi; testte no-op. Üretimde gerçek uyku — başka bir işçi yok.
+     * Enjekte edilir çünkü 1+3 saniyelik bekleme testleri yavaşlatmamalı.
+     */
+    private val sleep: (Long) -> Unit = { Thread.sleep(it) },
 ) {
 
     fun run(
@@ -126,12 +142,48 @@ class DownloadPipeline(
         val videoPart = library.staging.part(spec.videoId.value, TrackKind.VIDEO, attempt)
         val audioPart = library.staging.part(spec.videoId.value, TrackKind.AUDIO, attempt)
 
+        val downloader = RangeDownloader(
+            http = http,
+            chunkBytes = chunkBytes,
+            freeBytes = freeBytes,
+            log = log,
+        )
+
+        val videoRequest = spec.requestFor(TrackKind.VIDEO)
+        val audioRequest = spec.requestFor(TrackKind.AUDIO)
+
+        // ---- 0) ön kontrol: ilk bayttan **önce** --------------------------------------
+        // İki `0-0` aralık sorgusu (gövde 1 bayt): toplam boyut `Content-Range`'tan gelir.
+        // Sığmıyorsa/ölçülemiyorsa tek bayt inmez; satır FAILED + Türkçe gerekçe olur ve
+        // **önceki denemenin `.part`'ları silinmez** (yer açılınca kaldığı yerden sürsün).
+        val videoProbe = probeWithRetry(downloader, videoRequest, stop)
+        val audioProbe = probeWithRetry(downloader, audioRequest, stop)
+        val freeNow = freeBytes()
+        val usedNow = library.usedBytes()
+        when (val verdict = DownloadPreflight.decide(videoProbe, audioProbe, freeNow, usedNow, maxBytes)) {
+            is DownloadPreflight.Verdict.Refused -> {
+                val failed = record.withState(DownloadState.FAILED, now()).copy(error = verdict.error)
+                library.put(failed)
+                log("ön kontrol: reddedildi — ${verdict.error}")
+                report(onProgress, failed, DownloadProgress(DownloadState.FAILED, 0, -1))
+                return failed
+            }
+
+            DownloadPreflight.Verdict.Proceed -> log(
+                "ön kontrol: video=$videoProbe ses=$audioProbe " +
+                    "gereken=${DownloadBudget.required(
+                        (videoProbe as TrackProbe.Known).total,
+                        (audioProbe as TrackProbe.Known).total,
+                    )} B boş=$freeNow B kullanım=$usedNow B sınır=$maxBytes B",
+            )
+        }
+
         // ---- 1) iki parça -------------------------------------------------------------
         record = record.withState(DownloadState.DOWNLOADING, now())
         library.put(record)
 
-        var videoTotal = -1L
-        var audioTotal = -1L
+        var videoTotal = (videoProbe as? TrackProbe.Known)?.total ?: -1L
+        var audioTotal = (audioProbe as? TrackProbe.Known)?.total ?: -1L
         var videoDone = 0L
         var audioDone = 0L
 
@@ -145,21 +197,15 @@ class DownloadPipeline(
             ),
         )
 
-        val downloader = RangeDownloader(
-            http = http,
-            chunkBytes = chunkBytes,
-            freeBytes = freeBytes,
-            log = log,
-        )
-
         for (kind in listOf(TrackKind.VIDEO, TrackKind.AUDIO)) {
             val part = if (kind == TrackKind.VIDEO) videoPart else audioPart
-            val request = spec.requestFor(kind)
+            val request = if (kind == TrackKind.VIDEO) videoRequest else audioRequest
 
-            val result = downloader.download(
-                track = request,
+            val result = downloadTrack(
+                downloader = downloader,
+                request = request,
                 part = part,
-                shouldContinue = { stop() == Stop.CONTINUE },
+                stop = stop,
                 onProgress = { written, total ->
                     if (kind == TrackKind.VIDEO) {
                         videoDone = written
@@ -229,17 +275,21 @@ class DownloadPipeline(
         }
 
         // ---- 2) yer kontrolü (mux tepe tüketimi 2×) ------------------------------------
+        // Ön kontrol ilk bayttan önce sordu; bu ikinci soru **indirme sürerken** disk
+        // dolmuş olabilir (başka bir uygulama, başka bir indirme). Reddedilirse `.part`'lar
+        // **korunur**: yer açıldıktan sonra "Yeniden dene" iki tam dosyayı 416 doğrulamasıyla
+        // geçip doğrudan mux'a gider — 600 MB'ı yeniden indirmez.
         val required = DownloadBudget.required(videoTotal, audioTotal)
         if (required == null || !library.hasRoomFor(required, freeBytes(), maxBytes)) {
-            discard(videoPart, audioPart)
             val failed = record.copy(
                 state = DownloadState.FAILED,
-                error = "yer yok: gereken ~${required ?: -1} B, boş ${freeBytes()} B, " +
-                    "kullanım ${library.usedBytes()} B / $maxBytes B",
+                error = "yer yok: mux için gereken ~${required ?: -1} B, boş ${freeBytes()} B, " +
+                    "kullanım ${library.usedBytes()} B / $maxBytes B — yer açıp yeniden dene",
                 completedAt = now(),
             )
             library.put(failed)
-            report(onProgress, failed, DownloadProgress(DownloadState.FAILED, 0, -1))
+            log("mux öncesi yer kontrolü: reddedildi — ${failed.error}")
+            report(onProgress, failed, DownloadProgress(DownloadState.FAILED, videoDone + audioDone, -1))
             return failed
         }
 
@@ -325,6 +375,107 @@ class DownloadPipeline(
         return terminal
     }
 
+    /**
+     * Boyut sorgusunu geçici hatalarda tekrarlar — aynı [DownloadRetryPolicy].
+     *
+     * `503` veren bir sunucuda kullanıcının "Yeniden dene"ye basmasını beklemek anlamsız:
+     * henüz tek bayt inmemiş, kaybedecek bir şey yok. Tükenirse ölçüm [TrackProbe.Failed]
+     * olarak döner ve ön kontrol onu **sınıfıyla** reddeder.
+     */
+    private fun probeWithRetry(
+        downloader: RangeDownloader,
+        request: RangeDownloader.TrackRequest,
+        stop: () -> Stop,
+    ): TrackProbe {
+        var attempts = 0
+        while (true) {
+            attempts++
+            val probe = downloader.probeTotal(request)
+            val failure = (probe as? TrackProbe.Failed)?.failure ?: return probe
+            if (stop() != Stop.CONTINUE) return probe
+            when (val decision = DownloadRetryPolicy.decide(failure, attempts)) {
+                DownloadRetryPolicy.Decision.GiveUp -> return probe
+                is DownloadRetryPolicy.Decision.Retry -> {
+                    log(
+                        "boyut sorgusu ${request.kind}: geçici hata $failure — " +
+                            "${decision.afterMs} ms sonra ${attempts + 1}. deneme",
+                    )
+                    if (!sleepUnlessStopped(decision.afterMs, stop)) return probe
+                }
+            }
+        }
+    }
+
+    /**
+     * Bir izi **sınırlı** yeniden denemeyle indirir ([DownloadRetryPolicy]).
+     *
+     * Devam konumu dosya boyutu olduğu için "aynı `.part` ile tekrar çağır" upstream'in
+     * "blok konumunu koruyan retry"ının birebir karşılığı: kopan bağlantıdan sonraki ilk
+     * istek `Range: bytes=<diskteki>-(...)` olur.
+     *
+     * Durdurma kararı (`CANCEL`/`REVOKE`) her şeyden önce sorulur: yeniden denemek izni
+     * geri alınmış bir indirmeyi sürdürmek, yani kapıyı atlamak olurdu (ADR-0001).
+     */
+    private fun downloadTrack(
+        downloader: RangeDownloader,
+        request: RangeDownloader.TrackRequest,
+        part: File,
+        stop: () -> Stop,
+        onProgress: (Long, Long) -> Unit,
+        refreshUrl: () -> String,
+    ): TrackDownload {
+        var attempts = 0
+        while (true) {
+            attempts++
+            val result = downloader.download(
+                track = request,
+                part = part,
+                shouldContinue = { stop() == Stop.CONTINUE },
+                onProgress = onProgress,
+                refreshUrl = refreshUrl,
+            )
+            if (result !is TrackDownload.Stopped) return result
+            if (stop() != Stop.CONTINUE) return result
+
+            if (DownloadRetryPolicy.isTransient(result.failure) &&
+                attempts >= DownloadRetryPolicy.MAX_ATTEMPTS
+            ) {
+                log("${request.kind}: ${attempts} deneme tükendi (${result.failure}) — vazgeçiliyor")
+                return result
+            }
+
+            when (val decision = DownloadRetryPolicy.decide(result.failure, attempts)) {
+                DownloadRetryPolicy.Decision.GiveUp -> return result
+                is DownloadRetryPolicy.Decision.Retry -> {
+                    log(
+                        "${request.kind}: geçici hata ${result.failure} (${result.detail}) — " +
+                            "${decision.afterMs} ms sonra ${attempts + 1}. deneme, " +
+                            "${part.length()} B diskte",
+                    )
+                    if (!sleepUnlessStopped(decision.afterMs, stop)) return result
+                }
+            }
+        }
+    }
+
+    /**
+     * Beklemeyi dilimleyerek uyur ve her dilimde durdurma kararını sorar.
+     *
+     * 3 saniyelik bir backoff, "iptal" düğmesini 3 saniye sağır bırakmamalı.
+     *
+     * @return `false` = bekleme sırasında durdurma kararı geldi.
+     */
+    private fun sleepUnlessStopped(ms: Long, stop: () -> Stop): Boolean {
+        var left = ms
+        while (left > 0L) {
+            if (stop() != Stop.CONTINUE) return false
+            val slice = minOf(BACKOFF_SLICE_MS, left)
+            sleep(slice)
+            left -= slice
+        }
+        return stop() == Stop.CONTINUE
+    }
+
     private fun fail(
         library: LocalLibrary,
         record: DownloadRecord,
@@ -360,6 +511,9 @@ class DownloadPipeline(
         library.get(videoId)?.createdAt
 
     companion object {
+        /** Backoff dilimi: iptal en fazla bu kadar bekler. */
+        private const val BACKOFF_SLICE_MS: Long = 200L
+
         /**
          * Uygulama geneli indirme üst sınırı. Araştırma §4.2: 32 GB cihazda ~5 GB
          * (≈16 video @300 MB) + pay. Ebeveyn modunda 1–10 GB arası ayarlanabilir olacak;

@@ -180,6 +180,9 @@ internal fun PlayerBottomBar(
             }
         }
 
+        // Süre bilinmiyorken şerit **belirsiz**: ray çizilir, başparmak ve dolgu yok, jest
+        // yutulur. `0f` göstermek "video başında" iddiası olurdu (`PlayerSeekPolicy`).
+        val seekable = duration > 0L
         MediaSeekBar(
             value = {
                 if (duration > 0L) {
@@ -190,6 +193,8 @@ internal fun PlayerBottomBar(
             },
             onValueChange = onScrubProgress,
             onValueChangeFinished = onScrubFinished,
+            enabled = seekable,
+            indeterminate = !seekable,
             modifier =
                 Modifier
                     .fillMaxWidth()

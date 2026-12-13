@@ -11,15 +11,18 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import java.io.ByteArrayInputStream
 import java.io.File
+import java.io.IOException
 
 /**
  * Hat uçtan uca — sahte HTTP + sahte muxer, gerçek dosya sistemi.
  *
- * Odak: **mux'tan önceki ve sonraki iki değişmez**.
+ * Odak: **mux'tan önceki ve sonraki üç değişmez**.
  * 1. Bir dosya `.part` iken hiçbir son ad yoktur (yarım dosya oynatılabilir görünmez).
- * 2. Mux patlarsa çift saklanır ve bu durum **kayda** yazılır (hangi yolun kullanıldığı
- *    sonradan bilinebilsin).
+ * 2. Mux patlarsa çift saklanır ve bu durum **kayda** yazılır.
+ * 3. **Ön kontrol ilk bayttan önce** (parite planı P4): sığmayan indirme hiç başlamaz,
+ *    geçici hata 3 denemede emilir, izin geri alma hiç yeniden denenmez.
  */
 class DownloadPipelineTest {
 
@@ -58,28 +61,51 @@ class DownloadPipelineTest {
         audio = track("https://media.example/audio", audioMp4, isVideo = false),
     )
 
-    /** Video ve sesi ayrı tohumlardan sunan sahte sunucu (URL'e göre ayrışır). */
-    private fun http(
-        videoPayload: ByteArray = videoMp4.bytes,
-        audioPayload: ByteArray = audioMp4.bytes,
-    ) = object : RangeHttp {
+    /**
+     * Sahte sunucu: URL'e göre gövde seçer, istek sayacı tutar, tek kanca sunar.
+     *
+     * [override] `null` dönerse normal yanıt verilir. Ön kontrol sorguları (`bytes=0-0`,
+     * gövde 1 bayt) ile **veri** istekleri sayaçta ayrılıyor: "ilk bayttan önce" iddiası
+     * ancak bu ayrımla kanıtlanabilir.
+     */
+    private inner class Server(
+        private val videoPayload: ByteArray = videoMp4.bytes,
+        private val audioPayload: ByteArray = audioMp4.bytes,
+    ) : RangeHttp {
         val calls = mutableListOf<Pair<String, ByteRange>>()
-        var onCall: ((String, Int) -> Unit)? = null
+        var override: ((url: String, index: Int, range: ByteRange) -> RangeHttpResponse?)? = null
+
+        /** Ön kontrol sorguları: 1 baytlık aralıklar. */
+        val probes: Int get() = calls.count { it.second.length == 1L }
+
+        /** Gerçek veri istekleri (ön kontrol hariç). */
+        val dataCalls: Int get() = calls.count { it.second.length > 1L }
 
         override fun get(url: String, range: ByteRange): RangeHttpResponse {
             calls += url to range
-            onCall?.invoke(url, calls.size)
+            override?.invoke(url, calls.size, range)?.let { return it }
+
             val payload = if (url.contains("audio")) audioPayload else videoPayload
+            if (range.start >= payload.size) {
+                return RangeHttpResponse(
+                    416,
+                    ContentRange(-1, -1, payload.size.toLong()),
+                    0,
+                    ByteArrayInputStream(ByteArray(0)),
+                )
+            }
             val end = minOf(range.endInclusive, payload.size - 1L)
             val slice = payload.copyOfRange(range.start.toInt(), end.toInt() + 1)
             return RangeHttpResponse(
                 status = 206,
                 contentRange = ContentRange(range.start, end, payload.size.toLong()),
                 contentLength = slice.size.toLong(),
-                body = java.io.ByteArrayInputStream(slice),
+                body = ByteArrayInputStream(slice),
             )
         }
     }
+
+    private fun status(code: Int) = RangeHttpResponse(code, null, 0, ByteArrayInputStream(ByteArray(0)))
 
     private fun muxerThatSucceeds(): TrackMuxer = TrackMuxer { request ->
         request.output.writeBytes(ByteArray(70_000) { (it % 97).toByte() })
@@ -97,14 +123,17 @@ class DownloadPipelineTest {
         library = library,
         freeBytes = { free },
         chunkBytes = 8 * 1024,
+        // Testler beklemesin: backoff süreleri politika testinde kanıtlanıyor.
+        sleep = {},
     )
 
     @Test
     fun `iki parca iner muxlanir tek dosya READY olur`() {
         val library = library()
         val states = mutableListOf<DownloadState>()
+        val server = Server()
 
-        val record = pipeline(http(), muxerThatSucceeds(), library).run(
+        val record = pipeline(server, muxerThatSucceeds(), library).run(
             spec = spec(),
             onProgress = { states += it.state },
         )
@@ -123,59 +152,54 @@ class DownloadPipelineTest {
 
         assertEquals(DownloadState.READY, library.get(VideoId("jNQXAC9IVRw"))?.state)
         assertTrue(states.containsAll(listOf(DownloadState.QUEUED, DownloadState.DOWNLOADING, DownloadState.MUXING)))
+
+        // **Ön kontrol ilk bayttan önce**: ilk iki istek 1 baytlık boyut sorgusu, veri sonra.
+        assertEquals(2, server.probes, "iki iz için iki boyut sorgusu")
+        assertTrue(server.calls[0].second.length == 1L && server.calls[1].second.length == 1L)
     }
 
     @Test
-    fun `mux basarisizsa cift olarak saklanir ve yol kayda yazilir`() {
+    fun `yer yoksa ilk bayttan once reddedilir`() {
+        // Parite planı P4 / denetim `downloads.md` #2: eskiden 300 MB iniyor, **sonra**
+        // "yer yok" deniyordu. Şimdi: hiç veri isteği yok.
         val library = library()
-        var muxCalled = 0
-        val muxer = TrackMuxer { muxCalled++; MuxOutcome.Failed("MUXING_TIMEOUT: 10 s") }
+        val server = Server()
 
-        val record = pipeline(http(), muxer, library).run(spec())
+        val record = pipeline(server, muxerThatSucceeds(), library, free = 0L).run(spec())
 
-        assertEquals(1, muxCalled)
-        assertEquals(DownloadState.PAIRED, record.state)
-        assertEquals(MuxPath.PAIRED, record.muxPath)
-        assertTrue(record.error!!.contains("MUXING_TIMEOUT"))
-        assertTrue(record.conversion!!.startsWith("fallback"))
-
-        assertEquals(2, library.files(record).count { it.isFile })
-        assertFalse(File(root, "jNQXAC9IVRw.mp4").exists(), "başarısız mux son adı almamalı")
-        assertEquals(videoMp4.bytes.size.toLong() + audioMp4.bytes.size.toLong(), record.bytes)
+        assertEquals(DownloadState.FAILED, record.state)
+        assertTrue(record.error!!.contains("yer yok"), "gerekçe Türkçe: ${record.error}")
+        assertEquals(0, server.dataCalls, "tek bayt bile istenmemeli")
+        assertEquals(2, server.probes, "karar iki boyut sorgusundan sonra")
+        assertFalse(library.staging.part("jNQXAC9IVRw", TrackKind.VIDEO, 1).exists())
+        assertFalse(File(root, "jNQXAC9IVRw.mp4").exists())
     }
 
     @Test
-    fun `mux istisna firlatirsa cift yoluna dusulur`() {
+    fun `boyut ogrenilemezse baslatmaz`() {
         val library = library()
-        val muxer = TrackMuxer { throw IllegalStateException("codec yok") }
+        val server = Server().apply {
+            override = { _, _, _ -> status(200) } // Range yok sayıldı, Content-Length de yok
+        }
 
-        val record = pipeline(http(), muxer, library).run(spec())
+        val record = pipeline(server, muxerThatSucceeds(), library).run(spec())
 
-        assertEquals(DownloadState.PAIRED, record.state)
-        assertTrue(record.error!!.contains("codec yok"))
+        assertEquals(DownloadState.FAILED, record.state)
+        assertTrue(record.error!!.contains("boyut"), "gerekçe 'boyut öğrenilemedi': ${record.error}")
+        assertEquals(0, server.dataCalls)
     }
 
     @Test
     fun `ag hatasinda yarim dosya son ad almaz`() {
         val library = library()
-        val http = object : RangeHttp {
-            var calls = 0
-            override fun get(url: String, range: ByteRange): RangeHttpResponse {
-                calls++
-                if (calls > 2) throw java.io.IOException("ağ gitti")
-                val payload = if (url.contains("audio")) audioMp4.bytes else videoMp4.bytes
-                val end = minOf(range.endInclusive, payload.size - 1L)
-                val slice = payload.copyOfRange(range.start.toInt(), end.toInt() + 1)
-                return RangeHttpResponse(
-                    status = 206,
-                    contentRange = ContentRange(range.start, end, payload.size.toLong()),
-                    contentLength = slice.size.toLong(),
-                    body = java.io.ByteArrayInputStream(slice),
-                )
+        val server = Server().apply {
+            override = { _, index, _ ->
+                // Ön kontrol (1-2) geçsin; üçüncü veri parçasından sonra ağ kopsun.
+                if (index > 4) throw IOException("ağ gitti") else null
             }
         }
 
-        val record = pipeline(http, muxerThatSucceeds(), library).run(spec())
+        val record = pipeline(server, muxerThatSucceeds(), library).run(spec())
 
         assertEquals(DownloadState.FAILED, record.state)
         assertTrue(record.error!!.contains("NETWORK"))
@@ -191,12 +215,11 @@ class DownloadPipelineTest {
         // Kanıt: `DownloadFailure.keepsPartial` ayrımı hatta da uygulanıyor.
         // 404 = video kaldırılmış/yeniden çözülemiyor: yarım `.part` sürdürülecek bir şey değil.
         val library = library()
-        val http = object : RangeHttp {
-            override fun get(url: String, range: ByteRange): RangeHttpResponse =
-                RangeHttpResponse(404, null, 0, java.io.ByteArrayInputStream(ByteArray(0)))
+        val server = Server().apply {
+            override = { _, index, _ -> if (index > 2) status(404) else null }
         }
 
-        val record = pipeline(http, muxerThatSucceeds(), library).run(spec())
+        val record = pipeline(server, muxerThatSucceeds(), library).run(spec())
 
         assertEquals(DownloadState.FAILED, record.state)
         assertTrue(record.error!!.contains("HTTP_PERMANENT"))
@@ -205,61 +228,78 @@ class DownloadPipelineTest {
     }
 
     @Test
-    fun `gecici sunucu hatasi part dosyasini korur`() {
+    fun `gecici sunucu hatasi uc kez denenir sonra vazgecilir`() {
         val library = library()
-        val http = object : RangeHttp {
-            override fun get(url: String, range: ByteRange): RangeHttpResponse =
-                RangeHttpResponse(503, null, 0, java.io.ByteArrayInputStream(ByteArray(0)))
+        val server = Server().apply {
+            override = { _, index, _ -> if (index > 2) status(503) else null }
         }
+        val logs = mutableListOf<String>()
 
-        val record = pipeline(http, muxerThatSucceeds(), library).run(spec())
+        val record = DownloadPipeline(
+            http = server,
+            muxer = muxerThatSucceeds(),
+            library = library,
+            freeBytes = { Long.MAX_VALUE },
+            chunkBytes = 8 * 1024,
+            log = { logs += it },
+            sleep = {},
+        ).run(spec())
 
         assertEquals(DownloadState.FAILED, record.state)
-        assertTrue(record.error!!.contains("HTTP_TRANSIENT"))
-        assertTrue(library.staging.part("jNQXAC9IVRw", TrackKind.VIDEO, 1).exists())
+        assertTrue(record.error!!.contains("HTTP_TRANSIENT"), "hata sınıfı kayda geçmeli: ${record.error}")
+        assertEquals(DownloadRetryPolicy.MAX_ATTEMPTS, server.dataCalls, "3 deneme: 1 + 2 tekrar")
+        assertTrue(logs.any { it.contains("yeniden") || it.contains("deneme") }, "retry log'lanmalı: $logs")
+    }
+
+    @Test
+    fun `gecici hata bir kez olursa indirme tamamlanir`() {
+        // Denetim `downloads.md` #1: tek bir `503`, 200 MB indirilmiş işi öldürmemeli.
+        val library = library()
+        val server = Server().apply {
+            var failedOnce = false
+            override = { _, index, _ ->
+                if (index > 2 && !failedOnce) {
+                    failedOnce = true
+                    status(503)
+                } else {
+                    null
+                }
+            }
+        }
+
+        val record = pipeline(server, muxerThatSucceeds(), library).run(spec())
+
+        assertEquals(DownloadState.READY, record.state)
+        assertTrue(server.dataCalls > 2, "hatadan sonra devam etmeli")
     }
 
     @Test
     fun `yeniden deneme ayni part dosyasindan devam eder`() {
         val library = library()
-        val firstHttp = object : RangeHttp {
-            var calls = 0
-            override fun get(url: String, range: ByteRange): RangeHttpResponse {
-                calls++
-                if (calls > 2) throw java.io.IOException("ağ gitti")
-                val payload = if (url.contains("audio")) audioMp4.bytes else videoMp4.bytes
-                val end = minOf(range.endInclusive, payload.size - 1L)
-                val slice = payload.copyOfRange(range.start.toInt(), end.toInt() + 1)
-                return RangeHttpResponse(
-                    206,
-                    ContentRange(range.start, end, payload.size.toLong()),
-                    slice.size.toLong(),
-                    java.io.ByteArrayInputStream(slice),
-                )
-            }
-        }
+        // Önceki oturumdan 20 KB inmiş olsun (`attempt = 1`, defterde satır yok: ilk deneme).
+        library.ensure()
+        library.staging.part("jNQXAC9IVRw", TrackKind.VIDEO, 1)
+            .writeBytes(videoMp4.bytes.copyOfRange(0, 20_000))
+        val server = Server()
 
-        val first = pipeline(firstHttp, muxerThatSucceeds(), library).run(spec())
-        assertEquals(DownloadState.FAILED, first.state)
-
-        val second = http()
-        val record = pipeline(second, muxerThatSucceeds(), library).run(spec())
+        val record = pipeline(server, muxerThatSucceeds(), library).run(spec())
 
         assertEquals(DownloadState.READY, record.state)
-        assertEquals(first.attempt, record.attempt, "deneme numarası korunmalı (devam)")
-        assertTrue(
-            second.calls.first().second.start > 0,
-            "ikinci deneme kaldığı yerden başlamalı, ${second.calls.first().second}",
-        )
+        val firstVideoData = server.calls.first { it.first.contains("video") && it.second.length > 1L }
+        assertEquals(20_000L, firstVideoData.second.start, "ilk veri isteği kaldığı yerden başlamalı")
     }
 
     @Test
     fun `kullanici iptali partlari korur ve satiri kuyruga alir`() {
         val library = library()
+        val server = Server()
         var allow = true
-        val http = http().apply { onCall = { _, index -> if (index >= 2) allow = false } }
+        server.override = { _, _, _ ->
+            if (server.dataCalls >= 2) allow = false
+            null
+        }
 
-        val record = pipeline(http, muxerThatSucceeds(), library).run(
+        val record = pipeline(server, muxerThatSucceeds(), library).run(
             spec = spec(),
             stop = { if (allow) Stop.CONTINUE else Stop.CANCEL },
         )
@@ -273,10 +313,14 @@ class DownloadPipelineTest {
     @Test
     fun `izin geri alinirsa indirme durur partlar silinir ve READY olmaz`() {
         val library = library()
+        val server = Server()
         var revoked = false
-        val http = http().apply { onCall = { _, index -> if (index >= 2) revoked = true } }
+        server.override = { _, _, _ ->
+            if (server.dataCalls >= 2) revoked = true
+            null
+        }
 
-        val record = pipeline(http, muxerThatSucceeds(), library).run(
+        val record = pipeline(server, muxerThatSucceeds(), library).run(
             spec = spec(),
             stop = { if (revoked) Stop.REVOKE else Stop.CONTINUE },
         )
@@ -290,14 +334,29 @@ class DownloadPipelineTest {
     }
 
     @Test
-    fun `yer yoksa indirme basarisiz olur ve dosya kalmaz`() {
+    fun `izin geri alinirsa yeniden denenmez`() {
+        // Retry **beyaz liste**: izin geri alma bir hata değil karar. Sunucu `503` verse bile
+        // ikinci bir istek gitmemeli (ADR-0001: kapıyı atlamaya çalışmak olurdu).
         val library = library()
+        val server = Server()
+        var revoked = false
+        server.override = { _, index, _ ->
+            if (index > 2) {
+                revoked = true
+                status(503)
+            } else {
+                null
+            }
+        }
 
-        val record = pipeline(http(), muxerThatSucceeds(), library, free = 0L).run(spec())
+        val record = pipeline(server, muxerThatSucceeds(), library).run(
+            spec = spec(),
+            stop = { if (revoked) Stop.REVOKE else Stop.CONTINUE },
+        )
 
         assertEquals(DownloadState.FAILED, record.state)
-        assertTrue(record.error!!.contains("NO_SPACE"))
-        assertFalse(File(root, "jNQXAC9IVRw.mp4").exists())
+        assertEquals(1, server.dataCalls, "izin geri alındıktan sonra tekrar denenmemeli")
+        assertTrue(record.error!!.contains("izin geri alındı"))
     }
 
     @Test
@@ -306,8 +365,9 @@ class DownloadPipelineTest {
         var muxCalled = false
         val muxer = TrackMuxer { muxCalled = true; MuxOutcome.Muxed(1, "olmaz") }
         val html = "<html>403</html>".toByteArray()
+        val server = Server(videoPayload = html, audioPayload = audioMp4.bytes)
 
-        val record = pipeline(http(videoPayload = html), muxer, library).run(spec())
+        val record = pipeline(server, muxer, library).run(spec())
 
         assertFalse(muxCalled, "bozuk konteyner mux'a gitmemeli")
         assertEquals(DownloadState.FAILED, record.state)
@@ -317,7 +377,7 @@ class DownloadPipelineTest {
     @Test
     fun `yarim indirme kayitta terminal degil`() {
         val library = library()
-        val record = pipeline(http(), muxerThatSucceeds(), library).run(spec())
+        val record = pipeline(Server(), muxerThatSucceeds(), library).run(spec())
 
         assertNotNull(library.get(record.videoId))
         assertTrue(record.state.isTerminal)

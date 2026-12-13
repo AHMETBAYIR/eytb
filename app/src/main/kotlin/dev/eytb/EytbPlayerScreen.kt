@@ -56,10 +56,13 @@ import androidx.media3.common.Tracks
 import androidx.media3.session.MediaController
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
+import dev.eytb.playback.PlayAction
 import dev.eytb.playback.Playback
 import dev.eytb.playback.PlaybackOutcome
 import dev.eytb.playback.PlaybackRuntime
+import dev.eytb.playback.PlayerSeekPolicy
 import dev.eytb.playback.QualitySwitch
+import dev.eytb.playback.SeekTarget
 import dev.eytb.ui.flow.ui.components.shared.BrightnessOverlay
 import dev.eytb.ui.flow.ui.components.shared.VolumeOverlay
 import dev.eytb.ui.flow.ui.components.shared.playbackSpeedLabel
@@ -250,6 +253,10 @@ internal fun EytbPlayerScreen(
     var buffering by remember { mutableStateOf(true) }
     var durationMs by remember { mutableLongStateOf(0L) }
     var positionMs by remember { mutableLongStateOf(0L) }
+    // **Oynatıcının kendi durumu** (`Player.STATE_*`): "bitti mi" tahmini değil, kararı bu
+    // veriyor (`PlayerSeekPolicy.ended`). 250 ms'lik yoklamada tazeleniyor — `Player.Listener`
+    // da olurdu ama bu ekran zaten dört alanı aynı yerden okuyor.
+    var playbackState by remember { mutableIntStateOf(Player.STATE_IDLE) }
     var tracks by remember { mutableStateOf<Tracks?>(null) }
     // Metin izleri düz liste: seçicideki satır (`SubtitleOption.index`) ile aynı sırada.
     val subtitleTracks = remember(tracks) { textTracksOf(tracks) }
@@ -306,6 +313,7 @@ internal fun EytbPlayerScreen(
         while (true) {
             isPlaying = player.isPlaying
             val state = player.playbackState
+            playbackState = state
             buffering = state == Player.STATE_BUFFERING || state == Player.STATE_IDLE
             durationMs = player.duration.coerceAtLeast(0L)
             if (!scrubbing) positionMs = player.currentPosition.coerceAtLeast(0L)
@@ -374,15 +382,60 @@ internal fun EytbPlayerScreen(
         showVolume = false
     }
 
+    /**
+     * Mutlak seek — **politikadan geçerek** (`PlayerSeekPolicy.seekTarget`).
+     *
+     * Eski hâli `targetMs.coerceIn(0L, durationMs)` idi: süre bilinmiyorken (`0`) hedef
+     * her zaman **0** oluyordu, yani şeride dokunmak videoyu başa sarıyordu (denetim
+     * `player-core.md` #5). Şimdi süre bilinmiyorsa istek **yutulur**.
+     */
     fun seekTo(targetMs: Long) {
         val player = controller ?: return
-        val target = targetMs.coerceIn(0L, durationMs.coerceAtLeast(0L))
-        player.seekTo(target)
-        positionMs = target
-        interactionTick++
+        when (val target = PlayerSeekPolicy.seekTarget(targetMs, durationMs)) {
+            SeekTarget.Ignore -> {
+                interactionTick++
+                return
+            }
+
+            is SeekTarget.Position -> {
+                player.seekTo(target.positionMs)
+                positionMs = target.positionMs
+                interactionTick++
+            }
+        }
     }
 
     fun seekBy(deltaMs: Long) = seekTo(positionMs + deltaMs)
+
+    /**
+     * Oynat/duraklat — **bitmiş videoda baştan başlatır**.
+     *
+     * Media3'te `play()` yalnız `setPlayWhenReady(true)`; `STATE_ENDED`'da iç motor iş
+     * üretmiyor, yani düğme ölü kalıyordu (`player-ui.md` #1). Ürün kuralı: bitmiş video
+     * baştan başlar — `seekTo(0)` + `play()`.
+     */
+    fun playOrReplay() {
+        val player = controller ?: return
+        val ended = PlayerSeekPolicy.ended(
+            playbackState = player.playbackState,
+            isPlaying = player.isPlaying,
+            positionMs = player.currentPosition,
+            durationMs = player.duration,
+        )
+        when (PlayerSeekPolicy.playAction(ended = ended, isPlaying = player.isPlaying)) {
+            PlayAction.Pause -> player.pause()
+            PlayAction.Play -> player.play()
+            PlayAction.Restart -> {
+                // Konum **yerelde** de sıfırlanıyor: 250 ms'lik yoklama gelene kadar
+                // şerit eski uçta kalmasın. `playbackState` bilinçli olarak yazılmıyor —
+                // `MediaController` durumu oturumdan alıyor, burada taklit etmek yalan olurdu.
+                player.seekTo(0L)
+                player.play()
+                positionMs = 0L
+            }
+        }
+        interactionTick++
+    }
 
     fun applySpeed(next: Float) {
         val player = controller ?: return
@@ -652,10 +705,8 @@ internal fun EytbPlayerScreen(
 
     val actions =
         PlayerControlActions(
-            onPlayPause = {
-                controller?.let { player -> if (player.isPlaying) player.pause() else player.play() }
-                interactionTick++
-            },
+            // Bitişte "baştan oynat" dalı dahil tek karar yeri (`PlayerSeekPolicy`).
+            onPlayPause = { playOrReplay() },
             onSkipBack = { seekBy(-SKIP_MS) },
             onSkipForward = { seekBy(SKIP_MS) },
             onBack = onBack,
@@ -771,12 +822,7 @@ internal fun EytbPlayerScreen(
                                 when {
                                     offset.x < third -> seekBy(-SKIP_MS)
                                     offset.x > third * 2 -> seekBy(SKIP_MS)
-                                    else -> {
-                                        controller?.let { player ->
-                                            if (player.isPlaying) player.pause() else player.play()
-                                        }
-                                        interactionTick++
-                                    }
+                                    else -> playOrReplay()
                                 }
                             },
                         )
@@ -850,7 +896,13 @@ internal fun EytbPlayerScreen(
 
                 PlayerTransportControls(
                     isPlaying = isPlaying,
-                    hasEnded = !isPlaying && durationMs > 0L && positionMs >= durationMs - 1_000L,
+                    hasEnded =
+                        PlayerSeekPolicy.ended(
+                            playbackState = playbackState,
+                            isPlaying = isPlaying,
+                            positionMs = positionMs,
+                            durationMs = durationMs,
+                        ),
                     showBufferingSpinner = buffering,
                     actions = actions,
                     modifier = Modifier.align(Alignment.Center),
@@ -878,12 +930,17 @@ internal fun EytbPlayerScreen(
                     ),
                     actions = actions,
                     onScrubProgress = { fraction ->
-                        scrubbing = true
-                        positionMs = (fraction * durationMs).toLong()
+                        // Süre bilinmiyorken şerit belirsiz çiziliyor (`PlayerBottomBar`)
+                        // ve sürüklenemiyor; yine de savunma: `fraction * 0 = 0` yazıp
+                        // konumu başa almayalım.
+                        if (durationMs > 0L) {
+                            scrubbing = true
+                            positionMs = (fraction * durationMs).toLong()
+                        }
                     },
                     onScrubFinished = {
                         scrubbing = false
-                        controller?.seekTo(positionMs)
+                        seekTo(positionMs)
                         interactionTick++
                     },
                     modifier = Modifier.align(Alignment.BottomCenter).systemBarsPadding(),

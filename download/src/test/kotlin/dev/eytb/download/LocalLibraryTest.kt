@@ -147,6 +147,65 @@ class LocalLibraryTest {
         assertFalse(deleted.contains(resumable))
         assertTrue(resumable.exists())
     }
+
+    @Test
+    fun `acilista asili satir FAILED olur ve yarim dosya korunur`() {
+        // Denetim `downloads.md` #3: süreç ölürse satır `DOWNLOADING` kalıyordu — ne devam
+        // eden ne de "Yeniden dene" gösteren bir satır. Şimdi kurtarılabilir hata olur.
+        val library = LocalLibrary(root)
+        library.put(record(state = DownloadState.DOWNLOADING, path = null))
+        val part = library.staging.part("vid1", TrackKind.VIDEO, 1).apply { writeBytes(ByteArray(4096)) }
+
+        val recovered = library.recover()
+
+        assertEquals(1, recovered.size)
+        val row = library.get(video)!!
+        assertEquals(DownloadState.FAILED, row.state)
+        assertEquals(DownloadRecovery.INTERRUPTED_ERROR, row.error)
+        assertTrue(part.exists(), "kaldığı yerden sürmek için `.part` korunmalı")
+
+        // Süpürme onu **hemen** silmemeli: satır artık `FAILED`, yani 7 gün kuralı işler.
+        library.sweep(maxAgeMs = 1000)
+        assertTrue(part.exists(), "sürdürülecek dosya yaşı yüzünden hemen silinmemeli")
+    }
+
+    @Test
+    fun `acilista yarim dosya yoksa mux artigi da silinir`() {
+        val library = LocalLibrary(root)
+        library.put(record(state = DownloadState.MUXING, path = null))
+        val muxPart = library.staging.muxPart("vid1", 1).apply { writeBytes(ByteArray(1024)) }
+
+        library.recover()
+
+        assertEquals(DownloadState.FAILED, library.get(video)!!.state)
+        assertFalse(muxPart.exists(), "yarım mux çıktısı sürdürülemez: hemen silinir")
+    }
+
+    @Test
+    fun `kuyruktaki satir toparlamada dokunulmaz`() {
+        // Kuyruk meşru bir bekleme (kullanıcı iptali / FGS zaman aşımı) ve `.part`
+        // "Devam et" için duruyor; onu `FAILED` yapmak yanlış olurdu.
+        val library = LocalLibrary(root)
+        library.put(record(state = DownloadState.QUEUED, path = null))
+        val part = library.staging.part("vid1", TrackKind.VIDEO, 1).apply { writeBytes(ByteArray(4096)) }
+
+        assertTrue(library.recover().isEmpty())
+        assertEquals(DownloadState.QUEUED, library.get(video)!!.state)
+        assertTrue(part.exists())
+    }
+
+    @Test
+    fun `iptal edilen indirme silinince yarim dosya da gider`() {
+        // "Ya sürdürülür ya süpürülür": iptal `.part`'ı **korur** (yeniden başlatmak 200 MB'ı
+        // çöpe atmak olurdu), ama satır silinince geriye tek bayt kalmaz.
+        val library = LocalLibrary(root)
+        library.put(record(state = DownloadState.QUEUED, path = null))
+        val part = library.staging.part("vid1", TrackKind.VIDEO, 1).apply { writeBytes(ByteArray(4096)) }
+
+        assertTrue(part.exists(), "iptal sonrası devam edilebilmeli")
+        assertTrue(library.delete(video))
+        assertFalse(part.exists(), "satır silinince yarım dosya da gitmeli")
+    }
 }
 
 /**

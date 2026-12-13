@@ -67,6 +67,14 @@ fun MediaSeekBar(
     onValueChangeFinished: (() -> Unit)? = null,
     interactionSource: MutableInteractionSource = remember { MutableInteractionSource() },
     bufferedValue: Float = 0f,
+    /**
+     * Süre bilinmiyor (canlı yayın, henüz hazırlanmamış akış): ray çizilir, **başparmak ve
+     * dolgu çizilmez** ve jestler yutulur. `value()` yok sayılır.
+     *
+     * Neden ayrı bayrak: `value = 0f` ile göstermek "video başında" demek olurdu; süre
+     * bilinmiyorken oynatıcı tampondadır ve konum hakkında hiçbir şey bilmiyoruz.
+     */
+    indeterminate: Boolean = false,
 ) {
     val primaryColor = MaterialTheme.colorScheme.primary
     val thumbFillColor = MaterialTheme.colorScheme.surface
@@ -87,7 +95,7 @@ fun MediaSeekBar(
     // `Slider(state = …)` aşırı yüklemesi `onValueChange` almıyor, bu yüzden değer tabanlı
     // aşırı yükleme kullanılıyor: 250 ms'lik tick, 3 dp'lik bir çubuğu yeniden çizmek için
     // yeterince ucuz (`currentPosition` saniyede dört kez yazılıyor).
-    val fraction = value().coerceIn(0f, 1f)
+    val fraction = if (indeterminate) 0f else value().coerceIn(0f, 1f)
 
     Box(
         modifier = modifier.fillMaxWidth().height(ExpandedRowHeight),
@@ -97,10 +105,10 @@ fun MediaSeekBar(
         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
             Slider(
                 value = fraction,
-                onValueChange = onValueChange,
-                onValueChangeFinished = onValueChangeFinished,
+                onValueChange = { if (!indeterminate) onValueChange(it) },
+                onValueChangeFinished = if (indeterminate) null else onValueChangeFinished,
                 modifier = Modifier.fillMaxWidth(),
-                enabled = enabled,
+                enabled = enabled && !indeterminate,
                 interactionSource = interactionSource,
                 colors = SliderDefaults.colors(thumbColor = thumbFillColor),
                 track = { state ->
@@ -119,30 +127,32 @@ fun MediaSeekBar(
                     }
                 },
                 thumb = {
-                    Box(
-                        modifier =
-                            Modifier
-                                .size(ThumbSize)
-                                .graphicsLayer {
-                                    scaleX = if (isInteracting) 1.25f else 1f
-                                    scaleY = if (isInteracting) 1.25f else 1f
-                                }.drawBehind {
-                                    if (isInteracting) {
-                                        drawCircle(
-                                            color = thumbStateLayerColor,
-                                            radius = 16.dp.toPx(),
-                                        )
-                                    }
-                                },
-                        contentAlignment = Alignment.Center,
-                    ) {
+                    if (!indeterminate) {
                         Box(
                             modifier =
                                 Modifier
-                                    .matchParentSize()
-                                    .background(thumbFillColor, CircleShape)
-                                    .border(3.dp, primaryColor, CircleShape),
-                        )
+                                    .size(ThumbSize)
+                                    .graphicsLayer {
+                                        scaleX = if (isInteracting) 1.25f else 1f
+                                        scaleY = if (isInteracting) 1.25f else 1f
+                                    }.drawBehind {
+                                        if (isInteracting) {
+                                            drawCircle(
+                                                color = thumbStateLayerColor,
+                                                radius = 16.dp.toPx(),
+                                            )
+                                        }
+                                    },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Box(
+                                modifier =
+                                    Modifier
+                                        .matchParentSize()
+                                        .background(thumbFillColor, CircleShape)
+                                        .border(3.dp, primaryColor, CircleShape),
+                            )
+                        }
                     }
                 },
             )

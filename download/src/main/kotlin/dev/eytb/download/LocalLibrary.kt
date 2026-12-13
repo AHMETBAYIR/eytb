@@ -50,7 +50,6 @@ class LocalLibrary(
         val path = record.muxPath ?: return emptyList()
         return staging.playableFiles(record.videoId.value, path)
     }
-
     /** Kaydın oynatılabilir **tek** dosyası (yalnızca `MUXED` için); yoksa `null`. */
     fun muxedFile(record: DownloadRecord): File? =
         if (record.muxPath == MuxPath.MUXED) staging.final(record.videoId.value) else null
@@ -105,12 +104,46 @@ class LocalLibrary(
     }
 
     /**
+     * **Açılış toparlaması** (parite planı P4, denetim `downloads.md` #3).
+     *
+     * Süreç ölürse satır `DOWNLOADING`/`MUXING` kalıyordu: terminal olmadığı için `.part`
+     * "canlı" sayılıyor, 7 günlük yaş kuralı hiç işlemiyor ve satırda "Devam et" düğmesi
+     * bile görünmüyordu (`DownloadRow.canStart` yalnız `FAILED`/kuyruktakine bakıyor).
+     *
+     * Karar saf: [DownloadRecovery]. Burada yalnız **uygulanıyor**: satır `FAILED` +
+     * Kurtarılabilir hata metni olur, sonra ya `.part`'lar korunur (yeniden deneme kaldığı
+     * yerden sürer) ya da **hemen** silinir — "yarım dosya + devam edilemez satır" yan yana
+     * kalmaz (7 gün beklemek anlamsız: o satırı kimse sürdürmeyecek).
+     *
+     * Mux artığı (`.mp4.part`) her iki hâlde de silinir: `Transformer` yarım çıktıyı
+     * sürdüremez, mux her zaman baştan çalışır.
+     *
+     * @return kurtarılan satırlar (çağıran log'lar).
+     */
+    fun recover(): List<DownloadRecord> {
+        ensure()
+        val recovered = ArrayList<DownloadRecord>()
+        all().forEach { record ->
+            val id = record.videoId.value
+            val parts = staging.partsOf(id)
+            val resumable = parts.any { it.isFile && it.length() > 0L && !it.name.endsWith(MUX_PART_SUFFIX) }
+            val plan = DownloadRecovery.plan(record, hasResumablePart = resumable, now = now())
+                ?: return@forEach
+            records.put(plan.record)
+            runCatching { staging.muxPart(id, record.attempt).delete() }
+            if (!plan.keepParts) parts.forEach { runCatching { it.delete() } }
+            recovered += plan.record
+        }
+        return recovered
+    }
+
+    /**
      * Açılışta artık temizliği: sahibi ölmüş `.part` dosyaları.
      *
      * "Canlı" sayılan tek şey: kaydı **terminal olmayan** (kuyrukta / indiriyor / muxlıyor)
-     * bir videoya ait `.part` dosyası. Onun dışındakiler 7 günden sonra silinir — süreç
-     * öldürülüp yeniden başlatıldığında `DOWNLOADING` satırı `QUEUED`'a çekilir ve indirme
-     * kaldığı yerden sürer (araştırma §"eytb için öneri", açılış davranışı).
+     * bir videoya ait `.part` dosyası. Onun dışındakiler 7 günden sonra silinir. Süreç
+     * ölümünden kalan satırlar önce [recover] ile `FAILED` + "kesintiye uğradı" hâline
+     * getirilir; parçaları [DownloadRecovery] kararına göre ya korunur ya silinir.
      */
     fun sweep(maxAgeMs: Long = StagingArea.DEFAULT_MAX_AGE_MS): List<File> {
         ensure()
@@ -124,5 +157,10 @@ class LocalLibrary(
             maxAgeMs = maxAgeMs,
             isLive = { file -> resumable.any { id -> file.name.startsWith("$id.") } },
         )
+    }
+
+    private companion object {
+        /** Mux artığının son eki — [StagingArea.muxPart] ile aynı (`<id>.<n>.mp4.part`). */
+        const val MUX_PART_SUFFIX = ".mp4.part"
     }
 }

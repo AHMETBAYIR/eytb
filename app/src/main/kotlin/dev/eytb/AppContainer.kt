@@ -305,7 +305,8 @@ class AppContainer(private val context: Context) {
      *
      * Tembel: ilk erişim `installDownloads()` (init) ya da indirme durumunu soran arayüz.
      * Aynı profil için **tek** örnek: ikinci bir `LocalLibrary` iki ayrı defter demek olurdu.
-     * Yarım dosya süpürmesi ([LocalLibrary.sweep]) kütüphane ilk açıldığında bir kez.
+     * Kesinti toparlaması ([LocalLibrary.recover]) ve yarım dosya süpürmesi
+     * ([LocalLibrary.sweep]) kütüphane ilk açıldığında bir kez.
      */
     private val libraries = HashMap<ProfileId, LocalLibrary>()
 
@@ -328,6 +329,16 @@ class AppContainer(private val context: Context) {
             libraries.getOrPut(profile) {
                 LocalLibrary(AndroidDownloads.profileRoot(context, profile)).also { library ->
                     library.ensure()
+                    // **Açılış toparlaması** (parite planı P4): süreç ölümünden kalan
+                    // `DOWNLOADING`/`MUXING` satırları `FAILED` + "kesintiye uğradı" olur;
+                    // yarım dosya ya sürdürülür ya **hemen** süpürülür — asılı satır kalmaz.
+                    val recovered = library.recover()
+                    if (recovered.isNotEmpty()) {
+                        android.util.Log.i(
+                            "EytbApp",
+                            "kesintiden kurtarılan indirme: ${recovered.map { "${it.videoId.value}=${it.state}" }}",
+                        )
+                    }
                     val swept = library.sweep()
                     if (swept.isNotEmpty()) {
                         android.util.Log.i("EytbApp", "süpürülen yarım indirme: ${swept.map { it.name }}")
@@ -414,7 +425,8 @@ class AppContainer(private val context: Context) {
      * veriliyor, yani `GatedContentSource`.
      *
      * Uygulamaya özel kök dizin: depolama izni istemez (`:download/AndroidDownloads`),
-     * `sweep()` yarım kalan `.part` dosyalarını açılışta temizler.
+     * [LocalLibrary.recover]/[LocalLibrary.sweep] açılışta asılı satırları ve yarım dosyaları
+     * toparlar.
      *
      * ## Neden profil değişiminde **yeniden** kuruluyor
      *

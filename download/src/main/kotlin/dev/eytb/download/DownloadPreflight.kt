@@ -1,0 +1,132 @@
+package dev.eytb.download
+
+/**
+ * Bir parçanın toplam boyutu — **ilk bayttan önce** sorulan sorunun cevabı.
+ *
+ * `RangeDownloader.probeTotal` üretiyor: tek bir `bytes=0-0` isteği (gövde 1 bayt) ve
+ * `Content-Range: bytes 0-0/N` başlığı. Üç hâl, üç ayrı sonuç: boyut biliniyor, sunucu
+ * boyut **bildirmedi**, ya da istek **düştü** (sınıfı belli bir hata ile).
+ *
+ * Ayrım önemli: "404 aldım" ile "boyut vermedi" aynı kullanıcı mesajını hak etmiyor
+ * (denetim `downloads.md` #9'un ruhu: hata sınıfı tahminle değil, gelen yanıttan).
+ */
+sealed interface TrackProbe {
+
+    data class Known(val total: Long) : TrackProbe
+
+    /** Sunucu yanıt verdi ama boyutu söylemedi (ör. `200` + `Content-Length` yok). */
+    data object Unknown : TrackProbe
+
+    /** İstek düştü: ağ, `5xx/429`, ya da kalıcı bir ret. */
+    data class Failed(val failure: DownloadFailure, val detail: String) : TrackProbe
+}
+
+/**
+ * İndirme **başlamadan** verilen tek karar: "bu iş bu cihaza sığar mı?"
+ *
+ * ## Neden gerekli (denetim `downloads.md` #2)
+ *
+ * Kontrol eskiden `DownloadPipeline`ın **sonunda**, iki iz de indikten sonra yapılıyordu:
+ * 300 MB indirilip sonra "yer yok" deniyor, üstelik `NO_SPACE` yarım dosyayı siliyordu.
+ * Harcanan bant genişliği ve indirilen baytlar tamamen çöpe gidiyordu. Upstream
+ * (NewPipe `DownloadDialog.java:845-852`) seçilen akışın boyutunu **başlamadan** boş alanla
+ * karşılaştırıp hiç başlatmıyor.
+ *
+ * ## Neden ayrı sınıf
+ *
+ * Karar saf aritmetik + metin: `StatFs` yok, ağ yok, dosya sistemi yok. Çağıran boyutları
+ * (ölçülmüş [TrackProbe]) ve boş alanı **veriyor**. Yani "yer yok" reddi emülatörsüz, tek
+ * satırlık bir testle kanıtlanabiliyor.
+ *
+ * ## Neden fail-closed
+ *
+ * Boyut bilinmiyorsa `Proceed` **denmez** (`DownloadBudget.required` `null` → "ölçemiyorsan
+ * başlatma"). Sunucunun boyut vermemesi geçici bir durum olabilir: satır `FAILED` olur,
+ * kullanıcı "Yeniden dene"ye basar ve ölçüm o zaman tutabilir. Sığmayan bir indirmeyi
+ * başlatıp 300 MB sonra durdurmak, ölçemediğimizde hiç başlamamaktan kesin olarak kötü.
+ */
+object DownloadPreflight {
+
+    /** Karar. [Refused.error] **kullanıcıya gösterilen** cümledir (kayda yazılır). */
+    sealed interface Verdict {
+
+        /** Yer var: ilk bayt istenebilir. */
+        data object Proceed : Verdict
+
+        /** Başlamadan reddedildi: `FAILED` satırı + [error]. */
+        data class Refused(val error: String) : Verdict
+    }
+
+    /**
+     * @param video video parçasının ölçümü.
+     * @param audio ses parçasının ölçümü.
+     * @param freeBytes cihazda kalan boş alan (`StatFs`), indirme kökü için.
+     * @param usedBytes kütüphanede **diskte** duran indirme boyutu (`LocalLibrary.usedBytes`).
+     * @param maxBytes uygulama geneli üst sınır.
+     */
+    fun decide(
+        video: TrackProbe,
+        audio: TrackProbe,
+        freeBytes: Long,
+        usedBytes: Long,
+        maxBytes: Long,
+    ): Verdict {
+        // Ölçüm düştüyse: sınıfı söyle (kalıcı ret ile ağ kopması aynı cümleyi hak etmiyor).
+        (video as? TrackProbe.Failed)?.let { return Verdict.Refused("${it.failure}: ${it.detail}") }
+        (audio as? TrackProbe.Failed)?.let { return Verdict.Refused("${it.failure}: ${it.detail}") }
+
+        if (video !is TrackProbe.Known || audio !is TrackProbe.Known) {
+            return Verdict.Refused("indirme boyutu öğrenilemedi (sunucu boyut bildirmedi) — tekrar dene")
+        }
+
+        // Mux tepe tüketimi (`DownloadBudget`: ham çift + çıktı = 2×).
+        val required = DownloadBudget.required(video.total, audio.total)
+            ?: return Verdict.Refused(
+                "indirme boyutu geçersiz (video ${formatBytes(video.total)}, " +
+                    "ses ${formatBytes(audio.total)}) — tekrar dene",
+            )
+
+        // Üst sınır: **sessizce bir şey silinmez** (ADR-0006). Yalnız söylenir.
+        if (usedBytes + required > maxBytes) {
+            return Verdict.Refused(
+                "yer yok: gereken ~${formatBytes(required)}, " +
+                    "kullanılan ${formatBytes(usedBytes)} / sınır ${formatBytes(maxBytes)} — " +
+                    "önce bir indirme sil",
+            )
+        }
+
+        // Boş alan: tepe tüketim **ve** alt sınır (`DownloadBudget.MIN_FREE_BYTES`).
+        val needed = maxOf(required, DownloadBudget.MIN_FREE_BYTES)
+        if (freeBytes < needed) {
+            return Verdict.Refused(
+                "yer yok: gereken ~${formatBytes(needed)} (mux payı dahil), " +
+                    "boş ${formatBytes(freeBytes)} — yer açıp tekrar dene",
+            )
+        }
+
+        return Verdict.Proceed
+    }
+
+    /**
+     * Bayt → okunur boyut, Türkçe ondalık **virgül** (`612,4 MB`).
+     *
+     * `:app`'teki `DownloadRowText.formatBytes` ile aynı dil; bilinçli olarak kopyalanmış
+     * küçük bir fonksiyon: `:download` `:app`'e bağımlı olamaz (modül yönü tek).
+     */
+    fun formatBytes(bytes: Long): String {
+        if (bytes <= 0L) return "0 B"
+        if (bytes < 1024L) return "$bytes B"
+        val kb = bytes / 1024.0
+        if (kb < 1024.0) return "${oneDecimal(kb)} kB"
+        val mb = kb / 1024.0
+        if (mb < 1024.0) return "${oneDecimal(mb)} MB"
+        return "${oneDecimal(mb / 1024.0)} GB"
+    }
+
+    private fun oneDecimal(value: Double): String {
+        val rounded = kotlin.math.round(value * 10).toLong()
+        val whole = rounded / 10
+        val rest = rounded % 10
+        return if (rest == 0L) "$whole" else "$whole,$rest"
+    }
+}

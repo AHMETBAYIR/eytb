@@ -45,6 +45,17 @@ class StagingArea(val root: File) {
     fun muxPart(videoId: String, attempt: Int): File = File(tmp, "$videoId.$attempt.mp4.part")
 
     /**
+     * `.tmp/` içinde bu videoya ait **bütün** yarım dosyalar (mux artığı dahil).
+     *
+     * Açılış toparlaması "ya sürdür ya süpür" kararını buna dayandırıyor: süpürülecekse
+     * geriye tek bir bayt kalmamalı ([LocalLibrary.recover]).
+     */
+    fun partsOf(videoId: String): List<File> =
+        tmp.listFiles()
+            ?.filter { it.isFile && it.name.startsWith("$videoId.") && it.name.endsWith(PART_SUFFIX) }
+            .orEmpty()
+
+    /**
      * Mux başarılı olduğunda hedef: `<videoId>.mp4`. Bu ad **yoksa oynatılabilir yerel
      * kopya da yoktur** — tek yetki kaynağı budur.
      */

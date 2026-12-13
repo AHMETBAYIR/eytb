@@ -63,7 +63,7 @@ enum class DownloadFailure {
     /** İnen baytlar MP4 değil (ftyp/moov/sidx yok) — mux'a gönderilmez. */
     CONTAINER,
 
-    /** Disk dolu. `.part` silinir (araştırma §4.2). */
+    /** Disk dolu. Yarım dosya **korunur**: yer açıldıktan sonra kaldığı yerden sürer. */
     NO_SPACE,
 
     /** Yerel yazma hatası. */
@@ -73,9 +73,18 @@ enum class DownloadFailure {
     CANCELLED,
     ;
 
-    /** `.part` korunmalı mı? Yalnızca **geçici** hatalarda: devam edilebilir bir indirme var. */
+    /**
+     * `.part` korunmalı mı? Geçici hatalarda ve **yer yok**ta: her ikisinde de yarım dosya
+     * sürdürülebilir bir indirmedir.
+     *
+     * `NO_SPACE` burada `true` (parite planı P4): eskiden siliniyordu, yani "disk doldu"
+     * diyen bir hata indirilen 300 MB'ı da atıyordu. Yer açmak kullanıcının işi; açtıktan
+     * sonra "Yeniden dene" kaldığı yerden devam eder. Aynı gerekçe:
+     * `DownloadRetryPolicy` `NO_SPACE`i **yeniden denemez** (yer açılmadan düzelmez),
+     * ama silmez de.
+     */
     val keepsPartial: Boolean
-        get() = this == NETWORK || this == HTTP_TRANSIENT || this == CANCELLED
+        get() = this == NETWORK || this == HTTP_TRANSIENT || this == CANCELLED || this == NO_SPACE
 }
 
 sealed interface TrackDownload {
@@ -122,6 +131,51 @@ class RangeDownloader(
     private val reserveBytes: Long = DownloadBudget.MIN_FREE_BYTES,
     private val log: (String) -> Unit = {},
 ) {
+
+    /**
+     * Bir parçanın **toplam** boyutunu öğrenir — ilk bayttan önce, ucuz yolla.
+     *
+     * Tek bir `bytes=0-0` isteği gider (gövde 1 bayt) ve `Content-Range: bytes 0-0/N`
+     * başlığından `N` okunur. Sunucu `Range`i yok sayıp `200` dönerse `Content-Length`
+     * zaten toplam boyuttur; ikisi de yoksa `null` — çağıran "ölçemedim" diye davranır
+     * (`DownloadPreflight` fail-closed).
+     *
+     * Neden burada: aralık ayrıştırma ve taşıyıcı sözleşmesi ([RangeHttp]) bu sınıfta;
+     * ikinci bir HTTP yolu açmak, "ikinci doğruluk kaynağı" demek olurdu.
+     *
+     * @return ölçüm; bilinmiyorsa [TrackProbe.Unknown], istek düştüyse [TrackProbe.Failed].
+     */
+    fun probeTotal(track: TrackRequest): TrackProbe {
+        val response = try {
+            http.get(track.url, ByteRange(0, 0))
+        } catch (e: IOException) {
+            log("boyut sorgusu düştü (${track.kind}): ${e.javaClass.simpleName}: ${e.message}")
+            return TrackProbe.Failed(DownloadFailure.NETWORK, "${e.javaClass.simpleName}: ${e.message}")
+        }
+
+        response.use { res ->
+            return when (res.status) {
+                206 -> res.contentRange?.total?.takeIf { it > 0L }
+                    ?.let { TrackProbe.Known(it) }
+                    ?: TrackProbe.Unknown
+
+                200 -> res.contentLength.takeIf { it > 0L }
+                    ?.let { TrackProbe.Known(it) }
+                    ?: TrackProbe.Unknown
+
+                // 5xx/429 geçici, diğerleri kalıcı — indiricinin sınıflandırmasıyla aynı.
+                in 500..599, 429 -> {
+                    log("boyut sorgusu HTTP ${res.status} (${track.kind}) — geçici")
+                    TrackProbe.Failed(DownloadFailure.HTTP_TRANSIENT, "HTTP ${res.status}")
+                }
+
+                else -> {
+                    log("boyut sorgusu HTTP ${res.status} (${track.kind})")
+                    TrackProbe.Failed(DownloadFailure.HTTP_PERMANENT, "HTTP ${res.status}")
+                }
+            }
+        }
+    }
 
     /**
      * `part`'a, `track`'ın aralıklarıyla indirir. Dosya varsa **kaldığı yerden devam eder**.
