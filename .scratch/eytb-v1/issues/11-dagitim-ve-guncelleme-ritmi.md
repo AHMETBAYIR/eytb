@@ -4,7 +4,7 @@
 
 **Blocked by:** 01 (canary), ve pratikte diğer ticket'lar olgunlaştıkça
 
-**Status:** done (bir açık: F-Droid ekran görüntüsü seti — aşağıdaki yoruma bakınız)
+**Status:** backlog — **ürün sahibi erteledi**, mekanizma hazır bekliyor.
 
 **Yapıldı:** İmzalı APK artık üretilebiliyor ve imza kanıtlandı. `signing.gradle.kts` (repo
 kökü) anahtarı ortamdan okur, yoksa release'i **imzasız** bırakıp tek satır loglar; yanlış
@@ -103,3 +103,18 @@ içindeki `AuthorName`, `WebSite`, `SourceCode`, `Repo`, `Binaries` ve `Builds.c
 `android.aapt2FromMavenOverride` olmadan derlenmeli (runbook §1.1/§2), yoksa F-Droid'in
 yeniden derlemesiyle bayt-eşleşmez. İmza anahtarı bugün hâlâ değiştirilebilir (hiç
 yayınlanmadı); ilk indirmeden sonra parmak izi kalıcıdır.
+
+
+## Durum: ertelendi ama mekanizma hazır
+
+Zincirin 11. aşaması, erteleme kararından **önce** başlamıştı ve imzalama altyapısını kurdu:
+
+- `signing.gradle.kts` (repo kökü): anahtarı **ortamdan** okur (`EYTB_KEYSTORE`,
+  `EYTB_KEYSTORE_PASSWORD` …); parola yoksa release'i **imzasız** bırakır ve tek satır loglar.
+  Yani bugün `assembleRelease` çalışır, hiçbir şey imzalanmaz — istenen davranış bu.
+- Anahtar depo **dışında**: `~/.eytb-keys/eytb-release.jks` (+ `passwords.env`, repo'da değil).
+  Repoda hiçbir parola yok (ölçüldü).
+- Runbook: `docs/release/signing.md` · sürüm notları: `docs/release-runbook.md`.
+
+**Yapılması gereken tek şey (senin):** üretim için kendi anahtarını koy ve parolayı ortam
+değişkenine ver. Ondan önce burada yapılacak iş yok.

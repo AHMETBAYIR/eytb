@@ -5,7 +5,7 @@ kodu kopyala."* İki popup, ikisi de Flow'dan **kod olarak** kopyalanır — tas
 
 **Blocked by:** 07 (feed), 09 (indirme hattı), 23 (profil)
 
-**Status:** ready-for-agent
+**Status:** done (cihazda doğrulandı — aşağıdaki yoruma bakınız)
 
 ## A. Uzun basma — hızlı eylemler
 
