@@ -42,6 +42,10 @@ object VideoCardDefaults {
  * `uploadedLabel` was added for ticket 19: a channel page lists one channel's videos, so the
  * channel name is redundant there and the *date* is the useful second line. The feed still
  * passes `null` for it (its metadata line is `channel · date` once ticket 13 lands).
+ *
+ * `trailing` eklendi (ticket 21): akışta "listeye ekle" için **görünür** bir yol gerekiyor
+ * ve künye satırını çizen tek yer bu kart. Varsayılanı `null`, yani diğer çağrı yerleri
+ * değişmiyor.
  */
 @Composable
 fun MediaVideoCard(
@@ -52,6 +56,7 @@ fun MediaVideoCard(
     modifier: Modifier = Modifier,
     contentDescription: String? = null,
     uploadedLabel: String? = null,
+    trailing: (@Composable () -> Unit)? = null,
 ) {
     VideoCardStacked(
         video = video,
@@ -61,5 +66,6 @@ fun MediaVideoCard(
         onClick = onClick,
         modifier = modifier,
         contentDescription = contentDescription,
+        trailing = trailing,
     )
 }

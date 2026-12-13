@@ -5,6 +5,8 @@
  */
 package dev.eytb.ui.flow.ui.components.videoplayer.settings
 
+import dev.eytb.ui.flow.ui.components.shared.FlowGlyphs
+
 import androidx.compose.runtime.Composable
 import dev.eytb.ui.flow.ui.components.shared.FlowNavRow
 import dev.eytb.ui.flow.ui.components.shared.FlowRowGroup
@@ -52,6 +54,7 @@ internal fun PlayerSettingsMainPage(
     FlowRowGroup {
         FlowNavRow(
             title = "Kalite",
+            leadingIcon = FlowGlyphs.Hd,
             trailingText = qualityResolution ?: "Otomatik",
             shape = flowRowGroupShape(0, VIDEO_ROWS),
             onClick = { onNavigateToPage(PlayerSettingsPage.Quality) },
@@ -62,12 +65,14 @@ internal fun PlayerSettingsMainPage(
     FlowRowGroup {
         FlowNavRow(
             title = "Oynatma Hızı",
+            leadingIcon = FlowGlyphs.Speed,
             trailingText = playbackSpeedLabel(playerState.playbackSpeed),
             shape = flowRowGroupShape(0, PLAYBACK_ROWS),
             onClick = { onNavigateToPage(PlayerSettingsPage.Speed) },
         )
         FlowSwitchRow(
             title = "Videoyu döngüye al",
+            leadingIcon = FlowGlyphs.Repeat,
             checked = playerState.isLooping,
             shape = flowRowGroupShape(1, PLAYBACK_ROWS),
             onCheckedChange = onLoopToggle,

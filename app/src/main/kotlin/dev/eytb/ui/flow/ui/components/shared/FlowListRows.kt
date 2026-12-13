@@ -203,6 +203,9 @@ fun FlowSwitchRow(
     }
 }
 
+/** Bölüm etiketi turuncusu — `docs/design/flow-player-reference.md` (örneklenmiş). */
+private val SectionHeaderColor = androidx.compose.ui.graphics.Color(0xFFE8834F)
+
 /** The section label above a group of [FlowSelectionRow]/[FlowNavRow]/[FlowSwitchRow]s. */
 @Composable
 fun FlowSectionHeader(
@@ -213,7 +216,9 @@ fun FlowSectionHeader(
         text = text,
         style = MaterialTheme.typography.labelLarge,
         fontWeight = FontWeight.SemiBold,
-        color = MaterialTheme.colorScheme.primary,
+        // Referans görüntüde bölüm etiketleri turuncu (#E8834F); Flow'un koyu paletinde
+        // `primary` kırmızı olduğu için bu tek yer bilinçli olarak sabit renk kullanıyor.
+        color = SectionHeaderColor,
         modifier = modifier.padding(SectionHeaderPadding),
     )
 }

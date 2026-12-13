@@ -1,0 +1,389 @@
+package dev.eytb
+
+import android.util.Log
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import dev.eytb.gate.ContentDenied
+import dev.eytb.gate.UploadsCursor
+import dev.eytb.gate.VideoSummary
+import dev.eytb.gate.uploadedAtText
+import dev.eytb.policy.ChannelId
+import dev.eytb.ui.flow.ui.components.channel.ChannelRow
+import dev.eytb.ui.flow.ui.components.shared.FlowEmptyState
+import dev.eytb.ui.flow.ui.components.shared.animateMediaListItem
+import dev.eytb.ui.flow.ui.components.shared.FlowLoadingIndicator
+import dev.eytb.ui.flow.ui.screens.channel.ChannelPageState
+import dev.eytb.ui.flow.ui.screens.channel.ChannelScreen
+import java.time.Instant
+import java.time.ZoneId
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+private const val TAG = "EytbChannels"
+
+/** Kanal satırı için tek istek: son videonun **anı** yeter (tarih + künye ondan türüyor). */
+private const val LATEST_PROBE_MAX = 1
+
+/**
+ * **Kanallar sekmesi** — kanal allowlist'i, satır satır.
+ *
+ * ## Veri yolu (ADR-0001)
+ *
+ * Liste **tek kaynaktan** okunur: [AppContainer.allowlist] (yani `ParentStore`). Kanalın
+ * son videosu `AppContainer.content.latestUploads` ile, kanal sayfası
+ * `AppContainer.content.channelUploads` ile gelir — ikisi de [dev.eytb.gate.GatedContentSource]
+ * üzerinden geçer. Bu dosya **yeni bir içerik yolu açmıyor**: kart dokunuşu mevcut
+ * oynatıcıya (`Screen.Player` → `EytbPlayerScreen` → kapı) gidiyor.
+ *
+ * ## Kanal çıkarılınca liste anında güncellenir
+ *
+ * `revision` okunuyor: ebeveyn bir kanalı çıkarınca `AppContainer.removeChannel` onu
+ * artırır, `remember(revision)` + `LaunchedEffect(revision)` yeniden çalışır.
+ *
+ * ## Çevrimdışı
+ *
+ * İki katman: (1) satırlar önce [ChannelSnapshotStore]'daki **son bilinen anlık
+ * görüntüden** çizilir, yani liste ağ olmadan da doludur; (2) tazeleme başarısız olursa
+ * listenin üstüne tek satırlık uyarı düşer, liste **kaybolmaz**. Kanal sayfası ise ağ
+ * hatasında çökmez: tek satır hata + "Yeniden dene" (`ChannelPageState`).
+ *
+ * ## Satırdaki sayılar
+ *
+ * Ad, "son video 2 gün önce" ve "bugün 45 dk". **Abone sayısı ve görüntüleme yok** (ürün
+ * kararı, `docs/design/v1-screens.md` §D). Ticket 19'un istediği "o kanaldan izlenen video
+ * sayısı" **yazılmıyor**: eytb'de kalıcı izleme geçmişi henüz yok (ticket 12/20), yani o
+ * sayının gerçek bir kaynağı yok — olmayan bir sayıyı göstermek, projenin "uydurma veri
+ * yazılmaz" kuralını (`VideoSummary.uploadedAt` KDoc'u) bozar. Onun yerine **defterde
+ * gerçekten duran** kanal başına dakika gösteriliyor (`AppContainer.usageToday`).
+ */
+@Composable
+internal fun ChannelsTab(
+    container: AppContainer,
+    onOpenChannel: (ChannelId, String) -> Unit,
+    onSelectTab: (EytbTab) -> Unit,
+) {
+    val revision = container.revision
+    val channels = remember(revision) { container.allowlist() }
+    val now = rememberNow(container)
+
+    var rows by remember { mutableStateOf<List<ChannelRowState>>(emptyList()) }
+    var loading by remember { mutableStateOf(false) }
+    var stale by remember { mutableStateOf(false) }
+    var lastFetchedAt by remember { mutableStateOf<Instant?>(null) }
+    var refresh by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(revision, refresh) {
+        // 1) Anında: son bilinen anlık görüntü. Ağ yoksa liste yine de dolu açılır.
+        rows = channels.map { id -> snapshotRow(container, id) }
+        lastFetchedAt = channels.mapNotNull { container.channelSnapshots.fetchedAt(it) }.maxOrNull()
+        stale = false
+
+        if (channels.isEmpty()) {
+            loading = false
+            return@LaunchedEffect
+        }
+
+        loading = true
+        // Kanal başına ayrı: bir kanalın hatası diğer satırları düşürmesin (feed ile aynı kural).
+        // Anlık görüntü **IO thread'inde** yazılıyor: `commit()` fsync yapar, arayüz
+        // thread'inde çağırmak kare düşürür.
+        val fetchedAt = container.now()
+        val fetched = withContext(Dispatchers.IO) {
+            channels.map { id ->
+                val result = runCatching { container.content.latestUploads(id, max = LATEST_PROBE_MAX) }
+                result.onSuccess { uploads ->
+                    container.channelSnapshots.record(
+                        channel = id,
+                        lastVideoAt = uploads.firstOrNull()?.uploadedAt,
+                        fetchedAt = fetchedAt,
+                    )
+                }
+                id to result
+            }
+        }
+
+        val fresh = LinkedHashMap<ChannelId, Instant?>()
+        var failures = 0
+        for ((id, result) in fetched) {
+            if (result.isFailure) {
+                failures++
+                Log.w(TAG, "kanal tazelenemedi: ${id.value}", result.exceptionOrNull())
+            }
+            fresh[id] = result.getOrNull()?.firstOrNull()?.uploadedAt
+        }
+
+        rows = channels.map { id ->
+            ChannelRowState(
+                channelId = id,
+                name = container.channelName(id) ?: id.value,
+                // Tazeleme başarısız olduysa **anlık görüntüye düşülür**: satır künyesini
+                // kaybetmez, yalnızca "ne zaman görüldü" bilgisi eskide kalır.
+                lastVideoAt = fresh[id] ?: container.channelSnapshots.lastVideoAt(id),
+                watchedToday = container.usageToday().perChannel[id],
+            )
+        }
+        lastFetchedAt = if (failures == 0) fetchedAt else lastFetchedAt
+        stale = failures > 0
+        loading = false
+    }
+
+    EytbScreenScaffold(
+        title = "Kanallar",
+        tab = EytbTab.Channels,
+        onSelect = onSelectTab,
+        actions = { EytbBudgetChip(remainingMinutes = container.usageToday().remaining?.value) },
+    ) {
+        Column(modifier = Modifier.fillMaxSize()) {
+            if (channels.isNotEmpty()) {
+                ChannelListStrip(
+                    channelCount = channels.size,
+                    stale = stale,
+                    lastFetchedAt = lastFetchedAt,
+                    now = now,
+                    loading = loading,
+                    onRefresh = { refresh++ },
+                )
+            }
+
+            when {
+                loading && rows.isEmpty() -> FlowLoadingIndicator()
+
+                channels.isEmpty() -> FlowEmptyState(
+                    title = "Henüz kanal yok",
+                    subtitle = "Çocuk modunda hiçbir video görünmez. Ebeveyn modunu açıp " +
+                        "izlenecek kanalları ekle.",
+                    action = {
+                        OutlinedButton(onClick = { onSelectTab(EytbTab.Parent) }) {
+                            Text("Ebeveyn modu")
+                        }
+                    },
+                )
+
+                else -> LazyColumn(modifier = Modifier.fillMaxSize()) {
+                    items(rows, key = { it.channelId.value }) { row ->
+                        ChannelRow(
+                            name = row.name,
+                            avatarUrl = null,
+                            supportingText = supportingTextOf(row, now),
+                            onClick = { onOpenChannel(row.channelId, row.name) },
+                            modifier = animateMediaListItem(),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Listenin üst şeridi: "3 kanal · son güncelleme 12 dk önce" + "Yenile"; ağ yoksa
+ * "son bilinen liste (çevrimdışı)" — ve yaş **korunur** (ticket 13 ile aynı kural).
+ *
+ * Yaş `:gate`'in `uploadedAtText`'inden (ticket 22): feed'in tazelik şeridi ile aynı
+ * merdiven, aynı sözcükler. İki sekme aynı soruyu aynı kelimelerle cevaplasın.
+ *
+ * Uyarı metni **tek cümle** ve suçlayıcı değil (`docs/design/v1-screens.md` §0.2).
+ */
+@Composable
+private fun ChannelListStrip(
+    channelCount: Int,
+    stale: Boolean,
+    lastFetchedAt: Instant?,
+    now: Instant,
+    loading: Boolean,
+    onRefresh: () -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(
+            text =
+                buildString {
+                    append("$channelCount kanal")
+                    if (stale) append("$DOT son bilinen liste (çevrimdışı)")
+                    uploadedAtText(lastFetchedAt, now)?.let {
+                        append("$DOT son güncelleme $it")
+                    }
+                },
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            modifier = Modifier.weight(1f),
+        )
+        TextButton(onClick = onRefresh, enabled = !loading) {
+            Text(if (loading) "Yükleniyor" else "Yenile")
+        }
+    }
+}
+
+/** Satır künyesi: "son video 2 gün önce · bugün 45 dk". Bilinmeyen parça yazılmaz. */
+private fun supportingTextOf(row: ChannelRowState, now: Instant): String? {
+    val lastVideo = row.lastVideoAt?.let {
+        "son video " + uploadedAtText(it, now, ZoneId.systemDefault())
+    }
+    val watched = row.watchedToday?.value?.takeIf { it > 0L }?.let { "bugün $it dk" }
+    return listOfNotNull(lastVideo, watched).joinToString(DOT).ifEmpty { null }
+}
+
+/** A snapshot-only row: everything the cache knows, no network. */
+private fun snapshotRow(container: AppContainer, id: ChannelId): ChannelRowState =
+    ChannelRowState(
+        channelId = id,
+        name = container.channelName(id) ?: id.value,
+        lastVideoAt = container.channelSnapshots.lastVideoAt(id),
+        watchedToday = container.usageToday().perChannel[id],
+    )
+
+private data class ChannelRowState(
+    val channelId: ChannelId,
+    val name: String,
+    val lastVideoAt: Instant?,
+    val watchedToday: dev.eytb.policy.Minutes?,
+)
+
+// ---------------------------------------------------------------- kanal sayfası
+
+/**
+ * Kanal videoları sayfası: yükleme, ilk sayfa, "daha fazla", hata + yeniden dene.
+ *
+ * Sayfalama `UploadsCursor` ile yürür (sayfa numarası yok: kaynak continuation token'ı
+ * kullanıyor). Tüm okumalar `AppContainer.content` üzerinden, yani kapıdan geçer.
+ */
+@Composable
+internal fun ChannelVideosRoute(
+    container: AppContainer,
+    channelId: ChannelId,
+    channelName: String,
+    onBack: () -> Unit,
+    onSelectTab: (EytbTab) -> Unit,
+    onOpenVideo: (VideoSummary) -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    val now = rememberNow(container)
+
+    var state by remember(channelId) { mutableStateOf<ChannelPageState>(ChannelPageState.Loading) }
+    var cursor by remember(channelId) { mutableStateOf<UploadsCursor?>(null) }
+    var attempt by remember(channelId) { mutableIntStateOf(0) }
+
+    LaunchedEffect(channelId, attempt) {
+        state = ChannelPageState.Loading
+        cursor = null
+        val result = withContext(Dispatchers.IO) {
+            runCatching { container.content.channelUploads(channelId, cursor = null) }
+        }
+        state =
+            result.fold(
+                onSuccess = { page ->
+                    cursor = page.next
+                    ChannelPageState.Loaded(
+                        videos = page.items,
+                        hasMore = page.next != null,
+                    )
+                },
+                onFailure = { error ->
+                    Log.w(TAG, "kanal açılamadı: ${channelId.value}", error)
+                    ChannelPageState.Failed(errorLine(container, error))
+                },
+            )
+    }
+
+    ChannelScreen(
+        channelName = channelName,
+        avatarUrl = null,
+        state = state,
+        now = now,
+        onBack = onBack,
+        onSelectTab = onSelectTab,
+        onRetry = { attempt++ },
+        onLoadMore = {
+            val loaded = state as? ChannelPageState.Loaded
+            val next = cursor
+            if (loaded != null && next != null && !loaded.loadingMore) {
+                state = loaded.copy(loadingMore = true, error = null)
+                scope.launch {
+                    val result = withContext(Dispatchers.IO) {
+                        runCatching { container.content.channelUploads(channelId, cursor = next) }
+                    }
+                    state =
+                        result.fold(
+                            onSuccess = { page ->
+                                cursor = page.next
+                                loaded.copy(
+                                    videos = loaded.videos + page.items,
+                                    hasMore = page.next != null,
+                                    loadingMore = false,
+                                )
+                            },
+                            onFailure = { error ->
+                                Log.w(TAG, "sonraki sayfa alınamadı: ${channelId.value}", error)
+                                loaded.copy(loadingMore = false, error = errorLine(container, error))
+                            },
+                        )
+                }
+            }
+        },
+        onVideoClick = onOpenVideo,
+        watchProgress = { video -> watchProgressOf(video) },
+        accessibilityLabel = { video ->
+            listOfNotNull(
+                video.title,
+                uploadedAtText(video.uploadedAt, now, ZoneId.systemDefault()),
+                formatDuration(video.durationSeconds).takeUnless { it == "--:--" },
+            ).joinToString(", ")
+        },
+    )
+}
+
+/**
+ * Hata metni — **tek cümle**, ham istisna metni yok (`docs/design/v1-screens.md` §4).
+ *
+ * Kapı reddi ayrı cümle: ret bir ağ hatası gibi görünmemeli (aynı ayrım oynatıcıda da var).
+ */
+private fun errorLine(container: AppContainer, error: Throwable): String =
+    when (error) {
+        is ContentDenied -> refusalText(error.reason, container.window())
+        else -> "Kanal yüklenemedi. Bağlantını denetle."
+    }
+
+// --------------------------------------------------------------------- zaman
+
+/**
+ * "2 gün önce" çağrıldığı ana göre değişir: ekran açıkken metin yaşlanmalı, yoksa
+ * "12 dk önce" yazısı bir saat sonra hâlâ "12 dk önce" der. 30 sn feed ile aynı ritim.
+ */
+@Composable
+private fun rememberNow(container: AppContainer): Instant {
+    var now by remember { mutableStateOf(container.now()) }
+    LaunchedEffect(container) {
+        while (true) {
+            delay(30_000L)
+            now = container.now()
+        }
+    }
+    return now
+}

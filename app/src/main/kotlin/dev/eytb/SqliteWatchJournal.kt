@@ -1,0 +1,167 @@
+package dev.eytb
+
+import android.content.ContentValues
+import android.content.Context
+import android.database.sqlite.SQLiteDatabase
+import android.database.sqlite.SQLiteOpenHelper
+import dev.eytb.playback.WatchJournal
+import dev.eytb.playback.WatchRow
+import dev.eytb.policy.ChannelId
+import dev.eytb.policy.ProfileId
+import dev.eytb.policy.VideoId
+
+/**
+ * [WatchJournal]'ın SQLite uyarlaması — **tek satır = tek gerçek**.
+ *
+ * ## Neden SQLite, neden Room değil
+ *
+ * `SqliteBudgetJournal`'ın gerekçesinin aynısı: `:app`'te Room yok (yalnız `:index-room`'da)
+ * ve Room'un buradaki tek getirisi olan "tek transaction" platformun `SQLiteDatabase`'iyle
+ * zaten var. Burada tek satır **tek `INSERT OR REPLACE`** ile yazılıyor: konum ile
+ * başlık/süre asla ayrı düşemez (ticket 12 §3 "tek transaction").
+ *
+ * ## Şema (v1 — dosya yeni, göç yok)
+ *
+ * ```
+ * watch_history(profile_id, video_id, channel_id, title, duration_ms, position_ms, updated_at_ms)
+ *   PRIMARY KEY (profile_id, video_id)
+ *   INDEX watch_recent (profile_id, updated_at_ms DESC)
+ * ```
+ *
+ * Alan kararları `WatchRow` KDoc'unda: URL yok, thumbnail yok, `finished` bayrağı yok
+ * (bitirme = `position_ms = duration_ms`), `is_short` yok (güvenilir biçimde bilinmiyor).
+ * `updated_at_ms` **güvenilir saat**tir: \"en son yarıda kalan\" sırası cihaz saatiyle
+ * oynanarak bozulmamalı.
+ *
+ * ## Fail-closed
+ *
+ * Okuma/yazma hataları burada yutulmaz ama **yukarıya fırlatılır**; kararı çağıran verir
+ * ([dev.eytb.playback.WatchStore] okuma hatasında **boş** geçmiş kabul eder — \"bilinmiyor
+ * ama göster\" yok). Bu sınıf hatayı gizleyip boş liste döndürseydi, \"geçmişim kayboldu\"
+ * ile \"geçmiş okunamadı\" aynı görünürdü.
+ *
+ * ## Göç notu
+ *
+ * Dosya yeni olduğu için `onCreate` v1 şemasını `profile_id` ile doğuruyor. Gelecekte bir
+ * göç gerekirse desen `SqliteBudgetJournal.onUpgrade`: **rename + kopyala, asla drop** —
+ * drop, çocuğun geçmişini silmek olurdu.
+ */
+class SqliteWatchJournal(context: Context) :
+    SQLiteOpenHelper(context.applicationContext, DB_NAME, null, DB_VERSION), WatchJournal {
+
+    override fun onCreate(db: SQLiteDatabase) {
+        db.execSQL(
+            "CREATE TABLE $TABLE_WATCH (" +
+                "profile_id TEXT NOT NULL, " +
+                "video_id TEXT NOT NULL, " +
+                "channel_id TEXT NOT NULL, " +
+                "title TEXT NOT NULL, " +
+                "duration_ms INTEGER NOT NULL, " +
+                "position_ms INTEGER NOT NULL, " +
+                "updated_at_ms INTEGER NOT NULL, " +
+                "PRIMARY KEY (profile_id, video_id))",
+        )
+        db.execSQL(
+            "CREATE INDEX $INDEX_RECENT ON $TABLE_WATCH (profile_id, updated_at_ms DESC)",
+        )
+    }
+
+    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        // v1'den başka sürüm yok. Gelecekteki göç burada açıkça yazılır (rename + kopyala).
+    }
+
+    override fun rows(): List<WatchRow> {
+        val rows = ArrayList<WatchRow>()
+        readableDatabase.query(
+            TABLE_WATCH,
+            COLUMNS,
+            null,
+            null,
+            null,
+            null,
+            "updated_at_ms DESC",
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                rows += cursor.toRow()
+            }
+        }
+        return rows
+    }
+
+    override fun write(row: WatchRow) {
+        val values = ContentValues().apply {
+            put("profile_id", row.profile.value)
+            put("video_id", row.video.value)
+            put("channel_id", row.channel.value)
+            put("title", row.title)
+            put("duration_ms", row.durationMs)
+            put("position_ms", row.positionMs)
+            put("updated_at_ms", row.updatedAtMs)
+        }
+        // Çakışmada REPLACE: (profil, video) birincil anahtar, yani satır sayısı artmaz.
+        writableDatabase.insertWithOnConflict(
+            TABLE_WATCH,
+            null,
+            values,
+            SQLiteDatabase.CONFLICT_REPLACE,
+        )
+    }
+
+    override fun count(profile: ProfileId): Int =
+        readableDatabase.rawQuery(
+            "SELECT COUNT(*) FROM $TABLE_WATCH WHERE profile_id = ?",
+            arrayOf(profile.value),
+        ).use { cursor -> if (cursor.moveToFirst()) cursor.getInt(0) else 0 }
+
+    override fun deleteProfile(profile: ProfileId) {
+        writableDatabase.delete(TABLE_WATCH, "profile_id = ?", arrayOf(profile.value))
+    }
+
+    /** Tek satır: `(profil, video)` birincil anahtarın yarısı kadar silme. */
+    override fun delete(profile: ProfileId, video: VideoId) {
+        writableDatabase.delete(
+            TABLE_WATCH,
+            "profile_id = ? AND video_id = ?",
+            arrayOf(profile.value, video.value),
+        )
+    }
+
+    /**
+     * **Geçmişi temizle** — yalnız bu profilin satırları.
+     *
+     * `DELETE FROM watch_history WHERE profile_id = ?`; dosya adı `eytb_watch.db`, yani
+     * bütçe tabloları (`eytb_budget.db`) bu bağlantıda **hiç yok**. "Geçmişi temizle bütçeyi
+     * sıfırlamaz" iddiası bir dikkat meselesi değil, şema ayrılığıdır.
+     */
+    override fun clear(profile: ProfileId) {
+        writableDatabase.delete(TABLE_WATCH, "profile_id = ?", arrayOf(profile.value))
+    }
+
+    private fun android.database.Cursor.toRow(): WatchRow =
+        WatchRow(
+            profile = ProfileId(getString(0)),
+            video = VideoId(getString(1)),
+            channel = ChannelId(getString(2)),
+            title = getString(3),
+            durationMs = getLong(4),
+            positionMs = getLong(5),
+            updatedAtMs = getLong(6),
+        )
+
+    private companion object {
+        const val DB_NAME = "eytb_watch.db"
+        const val DB_VERSION = 1
+        const val TABLE_WATCH = "watch_history"
+        const val INDEX_RECENT = "watch_recent"
+
+        val COLUMNS = arrayOf(
+            "profile_id",
+            "video_id",
+            "channel_id",
+            "title",
+            "duration_ms",
+            "position_ms",
+            "updated_at_ms",
+        )
+    }
+}

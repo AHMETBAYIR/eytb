@@ -61,6 +61,10 @@ dependencies {
     implementation(project(":gate"))
     implementation(project(":data-extractor"))
 
+    // Yerel oynatma listeleri (ticket 21): saf veri modeli + kurallar. SQLite uyarlaması
+    // burada (`SqlitePlaylistStore`); `:lists` Android görmez, bu yüzden JVM testli.
+    implementation(project(":lists"))
+
     // PIN doğrulama, deneme merdiveni ve yeniden kilitlenme kuralları (ADR-0004).
     // `:auth` Android'siz saf Kotlin; buradaki tek işi SharedPreferences adaptörü.
     implementation(project(":auth"))

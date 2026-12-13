@@ -166,11 +166,11 @@ private enum class Step { Set, Confirm }
  * hiç çalışmaz.
  */
 @Composable
-fun PinGateScreen(
+internal fun PinGateScreen(
     container: AppContainer,
     onUnlocked: () -> Unit,
     onCancel: () -> Unit,
-    onWatchTab: () -> Unit = onCancel,
+    onSelectTab: (EytbTab) -> Unit = { onCancel() },
 ) {
     val session = container.session
 
@@ -208,7 +208,7 @@ fun PinGateScreen(
     EytbScreenScaffold(
         title = "Ebeveyn modu",
         tab = EytbTab.Parent,
-        onSelect = { if (it == EytbTab.Watch) onWatchTab() },
+        onSelect = onSelectTab,
     ) {
         Column(
             modifier =

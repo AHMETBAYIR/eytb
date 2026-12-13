@@ -20,6 +20,8 @@ import dev.eytb.download.TransformerTrackMuxer
 import dev.eytb.policy.AllowList
 import dev.eytb.policy.BudgetLedger
 import dev.eytb.policy.PolicyEngine
+import dev.eytb.policy.Profile
+import dev.eytb.policy.ProfileId
 import dev.eytb.policy.TrustedClock
 import dev.eytb.policy.VideoId
 import java.io.File
@@ -117,9 +119,14 @@ internal object DownloadProbe {
     private fun rebuildEngine() {
         engine.set(
             PolicyEngine(
-                allowList = allowList,
-                schedule = ParentSeed.schedule(),
-                budget = ParentSeed.budget(),
+                profile = Profile(
+                    id = ProfileId.DEFAULT,
+                    name = "Probe",
+                    position = 0,
+                    allowList = allowList,
+                    budget = ParentSeed.budget(),
+                    window = ParentSeed.window(),
+                ),
                 ledger = ledger,
                 // `bootNow` verilmiyor: bu probe yalnızca debug. Üretimde (AppContainer)
                 // `Settings.Global.BOOT_COUNT` geçiliyor; güvenilir saat aynı.

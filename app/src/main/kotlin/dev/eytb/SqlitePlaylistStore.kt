@@ -1,0 +1,358 @@
+package dev.eytb
+
+import android.content.ContentValues
+import android.content.Context
+import android.database.sqlite.SQLiteDatabase
+import android.database.sqlite.SQLiteOpenHelper
+import dev.eytb.lists.Playlist
+import dev.eytb.lists.PlaylistId
+import dev.eytb.lists.PlaylistItem
+import dev.eytb.lists.PlaylistRules
+import dev.eytb.lists.PlaylistStore
+import dev.eytb.policy.ChannelId
+import dev.eytb.policy.ProfileId
+import dev.eytb.policy.VideoId
+
+/**
+ * [PlaylistStore]'un SQLite uyarlaması — **ayrı dosya**, gerçek göç, açık yabancı anahtar.
+ *
+ * ## Neden `eytb-index.db` değil, `eytb_playlists.db`
+ *
+ * `eytb-index.db` `fallbackToDestructiveMigration` ile **silinebilir**
+ * (`EytbIndexDatabase.kt`): oradaki veri yeniden üretilebilir bir indeks. Kullanıcı verisi
+ * (bütçe, geçmiş, listeler) oraya konmaz — bütçe de bu yüzden ayrı dosyada
+ * (`SqliteBudgetJournal`). Liste silmek, çocuğun kendi kurduğu bir şeyi silmek olurdu.
+ *
+ * ## Şema (v1)
+ *
+ * ```
+ * playlists(id, profile_id, name, position, created_at)
+ * playlist_items(playlist_id → playlists(id) ON DELETE CASCADE, profile_id, video_id,
+ *                channel_id, title, duration_seconds, thumbnail_url, position, added_at,
+ *                PRIMARY KEY (playlist_id, video_id))
+ * ```
+ *
+ * `PRIMARY KEY (playlist_id, video_id)` **yapısal** dedupe: "aynı video iki kez eklenmez"
+ * bir `if` değil, şemanın söylediği şey (Flow'un `PlaylistVideoCrossRef`'i aynı fikri
+ * Room'da kuruyor).
+ *
+ * ## `PRAGMA foreign_keys=ON` neden burada
+ *
+ * Android'in varsayılanı **kapalı**. Açılmazsa `ON DELETE CASCADE` sessizce hiçbir şey
+ * yapmaz: liste silinir, öğeleri kalır (yetim satırlar). Bu, hiç hata vermeyen bir hata
+ * sınıfı — o yüzden `onConfigure`'da ve yorumuyla birlikte duruyor.
+ *
+ * ## Fail-closed
+ *
+ * Okuma/yazma hataları yutulmaz, yukarı fırlatılır: "liste kayboldu" ile "liste okunamadı"
+ * aynı görünmemeli (`SqliteWatchJournal` KDoc'undaki kuralın aynısı).
+ */
+class SqlitePlaylistStore(context: Context) :
+    SQLiteOpenHelper(context.applicationContext, DB_NAME, null, DB_VERSION),
+    PlaylistStore {
+
+    override fun onConfigure(db: SQLiteDatabase) {
+        super.onConfigure(db)
+        // Yabancı anahtarlar bağlantı başına: Android varsayılanı KAPALI, `ON DELETE
+        // CASCADE` açılmazsa hiçbir şey yapmaz.
+        db.setForeignKeyConstraintsEnabled(true)
+    }
+
+    override fun onCreate(db: SQLiteDatabase) {
+        db.execSQL(
+            "CREATE TABLE $TABLE_PLAYLISTS (" +
+                "id TEXT PRIMARY KEY, " +
+                "profile_id TEXT NOT NULL, " +
+                "name TEXT NOT NULL, " +
+                "position INTEGER NOT NULL, " +
+                "created_at INTEGER NOT NULL)",
+        )
+        db.execSQL(
+            "CREATE INDEX $INDEX_PLAYLISTS_ORDER ON $TABLE_PLAYLISTS (profile_id, position)",
+        )
+        db.execSQL(
+            "CREATE TABLE $TABLE_ITEMS (" +
+                "playlist_id TEXT NOT NULL REFERENCES $TABLE_PLAYLISTS(id) ON DELETE CASCADE, " +
+                "profile_id TEXT NOT NULL, " +
+                "video_id TEXT NOT NULL, " +
+                "channel_id TEXT NOT NULL, " +
+                "title TEXT NOT NULL, " +
+                "duration_seconds INTEGER NOT NULL, " +
+                "thumbnail_url TEXT, " +
+                "position INTEGER NOT NULL, " +
+                "added_at INTEGER NOT NULL, " +
+                "PRIMARY KEY (playlist_id, video_id))",
+        )
+        db.execSQL(
+            "CREATE INDEX $INDEX_ITEMS_ORDER ON $TABLE_ITEMS (playlist_id, position)",
+        )
+    }
+
+    /**
+     * Göç — **asla drop**. Liste silmek çocuğun kurduğu şeyi silmek olur; desen
+     * `SqliteBudgetJournal.onUpgrade` ile aynı: yeni tabloyu kur, taşı, eskiyi bırak.
+     *
+     * v1'den başka sürüm yok; yeni bir sürüm gerekirse buraya açıkça yazılır.
+     */
+    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        // Gelecekteki göç burada.
+    }
+
+    // ------------------------------------------------------------------ listeler
+
+    override fun playlists(profile: ProfileId): List<Playlist> {
+        val playlists = ArrayList<Playlist>()
+        readableDatabase.query(
+            TABLE_PLAYLISTS,
+            PLAYLIST_COLUMNS,
+            "profile_id = ?",
+            arrayOf(profile.value),
+            null,
+            null,
+            "position ASC",
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                playlists += Playlist(
+                    id = PlaylistId(cursor.getString(0)),
+                    profileId = ProfileId(cursor.getString(1)),
+                    name = cursor.getString(2),
+                    position = cursor.getInt(3),
+                    createdAtMs = cursor.getLong(4),
+                )
+            }
+        }
+        return playlists
+    }
+
+    override fun playlist(profile: ProfileId, id: PlaylistId): Playlist? =
+        readableDatabase.query(
+            TABLE_PLAYLISTS,
+            PLAYLIST_COLUMNS,
+            "profile_id = ? AND id = ?",
+            arrayOf(profile.value, id.value),
+            null,
+            null,
+            null,
+            "1",
+        ).use { cursor ->
+            if (!cursor.moveToFirst()) {
+                null
+            } else {
+                Playlist(
+                    id = PlaylistId(cursor.getString(0)),
+                    profileId = ProfileId(cursor.getString(1)),
+                    name = cursor.getString(2),
+                    position = cursor.getInt(3),
+                    createdAtMs = cursor.getLong(4),
+                )
+            }
+        }
+
+    override fun create(playlist: Playlist) {
+        writableDatabase.insertWithOnConflict(
+            TABLE_PLAYLISTS,
+            null,
+            ContentValues().apply {
+                put("id", playlist.id.value)
+                put("profile_id", playlist.profileId.value)
+                put("name", playlist.name)
+                put("position", playlist.position)
+                put("created_at", playlist.createdAtMs)
+            },
+            SQLiteDatabase.CONFLICT_REPLACE,
+        )
+    }
+
+    override fun rename(profile: ProfileId, id: PlaylistId, name: String) {
+        writableDatabase.update(
+            TABLE_PLAYLISTS,
+            ContentValues().apply { put("name", name) },
+            "profile_id = ? AND id = ?",
+            arrayOf(profile.value, id.value),
+        )
+    }
+
+    override fun delete(profile: ProfileId, id: PlaylistId) {
+        // Öğeler `ON DELETE CASCADE` ile gider — `foreign_keys=ON` sayesinde.
+        writableDatabase.delete(
+            TABLE_PLAYLISTS,
+            "profile_id = ? AND id = ?",
+            arrayOf(profile.value, id.value),
+        )
+    }
+
+    /**
+     * Listelerin sırası **tek işlemde**: ara durumda iki liste aynı pozisyonu gösterirse,
+     * sıralama sorgusu kararsız olur ve liste "kendi kendine yer değiştiriyor" gibi görünür
+     * (Flow `PlaylistDao.kt:191-200`'deki gerekçenin aynısı).
+     */
+    override fun reorder(profile: ProfileId, ordered: List<Playlist>) {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            ordered.forEachIndexed { index, playlist ->
+                db.update(
+                    TABLE_PLAYLISTS,
+                    ContentValues().apply { put("position", index) },
+                    "profile_id = ? AND id = ?",
+                    arrayOf(profile.value, playlist.id.value),
+                )
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    // -------------------------------------------------------------------- öğeler
+
+    override fun items(profile: ProfileId, id: PlaylistId): List<PlaylistItem> {
+        val items = ArrayList<PlaylistItem>()
+        readableDatabase.query(
+            TABLE_ITEMS,
+            ITEM_COLUMNS,
+            "profile_id = ? AND playlist_id = ?",
+            arrayOf(profile.value, id.value),
+            null,
+            null,
+            "position ASC",
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                items += cursor.toItem()
+            }
+        }
+        return items
+    }
+
+    /**
+     * Sona ekleme. Pozisyon **bu işlemin içinde** hesaplanıyor (`MAX(position)+1`,
+     * `PlaylistRules.appendPosition` ile aynı kural): çağıranın okuduğu liste bayat olabilir.
+     *
+     * `INSERT OR IGNORE`: `(playlist_id, video_id)` çakışırsa satır yazılmaz ve `false`
+     * döner. Ölü satır üretmez, pozisyonları bozmaz.
+     */
+    override fun insert(item: PlaylistItem): Boolean {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            val position = PlaylistRules.appendPosition(items(item.profileId, item.playlistId))
+            val rowId = db.insertWithOnConflict(
+                TABLE_ITEMS,
+                null,
+                ContentValues().apply {
+                    put("playlist_id", item.playlistId.value)
+                    put("profile_id", item.profileId.value)
+                    put("video_id", item.videoId.value)
+                    put("channel_id", item.channelId.value)
+                    put("title", item.title)
+                    put("duration_seconds", item.durationSeconds)
+                    put("thumbnail_url", item.thumbnailUrl)
+                    put("position", position)
+                    put("added_at", item.addedAtMs)
+                },
+                SQLiteDatabase.CONFLICT_IGNORE,
+            )
+            db.setTransactionSuccessful()
+            return rowId != -1L
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    override fun remove(profile: ProfileId, id: PlaylistId, video: VideoId) {
+        writableDatabase.delete(
+            TABLE_ITEMS,
+            "profile_id = ? AND playlist_id = ? AND video_id = ?",
+            arrayOf(profile.value, id.value, video.value),
+        )
+    }
+
+    override fun rewritePositions(profile: ProfileId, id: PlaylistId, items: List<PlaylistItem>) {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            items.forEachIndexed { index, item ->
+                db.update(
+                    TABLE_ITEMS,
+                    ContentValues().apply { put("position", index) },
+                    "profile_id = ? AND playlist_id = ? AND video_id = ?",
+                    arrayOf(profile.value, id.value, item.videoId.value),
+                )
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    override fun count(profile: ProfileId): Int =
+        readableDatabase.rawQuery(
+            "SELECT COUNT(*) FROM $TABLE_PLAYLISTS WHERE profile_id = ?",
+            arrayOf(profile.value),
+        ).use { cursor -> if (cursor.moveToFirst()) cursor.getInt(0) else 0 }
+
+    /**
+     * Profil silme: listeler **ve** öğeleri.
+     *
+     * Öğeler ayrıca siliniyor çünkü `playlist_items` kendi `profile_id`'sini taşıyor:
+     * cascade `playlists` üzerinden çalışır, ama savunmacı ikinci silme, göç sırasında
+     * yetim kalmış bir satırı da temizler ("profil silindi, öğeleri duruyor" olmasın).
+     */
+    override fun deleteProfile(profile: ProfileId) {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            db.delete(TABLE_ITEMS, "profile_id = ?", arrayOf(profile.value))
+            db.delete(TABLE_PLAYLISTS, "profile_id = ?", arrayOf(profile.value))
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    override fun playlistIdsContaining(profile: ProfileId, video: VideoId): Set<PlaylistId> {
+        val ids = LinkedHashSet<PlaylistId>()
+        readableDatabase.rawQuery(
+            "SELECT DISTINCT playlist_id FROM $TABLE_ITEMS WHERE profile_id = ? AND video_id = ?",
+            arrayOf(profile.value, video.value),
+        ).use { cursor ->
+            while (cursor.moveToNext()) ids += PlaylistId(cursor.getString(0))
+        }
+        return ids
+    }
+
+    private fun android.database.Cursor.toItem(): PlaylistItem = PlaylistItem(
+        playlistId = PlaylistId(getString(0)),
+        profileId = ProfileId(getString(1)),
+        videoId = VideoId(getString(2)),
+        channelId = ChannelId(getString(3)),
+        title = getString(4),
+        durationSeconds = getLong(5),
+        thumbnailUrl = if (isNull(6)) null else getString(6),
+        position = getInt(7),
+        addedAtMs = getLong(8),
+    )
+
+    private companion object {
+        const val DB_NAME = "eytb_playlists.db"
+        const val DB_VERSION = 1
+        const val TABLE_PLAYLISTS = "playlists"
+        const val TABLE_ITEMS = "playlist_items"
+        const val INDEX_PLAYLISTS_ORDER = "playlists_order"
+        const val INDEX_ITEMS_ORDER = "playlist_items_order"
+
+        val PLAYLIST_COLUMNS = arrayOf("id", "profile_id", "name", "position", "created_at")
+
+        val ITEM_COLUMNS = arrayOf(
+            "playlist_id",
+            "profile_id",
+            "video_id",
+            "channel_id",
+            "title",
+            "duration_seconds",
+            "thumbnail_url",
+            "position",
+            "added_at",
+        )
+    }
+}

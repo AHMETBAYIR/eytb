@@ -47,9 +47,10 @@ class EytbApplication : Application() {
 
                 override fun onStop(owner: LifecycleOwner) {
                     container.session.onProcessStop()
-                    // Arka planda ses çalıyorsa sayım sürer (süpervizör oynatma kenarını
-                    // kendi dinler); burada yalnızca "son bir yazma fırsatı" kaçırılmaz.
                     container.onForegroundChanged(false)
+                    // Ürün kararı: uygulamadan çıkılınca ses **durur**. İleride "arka planda
+                    // oynat" düğmesi gelince bu çağrı bayrağa bağlanır.
+                    container.stopPlaybackIfBackgroundDisallowed()
                 }
             },
         )

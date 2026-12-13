@@ -188,6 +188,13 @@ data class PlayerControlActions(
     val onFullscreenClick: () -> Unit = {},
     val onSubtitleClick: () -> Unit = {},
     val onToggleRemainingTime: () -> Unit = {},
+
+    /**
+     * **Listeye ekle** (ticket 21) — üst barda. Flow'da bu eylem uzun basma menüsündeydi;
+     * bizde görünür bir düğme: gizli el hareketi, çocuğun keşfedemeyeceği bir yol olurdu
+     * (aynı gerekçe: sürükleme yerine yukarı/aşağı okları).
+     */
+    val onAddToPlaylist: (() -> Unit)? = null,
 )
 
 /**

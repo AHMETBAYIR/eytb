@@ -3,7 +3,8 @@ package dev.eytb
 import dev.eytb.policy.AllowList
 import dev.eytb.policy.ChannelId
 import dev.eytb.policy.Minutes
-import dev.eytb.policy.Schedule
+import dev.eytb.policy.TimeOfDay
+import dev.eytb.policy.Window
 import dev.eytb.policy.VideoId
 
 /**
@@ -33,7 +34,7 @@ internal object ParentSeed {
     fun budget(): Minutes? = Minutes(120)
 
     /** Program penceresi: her gün 07:00–23:00. */
-    fun schedule(): Schedule = Schedule.everyDay(7, 0, 23, 0)
+    fun window(): Window = Window(TimeOfDay(7, 0), TimeOfDay(23, 0))
 
     fun featuredVideo(): VideoId? = VideoId(FEATURED_VIDEO)
 }

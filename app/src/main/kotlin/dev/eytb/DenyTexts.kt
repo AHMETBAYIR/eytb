@@ -19,6 +19,12 @@ internal fun refusalText(reason: DenyReason, window: Window? = null): String = w
         "Bugünlük süre bitti. " +
             (window?.let { "Yarın ${it.start}'de yine izleyebilirsin." } ?: "Yarın yine izleyebilirsin.")
 
+    // Ticket 24: ret **hangi sınıra** takıldığını söyler. Toplam süre bitmediği hâlde
+    // oynatma durduğunda "süre bitti" demek yanlış olurdu; "bu kanal için" doğrusu.
+    DenyReason.CHANNEL_BUDGET ->
+        "Bu kanal için günlük süren doldu. " +
+            (window?.let { "Yarın ${it.start}'de yine izleyebilirsin." } ?: "Yarın yine izleyebilirsin.")
+
     DenyReason.OUTSIDE_SCHEDULE ->
         "Şimdi izleme saati değil. " +
             (window?.let { "Saat ${it.start}'de açılır." } ?: "Sonra yine dene.")

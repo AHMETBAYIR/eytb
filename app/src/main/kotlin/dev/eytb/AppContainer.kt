@@ -14,12 +14,27 @@ import dev.eytb.data.NewPipeContentSource
 import dev.eytb.gate.ChannelSummary
 import dev.eytb.gate.ContentSource
 import dev.eytb.gate.GatedContentSource
+import dev.eytb.lists.AddOutcome
+import dev.eytb.lists.Playlist
+import dev.eytb.lists.PlaylistId
+import dev.eytb.lists.PlaylistItem
+import dev.eytb.lists.PlaylistQueuePlan
+import dev.eytb.lists.PlaylistRules
+import dev.eytb.lists.PlaylistStore
+import dev.eytb.lists.VisibleItems
+import dev.eytb.lists.playlistQueuePlan
+import dev.eytb.lists.visibleItems
 import dev.eytb.playback.BudgetJournal
 import dev.eytb.playback.BudgetPersister
+import dev.eytb.playback.BudgetSnapshot
+import dev.eytb.playback.CONTINUE_WATCHING_LIMIT
+import dev.eytb.playback.HistorySections
 import dev.eytb.playback.PlaybackEnforcer
 import dev.eytb.playback.PlaybackRuntime
 import dev.eytb.playback.SessionAccountant
 import dev.eytb.playback.UsageMeter
+import dev.eytb.playback.WatchJournal
+import dev.eytb.playback.WatchRow
 import dev.eytb.policy.AllowList
 import dev.eytb.policy.BudgetLedger
 import dev.eytb.policy.ChannelId
@@ -27,6 +42,8 @@ import dev.eytb.policy.DenyReason
 import dev.eytb.policy.Minutes
 import dev.eytb.policy.PolicyDecision
 import dev.eytb.policy.PolicyEngine
+import dev.eytb.policy.Profile
+import dev.eytb.policy.ProfileId
 import dev.eytb.policy.Schedule
 import dev.eytb.policy.TrustedClock
 import dev.eytb.policy.Usage
@@ -34,25 +51,30 @@ import dev.eytb.policy.Window
 import java.time.Duration
 import java.time.Instant
 import java.time.ZoneId
+import java.util.UUID
 
 /**
  * Uygulama ömürlü tek nesne grafiği — elle DI, çerçeve yok.
  *
- * Üç değişmez:
+ * Dört değişmez:
  *
  * 1. **Tek `ContentSource`.** Feed de oynatma da indirme de aynı örneği kullanır
  *    ([PlaybackRuntime]); iki ayrı örnek iki ayrı kapı demek olurdu (ADR-0001).
  * 2. **Tek `BudgetLedger` ve tek `TrustedClock`.** Motor her ayar değişikliğinde yeniden
  *    kuruluyor, ama defter ve saat *paylaşılan*: yeni bir defter bütçeyi sıfırlar, yeni
- *    bir saat "zaman ilerlemedi" varsayımıyla saat hilesini geri getirir.
- * 3. **Tek yazar.** **Kanal allowlist**, bütçe ve pencere yalnızca buradan yazılır;
- *    yazan her yol [revision]'ı artırır, arayüz onu okuyarak yeniden çizilir.
+ *    bir saat "zaman ilerlemedi" varsayımıyla saat hilesini geri getirir. Defterin içinde
+ *    ayrım **profil anahtarıyla** yapılır (ADR-0006) — profiller birbirinin süresini görmez,
+ *    ama ikisi de aynı defterde durur ki tek yazmayla kalıcı olsunlar.
+ * 3. **Tek yazar.** **Kanal allowlist**, bütçe ve pencere yalnızca buradan yazılır; yazan
+ *    her yol [revision]'ı artırır, arayüz onu okuyarak yeniden çizilir.
+ * 4. **Tek aktif profil.** Motor, allowlist, bütçe, pencere ve "bugün" **aktif** profilden
+ *    okunur; geçiş şifresizdir ([switchProfile]) ve geçiş anında etkilidir.
  *
  * ## Kalıcılık buradan başlar
  *
  * Defter ve saat **bellekte** yaşar ama doğuşları diskten gelir: açılışta
- * [BudgetJournal] bir kez okunur, `TrustedClock` [TrustedClock.fromAnchor] ile o çıpadan
- * kurulur, defter yazılan dakikalarla geri oynatılır ([BudgetPersister.restore]).
+ * [BudgetJournal] bir kez okunur (profil başına), `TrustedClock` [TrustedClock.fromAnchor]
+ * ile o çıpadan kurulur, defter yazılan dakikalarla geri oynatılır ([BudgetPersister.restore]).
  * Yazma tarafı 60 s'de bir, defter satırları + çıpa **tek** işlemde ([SqliteBudgetJournal]).
  * Bu olmadan force-stop bütçeyi sıfırlıyordu — yani "bugün 40 dakika" iddiası yalandı.
  *
@@ -67,7 +89,8 @@ import java.time.ZoneId
  * `AllowList` bir snapshot. Tek uzun ömürlü motor, ebeveynin kaldırdığı kanalı
  * **görmezdi** — kanal silinse bile oynamaya devam ederdi (aynı tuzak:
  * `download/.../LocalPlaybackGate.kt`, `:gate/GatedContentSource.kt`). Bu yüzden kapıya
- * motor **tedarikçisi** veriliyor; her karar güncel ayarı okur.
+ * motor **tedarikçisi** veriliyor; her karar güncel ayarı okur. Profil geçişi de aynı
+ * mekanizmayla anında etkili olur: yeni profil, yeni motor.
  */
 class AppContainer(private val context: Context) {
 
@@ -77,14 +100,54 @@ class AppContainer(private val context: Context) {
     /** Ebeveynin yazdığı her şey; süreç ölürse buradan devam edilir. */
     val store = ParentStore(context)
 
-    /** Defter + çıpa deposu. Açılışta bir kez okunur. */
+    /**
+     * **Kanallar sekmesi**'nin son bilinen anlık görüntüsü (ticket 19). Kalıcı: uçak
+     * modunda **soğuk** açılışta bile kanal listesi dolu açılsın. İçerik taşımaz — yalnızca
+     * "bu kanalın son videosu şu andı". Kanal künyesi profile değil **kanala** aittir,
+     * bu yüzden profil başına çoğaltılmaz (silme onayındaki sayılar kullanım/geçmiş/liste).
+     */
+    val channelSnapshots = ChannelSnapshotStore(context)
+
+    /**
+     * **Son feed ziyareti** (ticket 13): "yeni videolar" bölümünün karşılaştırma noktası.
+     * Kalıcı ve **profil anahtarlı**; içerik taşımaz, yalnız bir an ([FeedVisitStore]).
+     */
+    val feedVisits = FeedVisitStore(context)
+
+    /** Defter + çıpa deposu. Açılışta bir kez okunur — **profil başına** satır kümesi. */
     private val journal: BudgetJournal = SqliteBudgetJournal(context)
 
-    private val restored = runCatching { journal.read() }
-        .onFailure { android.util.Log.e("EytbApp", "bütçe kaydı okunamadı", it) }
-        .getOrNull()
+    /**
+     * **İzleme geçmişi** deposu (ticket 12): devam konumu + "tekrar izle" satırları.
+     *
+     * Ayrı dosya (`eytb_watch.db`), ayrı yazma sıklığı (10 sn) ve ayrı ömür: bütçe
+     * kaydıyla aynı tabloya girmek, birinin göçünü diğerine taşımak olurdu. Satır
+     * `profile_id` taşıyor (ADR-0006): iki kardeş birbirinin geçmişini görmez.
+     */
+    private val watchJournal: WatchJournal = SqliteWatchJournal(context)
 
-    /** Bütçe defteri: tek örnek, her motor onu paylaşır. */
+    /**
+     * **Yerel oynatma listeleri** deposu (ticket 21) — ayrı dosya (`eytb_playlists.db`).
+     *
+     * Ayrı dosya çünkü `eytb-index.db` `fallbackToDestructiveMigration` ile silinebilir ve
+     * bütçe de bu yüzden ayrı dosyada: kullanıcı verisi kaybolabilecek bir dosyaya konmaz.
+     * Satır `profile_id` taşıyor (ADR-0006): iki kardeş birbirinin listelerini görmez.
+     */
+    private val playlistJournal: PlaylistStore = SqlitePlaylistStore(context)
+
+    /**
+     * Bellekteki tek kopya — arayüz buradan okur, servis buraya yazar.
+     *
+     * `PlaybackRuntime.watch` ile **aynı** örnek: ikinci bir örnek, oynatmanın yazdığı
+     * satırı feed'in görmemesi demek olurdu.
+     */
+    val watch = PlaybackRuntime.watch
+
+    private val restored: List<BudgetSnapshot> = runCatching { journal.read() }
+        .onFailure { android.util.Log.e("EytbApp", "bütçe kaydı okunamadı", it) }
+        .getOrDefault(emptyList())
+
+    /** Bütçe defteri: tek örnek, her motor onu paylaşır; profil ayrımı anahtarda. */
     private val ledger = BudgetLedger()
 
     /**
@@ -95,7 +158,7 @@ class AppContainer(private val context: Context) {
      * Diskte çıpa varsa oradan, yoksa sıfırdan. Çıpadan doğmak, süreç öldüğünde zamanın
      * da geri sarmasını engeller — bütçenin sıfırlanmaması bunun ikinci yarısıdır.
      */
-    val clock: TrustedClock = restored?.anchor?.toAnchor()?.let { anchor ->
+    val clock: TrustedClock = restored.firstOrNull()?.anchor?.toAnchor()?.let { anchor ->
         TrustedClock.fromAnchor(
             anchor = anchor,
             zone = ZoneId.systemDefault(),
@@ -111,16 +174,13 @@ class AppContainer(private val context: Context) {
     )
 
     /**
-     * Milisaniye → dakika → tek defter. Kanal bilgisi buradan geçer; `null` = kanal
-     * bilinmiyen süre (feed'de gezinme).
+     * Milisaniye → dakika → **kaydedildiği andaki profilin** defter hanesi. Kanal bilgisi
+     * buradan geçer; `null` = kanal bilinmeyen süre (feed'de gezinme).
      */
-    private val meter = UsageMeter { minutes, channel ->
-        engine().recordWatch(minutes, channel)
-        android.util.Log.i(
-            "EytbApp",
-            "deftere +${minutes.value}dk kanal=${channel?.value ?: "-"}",
-        )
-    }
+    private val meter = UsageMeter(
+        profileOf = { store.activeProfileId() },
+        record = { profile, minutes, channel -> record(profile, minutes, channel) },
+    )
 
     /** Defter + kırpıntı + çıpa: geri yükleme ve 60 s'lik yazma. */
     private val persister = BudgetPersister(
@@ -128,12 +188,13 @@ class AppContainer(private val context: Context) {
         ledger = ledger,
         meter = meter,
         anchorOf = { clock.anchor() },
-        cycleOf = { instant -> cycleOf(instant) },
+        cycleOf = { profile, instant -> cycleOf(profile, instant) },
+        profiles = { store.profileIds() },
     )
 
     /**
      * Süre muhasebesi: `elapsedRealtime()` — derin uykuda da ilerler. `:playback`'te,
-     * çünkü orada Android'siz test edilebiliyor.
+     * çünkü orada Android'sız test edilebiliyor.
      */
     private val accountant = SessionAccountant(
         elapsedNow = { SystemClock.elapsedRealtime() },
@@ -190,19 +251,29 @@ class AppContainer(private val context: Context) {
 
     init {
         // Geri yükleme: diske yazılmış dakikalar ve dakika kırpıntısı deftere geri oynatılır.
-        restored?.let { persister.restore(it) }
+        if (restored.isNotEmpty()) persister.restore(restored)
         android.util.Log.i(
             "EytbApp",
-            "geri yükleme: döngü=${restored?.cycleStartMs?.let { Instant.ofEpochMilli(it) } ?: "-"} " +
-                "toplam=${restored?.totalMinutes ?: 0}dk " +
-                "kanallar=${restored?.channelMinutes ?: emptyMap<String, Long>()} " +
-                "kırpıntı=${restored?.carryMillis ?: emptyMap<String, Long>()} " +
-                "çıpa=${restored?.anchor?.trustedMs?.let { Instant.ofEpochMilli(it) } ?: "-"} " +
-                "boot=${restored?.anchor?.bootCount ?: -99}",
+            "geri yükleme: ${restored.size} profil satırı " +
+                restored.joinToString("; ") {
+                    "${it.profile}: döngü=${Instant.ofEpochMilli(it.cycleStartMs)} " +
+                        "toplam=${it.totalMinutes}dk kanallar=${it.channelMinutes}"
+                } +
+                " çıpa=${restored.firstOrNull()?.anchor?.trustedMs?.let { Instant.ofEpochMilli(it) } ?: "-"} " +
+                "boot=${restored.firstOrNull()?.anchor?.bootCount ?: -99}",
         )
 
         // Servisler `ContentSource`'u buradan okur. Aynı örnek olması şart.
         PlaybackRuntime.install(content)
+
+        // İzleme geçmişi: konum artık süreç ölümünde kaybolmaz. Saat **güvenilir** saat:
+        // "en son yarıda kalan" sırası cihaz saatiyle oynanarak bozulmamalı.
+        PlaybackRuntime.installWatch(watchJournal, nowMs = { now().toEpochMilli() })
+
+        // Açılışta **aktif** profil hidratlanır: feed'in ilk karesinde "tekrar izle"
+        // satırları hazır olmalı. Disk okuması yalnız burada, profil değişiminde ve
+        // servisin hazırlama anında yapılır — UI asla diske gitmez.
+        watch.hydrate(store.activeProfileId())
 
         // Oynatma servisi **politika sorusu sormuyor** artık (muhasebe ve karar burada);
         // bu bağ yalnızca fail-closed koruma olarak duruyor: kurulmamışsa servis hiçbir
@@ -222,6 +293,26 @@ class AppContainer(private val context: Context) {
      * `ProcessLifecycleOwner` kenarları. Önplan süre sayılması için, arka plan ise son
      * yazma için gerekli.
      */
+    /**
+     * **Arka planda oynatma izni.** Bugün `false`: uygulamadan çıkılınca ses durur.
+     *
+     * İleride eklenecek "arka planda oynat" düğmesi bunu `true` yapar; o zaman
+     * [stopPlaybackIfBackgroundDisallowed] hiçbir şey yapmaz. Tek bayrak, tek yer:
+     * karar burada verilir, servis yalnızca niyeti uygular.
+     */
+    var backgroundPlaybackAllowed: Boolean = false
+
+    /** Arka plana düşünce oynatmayı durdurur (izin yoksa). */
+    fun stopPlaybackIfBackgroundDisallowed() {
+        if (backgroundPlaybackAllowed) return
+        runCatching {
+            context.startService(
+                android.content.Intent(context, dev.eytb.playback.PlaybackService::class.java)
+                    .setAction(dev.eytb.playback.Playback.ACTION_STOP),
+            )
+        }
+    }
+
     fun onForegroundChanged(isForeground: Boolean) {
         foreground = isForeground
         supervisor.onVisibilityChanged(isForeground)
@@ -233,33 +324,393 @@ class AppContainer(private val context: Context) {
         supervisor.flushNow(reason)
     }
 
-    /** Bugünün kullanımı: toplam + **kanal başına kullanım**. Veli ekranı okur. */
+    /** Bugünün kullanımı: **aktif** profilin toplamı + **kanal başına kullanım**. Veli okur. */
     fun usageToday(): Usage = engine().usage()
+
+    /** Verilen profilin kullanımı — silme onayı ve "hangi çocuk ne kadar" için. */
+    fun usageOf(profile: ProfileId): Usage = store.profile(profile)?.let { engineFor(it).usage() }
+        ?: Usage(cycleStart = null, total = Minutes.ZERO, perChannel = emptyMap(), budget = null)
+
+    /**
+     * **Geçmiş** kayıt sayısı — profil **silme onayı**'nın sayısı (ADR-0006).
+     *
+     * Diskteki satır sayısı; profil aktif olmak zorunda değil (başka bir çocuğun geçmişi de
+     * sayılır). Okunamazsa `0` — sayı uydurmak, silme onayını yanlış bilgiyle vermek olurdu.
+     */
+    fun historyCount(profile: ProfileId): Int = watch.count(profile)
+
+    /** **Liste** sayısı — profil silme onayı (ticket 21). Geçmişle aynı sözleşme. */
+    fun playlistCount(profile: ProfileId): Int = playlistJournal.count(profile)
+
+    /**
+     * **"Tekrar izle"** şeridi (ticket 12): aktif profilin yarıda kalan videoları, en yeni önce.
+     *
+     * Allowlist **her çağrıda tazeden** okunur: kanal çıkarılınca şerit aynı karede boşalır
+     * (`removeChannel` → `bump()` → feed yeniden çizilir). Satırlar silinmez, gizlenir —
+     * kanal geri eklenirse geçmiş anında geri gelir. Süzme **tek** yerde:
+     * [dev.eytb.playback.continueWatching]. Buradan `rows.take(n)` diye ikinci bir yol
+     * yazan kod bir bug olur (ADR-0001).
+     */
+    fun continueWatching(limit: Int = CONTINUE_WATCHING_LIMIT): List<WatchRow> =
+        dev.eytb.playback.continueWatching(
+            rows = watch.rows(),
+            allowList = AllowList(store.allowlistIds()),
+            limit = limit,
+        )
+
+    /** Aktif profilin bütün geçmiş satırları — Geçmiş sekmesi (ticket 20) bunu okuyacak. */
+    fun watchRows(): List<WatchRow> = watch.rows()
+
+    // -------------------------------------------------------------------- geçmiş
+
+    /**
+     * **Geçmiş sekmesi**nin iki bölümü (ticket 20): "Devam et" + geri kalan.
+     *
+     * Allowlist **her çağrıda tazeden** okunur ve süzme tek yerde
+     * ([dev.eytb.playback.historySections]) — kanal çıkarılınca satır aynı karede görünmez
+     * olur (`removeChannel` → `bump()` → sekme yeniden çizilir). Satırlar **silinmez**,
+     * gizlenir: kanal geri eklenirse geçmiş anında geri gelir.
+     *
+     * `decisionFor`/`engine()` **kullanılmıyor**: o yol bütçe/pencere retti döndürürdü ve
+     * "bugünlük süren doldu" anında liste "Henüz bir şey izlemedin" derdi — çocuğun kendi
+     * verisi hakkında yanlış bir cümle. Kilit zaten bütün çocuk ekranlarını kapatıyor.
+     */
+    fun history(): HistorySections =
+        dev.eytb.playback.historySections(
+            rows = watch.rows(),
+            allowList = AllowList(store.allowlistIds()),
+        )
+
+    /**
+     * **Tek satır sil** — silinen satırı döndürür (geri al şeridi onu geri yazacak).
+     *
+     * `revision` artırılıyor: liste aynı karede güncellenmeli, "sildim ama duruyor"
+     * görüntüsü olmasın. Bütçeye dokunulmaz — bu bir kayıt, süre değil.
+     */
+    fun deleteHistory(video: dev.eytb.policy.VideoId): WatchRow? {
+        val removed = watch.row(video) ?: return null
+        watch.delete(video)
+        bump()
+        return removed
+    }
+
+    /**
+     * **Geçmişi temizle** — yalnız aktif profilin satırları.
+     *
+     * Üç şey bilinçli olarak **yapılmıyor**:
+     * 1. **bütçe sıfırlanmıyor** (`flushBudget` çağrılmıyor, deftere hiç dokunulmuyor) —
+     *    "kaydı silerek süreyi geri almak" ADR-0001'in yasakladığı sınıftır; bu yüzden
+     *    geçmiş ayrı dosyada duruyor ([SqliteWatchJournal]);
+     * 2. kardeş profilin geçmişi silinmiyor (ADR-0006);
+     * 3. oynatma durdurulmuyor: geçmiş bir kayıt, kapı değil — karar `PolicyEngine`'de.
+     *
+     * **Devam konumu da silinir** (ticket 20 / D5): `WatchStore.clear` belleği de boşaltıyor,
+     * yani video bir sonraki açılışta baştan başlar — "sildim ama 12. dakikada başlıyor" yok.
+     */
+    fun clearHistory() {
+        watch.clear()
+        bump()
+    }
+
+    /** Geri al: satır **eski zamanıyla** geri yazılır (yeniden izleme değil, geri alma). */
+    fun restoreHistory(row: WatchRow) {
+        watch.restore(row)
+        bump()
+    }
+
+    // ------------------------------------------------------------------ listeler (21)
+
+    /*
+     * ## Politika sınırı (ADR-0001)
+     *
+     * Bu blok **yeni bir içerik yolu açmıyor**. Yazma tarafı yalnız satır yazar (kimlik +
+     * künye, **adres yok**); okuma tarafı yalnız satır listeler. Oynatma yine tek yol:
+     * `Screen.Player` → `EytbPlayerScreen` → `Playback` → servis → `GatedContentSource.
+     * streams()`. Liste "önceden onaylanmış" sayılmaz.
+     *
+     * ## Neden `decisionFor` değil, allowlist üyeliği
+     *
+     * Görünürlük ve ekleme yalnız **üyeliğe** bakar ([AllowList]). `PolicyEngine.
+     * decideChannel` bütçeyi ve pencereyi de sorar: bugünkü süre dolduğunda liste boşalır
+     * ve "kanal çıkarılınca görünmez, geri eklenince geri gelir" kuralı iki farklı "boş"u
+     * aynı gösterirdi (aynı gerekçe: [history]).
+     */
+
+    /** Aktif profilin listeleri, elle sıraya göre. */
+    fun playlists(): List<Playlist> = playlistJournal.playlists(store.activeProfileId())
+
+    fun playlist(id: PlaylistId): Playlist? = playlistJournal.playlist(store.activeProfileId(), id)
+
+    /**
+     * Ekranın gördüğü öğeler: allowlist'te olanlar + **gizlenen sayısı**.
+     *
+     * Öğeler silinmez, gizlenir; kanal geri eklendiğinde aynı pozisyonda döner.
+     */
+    fun playlistItems(id: PlaylistId): VisibleItems =
+        visibleItems(
+            items = playlistJournal.items(store.activeProfileId(), id),
+            allowList = AllowList(store.allowlistIds()),
+        )
+
+    /** Ham satırlar (gizlenenler dahil) — "Tümünü oynat" planı ve öğe sayısı için. */
+    fun rawPlaylistItems(id: PlaylistId): List<PlaylistItem> =
+        playlistJournal.items(store.activeProfileId(), id)
+
+    /**
+     * Yeni liste; boş ad yazılmaz (`null`). Pozisyon listenin sonuna (`MAX+1`).
+     *
+     * Kimlik UUID: yeniden kullanılmaz ve profil kimliğiyle karışmaz.
+     */
+    fun createPlaylist(name: String): Playlist? {
+        val trimmed = name.trim()
+        if (trimmed.isEmpty()) return null
+        val profile = store.activeProfileId()
+        val playlist = Playlist(
+            id = PlaylistId(UUID.randomUUID().toString()),
+            profileId = profile,
+            name = trimmed,
+            position = PlaylistRules.appendPosition(emptyList()),
+            createdAtMs = now().toEpochMilli(),
+        )
+        val positioned = playlist.copy(
+            position = (playlistJournal.playlists(profile).maxOfOrNull { it.position } ?: -1) + 1,
+        )
+        playlistJournal.create(positioned)
+        bump()
+        return positioned
+    }
+
+    /** `false` = yazılmadı (boş ad ya da liste yok). */
+    fun renamePlaylist(id: PlaylistId, name: String): Boolean {
+        val trimmed = name.trim()
+        if (trimmed.isEmpty()) return false
+        val profile = store.activeProfileId()
+        if (playlistJournal.playlist(profile, id) == null) return false
+        playlistJournal.rename(profile, id, trimmed)
+        bump()
+        return true
+    }
+
+    /** Liste **ve öğeleri** silinir; sıra boşluğu kapatılır (tek işlemde). */
+    fun deletePlaylist(id: PlaylistId): Boolean {
+        val profile = store.activeProfileId()
+        if (playlistJournal.playlist(profile, id) == null) return false
+        playlistJournal.delete(profile, id)
+        playlistJournal.reorder(profile, playlistJournal.playlists(profile))
+        bump()
+        return true
+    }
+
+    /** Listeyi bir adım yukarı (`-1`) / aşağı (`+1`); uçta no-op. */
+    fun movePlaylist(id: PlaylistId, delta: Int): Boolean {
+        val profile = store.activeProfileId()
+        val before = playlistJournal.playlists(profile)
+        val after = PlaylistRules.move(before, id, delta)
+        if (after.map { it.id } == before.map { it.id }) return false
+        playlistJournal.reorder(profile, after)
+        bump()
+        return true
+    }
+
+    /**
+     * Videoyu listeye ekler. Sonuç üç durumdan biri: eklendi / zaten listede / izin yok.
+     *
+     * Kanal bilgisi **zorunlu**, tahmin edilmiyor: görünürlük ve kuyruk ona bakıyor.
+     * `NotAllowed` durumunda hiçbir satır yazılmaz (izin verilmeyen içeriğe yeni yol yok).
+     */
+    fun addToPlaylist(
+        playlistId: PlaylistId,
+        videoId: dev.eytb.policy.VideoId,
+        channelId: ChannelId,
+        title: String,
+        durationSeconds: Long,
+        thumbnailUrl: String?,
+    ): AddOutcome {
+        val profile = store.activeProfileId()
+        if (playlistJournal.playlist(profile, playlistId) == null) {
+            // Liste yoksa (silinmiş olabilir) yazma yolu kapalı; "izin yok" değil, sessiz
+            // bir ret: çağıran yüzey listeyi yeniden okur.
+            return AddOutcome.NotAllowed(channelId)
+        }
+        val candidate = PlaylistItem(
+            playlistId = playlistId,
+            profileId = profile,
+            videoId = videoId,
+            channelId = channelId,
+            title = title,
+            durationSeconds = durationSeconds,
+            thumbnailUrl = thumbnailUrl,
+            position = PlaylistRules.appendPosition(emptyList()),
+            addedAtMs = now().toEpochMilli(),
+        )
+        val outcome = PlaylistRules.add(
+            existing = playlistJournal.items(profile, playlistId),
+            candidate = candidate,
+            allowList = AllowList(store.allowlistIds()),
+        )
+        if (outcome is AddOutcome.Added) {
+            // SQL pozisyonu kendi transaction'ı içinde yeniden hesaplıyor: kural tek yerde.
+            val written = playlistJournal.insert(candidate)
+            bump()
+            if (!written) return AddOutcome.AlreadyPresent(videoId)
+        }
+        return outcome
+    }
+
+    fun removeFromPlaylist(playlistId: PlaylistId, videoId: dev.eytb.policy.VideoId) {
+        val profile = store.activeProfileId()
+        playlistJournal.remove(profile, playlistId, videoId)
+        playlistJournal.rewritePositions(
+            profile,
+            playlistId,
+            PlaylistRules.closeGap(playlistJournal.items(profile, playlistId)),
+        )
+        bump()
+    }
+
+    /** Öğeyi listede bir adım yukarı/aşağı taşır; uçta no-op (`false`). */
+    fun movePlaylistItem(playlistId: PlaylistId, videoId: dev.eytb.policy.VideoId, delta: Int): Boolean {
+        val profile = store.activeProfileId()
+        val before = PlaylistRules.ordered(playlistJournal.items(profile, playlistId))
+        val after = PlaylistRules.move(before, videoId, delta)
+        if (after.map { it.videoId } == before.map { it.videoId }) return false
+        playlistJournal.rewritePositions(profile, playlistId, after)
+        bump()
+        return true
+    }
+
+    /** "Listeye ekle" yüzeyi: bu video hangi listelerde var? (işaret için) */
+    fun playlistsContaining(videoId: dev.eytb.policy.VideoId): Set<PlaylistId> =
+        playlistJournal.playlistIdsContaining(store.activeProfileId(), videoId)
+
+    /**
+     * **Kuyruk planı** — yalnız kimlik taşır, izin taşımaz (bkz. `PlaylistQueuePlan`).
+     *
+     * Servise giden şey sıralı kimlik listesidir; her kimlik sırası geldiğinde kapıdan
+     * yeniden geçer. Bu yüzden plan "önceden onaylanmış" değildir.
+     */
+    fun playlistQueue(playlistId: PlaylistId, fromVideoId: dev.eytb.policy.VideoId? = null): PlaylistQueuePlan =
+        playlistQueuePlan(
+            items = playlistJournal.items(store.activeProfileId(), playlistId),
+            allowList = AllowList(store.allowlistIds()),
+            fromVideoId = fromVideoId,
+        )
 
     // ------------------------------------------------------------------- motor
 
-    /** Ayarların **o anki** hâlinden taze motor. Ucuz; ağ yok. */
-    fun engine(): PolicyEngine = PolicyEngine(
-        allowList = AllowList(store.allowlistIds()),
-        schedule = store.schedule(),
-        budget = store.budget(),
-        ledger = ledger,
-        clock = clock,
-    )
+    /**
+     * Bir profil için taze motor. Ucuz; ağ yok. Profil her kararda **yeniden okunmaz**:
+     * çağıran profili verir, motor o profilin ayarlarıyla kurulur (profil geçişi yeni bir
+     * motor demektir, ama defter ve saat aynı kalır).
+     */
+    fun engineFor(profile: Profile): PolicyEngine =
+        PolicyEngine(profile = profile, ledger = ledger, clock = clock)
+
+    /** Aktif profilin motoru — ayarların **o anki** hâlinden. */
+    fun engine(): PolicyEngine = engineFor(store.activeProfile())
 
     /**
-     * Bir güvenilir an hangi **bütçe penceresi** döngüsüne ait? — yazmanın tek çapa hesabı.
+     * Bir güvenilir an hangi **bütçe penceresi** döngüsüne ait? — yazmanın tek çapa hesabı,
+     * **profil başına** (her profilin penceresi kendi çıpasını verir).
      *
      * Pencere yoksa `null`: o zaman yazacak satır da yok (T08 §2: boş bir satır uydurmak
      * "sıfır tüketim" gibi görünür ve bütçeyi affeder).
      */
-    private fun cycleOf(instant: Instant): Instant? {
+    private fun cycleOf(profile: ProfileId, instant: Instant): Instant? {
+        val schedule = store.profile(profile)?.schedule ?: return null
         val local = instant.atZone(clock.zone).toLocalDateTime()
-        return store.schedule().currentCycleStart(local)?.atZone(clock.zone)?.toInstant()
+        return schedule.currentCycleStart(local)?.atZone(clock.zone)?.toInstant()
     }
 
     /** Liste ekranının gerekçe gösterebilmesi için tek kanal kararı. */
     fun decisionFor(channel: ChannelId): PolicyDecision = engine().decideChannel(channel)
+
+    /**
+     * Sayaçtan gelen dakikayı **kaydedildiği andaki** profilin hanesine yazar.
+     *
+     * Profil o anda silinmişse örnek **düşürülür**: silinmiş bir profile yazmak, silinmiş
+     * veriyi geri getirmek olurdu.
+     */
+    private fun record(profile: ProfileId, minutes: Minutes, channel: ChannelId?) {
+        val policy = store.profile(profile)?.let { engineFor(it) } ?: return
+        policy.recordWatch(minutes, channel)
+        android.util.Log.i(
+            "EytbApp",
+            "deftere +${minutes.value}dk profil=${profile.value} kanal=${channel?.value ?: "-"}",
+        )
+    }
+
+    // ------------------------------------------------------------------ profiller
+
+    /** Bütün profiller, sıralı. Açılış seçimi ve ebeveyn ekranı okur. */
+    fun profiles(): List<Profile> = store.profiles()
+
+    fun activeProfile(): Profile = store.activeProfile()
+
+    /**
+     * Profil değiştir — **şifre yok** (ADR-0006). Geçiş anında etkilidir: motor, kapı ve
+     * süpervizör bir sonraki kararda yeni profili okur.
+     *
+     * Önce yazma: eski profilin son dakikaları bellekte kalmasın (flush zaten bütün
+     * profilleri yazar, ama kenarı açıkça işaretlemek kayıp penceresini kapatır).
+     */
+    fun switchProfile(id: ProfileId) {
+        if (store.profile(id) == null) return
+        flushBudget("profil değişimi")
+        store.setActiveProfile(id)
+        // Geçmiş de profille birlikte değişir: yeni profilin satırları diskten gelir, eskisi
+        // bellekten bırakılır. Bu yapılmazsa şerit bir çocuğun videolarını diğerine
+        // gösterirdi (ADR-0006).
+        watch.hydrate(id)
+        bump()
+        // Kilit bu profile bağlı: süpervizör hemen yeniden karar versin.
+        supervisor.poke()
+    }
+
+    /** Yeni profil; adı ebeveynden gelir. */
+    fun addProfile(name: String): Profile {
+        val profile = store.addProfile(name)
+        bump()
+        return profile
+    }
+
+    fun renameProfile(id: ProfileId, name: String) {
+        store.renameProfile(id, name)
+        bump()
+    }
+
+    /** Bir adım yukarı (`-1`) / aşağı (`+1`). Uçta hiçbir şey olmaz. */
+    fun moveProfile(id: ProfileId, delta: Int) {
+        if (store.moveProfile(id, delta)) bump()
+    }
+
+    /**
+     * Profili **ve** verisini siler: ayarlar, kullanım dakikaları, dakika kırpıntısı.
+     * Onay ekranı ne kaybedileceğini sayıyla söyler (ADR-0006).
+     *
+     * Son profil silinemez (`false`): kuralların yorumlanması için bir profil şart.
+     */
+    fun deleteProfile(id: ProfileId): Boolean {
+        if (!store.removeProfile(id)) return false
+        // Dört depo tek yerden: biri kalırsa silme "sildim ama dakikalar duruyor" (ya da
+        // "sildim ama geçmişi duruyor") olur.
+        ledger.clear(id)
+        meter.forget(id)
+        journal.delete(id)
+        watch.deleteProfile(id)
+        // Beşinci depo (ticket 21): listeler. Atlanırsa "profil silindi, listeleri duruyor"
+        // olur — ve profil kimliği artık hiçbir yerde görünmediği için o satırlar hiç
+        // silinmez (yeni profil aynı kimliği **almaz**: ADR-0006).
+        playlistJournal.deleteProfile(id)
+        // Altıncı depo (ticket 13): son feed ziyareti damgası. Kalırsa silinen profilin
+        // "gördüm" anı hiçbir yere bağlı olmadan durur; zararsız görünür ama yeni profil
+        // aynı kimliği almadığı için o satır **hiç** temizlenmez.
+        // Silinen profil aktifse bellek ondan kurtulmalı: yeni aktif profil diskten gelir.
+        if (watch.activeProfile() == id) watch.hydrate(store.activeProfileId())
+        bump()
+        supervisor.poke()
+        return true
+    }
 
     // ------------------------------------------------------------------ kurulum
 
@@ -271,7 +722,7 @@ class AppContainer(private val context: Context) {
      * `NO_SCHEDULE_CONFIGURED`). Kurulumdan sonra ebeveyni ilk açtığında "hiçbir şey
      * oynamıyor" ile karşılaşmak, ayarı olmayan bir uygulama izlenimi verirdi. 120 dk ve
      * 07:00–22:00 ebeveyn modundan değiştirilebilir; gizli bir varsayılan değil, ekranda
-     * yazıyor.
+     * yazıyor. Varsayılanlar **aktif profile** yazılır (tek profilde: `default`).
      */
     fun completeSetup(pin: String) {
         val chars = pin.toCharArray()
@@ -286,11 +737,47 @@ class AppContainer(private val context: Context) {
     }
 
     // ------------------------------------------------------------ kanal allowlist
-
     fun allowlist(): List<ChannelId> =
         store.allowlistIds().sortedBy { store.channelName(it) ?: it.value }
 
     fun channelName(id: ChannelId): String? = store.channelName(id)
+
+    /**
+     * **Güvenilir** şimdi — "son video 2 gün önce" gibi metinlerin tek zaman kaynağı.
+     *
+     * `Instant.now()` arayüzde çağrılmıyor: saat ileri sarma hilesi bütçede yakalanıyor
+     * (`TrustedClock`), arayüzün de aynı çıpaya bakması iki ayrı zaman çizgisi doğmasını
+     * engelliyor. Ucuz: yalnızca okuma.
+     */
+    fun now(): Instant = clock.tick().instant
+
+    // ------------------------------------------------------------ feed tazeliği
+
+    /**
+     * **Son feed ziyareti** — aktif profilin (ticket 13). `null` = ilk ziyaret.
+     *
+     * Okuma ve yazma ayrı anlardır: arayüz bu değeri **oturum başında bir kez** okur
+     * (bölümleme ondan türer) ve liste göründüğünde [markFeedVisited] ile yenisini yazar.
+     * Tek bir alanı hem okuyup hem yazmak, "yeni" bölümünü yazıldığı anda yok ederdi.
+     */
+    fun lastFeedVisit(): Instant? = feedVisits.lastVisit(store.activeProfileId())
+
+    /** Feed görüldü damgası. Arayüz yazar; diske giden yol çağıranda (IO) kalır. */
+    fun markFeedVisited(at: Instant = now()) {
+        feedVisits.markVisited(store.activeProfileId(), at)
+    }
+
+    /**
+     * Damgayı **doğrudan** yazar / siler ([at] `null` = ilk ziyaret).
+     *
+     * Yalnız debug köprüsü kullanıyor: "çocuk dün bakmıştı" durumunu yeniden üretmek
+     * için gün beklemek yerine damga geriye alınıyor. Üründe çağıran yok — arayüz yolu
+     * [markFeedVisited] ("şimdi").
+     */
+    fun setLastFeedVisit(at: Instant?) {
+        val profile = store.activeProfileId()
+        if (at == null) feedVisits.forget(profile) else feedVisits.markVisited(profile, at)
+    }
 
     /** `false` = kanal zaten listede (ad güncellenmiş olabilir). */
     fun addChannel(summary: ChannelSummary): Boolean {
@@ -301,8 +788,35 @@ class AppContainer(private val context: Context) {
 
     fun removeChannel(id: ChannelId) {
         store.removeChannel(id)
+        // İzin gitti, künye de gitsin: allowlist'te olmayan bir kanalın "son video" kaydı
+        // kalırsa geri eklendiğinde bayat bir tarih doğru görünür.
+        channelSnapshots.forget(id)
         bump()
         supervisor.poke()
+    }
+
+    // ---------------------------------------------------- kanal sınırları (ticket 24)
+
+    /**
+     * Bir kanalın **günlük tavanı**; `null` = tavan yok (`0` değil — `0` kanalı kapatır).
+     *
+     * Ebeveyn ekranı okur. Karar tarafında ikinci bir okuma yok: motor her kararda
+     * [store]'dan aktif profili kuruyor, yani tavan değişimi bir sonraki kararda geçerli.
+     */
+    fun channelCap(id: ChannelId): Minutes? = store.cap(id)
+
+    /**
+     * Tavanı yazar; `null` **kaldırır**. Kaldırma **aynı gün** etkilidir (ticket 24):
+     * motor tavanı her seferinde profilden okuyor, süreç yeniden başlamıyor.
+     *
+     * `false` = yazılmadı (kanal allowlist'te değil, ya da profil yok).
+     */
+    fun saveChannelCap(id: ChannelId, minutes: Minutes?): Boolean {
+        val written = store.saveCap(id, minutes)
+        bump()
+        // Karar bir sonraki turda verilsin: kilit/oynatma bu ayara bağlı.
+        supervisor.poke()
+        return written
     }
 
     // -------------------------------------------------------- bütçe ve pencere
@@ -333,7 +847,7 @@ class AppContainer(private val context: Context) {
         return true
     }
 
-    fun schedule(): Schedule = store.schedule()
+    fun schedule(): Schedule = store.activeProfile().schedule
 
     // ---------------------------------------------------------------------- görünüm
 

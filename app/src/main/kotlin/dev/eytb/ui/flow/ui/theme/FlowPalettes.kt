@@ -18,6 +18,36 @@ import androidx.compose.ui.graphics.Color
 object FlowPalettes {
     private val palettes: Map<ThemeMode, PalettePair> =
         mapOf(
+            ThemeMode.DARK to
+                PalettePair(
+                    id = "flow-dark",
+                    light =
+                        PaletteSeed(
+                            primary = Color(0xFF7F6157),
+                            onPrimary = Color(0xFFFFFFFF),
+                            secondary = Color(0xFFA1887F),
+                            background = Color(0xFFFFFBF0),
+                            surface = Color(0xFFF5F5DC),
+                            onSurface = Color(0xFF3E2723),
+                            onSurfaceVariant = Color(0xFF6D5C52),
+                            outline = Color(0xFFDCD3BD),
+                            error = Color(0xFFB3261E),
+                        ),
+                    // Flow `ThemeMode.DARK` karanlık bloğu (FlowPalettes.kt:36-45) — birebir.
+                    // Referans görüntüdeki #1D1D1D yüzey bu değerden geliyor.
+                    dark =
+                        PaletteSeed(
+                            primary = Color(0xFFFF0000),
+                            onPrimary = Color(0xFFFFFFFF),
+                            secondary = Color(0xFFAAAAAA),
+                            background = Color(0xFF0F0F0F),
+                            surface = Color(0xFF1D1D1D),
+                            onSurface = Color(0xFFF4F4F4),
+                            onSurfaceVariant = Color(0xFFB8B8B8),
+                            outline = Color(0xFF343434),
+                            error = Color(0xFFEF5350),
+                        ),
+                ),
             ThemeMode.CREAM_LIGHT to
                 PalettePair(
                     id = "cream-paper",

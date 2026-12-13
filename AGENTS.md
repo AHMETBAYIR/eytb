@@ -35,8 +35,11 @@ Kapsam ve kararlar: `.scratch/eytb-v1/spec.md`, `docs/adr/`, `GLOSSARY.md`.
 - **x86 yok**: `abiFilters` yalnızca `arm64-v8a`, `armeabi-v7a`.
 - **`media3-cast` yasak — sebep F-Droid değil, LİSANS:** Google Cast SDK kapalı kaynaktır, GPL-3.0 lisanslı bir uygulamayla birleştirilemez. `media3-decoder-ffmpeg` ise artık **serbest** (LGPL/GPL, GPL-3 ile uyumlu) — gerekiyorsa kullanılır, ama APK boyutu ve derleme yükü yüzünden önce Media3 `Transformer` tercih edilir.
 - **Uygulama sabitleme / kiosk / Device Owner YOK.** `startLockTask`, `setLockTaskPackages`, `LOCK_TASK` modu, ekran sabitleme, `DevicePolicyManager` kullanılmaz — ne üründe ne testte. Ebeveyn kilidi **uygulama içidir**: PIN + `ParentSession` + `RelockPolicy`. Cihaz seviyesinde kilit kullanıcıyı telefonundan kilitleyebilir ve zaten ADR-0001/0002'de reddedildi. `am start --lock-task` ile test etmek de yasak.
-- **Arka planda ses yok.** Oynatıcı ekranından çıkılınca oynatma **durur** ve bildirim kalkar
-  (`Connection.stopAndRelease` → serviste `ACTION_STOP`). Bu, Media3'te iki tuzağı var ve ikisi de
+- **Arka planda ses yok.** İki yoldan durur: (1) oynatıcı ekranından çıkış — `Connection.stopAndRelease`
+  → özel komut `ACTION_STOP`; (2) **uygulamanın tamamı** arka plana düşmesi — `ProcessLifecycleOwner.onStop`
+  → `AppContainer.stopPlaybackIfBackgroundDisallowed()` → niyet `ACTION_STOP`. İkisinde de oynatma durur
+  ve bildirim kalkar. İleride "arka planda oynat" düğmesi `backgroundPlaybackAllowed` bayrağını açar
+  (ticket 32). Bu, Media3'te iki tuzağı var ve ikisi de
   bu projede ısırdı: (1) komut gönderildikten **sonra** denetleyici bırakılmalı, yoksa komut
   servise ulaşmaz; (2) özel komut `onConnect`'te **ilan edilmeli**, yoksa Media3 onu sessizce
   düşürür. Bütçe muhasebesi artık pratikte yalnız önplan süresini sayar.

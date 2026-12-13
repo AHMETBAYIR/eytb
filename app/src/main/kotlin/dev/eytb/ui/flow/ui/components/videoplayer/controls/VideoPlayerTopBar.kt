@@ -144,6 +144,18 @@ internal fun VideoPlayerTopBar(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(actionSpacing),
             ) {
+                // **Listeye ekle** (ticket 21). Yalnız eylem verildiyse görünür; oynatıcı
+                // dışında bir önizlemede düğme olmaz.
+                actions.onAddToPlaylist?.let { addToPlaylist ->
+                    TopBarIconButton(
+                        onClick = addToPlaylist,
+                        buttonSize = actionButtonSize,
+                        iconSize = actionIconSize,
+                        icon = FlowGlyphs.PlaylistAdd,
+                        contentDescription = "Listeye ekle",
+                    )
+                }
+
                 // Altyazı anahtarı yalnızca gerçekten bir altyazı izi varsa görünür: olmayan bir
                 // düğme, çocuğun dokunup hiçbir şey olmamasını öğretir.
                 if (showsSubtitlesToggle) {

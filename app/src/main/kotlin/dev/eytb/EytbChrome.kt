@@ -2,6 +2,7 @@ package dev.eytb
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -13,7 +14,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -24,16 +24,19 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import dev.eytb.ui.flow.ui.theme.PlayerScrimContent
-import java.util.concurrent.TimeUnit
 
 /**
  * **Chrome** — sekmeler ve sayfalar için tek ortak çerçeve. Üslup D (Flow):
@@ -44,19 +47,36 @@ import java.util.concurrent.TimeUnit
  * Bu dosya Flow'dan kopyalanmadı: Flow'un app bar/navigasyon bileşenleri kendi tema
  * seçici, çekmece ve katalog tiplerine bağlı. Burada ölçüler Flow'un varsayılanlarından
  * (`FlowTopBarDefaults.kt:16-41`, `FlowNavigationBar.kt:43-45`) alınmış, kod bizim.
+ *
+ * ## Beş sekme sabittir (spec §Navigasyon)
+ *
+ * `İzle` · `Kanallar` · `Geçmiş` · `Listeler` · `Ebeveyn`. Sayı ürün kararı: beş, YouTube'un
+ * kendi düzeniyle aynı büyüklükte ve her sekme tek bir soruya cevap veriyor. Arama bir
+ * sekme **değil** (feed'in üstünde bir alan), o yüzden altıncı yok.
  */
 
-/** Sekme kimliği: iki üst düzey hedef (spec §1). */
-internal enum class EytbTab { Watch, Parent }
+/** Sekme kimliği — beşi de üst düzey hedef. */
+internal enum class EytbTab(val label: String) {
+    Watch("İzle"),
+    Channels("Kanallar"),
+    History("Geçmiş"),
+    Lists("Listeler"),
+    Parent("Ebeveyn"),
+}
 
 /**
  * Flat top bar: `background`, no elevation, `titleLarge` bold.
+ *
+ * [onBack] verilirse solda geri oku çıkar: bir sekmenin **iç** sayfası (kanal videoları)
+ * sekme kökünden bu oku ayırt ediyor. Sekme köklerinde geri oku yok — kökte "geri"
+ * gidilecek bir yer yok.
  *
  * Insets are applied once by [EytbScreenScaffold]; the bar itself carries none.
  */
 @Composable
 internal fun EytbTopBar(
     title: String,
+    onBack: (() -> Unit)? = null,
     actions: @Composable RowScope.() -> Unit = {},
 ) {
     Row(
@@ -68,6 +88,18 @@ internal fun EytbTopBar(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
+        if (onBack != null) {
+            Box(
+                modifier =
+                    Modifier
+                        .size(EytbMetrics.TouchTarget)
+                        .clickable(onClick = onBack)
+                        .semantics { contentDescription = "Geri" },
+                contentAlignment = Alignment.Center,
+            ) {
+                EytbBackIcon()
+            }
+        }
         Text(
             text = title,
             style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
@@ -75,91 +107,184 @@ internal fun EytbTopBar(
             modifier = Modifier.weight(1f),
             maxLines = 1,
         )
+        // Profil göstergesi: **tek** yerde çiziliyor, yedi ekrana parametre taşımadan.
+        // Yalnız `profiles.size > 1` iken dolu (seçim ekranıyla aynı kural).
+        LocalProfileChrome.current?.let { chrome ->
+            ProfileChip(chrome = chrome)
+        }
         actions()
     }
 }
 
-/** `surface` renkli alt navigasyon — yüzen değil, gölgesiz. */
+/** `surface` renkli alt navigasyon — yüzen değil, gölgesiz. Beş sekme, tek döngü. */
 @Composable
 internal fun EytbBottomBar(
     selected: EytbTab,
     onSelect: (EytbTab) -> Unit,
 ) {
     NavigationBar(containerColor = MaterialTheme.colorScheme.surface, tonalElevation = 0.dp) {
-        NavigationBarItem(
-            selected = selected == EytbTab.Watch,
-            onClick = { onSelect(EytbTab.Watch) },
-            icon = { EytbTabIcon(EytbTab.Watch) },
-            label = { Text("İzle") },
-            colors =
-                NavigationBarItemDefaults.colors(
-                    indicatorColor = MaterialTheme.colorScheme.primaryContainer,
-                    selectedTextColor = MaterialTheme.colorScheme.onSurface,
-                    unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                    selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                    unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                ),
-        )
-        NavigationBarItem(
-            selected = selected == EytbTab.Parent,
-            onClick = { onSelect(EytbTab.Parent) },
-            icon = { EytbTabIcon(EytbTab.Parent) },
-            label = { Text("Ebeveyn") },
-            colors =
-                NavigationBarItemDefaults.colors(
-                    indicatorColor = MaterialTheme.colorScheme.primaryContainer,
-                    selectedTextColor = MaterialTheme.colorScheme.onSurface,
-                    unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                    selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                    unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                ),
-        )
+        for (tab in EytbTab.entries) {
+            NavigationBarItem(
+                selected = selected == tab,
+                onClick = { onSelect(tab) },
+                icon = { EytbTabIcon(tab) },
+                label = {
+                    Text(
+                        text = tab.label,
+                        style = MaterialTheme.typography.labelSmall,
+                        maxLines = 1,
+                    )
+                },
+                colors =
+                    NavigationBarItemDefaults.colors(
+                        indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                        selectedTextColor = MaterialTheme.colorScheme.onSurface,
+                        unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                        selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                        unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    ),
+            )
+        }
     }
 }
 
 /**
- * Sekme ikonları, 24 dp: **oynat üçgeni** ve **kilit**. Vektör seti (Material Icons)
- * bağımlılığı eklenmedi; iki işaret Canvas'ta çiziliyor.
+ * Sekme ikonları, 24 dp — hepsi Canvas'ta çiziliyor: vektör seti (Material Icons)
+ * bağımlılığı eklenmedi, çünkü ihtiyaç beş küçük işaret.
+ *
+ * - `İzle` — oynat üçgeni
+ * - `Kanallar` — iki kanal satırı (yuvarlak + çubuk)
+ * - `Geçmiş` — saat
+ * - `Listeler` — üç maddeli liste
+ * - `Ebeveyn` — kilit
  */
 @Composable
 private fun EytbTabIcon(tab: EytbTab) {
     val tint = androidx.compose.material3.LocalContentColor.current
     Canvas(modifier = Modifier.size(24.dp)) {
         when (tab) {
-            EytbTab.Watch -> {
-                val path =
-                    Path().apply {
-                        moveTo(size.width * 0.30f, size.height * 0.18f)
-                        lineTo(size.width * 0.82f, size.height * 0.50f)
-                        lineTo(size.width * 0.30f, size.height * 0.82f)
-                        close()
-                    }
-                drawPath(path, tint)
-            }
-
-            EytbTab.Parent -> {
-                val stroke = 2.dp.toPx()
-                // Gövde: 16×10 dp yuvarlatılmış dikdörtgen, alt yarıda.
-                val bodyTop = size.height * 0.46f
-                drawRoundRect(
-                    color = tint,
-                    topLeft = Offset(size.width * 0.22f, bodyTop),
-                    size = Size(size.width * 0.56f, size.height * 0.36f),
-                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(2.dp.toPx()),
-                )
-                // Kanca: gövdenin üstünden geçen yay.
-                drawArc(
-                    color = tint,
-                    startAngle = 180f,
-                    sweepAngle = 180f,
-                    useCenter = false,
-                    topLeft = Offset(size.width * 0.31f, size.height * 0.20f),
-                    size = Size(size.width * 0.38f, size.height * 0.42f),
-                    style = Stroke(width = stroke, cap = StrokeCap.Round),
-                )
-            }
+            EytbTab.Watch -> drawPlayGlyph(tint)
+            EytbTab.Channels -> drawChannelsGlyph(tint)
+            EytbTab.History -> drawClockGlyph(tint)
+            EytbTab.Lists -> drawListGlyph(tint)
+            EytbTab.Parent -> drawLockGlyph(tint)
         }
     }
+}
+
+/** Geri oku: gövde çizgisi + baş. */
+@Composable
+private fun EytbBackIcon() {
+    val tint = androidx.compose.material3.LocalContentColor.current
+    Canvas(modifier = Modifier.size(24.dp)) {
+        val stroke = 2.dp.toPx()
+        val midY = size.height * 0.5f
+        drawLine(
+            color = tint,
+            start = Offset(size.width * 0.22f, midY),
+            end = Offset(size.width * 0.80f, midY),
+            strokeWidth = stroke,
+            cap = StrokeCap.Round,
+        )
+        drawLine(
+            color = tint,
+            start = Offset(size.width * 0.22f, midY),
+            end = Offset(size.width * 0.46f, midY - size.height * 0.22f),
+            strokeWidth = stroke,
+            cap = StrokeCap.Round,
+        )
+        drawLine(
+            color = tint,
+            start = Offset(size.width * 0.22f, midY),
+            end = Offset(size.width * 0.46f, midY + size.height * 0.22f),
+            strokeWidth = stroke,
+            cap = StrokeCap.Round,
+        )
+    }
+}
+
+private fun DrawScope.drawPlayGlyph(tint: Color) {
+    val path =
+        Path().apply {
+            moveTo(size.width * 0.30f, size.height * 0.18f)
+            lineTo(size.width * 0.82f, size.height * 0.50f)
+            lineTo(size.width * 0.30f, size.height * 0.82f)
+            close()
+        }
+    drawPath(path, tint)
+}
+
+private fun DrawScope.drawChannelsGlyph(tint: Color) {
+    val radius = 2.4.dp.toPx()
+    val barHeight = 2.6.dp.toPx()
+    for (rowY in listOf(0.30f, 0.70f)) {
+        val centerY = size.height * rowY
+        drawCircle(color = tint, radius = radius, center = Offset(size.width * 0.24f, centerY))
+        drawRoundRect(
+            color = tint,
+            topLeft = Offset(size.width * 0.42f, centerY - barHeight / 2f),
+            size = Size(size.width * 0.34f, barHeight),
+            cornerRadius = CornerRadius(barHeight / 2f),
+        )
+    }
+}
+
+private fun DrawScope.drawClockGlyph(tint: Color) {
+    val stroke = 2.dp.toPx()
+    val radius = size.minDimension * 0.34f
+    val center = Offset(size.width * 0.5f, size.height * 0.5f)
+    drawCircle(color = tint, radius = radius, center = center, style = Stroke(width = stroke))
+    drawLine(
+        color = tint,
+        start = center,
+        end = Offset(center.x, center.y - radius * 0.62f),
+        strokeWidth = stroke,
+        cap = StrokeCap.Round,
+    )
+    drawLine(
+        color = tint,
+        start = center,
+        end = Offset(center.x + radius * 0.58f, center.y),
+        strokeWidth = stroke,
+        cap = StrokeCap.Round,
+    )
+}
+
+private fun DrawScope.drawListGlyph(tint: Color) {
+    val dotRadius = 1.4.dp.toPx()
+    val barHeight = 2.4.dp.toPx()
+    for (rowY in listOf(0.26f, 0.50f, 0.74f)) {
+        val centerY = size.height * rowY
+        drawCircle(color = tint, radius = dotRadius, center = Offset(size.width * 0.22f, centerY))
+        drawRoundRect(
+            color = tint,
+            topLeft = Offset(size.width * 0.38f, centerY - barHeight / 2f),
+            size = Size(size.width * 0.40f, barHeight),
+            cornerRadius = CornerRadius(barHeight / 2f),
+        )
+    }
+}
+
+private fun DrawScope.drawLockGlyph(tint: Color) {
+    val stroke = 2.dp.toPx()
+    // Gövde: 16×10 dp yuvarlatılmış dikdörtgen, alt yarıda.
+    val bodyTop = size.height * 0.46f
+    drawRoundRect(
+        color = tint,
+        topLeft = Offset(size.width * 0.22f, bodyTop),
+        size = Size(size.width * 0.56f, size.height * 0.36f),
+        cornerRadius = CornerRadius(2.dp.toPx()),
+    )
+    // Kanca: gövdenin üstünden geçen yay.
+    drawArc(
+        color = tint,
+        startAngle = 180f,
+        sweepAngle = 180f,
+        useCenter = false,
+        topLeft = Offset(size.width * 0.31f, size.height * 0.20f),
+        size = Size(size.width * 0.38f, size.height * 0.42f),
+        style = Stroke(width = stroke, cap = StrokeCap.Round),
+    )
 }
 
 /**
@@ -173,6 +298,7 @@ internal fun EytbScreenScaffold(
     title: String,
     tab: EytbTab,
     onSelect: (EytbTab) -> Unit,
+    onBack: (() -> Unit)? = null,
     actions: @Composable RowScope.() -> Unit = {},
     content: @Composable () -> Unit,
 ) {
@@ -183,7 +309,7 @@ internal fun EytbScreenScaffold(
                 .background(MaterialTheme.colorScheme.background)
                 .systemBarsPadding(),
     ) {
-        EytbTopBar(title = title, actions = actions)
+        EytbTopBar(title = title, onBack = onBack, actions = actions)
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) { content() }
         EytbBottomBar(selected = tab, onSelect = onSelect)
     }
@@ -219,8 +345,8 @@ internal fun EytbSectionTitle(text: String) {
 /**
  * **Kalan bütçe rozeti** — Flow'da yok, bizim ürünümüz (`11 dk`).
  *
- * Oynatıcıda scrub'ın sağında, feed'de üst barda. Süre bitmişse `0 dk` yazar; boşluk
- * değil, çünkü "hiç gösterilmemesi" bir bilgi eksikliği gibi okunur.
+ * Oynatıcıda scrub'ın sağında, feed'de ve kanal listesinde üst barda. Süre bitmişse `0 dk`
+ * yazar; boşluk değil, çünkü "hiç gösterilmemesi" bir bilgi eksikliği gibi okunur.
  */
 @Composable
 internal fun EytbBudgetChip(
@@ -245,17 +371,6 @@ internal fun EytbBudgetChip(
                 maxLines = 1,
             )
         }
-    }
-}
-
-/** "Son güncelleme: 12 dk önce" için kaba, kısa etiket. */
-internal fun elapsedLabel(ageMillis: Long): String {
-    val minutes = TimeUnit.MILLISECONDS.toMinutes(ageMillis.coerceAtLeast(0L))
-    return when {
-        minutes < 1 -> "az önce"
-        minutes < 60 -> "$minutes dk önce"
-        minutes < 60 * 24 -> "${minutes / 60} sa önce"
-        else -> "${minutes / (60 * 24)} gün önce"
     }
 }
 

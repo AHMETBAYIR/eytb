@@ -55,7 +55,7 @@ cast, DeArrow/SponsorBlock, **"Sonraki Videoyu Otomatik Oynat" satırı** (ürü
 3. **Ret kartı** (`DenyReason` → Türkçe tek cümle) — Flow'da yok.
 
 `PlayerView` interop kuralları korunur: `factory` bir kez (`remember`), `update` yalnız `player`,
-`onDispose` oynatmayı **durdurmaz**.
+`onDispose` oynatmayı **durdurur** (ürün kararı: arka planda ses yok).
 
 ## Kabul
 

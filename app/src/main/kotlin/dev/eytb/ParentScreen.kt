@@ -5,6 +5,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -17,15 +18,18 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -64,7 +68,7 @@ import kotlinx.coroutines.withContext
  * bölümler kartlara taşındı ve "Görünüm" bölümü eklendi (dinamik renk opt-in).
  */
 @Composable
-fun ParentScreen(container: AppContainer, onLock: () -> Unit, onWatchTab: () -> Unit) {
+internal fun ParentScreen(container: AppContainer, onLock: () -> Unit, onSelectTab: (EytbTab) -> Unit) {
     // Ayar sürümünü oku: her yazma bu bileşeni yeniden çizer.
     val revision = container.revision
     val channels = remember(revision) { container.allowlist() }
@@ -78,11 +82,28 @@ fun ParentScreen(container: AppContainer, onLock: () -> Unit, onWatchTab: () -> 
     var budgetText by remember { mutableStateOf(container.budget()?.value?.toString().orEmpty()) }
     var budgetStatus by remember { mutableStateOf<String?>(null) }
 
+    // Kanal satırı işlemlerinin (tavan kaydet / kaldır) tek geri bildirim satırı.
+    var capStatus by remember { mutableStateOf<String?>(null) }
+
     var startText by remember { mutableStateOf(container.window()?.start?.toString() ?: "07:00") }
     var endText by remember { mutableStateOf(container.window()?.end?.toString() ?: "22:00") }
     var windowStatus by remember { mutableStateOf<String?>(null) }
 
     var dynamicColor by remember { mutableStateOf(container.dynamicColor()) }
+
+    // **Geçmiş** (ticket 20): temizleme onayı. Onay **gerekiyor**: geri dönüşü olmayan
+    // tek geçmiş işlemi bu (tek satır silmenin geri al şeridi var).
+    var confirmClearHistory by remember { mutableStateOf(false) }
+    var historyStatus by remember { mutableStateOf<String?>(null) }
+
+    // **Profiller** (ADR-0006): ayarlar **aktif** profile yazılır; ebeveyn profil
+    // değiştirmek için üst bardaki göstergeden geçer. Buradaki işlemler liste yönetimidir.
+    val profiles = remember(revision) { container.profiles() }
+    val activeProfile = container.activeProfile()
+    var newProfileName by remember { mutableStateOf("") }
+    var renameTarget by remember { mutableStateOf<dev.eytb.policy.Profile?>(null) }
+    var renameText by remember { mutableStateOf("") }
+    var deleteTarget by remember { mutableStateOf<dev.eytb.policy.Profile?>(null) }
 
     fun add(summary: ChannelSummary) {
         val added = container.addChannel(summary)
@@ -94,7 +115,7 @@ fun ParentScreen(container: AppContainer, onLock: () -> Unit, onWatchTab: () -> 
     EytbScreenScaffold(
         title = "Ebeveyn modu",
         tab = EytbTab.Parent,
-        onSelect = { if (it == EytbTab.Watch) onWatchTab() },
+        onSelect = onSelectTab,
         actions = { Button(onClick = onLock) { Text("Kilitle") } },
     ) {
         Column(
@@ -106,17 +127,187 @@ fun ParentScreen(container: AppContainer, onLock: () -> Unit, onWatchTab: () -> 
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text(
-                text = "${channels.size} kanal · günlük süre ${container.budget()?.value ?: "—"} dk · " +
+                text = "${activeProfile.name} · ${channels.size} kanal · " +
+                    "günlük süre ${container.budget()?.value ?: "—"} dk · " +
                     "pencere ${container.window()?.let { "${it.start}–${it.end}" } ?: "—"}",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 4.dp),
             )
 
-            // ----------------------------------------------------- mevcut kanallar
+            // ------------------------------------------------------------- profiller
+            //
+            // Ekle / adlandır / sırala / sil. Silme **sayılı onay** ile: kaç saat kullanım,
+            // kaç geçmiş kaydı, kaç liste gideceği yazılmadan silinmiyor (ADR-0006).
             EytbCard {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    EytbSectionTitle("Profiller")
+                    Text(
+                        text = "Her profilin kendi kanalları, süresi ve izleme saati var. " +
+                            "Ayarlar açık olan profile yazılır; profil değiştirmek için üst " +
+                            "bardaki ada dokun.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+
+                    for (profile in profiles) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = profile.name +
+                                        if (profile.id == activeProfile.id) "  (açık)" else "",
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = "${container.usageOf(profile.id).total.value} dk bugün · " +
+                                        "${profile.allowList.size} kanal",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            TextButton(
+                                enabled = profile.position > 0,
+                                onClick = { container.moveProfile(profile.id, -1) },
+                                contentPadding = PaddingValues(horizontal = 6.dp),
+                            ) { Text("↑") }
+                            TextButton(
+                                enabled = profile.position < profiles.lastIndex,
+                                onClick = { container.moveProfile(profile.id, +1) },
+                                contentPadding = PaddingValues(horizontal = 6.dp),
+                            ) { Text("↓") }
+                            TextButton(
+                                onClick = {
+                                    renameTarget = profile
+                                    renameText = profile.name
+                                },
+                                contentPadding = PaddingValues(horizontal = 6.dp),
+                            ) { Text("Ad") }
+                            TextButton(
+                                // Son profil silinemez: her çocuk bir profile sahip olmalı.
+                                enabled = profiles.size > 1,
+                                onClick = { deleteTarget = profile },
+                                contentPadding = PaddingValues(horizontal = 6.dp),
+                            ) { Text("Sil") }
+                        }
+                    }
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        OutlinedTextField(
+                            value = newProfileName,
+                            onValueChange = { newProfileName = it.take(24) },
+                            singleLine = true,
+                            label = { Text("yeni profil adı") },
+                            modifier = Modifier.weight(1f),
+                        )
+                        Button(
+                            enabled = newProfileName.isNotBlank(),
+                            onClick = {
+                                container.addProfile(newProfileName.trim())
+                                newProfileName = ""
+                            },
+                        ) { Text("Ekle") }
+                    }
+                }
+            }
+
+            // Onay diyalogları: sayaçlar **saf** okuma; silme tek çağrıda
+            // (`AppContainer.deleteProfile` üç depoyu birlikte temizler).
+            renameTarget?.let { profile ->
+                AlertDialog(
+                    onDismissRequest = { renameTarget = null },
+                    title = { Text("Profil adı") },
+                    text = {
+                        OutlinedTextField(
+                            value = renameText,
+                            onValueChange = { renameText = it.take(24) },
+                            singleLine = true,
+                            label = { Text("ad") },
+                        )
+                    },
+                    confirmButton = {
+                        TextButton(
+                            enabled = renameText.isNotBlank(),
+                            onClick = {
+                                container.renameProfile(profile.id, renameText.trim())
+                                renameTarget = null
+                            },
+                        ) { Text("Kaydet") }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { renameTarget = null }) { Text("Vazgeç") }
+                    },
+                )
+            }
+
+            deleteTarget?.let { profile ->
+                DeleteProfileDialog(
+                    profile = profile,
+                    spentLabel = formatSpent(container.usageOf(profile.id).total.value),
+                    historyCount = container.historyCount(profile.id),
+                    playlistCount = container.playlistCount(profile.id),
+                    onConfirm = {
+                        container.deleteProfile(profile.id)
+                        deleteTarget = null
+                    },
+                    onDismiss = { deleteTarget = null },
+                )
+            }
+
+            if (confirmClearHistory) {
+                val before = container.usageToday().total.value
+                AlertDialog(
+                    onDismissRequest = { confirmClearHistory = false },
+                    title = { Text("Geçmişi temizle") },
+                    text = {
+                        Text(
+                            "${activeProfile.name} profilinin izleme geçmişi silinir ve videolar " +
+                                "baştan başlar. Bugünkü süre ($before dk) ve bütçe değişmez.",
+                        )
+                    },
+                    confirmButton = {
+                        TextButton(
+                            onClick = {
+                                // Yalnız geçmiş: `clearHistory` deftere hiç dokunmuyor.
+                                container.clearHistory()
+                                confirmClearHistory = false
+                                historyStatus =
+                                    "Geçmiş temizlendi. Bugünkü süre değişmedi: " +
+                                        "${container.usageToday().total.value} dk."
+                            },
+                        ) { Text("Temizle") }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { confirmClearHistory = false }) { Text("Vazgeç") }
+                    },
+                )
+            }
+
+            // ----------------------------------------------------- mevcut kanallar
+            //
+            // Her satırda **tavan** alanı (ticket 24). Alan **boş** = tavan yok, `0` = o
+            // kanal hiç açılmaz. Tavan toplam günlük süreden bağımsızdır: ikisinden önce
+            // dolan durdurur, o yüzden ayrı bir alan — tek alana sığdırmak "30 dk tavan mı,
+            // 30 dk toplam mı" sorusunu ebeveyne bırakırdı.
+            EytbCard {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     EytbSectionTitle("Kanallar")
+
+                    Text(
+                        text = "Tavan: bu kanaldan günde en fazla kaç dakika izlenir. " +
+                            "Boş bırakırsan tavan yok; 0 yazarsan o kanal bugün hiç açılmaz. " +
+                            "Tavanı kaldırınca kanal aynı gün yeniden açılır.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
 
                     if (channels.isEmpty()) {
                         Text(
@@ -127,23 +318,37 @@ fun ParentScreen(container: AppContainer, onLock: () -> Unit, onWatchTab: () -> 
                     }
 
                     for (id in channels) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Text(
-                                text = container.channelName(id) ?: id.value,
-                                style = MaterialTheme.typography.bodyLarge,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f),
+                        val channelName = container.channelName(id) ?: id.value
+                        // `key(id)`: satır kimliği **kanala** bağlı. Sıra değişince ya da bir
+                        // kanal çıkınca alandaki yazı komşu satıra kaymaz.
+                        key(id) {
+                            ChannelCapRow(
+                                name = channelName,
+                                cap = container.channelCap(id),
+                                onSave = { minutes ->
+                                    // Geri bildirim **yazmanın sonucundan** geliyor: "kaydettim"
+                                    // deyip yazmamak, bu ekranın en kolay yalanı olurdu.
+                                    val written = container.saveChannelCap(id, minutes)
+                                    capStatus = when {
+                                        !written -> "\"$channelName\" tavanı yazılamadı."
+                                        minutes == null -> "\"$channelName\" tavanı kaldırıldı."
+                                        else -> "\"$channelName\" tavanı ${minutes.value} dk."
+                                    }
+                                },
+                                onRemove = {
+                                    container.removeChannel(id)
+                                    capStatus = "\"$channelName\" kaldırıldı; tavanı da düştü."
+                                },
                             )
-                            OutlinedButton(onClick = {
-                                container.removeChannel(id)
-                                status = "Kanal kaldırıldı."
-                            }) { Text("Kaldır") }
                         }
+                    }
+
+                    capStatus?.let {
+                        Text(
+                            it,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
                     }
                 }
             }
@@ -309,6 +514,45 @@ fun ParentScreen(container: AppContainer, onLock: () -> Unit, onWatchTab: () -> 
             }
 
             // ---------------------------------------------------------------- bütçe
+            //
+            // **Geçmiş** bütçe kartından **ayrı** bir kart (ticket 20). Ayrılık kozmetik
+            // değil: "Geçmişi temizle" bütçeyi sıfırlamaz — ikisini aynı kartta göstermek
+            // tam da bu karışıklığı üretirdi (iki düğme, tek kutu = tek sayı sanılır).
+            // Temizleme yalnız `watch_history` tablosuna dokunur; bütçe ayrı dosyada
+            // (`eytb_budget.db`).
+            val historyRows = container.history()
+            EytbCard {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    EytbSectionTitle("Geçmiş")
+                    Text(
+                        text = buildString {
+                            append("${activeProfile.name}: ${historyRows.total} kayıt")
+                            append(" · cihazda, sunucuya gitmez")
+                        },
+                        style = MaterialTheme.typography.bodyLarge,
+                    )
+                    Text(
+                        text = "İzleme geçmişi bu cihazda tutulur; hiçbir sunucuya gönderilmez. " +
+                            "Temizlemek bugünkü süreyi ve bütçeyi değiştirmez, videolar yalnız " +
+                            "baştan başlar.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    OutlinedButton(
+                        enabled = historyRows.total > 0,
+                        onClick = { confirmClearHistory = true },
+                    ) { Text("Geçmişi temizle") }
+                    historyStatus?.let {
+                        Text(
+                            it,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                }
+            }
+
+            // ---------------------------------------------------------------- bütçe
             EytbCard {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     EytbSectionTitle("Günlük süre")
@@ -431,6 +675,75 @@ fun ParentScreen(container: AppContainer, onLock: () -> Unit, onWatchTab: () -> 
             )
 
             Spacer(Modifier.height(12.dp))
+        }
+    }
+}
+
+/**
+ * **Kanal satırı + tavan alanı** (ticket 24).
+ *
+ * Alan davranışı bilinçli: **boş** = tavan yok (`null` yazılır, tavan **kaldırılır**),
+ * `0` = o kanal bugün hiç açılmaz. İkisi aynı şey değil — bu yüzden boşken placeholder'da
+ * "tavan yok" yazıyor, "0" ise gerçek bir sınır.
+ *
+ * Alan kaydedilmiş değerden türüyor (`remember(cap)`): tavan başka bir yerden değişirse
+ * (profil değişimi, debug köprüsü) ekran eski sayıyı göstermeye devam etmez. Kaydet
+ * düğmesi yalnız **değişiklik varsa** açık: kaydedilmiş değeri yeniden yazmak,
+ * "kaydettim" geri bildirimini haksız yere tekrarlamak olurdu.
+ */
+@Composable
+private fun ChannelCapRow(
+    name: String,
+    cap: Minutes?,
+    onSave: (Minutes?) -> Unit,
+    onRemove: () -> Unit,
+) {
+    var text by remember(cap) { mutableStateOf(cap?.value?.toString().orEmpty()) }
+
+    val typed = text.toIntOrNull()
+    // Üst sınır depoda da doğrulanıyor; buradaki kontrol ebeveyne düğmeyi **kapalı**
+    // gösteriyor, yoksa "kaydettim" deyip yazmayan bir ekran olurdu.
+    val valid = text.isBlank() ||
+        (typed != null && typed <= ParentStore.MAX_CAP_MINUTES && typed >= 0)
+    val unchanged = text.trim() == cap?.value?.toString().orEmpty()
+
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                text = name,
+                style = MaterialTheme.typography.bodyLarge,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            OutlinedButton(onClick = onRemove) { Text("Kaldır") }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            OutlinedTextField(
+                value = text,
+                onValueChange = { girilen -> text = girilen.filter { it.isDigit() }.take(4) },
+                singleLine = true,
+                label = { Text("tavan (dk)") },
+                placeholder = { Text("tavan yok") },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                modifier = Modifier.weight(1f),
+            )
+            Button(
+                enabled = valid && !unchanged,
+                onClick = {
+                    // Boş alan tavanı kaldırır; dolu alan (0 dahil) tavanı yazar.
+                    onSave(if (text.isBlank()) null else typed?.let { Minutes(it.toLong()) })
+                },
+            ) { Text("Kaydet") }
         }
     }
 }

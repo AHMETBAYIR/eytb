@@ -3,7 +3,8 @@ package dev.eytb
 import dev.eytb.policy.AllowList
 import dev.eytb.policy.ChannelId
 import dev.eytb.policy.Minutes
-import dev.eytb.policy.Schedule
+import dev.eytb.policy.TimeOfDay
+import dev.eytb.policy.Window
 import dev.eytb.policy.VideoId
 
 /**
@@ -25,7 +26,7 @@ internal object ParentSeed {
 
     fun budget(): Minutes? = null
 
-    fun schedule(): Schedule = Schedule.EMPTY
+    fun window(): Window? = null
 
     fun featuredVideo(): VideoId? = null
 }

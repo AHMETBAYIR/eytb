@@ -1,0 +1,295 @@
+/*
+ * Kaynak: Flow (GPL-3.0), ui/screens/playlists/PlaylistsReorderList.kt (44-100 sıralama akışı +
+ *         erişilebilirlik) ve ui/screens/playlists/PlaylistDetailDialogs.kt (1-174 adlandır/sil).
+ * eytb'ye uyarlanmıştır: paket, veri modeli (`Playlist`), özellik çıkarımı.
+ * eytb GPL-3.0. Ayrıntı: docs/ATTRIBUTION.md
+ */
+package dev.eytb
+
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import dev.eytb.lists.Playlist
+import dev.eytb.lists.PlaylistId
+import dev.eytb.ui.flow.ui.components.shared.FlowEmptyState
+import dev.eytb.ui.flow.ui.components.shared.FlowGlyphs
+import dev.eytb.ui.flow.ui.components.shared.FlowReorderButtons
+import dev.eytb.ui.flow.ui.components.shared.animateMediaListItem
+import dev.eytb.ui.flow.ui.screens.playlists.PlaylistCompactRow
+
+/*
+ * Özellik çıkarımı (ADR-0005 kural 1) — Flow'un liste sekmesinden **çıkarılanlar**:
+ *
+ * - `PlaylistsGrid.kt` / ızgara: eytb'de tek sütun (5–10 satırlık bir liste için ızgara,
+ *   bilgiyi seyreltir).
+ * - `PlaylistCreationFab.kt` (FAB + tür seçim menüsü: "müzik listesi" / "video listesi" /
+ *   "YouTube listesi"): tek tür var, hesap yok. Yeni liste üst barda tek düğme.
+ * - `PlaylistsViewModel` / Hilt / `PlaylistListOrder` (ad/tarih sıralaması) / filtre çipleri:
+ *   v1'de tek sıra — elle (ticket: "sıralama (yukarı-aşağı)").
+ * - İçe/dışa aktarma (`PlaylistTransfer`, `PlaylistFile`): kapsam dışı **ve** riskli —
+ *   izin verilmeyen kanaldan öğe getirebilir (brief §2).
+ * - Sürükleme (`sh.calvin.reorderable`): yeni bağımlılık + doğrulanmamış lisans.
+ *
+ * **Korunanlar**: yukarı/aşağı sıralama akışı ve erişilebilirlik
+ * (`CustomAccessibilityAction` "Yukarı taşı"/"Aşağı taşı"), satır ritmi, boş durum,
+ * adlandır/sil diyalogları — silme onayı ADR-0006 üslubunda **sayıyla**.
+ */
+
+/**
+ * **Listeler sekmesi** — çocuğun kendi oynatma listeleri, tamamen cihazda.
+ *
+ * ## Politika sınırı (ADR-0001)
+ *
+ * Bu ekran **yeni bir içerik yolu açmıyor**: satıra dokunmak liste detayına gidiyor, video
+ * oynatmak yine `Screen.Player` → kapı. Burada video oynatılmıyor, yalnız liste yönetiliyor.
+ *
+ * ## Görünürlük
+ *
+ * Sayılar **görünen** öğelerden geliyor (`AppContainer.playlistItems` → allowlist üyeliği):
+ * kanal allowlist'ten çıkarılınca "12 video" → "9 video" olur. Öğeler silinmez.
+ */
+@Composable
+internal fun PlaylistsTab(
+    container: AppContainer,
+    onOpenPlaylist: (PlaylistId, String) -> Unit,
+    onSelectTab: (EytbTab) -> Unit,
+) {
+    val revision = container.revision
+    // Sürüme bağlı: oluşturma/silme/taşıma ve kanal çıkarma aynı karede görünmeli.
+    val playlists = remember(revision) { container.playlists() }
+    val rows = remember(revision) {
+        playlists.map { playlist ->
+            val items = container.playlistItems(playlist.id)
+            PlaylistRowData(
+                playlist = playlist,
+                visibleCount = items.visible.size,
+                coverUrl = items.visible.firstOrNull()?.thumbnailUrl,
+            )
+        }
+    }
+
+    var creating by remember { mutableStateOf(false) }
+    var renaming by remember { mutableStateOf<Playlist?>(null) }
+    var deleting by remember { mutableStateOf<Playlist?>(null) }
+
+    EytbScreenScaffold(
+        title = "Listeler",
+        tab = EytbTab.Lists,
+        onSelect = onSelectTab,
+        actions = {
+            TextButton(onClick = { creating = true }) { Text("Yeni liste") }
+        },
+    ) {
+        if (rows.isEmpty()) {
+            FlowEmptyState(
+                title = "Henüz listen yok",
+                subtitle = "Kendi listelerini kurup videoları biriktirebilirsin. Listeler " +
+                    "cihazda kalır, hiçbir yere gönderilmez.",
+                action = {
+                    OutlinedButton(onClick = { creating = true }) { Text("Liste oluştur") }
+                },
+            )
+        } else {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(bottom = 8.dp),
+            ) {
+                items(rows, key = { it.playlist.id.value }) { row ->
+                    val index = rows.indexOf(row)
+                    val playlist = row.playlist
+                    PlaylistCompactRow(
+                        playlist = playlist,
+                        videoCount = row.visibleCount,
+                        coverUrl = row.coverUrl,
+                        onClick = { onOpenPlaylist(playlist.id, playlist.name) },
+                        modifier =
+                            animateMediaListItem().semantics {
+                                // TalkBack sürüklemeyi de, oku da kullanamaz: taşıma bir
+                                // erişilebilirlik eylemi olarak da var (Flow'daki aynı çözüm).
+                                customActions =
+                                    buildList {
+                                        if (index > 0) {
+                                            add(
+                                                CustomAccessibilityAction("Yukarı taşı") {
+                                                    container.movePlaylist(playlist.id, -1)
+                                                    true
+                                                },
+                                            )
+                                        }
+                                        if (index < rows.lastIndex) {
+                                            add(
+                                                CustomAccessibilityAction("Aşağı taşı") {
+                                                    container.movePlaylist(playlist.id, +1)
+                                                    true
+                                                },
+                                            )
+                                        }
+                                    }
+                            },
+                        trailing = {
+                            FlowReorderButtons(
+                                onMoveUp = if (index > 0) ({ container.movePlaylist(playlist.id, -1) }) else null,
+                                onMoveDown = if (index < rows.lastIndex) ({ container.movePlaylist(playlist.id, +1) }) else null,
+                            )
+                            PlaylistRowMenu(
+                                onRename = { renaming = playlist },
+                                onDelete = { deleting = playlist },
+                            )
+                        },
+                    )
+                }
+            }
+        }
+    }
+
+    if (creating) {
+        PlaylistNameDialog(
+            title = "Yeni liste",
+            confirmLabel = "Oluştur",
+            initial = "",
+            onDismiss = { creating = false },
+            onConfirm = { name ->
+                container.createPlaylist(name)
+                creating = false
+            },
+        )
+    }
+
+    renaming?.let { playlist ->
+        PlaylistNameDialog(
+            title = "Listeyi adlandır",
+            confirmLabel = "Kaydet",
+            initial = playlist.name,
+            onDismiss = { renaming = null },
+            onConfirm = { name ->
+                container.renamePlaylist(playlist.id, name)
+                renaming = null
+            },
+        )
+    }
+
+    deleting?.let { playlist ->
+        DeletePlaylistDialog(
+            name = playlist.name,
+            itemCount = container.playlistItems(playlist.id).total,
+            onDismiss = { deleting = null },
+            onConfirm = {
+                container.deletePlaylist(playlist.id)
+                deleting = null
+            },
+        )
+    }
+}
+
+/** Bir satırın çizim için gereken üç alanı — DB'ye her karede gitmemek için bir kez okunur. */
+private data class PlaylistRowData(
+    val playlist: Playlist,
+    val visibleCount: Int,
+    val coverUrl: String?,
+)
+
+/**
+ * Satır menüsü — Flow'un `PlaylistActionsMenu`'sinden **yalnız iki eylem** kaldı:
+ * adlandır ve sil. (İndir, paylaş, kapak, birleştir, dışa aktar çıkarıldı.)
+ */
+@Composable
+private fun PlaylistRowMenu(
+    onRename: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    Box {
+        IconButton(onClick = { expanded = true }) {
+            Icon(
+                imageVector = FlowGlyphs.MoreVert,
+                contentDescription = "Liste seçenekleri",
+            )
+        }
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            DropdownMenuItem(text = { Text("Adlandır") }, onClick = { expanded = false; onRename() })
+            DropdownMenuItem(text = { Text("Sil") }, onClick = { expanded = false; onDelete() })
+        }
+    }
+}
+
+/** Ad diyaloğu — Flow'un `CollectionEditDialog`'undan ad alanı tek başına kaldı. */
+@Composable
+internal fun PlaylistNameDialog(
+    title: String,
+    confirmLabel: String,
+    initial: String,
+    onDismiss: () -> Unit,
+    onConfirm: (String) -> Unit,
+) {
+    var value by remember { mutableStateOf(initial) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = {
+            OutlinedTextField(
+                value = value,
+                onValueChange = { value = it },
+                singleLine = true,
+                label = { Text("Liste adı") },
+                modifier = Modifier.fillMaxWidth(),
+            )
+        },
+        confirmButton = {
+            TextButton(onClick = { onConfirm(value) }, enabled = value.isNotBlank()) {
+                Text(confirmLabel)
+            }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Vazgeç") } },
+    )
+}
+
+/**
+ * Silme onayı — ADR-0006 üslubu: **sayıyla**. "12 video silinecek" demek, "silinsin mi"
+ * demekten farklı: ebeveynin değil çocuğun kendi emeği, ve geri alma yok.
+ */
+@Composable
+internal fun DeletePlaylistDialog(
+    name: String,
+    itemCount: Int,
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Listeyi sil") },
+        text = {
+            Text(
+                if (itemCount == 0) {
+                    "\"$name\" silinecek. İçinde video yok."
+                } else {
+                    "\"$name\" ve içindeki $itemCount video silinecek. Bu geri alınamaz; " +
+                        "videolar YouTube'da kalır, yalnız bu liste kaybolur."
+                },
+            )
+        },
+        confirmButton = { TextButton(onClick = onConfirm) { Text("Sil") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Vazgeç") } },
+    )
+}

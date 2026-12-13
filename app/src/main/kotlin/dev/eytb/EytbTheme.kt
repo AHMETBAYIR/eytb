@@ -2,6 +2,7 @@ package dev.eytb
 
 import android.os.Build
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
@@ -30,18 +31,19 @@ import dev.eytb.ui.flow.ui.theme.toColorScheme
  * değil; burada da öyle: varsayılan Cream Paper, ebeveyn modundaki "Görünüm" anahtarı
  * açıksa ve API ≥ 31 ise sistem paleti.
  *
- * Karanlık mod v1 kapsamı dışında; palet dosyası Flow'un karanlık Cream Paper değerlerini
- * taşıyor ama arayüz onu seçmiyor.
+ * **Varsayılan koyu** (ürün sahibi kararı): Flow `ThemeMode.DARK` karanlık bloğu —
+ * yüzey `#1D1D1D`, birincil `#FF0000`. Referans ekran
+ * (`docs/design/reference/flow-player-settings.png`) bu paletle çekildi.
  */
 @Composable
 internal fun EytbTheme(dynamicColor: Boolean, content: @Composable () -> Unit) {
     val context = LocalContext.current
-    val cream = FlowPalettes.forMode(ThemeMode.CREAM_LIGHT).colorsFor(ThemeVariant.LIGHT).toColorScheme(ThemeVariant.LIGHT)
+    val dark = FlowPalettes.forMode(ThemeMode.DARK).colorsFor(ThemeVariant.DARK).toColorScheme(ThemeVariant.DARK)
     val scheme =
         if (dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            dynamicLightColorScheme(context)
+            dynamicDarkColorScheme(context)
         } else {
-            cream
+            dark
         }
 
     MaterialTheme(

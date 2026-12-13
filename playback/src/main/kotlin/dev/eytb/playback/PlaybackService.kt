@@ -663,6 +663,28 @@ class PlaybackService : MediaSessionService() {
     // ------------------------------------------------------------------ oynatıcı olayları
 
     /**
+     * Uygulama arka plana düşünce (ana ekran / başka uygulama) oynatmayı durduran niyet.
+     *
+     * `ACTION_STOP` iki yoldan gelir: (1) oynatıcı ekranından çıkış — özel komut,
+     * (2) uygulamanın tamamı arka plana düşmesi — bu niyet. İkisi de aynı temizliği yapar.
+     *
+     * İleride "arka planda oynat" düğmesi eklenecek: o zaman bu niyet
+     * `AppContainer.backgroundPlaybackAllowed` açıkken **gönderilmez**.
+     */
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == Playback.ACTION_STOP) {
+            prepareGeneration++
+            stopWatchWrites()
+            player?.stop()
+            player?.clearMediaItems()
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        return super.onStartCommand(intent, flags, startId)
+    }
+
+    /**
      * Medya yoksa **bildirim de yok**.
      *
      * Ürün kararı: oynatıcı ekranından çıkılınca oynatma durur (arka planda ses yok). Ama

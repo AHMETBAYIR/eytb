@@ -2,6 +2,7 @@ package dev.eytb
 
 import android.util.Log
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,64 +13,151 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyItemScope
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import dev.eytb.gate.VideoSummary
+import dev.eytb.gate.chronological
+import dev.eytb.gate.feedSections
+import dev.eytb.gate.uploadedAtText
+import dev.eytb.playback.ContinueWatchingRule
 import dev.eytb.playback.PlaybackRuntime
 import dev.eytb.policy.DenyReason
+import dev.eytb.ui.flow.ui.components.shared.FlowNewItemsButton
+import dev.eytb.ui.flow.ui.components.shared.FlowSpinner
 import dev.eytb.ui.flow.ui.components.shared.animateMediaListItem
 import dev.eytb.ui.flow.ui.components.shared.card.MediaVideoCard
-import dev.eytb.ui.flow.ui.components.shared.card.VideoCardDefaults
+import java.time.Instant
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 private const val TAG = "EytbUi"
 
 /**
- * Tek etkinlik, dört durak. Navigasyon kütüphanesi yok; rotalar burada açıkça yazılı.
+ * Feed sayfasının kanal başına istediği video sayısı — tek yerde (ticket 13).
+ *
+ * Debug köprüsünün `feed` op'u da aynı sayıyı okuyor: ayrı bir sabit, ekrandaki sayı ile
+ * köprüdeki sayının ayrışması demek olurdu.
+ */
+internal const val FEED_PAGE_SIZE = 25
+
+/**
+ * Tek etkinlik, **beş sekme** ve üç kapı durağı. Navigasyon kütüphanesi yok; rotalar
+ * burada açıkça yazılı.
  *
  * Sıra bilinçli:
  * 1. **İlk çalıştırma** — yalnızca `setup_done` false iken.
  * 2. **Kilitli** — `setup_done` var ama PIN kaydı okunamıyor (fail-closed).
- * 3. **Çocuk modu** — soğuk açılışın her zaman düştüğü yer.
+ * 3. **Çocuk modu** — soğuk açılışın her zaman düştüğü yer: `Screen.Tab(Watch)`.
  * 4. **Kapı → Ebeveyn modu** — PIN ile.
  *
  * Soğuk açılış **her zaman** çocuk modudur: ebeveyn modunun açık olup olmadığı bellekte
  * durur ([ParentSession]), diske yazılmaz.
+ *
+ * ## Sekme yığını
+ *
+ * Her sekme kendi kökünü taşır (`Screen.Tab(tab)`); bir sekmenin **iç** sayfası ayrı bir
+ * duraktır (`Screen.ChannelVideos`). Alt çubuk her durakta görünür, yani çocuk hiçbir
+ * ekranda "kilitli" kalmaz — bu, kiosk yasağının (`AGENTS.md`) arayüz karşılığı.
+ * Sekmeye dokunmak o sekmenin köküne döner (LibreTube'ın `popUpTo(start)` davranışı,
+ * `MainActivity.kt:195-231`).
  */
 private sealed interface Screen {
-    data object Child : Screen
-    data class Player(val videoId: String, val title: String) : Screen
+    /** Bir sekmenin kökü. */
+    data class Tab(val tab: EytbTab) : Screen
+
+    /** Kanallar sekmesinin iç sayfası: bir kanalın videoları. */
+    data class ChannelVideos(val channelId: String, val channelName: String) : Screen
+
+    /** Oynatıcı; [back] oynatıcıdan çıkınca dönülecek durak (feed ya da kanal sayfası). */
+    data class Player(
+        val videoId: String,
+        val title: String,
+        val back: Screen,
+        /**
+         * **Kuyruk** — yalnız kimlikler + başlangıç indeksi (ticket 21).
+         *
+         * `null` = tek video. Dolu olduğunda bile URL taşımaz: her kimlik sırası
+         * geldiğinde serviste kapıdan (`ContentSource.streams`) yeniden geçer. Liste
+         * "önceden onaylanmış" değildir (ADR-0001).
+         */
+        val queue: PlaylistQueue? = null,
+    ) : Screen
+
+    /** Bir liste detayı: `back` liste sekmesi (silme sonrası dönülecek durak). */
+    data class PlaylistDetail(
+        val playlistId: dev.eytb.lists.PlaylistId,
+        val title: String,
+    ) : Screen
+
+    /**
+     * **Profil seçimi** — açılışta (yalnız `profiles.size > 1` ise) ve uygulama içinde
+     * üst bardaki göstergeden. Şifre yok (ADR-0006): bu bir yetki sorusu değil, "kim
+     * izliyor" sorusu.
+     */
+    data object Profiles : Screen
+
     data object Gate : Screen
+
     data object Parent : Screen
 }
+
+/** Oynatıcıya verilen kuyruk: **yalnız kimlik**. İzin/adres taşımaz. */
+internal data class PlaylistQueue(val ids: List<String>, val startIndex: Int)
+
+/**
+ * Çocuğun görebildiği duraklar. **Kilit** (bütçe/pencere) yalnızca bunları kapatır;
+ * ebeveyn durakları serbest kalır, yoksa süre uzatmanın tek yolu (PIN) kapanırdı.
+ */
+private val Screen.isChild: Boolean
+    get() =
+        this is Screen.Tab ||
+            this is Screen.ChannelVideos ||
+            this is Screen.Player ||
+            this is Screen.PlaylistDetail
 
 @Composable
 fun EytbRoot(container: AppContainer, onPinScreenVisible: (Boolean) -> Unit) {
     // Sürümü oku: PIN kurulumu da ayar yazımı da buradan görünür.
     container.revision
     val pinState = container.pinState()
+    // Profil listesi sürümle birlikte tazelenir: ebeveyn profil eklediğinde başlık ve
+    // sayı anında değişmeli.
+    val profiles = container.profiles()
 
-    var screen: Screen by remember { mutableStateOf<Screen>(Screen.Child) }
+    var screen: Screen by remember { mutableStateOf<Screen>(Screen.Tab(EytbTab.Watch)) }
+
+    // Açılış seçimi **süreç başına bir kez** ve yalnız birden fazla profil varsa.
+    // `rememberSaveable`: döndürmede seçim ekranı geri gelmez; profil zaten diske yazıldı
+    // (`active_profile`), burada tutulan şey yalnız "bu açılışta soruldu" bilgisi.
+    var profileChosen by rememberSaveable(profiles.size) { mutableStateOf(false) }
 
     val pinVisible = when (pinState) {
         PinState.NeedsSetup, PinState.Broken -> true
@@ -78,13 +166,29 @@ fun EytbRoot(container: AppContainer, onPinScreenVisible: (Boolean) -> Unit) {
     LaunchedEffect(pinVisible) { onPinScreenVisible(pinVisible) }
 
     when (pinState) {
-        PinState.NeedsSetup -> FirstRunScreen(container, onDone = { screen = Screen.Child })
+        PinState.NeedsSetup -> FirstRunScreen(container, onDone = { screen = Screen.Tab(EytbTab.Watch) })
         PinState.Broken -> FailClosedScreen()
-        is PinState.Ready -> ChildFlow(
-            container = container,
-            screen = screen,
-            setScreen = { screen = it },
-        )
+        is PinState.Ready -> if (!profileChosen && profiles.size > 1) {
+            ProfilePickerScreen(
+                profiles = profiles,
+                active = container.activeProfile().id,
+                onPick = { id ->
+                    container.switchProfile(id)
+                    profileChosen = true
+                },
+                modifier =
+                    Modifier
+                        .fillMaxSize()
+                        .background(MaterialTheme.colorScheme.background)
+                        .systemBarsPadding(),
+            )
+        } else {
+            ChildFlow(
+                container = container,
+                screen = screen,
+                setScreen = { screen = it },
+            )
+        }
     }
 }
 
@@ -110,9 +214,8 @@ private fun ChildFlow(
     // yerine kilit gelir. **Kiosk değil** (AGENTS.md): kilit yalnızca uygulamanın içinde,
     // sistem çubuğu, bildirim gölgesi ve ana ekran serbest kalır.
     val lock = container.lockReason
-    val locked = lock != null && (screen is Screen.Child || screen is Screen.Player)
 
-    if (locked && lock != null) {
+    if (lock != null && screen.isChild) {
         LockScreen(
             reason = lock,
             window = container.window(),
@@ -122,25 +225,123 @@ private fun ChildFlow(
         return
     }
 
+    /** Sekmeye dokunuş: `Ebeveyn` kapıya, gerisi o sekmenin köküne. */
+    val selectTab: (EytbTab) -> Unit = { tab ->
+        setScreen(if (tab == EytbTab.Parent) Screen.Gate else Screen.Tab(tab))
+    }
+
+    /** Bir videoyu aç: **tek** oynatma yolu ([Screen.Player] → `EytbPlayerScreen` → kapı). */
+    val openPlayer: (VideoSummary, Screen) -> Unit = { video, from ->
+        setScreen(Screen.Player(video.videoId.value, video.title, back = from))
+    }
+
+    // **Profil göstergesi**: üst bar tek yerde çizildiği için gösterge de tek yerden
+    // veriliyor. Tek profilde `null` — gösterge yok, seçim ekranı yok (ADR-0006).
+    val switcher = if (container.profiles().size > 1) {
+        val active = container.activeProfile()
+        ProfileChrome(
+            name = active.name,
+            position = active.position,
+            count = container.profiles().size,
+            onOpen = { setScreen(Screen.Profiles) },
+        )
+    } else {
+        null
+    }
+
+    CompositionLocalProvider(LocalProfileChrome provides switcher) {
     when (val current = screen) {
-        Screen.Child -> ChildFeed(
+        is Screen.Tab -> when (current.tab) {
+            EytbTab.Watch -> ChildFeed(
+                container = container,
+                onOpen = { video -> openPlayer(video, current) },
+                // Şeritten açılış da **aynı** oynatma durağına gider: depodan gelen alanlar
+                // (başlık) yolu değiştirmez, oynatma yine `Screen.Player` → kapı.
+                onOpenVideo = { videoId, title ->
+                    setScreen(Screen.Player(videoId, title, back = current))
+                },
+                onSelectTab = selectTab,
+            )
+
+            EytbTab.Channels -> ChannelsTab(
+                container = container,
+                onOpenChannel = { id, name ->
+                    setScreen(Screen.ChannelVideos(id.value, name))
+                },
+                onSelectTab = selectTab,
+            )
+
+            EytbTab.History -> HistoryTab(
+                container = container,
+                // Satıra dokunmak **yeni bir oynatma yolu değil**: aynı `Screen.Player`
+                // durağı, aynı kapı (`EytbPlayerScreen` → `Playback` → servis → `ContentSource`).
+                onOpen = { videoId, title ->
+                    setScreen(Screen.Player(videoId, title, back = current))
+                },
+                onSelectTab = selectTab,
+            )
+
+            EytbTab.Lists -> PlaylistsTab(
+                container = container,
+                onOpenPlaylist = { id, name ->
+                    setScreen(Screen.PlaylistDetail(id, name))
+                },
+                onSelectTab = selectTab,
+            )
+
+            // `Ebeveyn` buraya hiç düşmez: `selectTab` onu kapıya çeviriyor.
+            EytbTab.Parent -> PinGateScreen(
+                container = container,
+                onUnlocked = { setScreen(Screen.Parent) },
+                onCancel = { setScreen(Screen.Tab(EytbTab.Watch)) },
+                onSelectTab = selectTab,
+            )
+        }
+
+        is Screen.ChannelVideos -> ChannelVideosRoute(
             container = container,
-            onOpen = { video -> setScreen(Screen.Player(video.videoId.value, video.title)) },
-            onParent = { setScreen(Screen.Gate) },
+            channelId = dev.eytb.policy.ChannelId(current.channelId),
+            channelName = current.channelName,
+            onBack = { setScreen(Screen.Tab(EytbTab.Channels)) },
+            onSelectTab = selectTab,
+            onOpenVideo = { video -> openPlayer(video, current) },
         )
 
         is Screen.Player -> EytbPlayerScreen(
             container = container,
             videoId = current.videoId,
             title = current.title,
-            onBack = { setScreen(Screen.Child) },
+            queue = current.queue,
+            onBack = { setScreen(current.back) },
+        )
+
+        is Screen.PlaylistDetail -> PlaylistDetailRoute(
+            container = container,
+            playlistId = current.playlistId,
+            fallbackTitle = current.title,
+            onBack = { setScreen(Screen.Tab(EytbTab.Lists)) },
+            onSelectTab = selectTab,
+            onPlayQueue = { ids, startIndex, title ->
+                // Kuyruk **yalnız kimlik** taşır; oynatma yolu değişmiyor: aynı
+                // `Screen.Player` → `EytbPlayerScreen` → kapı. `back` liste detayı, yani
+                // oynatıcıdan çıkınca listeye dönülüyor.
+                val first = ids.getOrNull(startIndex) ?: return@PlaylistDetailRoute
+                setScreen(
+                    Screen.Player(
+                        videoId = first,
+                        title = title,
+                        back = current,
+                        queue = PlaylistQueue(ids, startIndex),
+                    ),
+                )
+            },
         )
 
         Screen.Gate -> PinGateScreen(
             container = container,
             onUnlocked = { setScreen(Screen.Parent) },
-            onCancel = { setScreen(Screen.Child) },
-            onWatchTab = { setScreen(Screen.Child) },
+            onCancel = { setScreen(Screen.Tab(EytbTab.Watch)) },
+            onSelectTab = selectTab,
         )
 
         Screen.Parent -> if (unlocked) {
@@ -148,19 +349,43 @@ private fun ChildFlow(
                 container = container,
                 onLock = {
                     // Önce rotayı çocuğa al, sonra kilitle: LaunchedEffect kapıya savurmasın.
-                    setScreen(Screen.Child)
+                    setScreen(Screen.Tab(EytbTab.Watch))
                     session.lock()
                 },
-                onWatchTab = { setScreen(Screen.Child) },
+                onSelectTab = selectTab,
             )
         } else {
             PinGateScreen(
                 container = container,
                 onUnlocked = { },
-                onCancel = { setScreen(Screen.Child) },
-                onWatchTab = { setScreen(Screen.Child) },
+                onCancel = { setScreen(Screen.Tab(EytbTab.Watch)) },
+                onSelectTab = selectTab,
             )
         }
+
+        // **Profil seçimi** (uygulama içi): şifre yok, geçiş anında etkili. Seçimden sonra
+        // feed'e dönülüyor — oynatıcıda kalmak, eski profilin videosunu yeni profilin
+        // süresiyle oynatmaya çalışmak olurdu (kapı reddederdi, ama kafa karıştırırdı).
+        Screen.Profiles -> EytbScreenScaffold(
+            title = "Profil",
+            tab = EytbTab.Watch,
+            onSelect = selectTab,
+            onBack = { setScreen(Screen.Tab(EytbTab.Watch)) },
+        ) {
+            // Seçim sayfasında gösterge yok: göstergenin işi buraya getirmek, burada
+            // tekrar etmesi gürültü olurdu.
+            CompositionLocalProvider(LocalProfileChrome provides null) {
+                ProfilePickerScreen(
+                    profiles = container.profiles(),
+                    active = container.activeProfile().id,
+                    onPick = { id ->
+                        container.switchProfile(id)
+                        setScreen(Screen.Tab(EytbTab.Watch))
+                    },
+                )
+            }
+        }
+    }
     }
 }
 
@@ -174,33 +399,53 @@ private fun ChildFlow(
  * gerçekten video yok. "Boş liste" ile "izin yok" asla aynı görünmez.
  *
  * Görsel dil üslup D: tam genişlikte 16:9 thumbnail (12 dp yan boşluk, 16 dp köşe),
- * iki satır başlık, `kanal · tarih`, süre rozeti ve izleme ilerlemesi — kart bileşeni
- * Flow'dan kopyalandı (`ui/flow/.../card/MediaVideoCard.kt`). Avatar ve görüntüleme yok.
+ * iki satır başlık, `kanal`, süre rozeti ve izleme ilerlemesi — kart bileşeni Flow'dan
+ * kopyalandı (`ui/flow/.../card/MediaVideoCard.kt`). Avatar ve görüntüleme yok.
  */
 @Composable
 private fun ChildFeed(
     container: AppContainer,
     onOpen: (VideoSummary) -> Unit,
-    onParent: () -> Unit,
+    onOpenVideo: (videoId: String, title: String) -> Unit,
+    onSelectTab: (EytbTab) -> Unit,
 ) {
     val revision = container.revision
     val channels = remember(revision) { container.allowlist() }
 
+    // **Tekrar izle** satırları: süzme `AppContainer.continueWatching`'te (allowlist taze
+    // okunur, tek filtre yolu). Sürüme bağlı `remember`: kanal çıkarılınca şerit aynı
+    // karede yeniden çizilir — anahtarsız `remember` "anında görünmez"i bozan tuzaktır.
     var videos by remember { mutableStateOf<List<VideoSummary>?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var denyReason by remember { mutableStateOf<DenyReason?>(null) }
     var loading by remember { mutableStateOf(false) }
-    var refreshedAt by remember { mutableLongStateOf(0L) }
+    var refreshedAt by remember { mutableStateOf<Instant?>(null) }
+    var offline by remember { mutableStateOf(false) }
     var refresh by remember { mutableIntStateOf(0) }
+    val watchShelf = remember(revision, refresh) { container.continueWatching() }
+
+    // "Listeye ekle" yüzeyi (ticket 21) — kart başına bir düğme, tek sayfa.
+    var addToPlaylist by remember { mutableStateOf<VideoSummary?>(null) }
+
+    // **Son ziyaret** damgası (ticket 13). Oturum başında **bir kez** okunur ve bu
+    // oturumun bölümlemesini belirler; yazılan yeni damga bir sonraki ziyaret içindir.
+    // `remember` anahtarsız: `revision` ile bağlansaydı ebeveynin her ayar değişikliği
+    // "yeni videolar" bölümünü yeniden doğururdu.
+    val lastVisit = remember { container.lastFeedVisit() }
 
     // "Son güncelleme: 12 dk önce" yaşlanmalı: şerit 30 sn'de bir yeniden çiziliyor.
-    var clockTick by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    // Saat **güvenilir** saatten (`container.now()`), cihaz saatinden değil — kanal
+    // satırındaki yaş ile aynı çıpa (`ChannelsTab.rememberNow`).
+    var now by remember { mutableStateOf(container.now()) }
     LaunchedEffect(Unit) {
         while (true) {
             delay(30_000L)
-            clockTick = System.currentTimeMillis()
+            now = container.now()
         }
     }
+
+    val listState = rememberLazyListState()
+    val scope = rememberCoroutineScope()
 
     LaunchedEffect(revision, refresh) {
         error = null
@@ -215,7 +460,7 @@ private fun ChildFeed(
         // Kanal başına ayrı: bir kanalın hatası diğerlerini düşürmesin.
         val fetched = withContext(Dispatchers.IO) {
             channels.map { channel ->
-                channel to runCatching { container.content.latestUploads(channel, max = 25) }
+                channel to runCatching { container.content.latestUploads(channel, max = FEED_PAGE_SIZE) }
             }
         }
         val collected = fetched.flatMap { (_, result) -> result.getOrDefault(emptyList()) }
@@ -234,14 +479,35 @@ private fun ChildFeed(
         }
 
         videos = collected
-        refreshedAt = System.currentTimeMillis()
+        // **Yaş yalnız başarılı turda tazelenir** (ticket 13): kısmi/başarısız turda
+        // "son güncelleme az önce" demek, olmayan bir tazelemenin yaşını yazmak olurdu.
+        // Son bilinen yaş korunur; `ChannelListStrip` ile aynı kural.
+        if (failures.isEmpty()) refreshedAt = container.now()
+        // "İnternet yok" iddiası için **bütün** kanallar ağ sınıfı hatayla düşmeli:
+        // tek kanalın ayrıştırma hatası internetin yokluğu değildir (`looksOffline`).
+        offline = failures.isNotEmpty() && failures.all(::looksOffline)
         loading = false
     }
+
+    // Feed görüldü damgası — liste çizildiği an. Diske yazma IO'da: `commit()` fsync
+    // yapar, arayüz thread'inde çağırmak kare düşürür (`ChannelsTab` anlık görüntüsü
+    // aynı sebeple IO'da yazılıyor). Yazılan anın okunandan farklı olduğuna dikkat:
+    // bölümleme `lastVisit` ile, sonraki ziyaret bu damgayla karşılaştırılır.
+    LaunchedEffect(refresh, videos) {
+        if (videos.isNullOrEmpty()) return@LaunchedEffect
+        val stamp = container.now()
+        withContext(Dispatchers.IO) { container.markFeedVisited(stamp) }
+    }
+
+    // Tek zaman ekseni + bölümleme (`:gate`, kural tek yerde). Yaş etiketi de tek yerde:
+    // `uploadedAtText` (ticket 22) — burada ikinci bir "dk önce" biçimi yazılmıyor.
+    val ordered = remember(videos) { chronological(videos.orEmpty()) }
+    val sections = remember(ordered, lastVisit) { feedSections(ordered, lastVisit) }
 
     EytbScreenScaffold(
         title = "eytb",
         tab = EytbTab.Watch,
-        onSelect = { if (it == EytbTab.Parent) onParent() },
+        onSelect = onSelectTab,
         actions = {
             // Kalan bütçe rozeti: kalıcı tek bilgi (spec §3).
             EytbBudgetChip(remainingMinutes = container.usageToday().remaining?.value)
@@ -250,9 +516,10 @@ private fun ChildFeed(
         Column(modifier = Modifier.fillMaxSize()) {
             FreshnessStrip(
                 channelCount = channels.size,
-                lastUpdatedMillis = refreshedAt.takeIf { it > 0L },
-                nowMillis = clockTick,
+                lastUpdated = refreshedAt,
+                now = now,
                 loading = loading,
+                offline = offline,
                 onRefresh = { refresh++ },
             )
 
@@ -267,7 +534,7 @@ private fun ChildFeed(
                     body = "Çocuk modunda hiçbir video görünmez. Ebeveyn modunu açıp " +
                         "izlenecek kanalları ekle.",
                     action = "Ebeveyn modu",
-                    onAction = onParent,
+                    onAction = { onSelectTab(EytbTab.Parent) },
                 )
 
                 videos.isNullOrEmpty() -> EmptyState(
@@ -279,56 +546,188 @@ private fun ChildFeed(
                     } ?: error?.let { "Ağ ya da kaynak hatası:\n$it" }
                         ?: "Kanalların son video listesi boş döndü.",
                     action = "Ebeveyn modu",
-                    onAction = onParent,
+                    onAction = { onSelectTab(EytbTab.Parent) },
                 )
 
-                else -> LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(bottom = 8.dp),
-                ) {
-                    items(videos.orEmpty(), key = { it.videoId.value }) { video ->
-                        MediaVideoCard(
-                            video = video,
-                            channelName = container.channelName(video.channelId),
-                            watchProgress = watchProgressOf(video),
-                            onClick = { onOpen(video) },
-                            contentDescription = accessibilityLabel(video, container),
-                            modifier = animateMediaListItem(),
-                        )
+                // Listeyi **saran** Box: "Yeni videolar" düğmesi listenin üstünde yüzsün,
+                // kaydırmayla birlikte kaymasın (Flow `HomeFeedBody`: aynı katman).
+                else -> Box(modifier = Modifier.fillMaxSize()) {
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(bottom = 8.dp),
+                    ) {
+                        // **Tekrar izle** — feed'in **üstünde**, ilk kartın üstünde (ticket 12).
+                        // Otomatik oynatmanın yerine geçen tek şey bu: geriye bakar, sıradaki
+                        // videoyu üretmez (ADR-0001).
+                        item(key = "continue-watching") {
+                            ContinueWatchingShelf(
+                                rows = watchShelf,
+                                channelName = { id -> container.channelName(id) },
+                                onOpen = onOpenVideo,
+                            )
+                        }
+
+                        // **Yeni videolar** bölümü (ticket 13). Grubu olmayan bir listeye
+                        // başlık yazılmaz: tek bölümün etiketi gürültü olurdu.
+                        if (sections.newVideos.isNotEmpty()) {
+                            item(key = "section-new") { FeedSectionHeader("Yeni videolar") }
+                            items(sections.newVideos, key = { it.videoId.value }) { video ->
+                                FeedVideoCard(video, container, now, onOpen, { addToPlaylist = it })
+                            }
+                            if (sections.olderVideos.isNotEmpty()) {
+                                item(key = "section-old") { FeedSectionHeader("Önceki videolar") }
+                            }
+                        }
+                        items(sections.olderVideos, key = { it.videoId.value }) { video ->
+                            FeedVideoCard(video, container, now, onOpen, { addToPlaylist = it })
+                        }
                     }
+
+                    // **"Yeni videolar (3)"** — NewPipe'ın `feed_new_items` düğmesinin karşılığı
+                    // (ticket 13). Görünürlük tek kaynaktan: yeni öğe var **ve** liste başında
+                    // değil. Liste zaten baştaysa düğme "gördüğün şeyin yerine git" derdi;
+                    // başa dönüldüğü an kendiliğinden kaybolur (Flow'un yana kaydırıp kapatması
+                    // bu yüzden kopyalanmadı).
+                    FlowNewItemsButton(
+                        visible = sections.newCount > 0 && listState.firstVisibleItemIndex > 0,
+                        label = "Yeni videolar (${sections.newCount})",
+                        onClick = { scope.launch { listState.animateScrollToItem(0) } },
+                        modifier = Modifier.align(Alignment.TopCenter),
+                    )
                 }
             }
         }
     }
+
+    addToPlaylist?.let { video ->
+        AddToPlaylistSheet(
+            container = container,
+            video = video,
+            onDismiss = { addToPlaylist = null },
+            onSelectTab = onSelectTab,
+        )
+    }
 }
 
 /**
- * **Tazelik şeridi** — "Son güncelleme: 12 dk önce". NewPipe'ın
+ * Akış kartındaki "listeye ekle" düğmesi — 40 dp dokunma hedefi (kart içi, künye satırı
+ * yüksekliğini büyütmesin), `contentDescription` ile.
+ */
+@Composable
+private fun AddToPlaylistButton(onClick: () -> Unit) {
+    Box(
+        modifier =
+            Modifier
+                .size(40.dp)
+                .clickable(onClick = onClick)
+                .semantics { contentDescription = "Listeye ekle" },
+        contentAlignment = Alignment.Center,
+    ) {
+        androidx.compose.material3.Icon(
+            imageVector = dev.eytb.ui.flow.ui.components.shared.FlowGlyphs.PlaylistAdd,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+/**
+ * Tek akış kartı — **iki bölümde de aynı** kart, tek yerde yazılı (ticket 13).
+ *
+ * `uploadedLabel` burada veriliyor: künye satırı `kanal · 2 gün önce` oluyor ve etiket
+ * `:gate`'in `VideoSummary.uploadedAtText`'inden geliyor (ticket 22). Tarihi olmayan
+ * videoda etiket `null` döner ve satır yalnız kanalı yazar — "bilinmiyor" yazılmaz.
+ *
+ * Oynatma yolu değişmiyor: dokunuş mevcut `Screen.Player` durağına gider (ADR-0001).
+ */
+@Composable
+private fun LazyItemScope.FeedVideoCard(
+    video: VideoSummary,
+    container: AppContainer,
+    now: Instant,
+    onOpen: (VideoSummary) -> Unit,
+    onAddToPlaylist: (VideoSummary) -> Unit,
+) {
+    MediaVideoCard(
+        video = video,
+        channelName = container.channelName(video.channelId),
+        uploadedLabel = video.uploadedAtText(now),
+        watchProgress = watchProgressOf(video),
+        onClick = { onOpen(video) },
+        contentDescription = accessibilityLabel(video, container),
+        modifier = animateMediaListItem(),
+        // **Listeye ekle** (ticket 21): künye satırının sağında, oynatmayı
+        // başlatmadan. Tek yazma; oynatma yolu değişmiyor (ADR-0001).
+        trailing = { AddToPlaylistButton(onClick = { onAddToPlaylist(video) }) },
+    )
+}
+
+/**
+ * Feed'in bölüm başlığı: "Yeni videolar" / "Önceki videolar".
+ *
+ * Ölçü `ContinueWatchingShelf`'in "Tekrar izle" başlığıyla aynı (`titleMedium` bold,
+ * 12 dp yan boşluk): iki başlık aynı ekranda duruyor, farklı ağırlıkta olmaları bir hata
+ * gibi okunurdu. Kart dokunma hedefleri büyütülmüyor (ürün kararı: normal yoğunluk).
+ */
+@Composable
+private fun FeedSectionHeader(text: String) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.titleMedium,
+        fontWeight = FontWeight.Bold,
+        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+    )
+}
+
+/**
+ * **Tazelik şeridi** — "3 kanal · son güncelleme 12 dk önce". NewPipe'ın
  * `feed_oldest_subscription_update` şeridinin karşılığı; sağda "Yenile".
  *
- * "Yeni videolar" sayısı gösterilmiyor: yeni/görülmüş ayrımı yok, olmayan bir sayıyı
- * uydurmak yanlış bilgi olurdu.
+ * Dört durumu tek satırda söylüyor (ticket 13):
+ *
+ * | Durum | Metin |
+ * |---|---|
+ * | taze | `3 kanal · son güncelleme az önce` |
+ * | yenileniyor | aynı metin + **spinner**, sağda "Yükleniyor" |
+ * | çevrimdışı | `3 kanal · çevrimdışı · son güncelleme 2 sa önce` |
+ * | hiç başarılı tur yok | `3 kanal · çevrimdışı` (yaş uydurulmaz) |
+ *
+ * Yaş `:gate`'in `uploadedAtText`'inden geliyor (ticket 22) — kanal satırındaki "son video
+ * 2 gün önce" ile **aynı** merdiven. Burada ikinci bir biçim yazılsaydı iki ekran aynı
+ * soruya farklı cevap verirdi.
+ *
+ * **Trending/öneri yok** (ticket 13 son maddesi): şerit yalnız allowlist'in sayısını ve
+ * kendi yenileme yaşını yazıyor; ikinci bir içerik kaynağı önermiyor.
  */
 @Composable
 private fun FreshnessStrip(
     channelCount: Int,
-    lastUpdatedMillis: Long?,
-    nowMillis: Long,
+    lastUpdated: Instant?,
+    now: Instant,
     loading: Boolean,
+    offline: Boolean,
     onRefresh: () -> Unit,
 ) {
     val summary =
         buildString {
             append("${channelCount} kanal")
-            if (lastUpdatedMillis != null) {
-                append(DOT)
-                append("son güncelleme ${elapsedLabel(nowMillis - lastUpdatedMillis)}")
-            }
+            if (offline) append("${DOT}çevrimdışı")
+            uploadedAtText(lastUpdated, now)?.let { append("$DOT son güncelleme $it") }
         }
     Row(
         modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
+        if (loading) {
+            FlowSpinner(
+                modifier =
+                    Modifier
+                        .size(14.dp)
+                        .semantics { contentDescription = "Yenileniyor" },
+            )
+        }
         Text(
             text = summary,
             style = MaterialTheme.typography.bodySmall,
@@ -342,13 +741,49 @@ private fun FreshnessStrip(
     }
 }
 
-/** İzleme ilerlemesi oynatma katmanının **var olan** devam konumundan gelir. */
-private fun watchProgressOf(video: VideoSummary): Float? {
-    if (video.durationSeconds <= 0L) return null
-    val position = PlaybackRuntime.resume.positionOf(video.videoId.value)
+/**
+ * "İnternet yok" iddiasının ön koşulu: hata **ağ sınıfı** mı?
+ *
+ * `:app` extractor tiplerini görmediği için `IOException` ailesiyle sınırlı bir ayrım
+ * yapılıyor: `UnknownHostException`, `ConnectException`, `SocketTimeoutException` hep
+ * `IOException`'dır; ayrıştırma hataları değildir (`ParsingException` → `ExtractionException`).
+ * Tek kanalın ayrıştırma hatası yüzünden şeridin "çevrimdışı" demesi, ebeveyne olmayan bir
+ * sorunu göstermek olurdu.
+ */
+private fun looksOffline(error: Throwable): Boolean =
+    error is java.io.IOException ||
+        error is java.net.UnknownHostException ||
+        error is java.net.ConnectException ||
+        error is java.net.SocketTimeoutException
+
+/**
+ * İzleme ilerlemesi oynatma katmanının **kalıcı** devam konumundan gelir (ticket 12).
+ *
+ * Kanal sayfası da aynı yardımcıyı kullanıyor: iki ekranın aynı video için farklı bir
+ * ilerleme çizmesi, "yerimi kaybettim" hissinin en kolay sebebi olurdu.
+ *
+ * Bant artık **şeritle aynı** kural ([ContinueWatchingRule], %3–%90). Önce %1–%97 idi:
+ * iki ekranın aynı video için farklı şey söylemesi tek kuralın kopyalanmış olduğunu
+ * gösteriyordu; kural tek yerde duruyor.
+ *
+ * Okuma **bellekten** ([dev.eytb.playback.WatchStore]): buradan diske gidilseydi her
+ * kaydırma bir SQLite sorgusu olurdu (ticket 12 risk 2).
+ */
+internal fun watchProgressOf(video: VideoSummary): Float? =
+    watchProgressOf(video.videoId, video.durationSeconds)
+
+/**
+ * Aynı kural, liste satırları için: bir [dev.eytb.lists.PlaylistItem] künyesi `VideoSummary`
+ * değil, ama ilerleme bandının tek kaynağı [PlaybackRuntime.watch] — iki ayrı biçim
+ * yazılsaydı biri diğerinden sapardı (feed / geçmiş / kanal / liste aynı bandı çizer).
+ */
+internal fun watchProgressOf(videoId: dev.eytb.policy.VideoId, durationSeconds: Long): Float? {
+    if (durationSeconds <= 0L) return null
+    val durationMs = durationSeconds * 1000L
+    val position = PlaybackRuntime.watch.positionOf(videoId)
     if (position <= 0L) return null
-    val fraction = position.toFloat() / (video.durationSeconds * 1000f)
-    return fraction.takeIf { it in 0.01f..0.97f }
+    if (!ContinueWatchingRule.canContinue(position, durationMs)) return null
+    return position.toFloat() / durationMs.toFloat()
 }
 
 /** Süre rozeti de `contentDescription`'a dahil (spec §7): "Me at the zoo, 19 saniye". */

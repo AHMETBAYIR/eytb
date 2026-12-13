@@ -5,17 +5,38 @@ import android.content.SharedPreferences
 import dev.eytb.auth.AttemptState
 import dev.eytb.auth.AttemptStore
 import dev.eytb.auth.PinRecord
+import dev.eytb.policy.AllowList
 import dev.eytb.policy.ChannelId
 import dev.eytb.policy.Minutes
-import dev.eytb.policy.Schedule
+import dev.eytb.policy.Profile
+import dev.eytb.policy.ProfileId
 import dev.eytb.policy.TimeOfDay
 import dev.eytb.policy.Window
 import java.time.Instant
 
 /**
  * **Ebeveyn modu**'nun ebeveyn tarafından ayarlanan, süreç ölürse kaybolmaması gereken
- * hâli: PIN kaydı, **kanal allowlist**, **günlük bütçe**, **program penceresi** ve
- * kalıcı deneme sayacı.
+ * hâli: PIN kaydı, **profiller** (allowlist + bütçe + pencere + kanal tavanları) ve kalıcı
+ * deneme sayacı.
+ *
+ * ## Profil (ADR-0006)
+ *
+ * Uygulama birden fazla çocuk için kullanılır: her **profil** kendi **kanal allowlist**'ini,
+ * kendi **günlük bütçe**'sini ve kendi **program penceresi**'ni taşır. Bu dosya o modelin
+ * depo karşılığıdır — kullanım dakikaları burada değil, `SqliteBudgetJournal`'da
+ * (`profile_id` ile) durur.
+ *
+ * Sıra `profiles_order` anahtarında **tek satır** olarak tutulur: ebeveyn "yukarı/aşağı"
+ * dediğinde yalnız bu liste yeniden yazılır, profil verilerine dokunulmaz. `Profile.position`
+ * bu listenin indeksidir.
+ *
+ * ## Göç: mevcut kurulum `default` profiline devredilir
+ *
+ * Profil desteğinden önce allowlist, bütçe ve pencere **tekil** anahtarlardaydı. İlk açılışta
+ * ([migrateIfNeeded]) bunlar `default` profiline **kopyalanır**; eski anahtarlar **silinmez**.
+ * Kopyalama bilinçli: yarıda kalan bir göçte eski değerler hâlâ yerinde olduğu için veri
+ * kaybı olmaz — ve "sessiz veri kaybı yasak" (ADR-0006) bir kural ise göç kodu da ona uyar.
+ * Bütçe dakikaları ayrı bir göçle (`SqliteBudgetJournal` v1 → v2) `default` profiline geçer.
  *
  * ## Neden düz `SharedPreferences` (ADR-0004)
  *
@@ -43,6 +64,108 @@ class ParentStore(context: Context) : AttemptStore {
     private val prefs: SharedPreferences =
         context.applicationContext.getSharedPreferences(PREFS_FILE, Context.MODE_PRIVATE)
 
+    init {
+        migrateIfNeeded()
+    }
+
+    // ------------------------------------------------------------------- profiller
+
+    /**
+     * Profiller, **sıralı**. Hiçbiri yoksa bu bir hata değil: göç her zaman en az
+     * `default` profilini kurar, çünkü kurallar bir profile bağlı olmadan yorumlanamaz.
+     */
+    fun profiles(): List<Profile> {
+        val ids = profileOrder()
+        return ids.mapIndexedNotNull { index, rawId ->
+            val id = runCatching { ProfileId(rawId) }.getOrNull() ?: return@mapIndexedNotNull null
+            readProfile(id, position = index)
+        }
+    }
+
+    /** Profil kimlikleri, sıralı. Silme/yeniden sıralama yalnız bu listeyi değiştirir. */
+    fun profileIds(): List<ProfileId> =
+        profileOrder().mapNotNull { runCatching { ProfileId(it) }.getOrNull() }
+
+    fun profile(id: ProfileId): Profile? =
+        profileIds().indexOf(id).takeIf { it >= 0 }?.let { readProfile(id, position = it) }
+
+    /** **Aktif** profil — motor, allowlist, bütçe, pencere hep bunun üzerinden okunur. */
+    fun activeProfile(): Profile = profile(activeProfileId()) ?: profiles().firstOrNull() ?: defaultProfile()
+
+    fun activeProfileId(): ProfileId {
+        val stored = prefs.getString(KEY_ACTIVE, null)
+        val ids = profileIds()
+        val current = stored?.let { runCatching { ProfileId(it) }.getOrNull() }
+        return current?.takeIf { it in ids } ?: ids.firstOrNull() ?: ProfileId.DEFAULT
+    }
+
+    fun setActiveProfile(id: ProfileId) {
+        if (id !in profileIds()) return
+        prefs.edit().putString(KEY_ACTIVE, id.value).commit()
+    }
+
+    /**
+     * Yeni profil. Kimlik **üretilir** ve bir daha kullanılmaz: silinen bir profilin
+     * dakikaları yeni bir çocuğa miras kalmamalı (ADR-0006).
+     */
+    fun addProfile(name: String): Profile {
+        val id = ProfileId("p-" + java.util.UUID.randomUUID().toString().take(8))
+        val order = profileOrder().toMutableList()
+        order.add(id.value)
+        prefs.edit()
+            .putString(KEY_ORDER, order.joinToString(SEPARATOR))
+            .putString(key(id, KEY_NAME), name.trim())
+            .putStringSet(key(id, KEY_ALLOWLIST), emptySet())
+            .commit()
+        return readProfile(id, position = order.lastIndex) ?: defaultProfile()
+    }
+
+    fun renameProfile(id: ProfileId, name: String) {
+        if (name.isBlank()) return
+        prefs.edit().putString(key(id, KEY_NAME), name.trim()).commit()
+    }
+
+    /** Profili bir adım yukarı/aşağı taşır. Uçlarda hiçbir şey yapmaz. */
+    fun moveProfile(id: ProfileId, delta: Int): Boolean {
+        val order = profileOrder().toMutableList()
+        val from = order.indexOf(id.value)
+        if (from < 0) return false
+        val to = (from + delta).coerceIn(0, order.lastIndex)
+        if (to == from) return false
+        order.removeAt(from)
+        order.add(to, id.value)
+        prefs.edit().putString(KEY_ORDER, order.joinToString(SEPARATOR)).commit()
+        return true
+    }
+
+    /**
+     * Profili **ve** bütün ayarlarını siler. Son profil silinmez: her çocuk bir profile
+     * sahip olmak zorunda, "profil yok" durumu hiçbir kuralın ifade edemediği bir hâl.
+     *
+     * Kullanım dakikaları burada silinmez — `SqliteBudgetJournal` ve defter ayrı
+     * temizlenir (`AppContainer.deleteProfile`): iki depo tek yerden sırayla boşaltılır.
+     */
+    fun removeProfile(id: ProfileId): Boolean {
+        val order = profileOrder().toMutableList()
+        if (order.size <= 1 || !order.remove(id.value)) return false
+
+        val editor = prefs.edit()
+        for (suffix in PROFILE_KEYS) editor.remove(key(id, suffix))
+        // Kanal adları ve kanal tavanları da o profile aitti: `prof_<id>_ch_<kanal>` ve
+        // `prof_<id>_cap_<kanal>` anahtarları temizlenir. Tavan silinmezse, aynı kanal
+        // başka bir profile eklendiğinde görünmez bir sınır miras kalırdı.
+        for (prefix in PROFILE_KEY_PREFIXES.map { key(id, it) }) {
+            for (name in prefs.all.keys.filter { it.startsWith(prefix) }) editor.remove(name)
+        }
+
+        editor.putString(KEY_ORDER, order.joinToString(SEPARATOR))
+        if (prefs.getString(KEY_ACTIVE, null) == id.value) {
+            editor.putString(KEY_ACTIVE, order.first())
+        }
+        editor.commit()
+        return true
+    }
+
     // ------------------------------------------------------------------ PIN kaydı
 
     /** PIN kaydının durumu. Ekran seçimi buna göre yapılır. */
@@ -69,65 +192,124 @@ class ParentStore(context: Context) : AttemptStore {
     }
 
     // ------------------------------------------------------------ kanal allowlist
+    //
+    // Hepsi **aktif** profil üzerinde çalışır: dört profil varsa "kanal ekle" hangi
+    // çocuğa yazacağını tahmin etmez, ekranda hangi profil açıksa ona yazar.
 
-    fun allowlistIds(): Set<ChannelId> =
-        prefs.getStringSet(KEY_ALLOWLIST, emptySet()).orEmpty()
+    fun allowlistIds(): Set<ChannelId> = allowlistIds(activeProfileId())
+
+    fun allowlistIds(profile: ProfileId): Set<ChannelId> =
+        prefs.getStringSet(key(profile, KEY_ALLOWLIST), emptySet()).orEmpty()
             .filter { it.isNotBlank() }
             .map { ChannelId(it) }
             .toSet()
 
     /** Kanalların görünen adları; allowlist kimlik kümesinden ayrı tutuluyor. */
-    fun channelNames(): Map<String, String> {
-        val out = LinkedHashMap<String, String>()
-        for (id in prefs.getStringSet(KEY_ALLOWLIST, emptySet()).orEmpty()) {
-            prefs.getString(NAME_PREFIX + id, null)?.let { out[id] = it }
-        }
-        return out
-    }
+    fun channelName(id: ChannelId): String? = channelName(activeProfileId(), id)
 
-    fun channelName(id: ChannelId): String? = prefs.getString(NAME_PREFIX + id.value, null)
+    fun channelName(profile: ProfileId, id: ChannelId): String? =
+        prefs.getString(key(profile, CHANNEL_NAME_PREFIX + id.value), null)
 
     /**
-     * Kanalı allowlist'e ekler. Zaten varsa `false` döner — arayüz "eklendi" ile
-     * "zaten listede" arasındaki farkı söyleyebilsin.
+     * Kanalı aktif profilin allowlist'ine ekler. Zaten varsa `false` döner — arayüz
+     * "eklendi" ile "zaten listede" arasındaki farkı söyleyebilsin.
      */
     fun addChannel(id: ChannelId, name: String): Boolean {
-        val current = prefs.getStringSet(KEY_ALLOWLIST, emptySet()).orEmpty()
+        val profile = activeProfileId()
+        val current = prefs.getStringSet(key(profile, KEY_ALLOWLIST), emptySet()).orEmpty()
         if (current.contains(id.value)) {
             // Ad sonradan öğrenildiyse güncelle.
-            if (prefs.getString(NAME_PREFIX + id.value, null) != name) {
-                prefs.edit().putString(NAME_PREFIX + id.value, name).commit()
+            if (channelName(profile, id) != name) {
+                prefs.edit().putString(key(profile, CHANNEL_NAME_PREFIX + id.value), name).commit()
             }
             return false
         }
 
         prefs.edit()
-            .putStringSet(KEY_ALLOWLIST, current + id.value)
-            .putString(NAME_PREFIX + id.value, name)
+            .putStringSet(key(profile, KEY_ALLOWLIST), current + id.value)
+            .putString(key(profile, CHANNEL_NAME_PREFIX + id.value), name)
             .commit()
         return true
     }
 
     fun removeChannel(id: ChannelId) {
-        val current = prefs.getStringSet(KEY_ALLOWLIST, emptySet()).orEmpty()
+        val profile = activeProfileId()
+        val current = prefs.getStringSet(key(profile, KEY_ALLOWLIST), emptySet()).orEmpty()
         prefs.edit()
-            .putStringSet(KEY_ALLOWLIST, current - id.value)
-            .remove(NAME_PREFIX + id.value)
+            .putStringSet(key(profile, KEY_ALLOWLIST), current - id.value)
+            .remove(key(profile, CHANNEL_NAME_PREFIX + id.value))
+            // İzin gitti, **tavan** da gitsin (ticket 24: yetim tavan kalmasın).
+            .remove(key(profile, CAP_PREFIX + id.value))
             .commit()
+    }
+
+    // ------------------------------------------------------ kanal sınırları (ticket 24)
+    //
+    // Kanal başına **günlük tavan**, dakika. Boş harita = tavan yok — `0` ile
+    // karıştırılmamalı: `0` "bu kanaldan hiç izletme", yokluk "tavan konmamış".
+    //
+    // Tavanlar allowlist'e **bağlı** doğuyor: yazma yalnız listede olan kanala, okuma
+    // yalnız hâlâ listede olan kanalı döndürür. İki yön de aynı kuralı korur (yetim tavan
+    // yok); `Profile.activeCaps` aynı filtreyi bir kez daha uyguluyor, çünkü fail-closed
+    // tarafta ucuz olan **karardan** uzak tutmaktır.
+
+    fun caps(): Map<ChannelId, Minutes> = caps(activeProfileId())
+
+    fun caps(profile: ProfileId): Map<ChannelId, Minutes> {
+        val allow = allowlistIds(profile)
+        if (allow.isEmpty()) return emptyMap()
+
+        val prefix = key(profile, CAP_PREFIX)
+        return prefs.all.entries
+            .mapNotNull { (name, value) ->
+                if (!name.startsWith(prefix)) return@mapNotNull null
+                val minutes = value as? Int ?: return@mapNotNull null
+                val channel = runCatching { ChannelId(name.removePrefix(prefix)) }.getOrNull()
+                    ?: return@mapNotNull null
+                if (channel !in allow) return@mapNotNull null
+                channel to Minutes(minutes.toLong().coerceAtLeast(0))
+            }
+            .toMap()
+    }
+
+    /** Aktif profilde bir kanalın tavanı; `null` = tavan yok. */
+    fun cap(id: ChannelId): Minutes? = caps()[id]
+
+    /**
+     * Tavanı yazar; `null` tavanı **kaldırır** — kanal aynı gün yeniden açılır, çünkü
+     * karar tavanı her seferinde depodan okuyor (`AppContainer.engine()`).
+     *
+     * `false` döner: kanal allowlist'te değilse, ya da değer [MAX_CAP_MINUTES]'i aşıyorsa.
+     * Sessizce kırpmak "30 dk yazdım, 1440 oldu" gibi bir yalan üretirdi; yazmamak dürüst.
+     */
+    fun saveCap(id: ChannelId, minutes: Minutes?): Boolean {
+        val profile = activeProfileId()
+        if (id !in allowlistIds(profile)) return false
+        if (minutes != null && minutes.value > MAX_CAP_MINUTES) return false
+
+        val capKey = key(profile, CAP_PREFIX + id.value)
+        val editor = prefs.edit()
+        if (minutes == null) editor.remove(capKey) else editor.putInt(capKey, minutes.value.toInt())
+        editor.commit()
+        return true
     }
 
     // ------------------------------------------------------------------- bütçe
 
     /** `null` = yapılandırılmamış. `PolicyEngine` bu durumda **hiçbir şeye** izin vermez. */
-    fun budget(): Minutes? {
-        if (!prefs.contains(KEY_BUDGET_MINUTES)) return null
-        val value = prefs.getInt(KEY_BUDGET_MINUTES, -1)
+    fun budget(): Minutes? = budget(activeProfileId())
+
+    fun budget(profile: ProfileId): Minutes? {
+        val budgetKey = key(profile, KEY_BUDGET)
+        if (!prefs.contains(budgetKey)) return null
+        val value = prefs.getInt(budgetKey, -1)
         return if (value < 0) null else Minutes(value.toLong())
     }
 
     fun saveBudget(minutes: Minutes?) {
         val editor = prefs.edit()
-        if (minutes == null) editor.remove(KEY_BUDGET_MINUTES) else editor.putInt(KEY_BUDGET_MINUTES, minutes.value.toInt())
+        val budgetKey = key(activeProfileId(), KEY_BUDGET)
+        if (minutes == null) editor.remove(budgetKey) else editor.putInt(budgetKey, minutes.value.toInt())
         editor.commit()
     }
 
@@ -137,29 +319,30 @@ class ParentStore(context: Context) : AttemptStore {
      * Tek **program penceresi**, her gün aynı. Gün bazlı editör v1 kapsamı dışında;
      * `Schedule.everyDay` zaten günü güne eşliyor.
      */
-    fun window(): Window? {
-        val start = timeOfDay(KEY_WINDOW_START) ?: return null
-        val end = timeOfDay(KEY_WINDOW_END) ?: return null
+    fun window(): Window? = window(activeProfileId())
+
+    fun window(profile: ProfileId): Window? {
+        val start = timeOfDay(key(profile, KEY_WINDOW_START)) ?: return null
+        val end = timeOfDay(key(profile, KEY_WINDOW_END)) ?: return null
         return runCatching { Window(start, end) }.getOrNull()
     }
 
     fun saveWindow(window: Window) {
+        val profile = activeProfileId()
         prefs.edit()
-            .putInt(KEY_WINDOW_START, window.start.hour * 100 + window.start.minute)
-            .putInt(KEY_WINDOW_END, window.end.hour * 100 + window.end.minute)
+            .putInt(key(profile, KEY_WINDOW_START), window.start.hour * 100 + window.start.minute)
+            .putInt(key(profile, KEY_WINDOW_END), window.end.hour * 100 + window.end.minute)
             .commit()
     }
-
-    /** Yapılandırılmış pencere yoksa [Schedule.EMPTY] — kapı yine fail-closed. */
-    fun schedule(): Schedule = window()?.let {
-        Schedule.everyDay(it.start.hour, it.start.minute, it.end.hour, it.end.minute)
-    } ?: Schedule.EMPTY
 
     // -------------------------------------------------------------------- görünüm
 
     /**
      * **Dinamik renk opt-in** (`FW Theme.kt:219-226`): varsayılan `false`, yani sıcak
      * Cream Paper paleti. Açıkken ve API ≥ 31'de sistem (duvar kâğıdı) renkleri kullanılır.
+     *
+     * Görünüm **cihaz** ayarıdır, profil ayarı değil: aynı tablette iki çocuk aynı temayı
+     * görür — bu bir kısıt değil, kapsam kararı (ticket 17).
      */
     fun dynamicColor(): Boolean = prefs.getBoolean(KEY_DYNAMIC_COLOR, false)
 
@@ -199,7 +382,88 @@ class ParentStore(context: Context) : AttemptStore {
         editor.commit()
     }
 
-    private companion object {
+    // --------------------------------------------------------------------- iç işler
+
+    private fun profileOrder(): List<String> =
+        prefs.getString(KEY_ORDER, null)
+            ?.split(SEPARATOR)
+            ?.filter { it.isNotBlank() }
+            ?.distinct()
+            .orEmpty()
+
+    private fun readProfile(id: ProfileId, position: Int): Profile {
+        val allowList = AllowList(allowlistIds(id))
+        return Profile(
+            id = id,
+            name = prefs.getString(key(id, KEY_NAME), null)?.takeIf { it.isNotBlank() } ?: "Profil",
+            position = position,
+            allowList = allowList,
+            budget = budget(id),
+            window = window(id),
+            caps = caps(id),
+        )
+    }
+
+    /** Göç hiçbir zaman bir profil bulamazsa (bozuk dosya): boş ama geçerli bir profil. */
+    private fun defaultProfile(): Profile = Profile(
+        id = ProfileId.DEFAULT,
+        name = DEFAULT_NAME,
+        position = 0,
+        allowList = AllowList.EMPTY,
+        budget = null,
+        window = null,
+    )
+
+    /**
+     * **Tek seferlik göç**: tekil anahtarlar → `default` profili.
+     *
+     * Eski anahtarlar **silinmez** (bkz. sınıf KDoc'u). İşaret (`profiles_migrated`)
+     * yazıldığı anda göç biter; okuma tarafı bir daha eski anahtarlara bakmaz.
+     */
+    private fun migrateIfNeeded() {
+        if (prefs.getBoolean(KEY_MIGRATED, false)) return
+
+        val editor = prefs.edit()
+        if (!prefs.contains(KEY_ORDER) || profileOrder().isEmpty()) {
+            val legacyAllowlist = prefs.getStringSet(LEGACY_ALLOWLIST, emptySet()).orEmpty()
+            val default = ProfileId.DEFAULT
+
+            editor.putString(KEY_ORDER, default.value)
+            editor.putString(KEY_ACTIVE, default.value)
+            editor.putString(key(default, KEY_NAME), DEFAULT_NAME)
+            editor.putStringSet(key(default, KEY_ALLOWLIST), legacyAllowlist)
+
+            // Kanal adları da taşınır: ada göre "hangi kanal" sorusu kaybolmasın.
+            for (raw in legacyAllowlist) {
+                val name = prefs.getString(LEGACY_NAME_PREFIX + raw, null) ?: continue
+                editor.putString(key(default, CHANNEL_NAME_PREFIX + raw), name)
+            }
+
+            if (prefs.contains(LEGACY_BUDGET)) {
+                editor.putInt(
+                    key(default, KEY_BUDGET),
+                    prefs.getInt(LEGACY_BUDGET, -1).coerceAtLeast(0),
+                )
+            }
+            if (prefs.contains(LEGACY_WINDOW_START)) {
+                editor.putInt(key(default, KEY_WINDOW_START), prefs.getInt(LEGACY_WINDOW_START, -1))
+            }
+            if (prefs.contains(LEGACY_WINDOW_END)) {
+                editor.putInt(key(default, KEY_WINDOW_END), prefs.getInt(LEGACY_WINDOW_END, -1))
+            }
+        } else if (prefs.getString(KEY_ACTIVE, null).isNullOrBlank()) {
+            // Yarım kalmış bir kurulum: aktif profil yoksa ilk sıradaki aktif olur.
+            editor.putString(KEY_ACTIVE, profileOrder().first())
+        }
+
+        editor.putBoolean(KEY_MIGRATED, true)
+        editor.commit()
+    }
+
+    /** Profil altındaki anahtar. Kanal kimliği sonda; `_` içerse bile çakışmaz. */
+    private fun key(id: ProfileId, suffix: String): String = PROFILE_PREFIX + id.value + "_" + suffix
+
+    companion object {
         /**
          * Ayrı dosya adı bilinçli: PIN kaydı ile `setup_done` işareti aynı dosyada ama
          * ayrı anahtarlarda. Ad, "bu dosya ebeveyn ayarlarıdır"ı söylüyor ki yanlış
@@ -208,16 +472,64 @@ class ParentStore(context: Context) : AttemptStore {
         const val PREFS_FILE = "eytb_parent"
         const val KEY_PIN_RECORD = "pin_record"
         const val KEY_SETUP_DONE = "setup_done"
-        const val KEY_ALLOWLIST = "allowlist"
-        const val NAME_PREFIX = "name_"
-        const val KEY_BUDGET_MINUTES = "budget_minutes"
-        const val KEY_WINDOW_START = "window_start"
-        const val KEY_WINDOW_END = "window_end"
         const val KEY_FAILED_COUNT = "failed_count"
         const val KEY_LOCKED_UNTIL = "locked_until"
 
         /** Görünüm: sistem renkleri (varsayılan kapalı, sıcak palet). */
         const val KEY_DYNAMIC_COLOR = "dynamic_color"
+
+        // ---------------------------------------------------------------- profiller
+
+        /** Sıralı profil kimlikleri, tek satır: `default\np-1a2b3c4d`. */
+        const val KEY_ORDER = "profiles_order"
+        const val KEY_ACTIVE = "active_profile"
+        const val KEY_MIGRATED = "profiles_migrated"
+        const val SEPARATOR = "\n"
+        const val PROFILE_PREFIX = "prof_"
+
+        const val KEY_NAME = "name"
+        const val KEY_ALLOWLIST = "allowlist"
+        const val KEY_BUDGET = "budget"
+        const val KEY_WINDOW_START = "window_start"
+        const val KEY_WINDOW_END = "window_end"
+        const val CHANNEL_NAME_PREFIX = "ch_"
+
+        /** Kanal tavanı anahtarı: `prof_<profil>_cap_<kanal>` → dakika (Int). */
+        const val CAP_PREFIX = "cap_"
+
+        /**
+         * Tavanın üst sınırı: bir günün dakikası. Üst sınır **var**, çünkü daha büyük bir
+         * sayı "tavan yok" demek olurdu — o anlam alanı boş bırakmaktır. Tek kaynak:
+         * ebeveyn ekranı (`ParentScreen`) aynı sınırı doğrulamada kullanıyor.
+         */
+        const val MAX_CAP_MINUTES = 1440L
+
+        /** Silme sırasında temizlenen profil anahtarları (kanal altı anahtarlar ayrı, önek ile). */
+        private val PROFILE_KEYS = listOf(
+            KEY_NAME,
+            KEY_ALLOWLIST,
+            KEY_BUDGET,
+            KEY_WINDOW_START,
+            KEY_WINDOW_END,
+        )
+
+        /** Profil silinince öneği taranan **kanal altı** anahtarlar. */
+        private val PROFILE_KEY_PREFIXES = listOf(CHANNEL_NAME_PREFIX, CAP_PREFIX)
+
+        /**
+         * Göçle gelen tek profilin adı. Kimlik sabit (`default`), ad **görünen** addır:
+         * ebeveyn onu istediği zaman değiştirir, göç kodu kimliğe bağlı kalır.
+         */
+        const val DEFAULT_NAME = "Varsayılan"
+
+        // Eski (tekil) anahtarlar — yalnız göçte **okunur**, silinmez. Adları bilinçli
+        // olarak yeni anahtarlardan farklı: göç kodu bir gün yanlışlıkla canlı okuma
+        // yaparsa derleyici değil, test yakalasın diye ayrı sabitler.
+        private const val LEGACY_ALLOWLIST = "allowlist"
+        private const val LEGACY_NAME_PREFIX = "name_"
+        private const val LEGACY_BUDGET = "budget_minutes"
+        private const val LEGACY_WINDOW_START = "window_start"
+        private const val LEGACY_WINDOW_END = "window_end"
     }
 }
 

@@ -1,5 +1,5 @@
 /*
- * Kaynak: Flow-Tube/Flow (GPL-3.0), ui/components/shared/MediaRow.kt
+ * Kaynak: Flow (GPL-3.0), ui/components/shared/MediaRow.kt (30-155)
  * eytb'ye uyarlanmıştır: paket, veri modeli, özellik çıkarımı.
  * eytb GPL-3.0. Ayrıntı: docs/ATTRIBUTION.md
  */
@@ -9,6 +9,7 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
@@ -25,23 +26,21 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
 /*
- * Özellik çıkarımı (ADR-0005 kural 1 — kullanmadığımız şey dosyada kalmıyor):
+ * Özellik çıkarımı (ADR-0005 kural 1) — Flow'un `MediaRow`'undan **çıkarılanlar**:
  *
- * - `selected` + `SELECTION_ALPHA`: eytb'de çoklu seçim modu yok (Geçmiş'te tek öğe silme
- *   ve "hepsini temizle" var; ikisi de seçim durumu tutmuyor).
- * - `Modifier.onMenuKey(onLongClick)`: Flow'un d-pad/menü tuşu yardımcısı. Cihaz hedefi
- *   dokunmatik telefon; `combinedClickable`ın kendi uzun basması yeter.
- * - `leading`, `subtitleLeading`, `actions`, `trailing`, `MediaRowAction`: bu dosyanın tek
- *   kullanıcısı Geçmiş satırı ve orada sol thumbnail var; kullanılmayan yuvalar ölü kod.
- *   Silme yolu kaydırma + uzun basma (ticket 20), ayrı bir satır içi düğme yok.
- * - `MediaRowDefaults.SELECTION_ALPHA` ve `ActionIconSize` aynı sebeple gitti.
+ * - `onMenuKey` (TV kumandası "menü tuşu"): eytb'de d-pad gezinmesi yok.
+ * - `MediaRowAction` (`ImageVector` alan ikon düğmesi): eytb'de Material Icons bağımlılığı
+ *   yok (`FlowGlyphs` Canvas/`ImageVector` ile çiziyor). Satır aksiyonu artık `trailing`
+ *   yuvasına çağıranın verdiği içerik.
+ * - `selected`/`SELECTION_ALPHA` (çoklu seçim vurgusu): listelerde çoklu seçim yok; seçim
+ *   kavramı kopyalanmadı, çünkü olmayan bir özellik için renk taşımak ölü koddur.
+ * - `supportingColor`/`supporting` (öneri gerekçesi satırı): öneri motoru yok (ADR-0001).
  *
- * Geometri Flow'dan **birebir** kaldı: 16 dp yatay, 10 dp dikey boşluk, 14 dp sütun aralığı,
- * başlık `bodyLarge` Medium 2 satır, alt satır `bodySmall` `onSurfaceVariant`, destek satırı
- * `labelSmall`.
+ * **Korunanlar — geometri aynen**: 16 dp yan / 10 dp dikey iç boşluk, 14 dp thumbnail
+ * aralığı, başlık↔alt satır 2 dp, `titleMaxLines = 2`, `trailing` yuvası. Bu ölçüler
+ * `docs/design/v1-screens.md` §"Seçilen üslup: D — Flow" satır 196/202'de token olarak yazılı.
  */
 
-/** Flow'un `MediaRowDefaults`: yatay/dikey boşluk ve aralıklar (ölçülmüş değerler). */
 object MediaRowDefaults {
     val HorizontalPadding: Dp = 16.dp
     val VerticalPadding: Dp = 10.dp
@@ -50,30 +49,31 @@ object MediaRowDefaults {
 }
 
 /**
- * A list row: a leading thumbnail, a two-line title and one supporting line.
- *
- * Dokunma **tek** eylem: [onClick]. Uzun basma varsa ([onLongClick]) silme gibi eylemler
- * oraya bağlanır; eytb'de bağlam menüsü/sheet yok, o yüzden satır sahibi karar verir.
+ * Tek satır: başta [leading] (ör. sıralama okları), thumbnail, iki satır metin, sonda
+ * [trailing] (ör. ⋮ menüsü). Bütün listeler (listeler sekmesi, liste detayı, "listeye ekle"
+ * sayfası) satırı buradan çiziyor — bir liste her yerde aynı görünür ve aynı davranır.
  */
 @Composable
 fun MediaRow(
     title: String,
     modifier: Modifier = Modifier,
     subtitle: String? = null,
-    supporting: String? = null,
-    supportingColor: Color = MaterialTheme.colorScheme.primary,
     titleMaxLines: Int = 2,
     titleStyle: TextStyle = MaterialTheme.typography.bodyLarge,
     onClick: (() -> Unit)? = null,
     onLongClick: (() -> Unit)? = null,
+    leading: (@Composable () -> Unit)? = null,
+    trailing: (@Composable RowScope.() -> Unit)? = null,
     thumbnail: @Composable () -> Unit,
 ) {
+    val clickable = onClick != null || onLongClick != null
+
     Row(
         modifier =
             modifier
                 .fillMaxWidth()
                 .then(
-                    if (onClick != null || onLongClick != null) {
+                    if (clickable) {
                         Modifier.combinedClickable(
                             onClick = onClick ?: {},
                             onLongClick = onLongClick,
@@ -82,14 +82,15 @@ fun MediaRow(
                     } else {
                         Modifier
                     },
-                )
-                .padding(
+                ).padding(
                     horizontal = MediaRowDefaults.HorizontalPadding,
                     vertical = MediaRowDefaults.VerticalPadding,
                 ),
         horizontalArrangement = Arrangement.spacedBy(MediaRowDefaults.Spacing),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        leading?.invoke()
+
         thumbnail()
 
         Column(
@@ -114,16 +115,12 @@ fun MediaRow(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-
-            if (supporting != null) {
-                Text(
-                    text = supporting,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = supportingColor,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
         }
+
+        trailing?.invoke(this)
     }
 }
+
+/** Vurgu zemini — sıralama sırasında "tutulan satır" için (Flow'un `SELECTION_ALPHA`'sı). */
+internal val MediaRowDraggingBackground: Color
+    @Composable get() = MaterialTheme.colorScheme.surfaceContainerHighest

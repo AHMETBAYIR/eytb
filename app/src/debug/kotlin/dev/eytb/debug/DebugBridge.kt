@@ -6,7 +6,10 @@ import android.content.Intent
 import android.util.Log
 import dev.eytb.AppContainer
 import dev.eytb.EytbApplication
+import dev.eytb.policy.ChannelId
+import dev.eytb.gate.ChannelSummary
 import dev.eytb.policy.Minutes
+import dev.eytb.policy.PolicyDecision
 import java.io.File
 
 /**
@@ -58,6 +61,37 @@ class DebugBridge : BroadcastReceiver() {
                     container.store.saveBudget(minutes?.let(::Minutes))
                     respond(context, container, dump(container, note = "budget=$raw"))
                 }
+                // **Kanal tavanı** (ticket 24). `--es channel <id> --es value <dk>`;
+                // value boş ya da `-` ise tavan **kaldırılır** (aynı gün yeniden açılır).
+                //
+                // Yön bilinçli: tavan koymak **daraltır** (fail-closed). Kaldırmak yeni bir
+                // içerik izni açmıyor — kanal yine allowlist'te olmak zorunda, kapı yine tek
+                // yol (ADR-0001); yalnız "tavan" ortadan kalkıp toplam bütçe kuralına dönüyor.
+                // `budget` op'u zaten bundan güçlü, o yüzden bu op yeni bir yetki sınıfı açmıyor.
+                "cap" -> {
+                    val raw = intent.getStringExtra("channel")
+                    if (raw.isNullOrBlank()) {
+                        respond(context, container, "{\"error\":\"channel eksik\"}")
+                    } else {
+                        val value = intent.getStringExtra("value")?.trim()
+                        val cleared = value.isNullOrBlank() || value == "-"
+                        val minutes = if (cleared) null else value.toLongOrNull()?.let(::Minutes)
+                        if (!cleared && minutes == null) {
+                            respond(context, container, "{\"error\":\"value sayı değil\"}")
+                        } else {
+                            val ok = container.saveChannelCap(ChannelId(raw), minutes)
+                            respond(
+                                context,
+                                container,
+                                dump(
+                                    container,
+                                    note = "cap=$raw " + if (cleared) "kaldırıldı" else "=${minutes!!.value}" +
+                                        " ok=$ok",
+                                ),
+                            )
+                        }
+                    }
+                }
                 "lock" -> {
                     // Arayüzün tek yolunu kullan: `unlocked` setter'ı private.
                     container.session.lock()
@@ -65,18 +99,350 @@ class DebugBridge : BroadcastReceiver() {
                 }
                 // "unlock" YOK: kilit yalnız PIN ile açılır. Test köprüsünün
                 // güvenlik sınırını delmesi, köprünün kendisini riske atardı.
+                //
+                // "unallow" — **yalnızca izin alır**, izin vermez: allowlist'ten kanal
+                // çıkarır. Köprünün içerik izni verme yetkisi olmaması bilinçli; kaldırma
+                // yönü fail-closed, yani köprü asla kapıyı açmıyor (ADR-0001). Ticket 19'un
+                // "kanal çıkarılınca satır kayboluyor" kanıtı bununla alınıyor, çünkü
+                // ebeveyn ekranı PIN istiyor ve cihazdaki PIN bilinmiyor.
+                "unallow" -> {
+                    val raw = intent.getStringExtra("channel")
+                    if (raw.isNullOrBlank()) {
+                        respond(context, container, "{\"error\":\"channel eksik\"}")
+                    } else {
+                        container.removeChannel(ChannelId(raw))
+                        respond(context, container, dump(container, note = "unallow=$raw"))
+                    }
+                }
+                "allow" -> {
+                    // Kanal allowlist'e eklenir; ad verilmezse id kullanılır.
+                    val id = intent.getStringExtra("channel")
+                        ?: return respond(context, container, "{\"error\":\"channel yok\"}")
+                    val name = intent.getStringExtra("name") ?: id
+                    val added = container.addChannel(ChannelSummary(ChannelId(id), name, null))
+                    respond(context, container, dump(container, note = "allow:$id ekledi=$added"))
+                }
+                "pin" -> {
+                    // Kurulum/sıfırlama sonrası test durumu: PIN'i doğrudan kurar.
+                    val value = intent.getStringExtra("value")
+                        ?: return respond(context, container, "{\"error\":\"value yok\"}")
+                    container.completeSetup(value)
+                    respond(context, container, dump(container, note = "pin kuruldu ($value)"))
+                }
+                "window" -> {
+                    // start=0700 end=2200 biçimi.
+                    val st = intent.getStringExtra("start")?.toIntOrNull()
+                    val en = intent.getStringExtra("end")?.toIntOrNull()
+                    if (st == null || en == null) {
+                        respond(context, container, "{\"error\":\"start/end yok (HHMM)\"}")
+                    } else {
+                        val ok = container.saveWindow(st / 100, st % 100, en / 100, en % 100)
+                        respond(context, container, dump(container, note = "window=$st-$en ok=$ok"))
+                    }
+                }
                 "flush" -> {
                     container.flushBudget("debug")
                     respond(context, container, dump(container, note = "flushed"))
                 }
+                // **Feed ziyareti damgası** (ticket 13). `--es value <ISO-8601>` ya da `-`.
+                //
+                // Neden var: "son ziyaretten sonra yayınlananlar" bölümünü cihazda
+                // kanıtlamanın başka yolu, bir gün bekleyip yeni video yayınlanmasını
+                // beklemek olurdu. Damgayı **geriye** almak yalnız "çocuk dün bakmıştı"
+                // durumunu yeniden üretir: içerik izni vermez, allowlist'e dokunmaz
+                // (ADR-0001). `-` damgayı siler (ilk ziyaret).
+                "visit" -> {
+                    val raw = intent.getStringExtra("value")?.trim()
+                    val stamp = if (raw.isNullOrBlank() || raw == "-") {
+                        null
+                    } else {
+                        runCatching { java.time.Instant.parse(raw) }.getOrNull()
+                    }
+                    if (stamp == null && !raw.isNullOrBlank() && raw != "-") {
+                        respond(context, container, "{\"error\":\"value ISO-8601 değil\"}")
+                    } else {
+                        container.setLastFeedVisit(stamp)
+                        respond(context, container, dump(container, note = "visit=$raw"))
+                    }
+                }
+                // **Feed tazeliği** (ticket 13). Ekranın gördüğü bölümlemeyi sayı olarak
+                // verir: son ziyaret damgası, "yeni" sayısı ve sıra. Kural **ekranın
+                // kullandığı aynı fonksiyonlar** (`:gate/feedSections` + `chronological`),
+                // kaynak da aynı kapı (`container.content`) — köprü yeni bir içerik yolu
+                // açmıyor, yalnız kimlik ve sayı döndürüyor (ADR-0001).
+                //
+                // Neden `dump`'un içinde değil: ağ okuması gerektiriyor ve `dump`
+                // yan etkisiz/yerel kalmalı. Neden `goAsync()` + thread: `HttpURLConnection`
+                // ana thread'de `NetworkOnMainThreadException` atar, ve broadcast ancak
+                // `finish()` çağrılınca kapanır.
+                "feed" -> {
+                    val pending = goAsync()
+                    Thread {
+                        try {
+                            respond(context, container, feedJson(container))
+                        } catch (t: Throwable) {
+                            respond(
+                                context,
+                                container,
+                                "{\"error\":\"${esc(t.message ?: t.javaClass.simpleName ?: "bilinmeyen")}\"}",
+                            )
+                        } finally {
+                            pending.finish()
+                        }
+                    }.start()
+                }
+                // **Listeler** (ticket 21). `list` alanı liste kimliği ya da (tekilse) adıdır.
+                //
+                // Neden köprüde: tüm liste kanıtı (aynı video iki kez eklenmez, kanal
+                // çıkarılınca öğe kaybolur / geri gelince döner, "Tümünü oynat" planı)
+                // ebeveyn ekranına PIN'le girmeyi gerektiriyor — PIN'i köprü **bilmez**.
+                //
+                // Yön bilinçli: bu op'lar **içerik izni vermiyor**. `playlist-add` satırı
+                // yalnız kanal allowlist'te ise yazar (`PlaylistRules.add` → `NotAllowed`),
+                // ve hiçbiri oynatma yolu açmıyor: oynatma kararı yine kapıda (ADR-0001).
+                "playlist-create" -> {
+                    val name = intent.getStringExtra("name")
+                    if (name.isNullOrBlank()) {
+                        respond(context, container, "{\"error\":\"name eksik\"}")
+                    } else {
+                        val created = container.createPlaylist(name)
+                        // Kimlik ayrı değişkende: string şablonunun içinde kaçış dizisi
+                        // kullanmak Kotlin'de ayrıştırmayı bozar (`${'$'}{...}` içindeki `\"`).
+                        val id = created?.id?.value ?: "-"
+                        respond(
+                            context,
+                            container,
+                            dump(container, note = "playlist-create=$id"),
+                        )
+                    }
+                }
+                "playlist-rename" -> withPlaylist(context, container, intent) { playlist ->
+                    val name = intent.getStringExtra("name").orEmpty()
+                    val ok = container.renamePlaylist(playlist.id, name)
+                    dump(container, note = "playlist-rename ${playlist.id.value} ok=$ok")
+                }
+                "playlist-delete" -> withPlaylist(context, container, intent) { playlist ->
+                    val ok = container.deletePlaylist(playlist.id)
+                    dump(container, note = "playlist-delete ${playlist.id.value} ok=$ok")
+                }
+                "playlist-move" -> withPlaylist(context, container, intent) { playlist ->
+                    val delta = intent.getStringExtra("delta")?.toIntOrNull() ?: 0
+                    val ok = container.movePlaylist(playlist.id, delta)
+                    dump(container, note = "playlist-move ${playlist.id.value} delta=$delta ok=$ok")
+                }
+                "playlist-add" -> withPlaylist(context, container, intent) { playlist ->
+                    val video = intent.getStringExtra("video")
+                    val channel = intent.getStringExtra("channel")
+                    if (video.isNullOrBlank() || channel.isNullOrBlank()) {
+                        "{\"error\":\"video/channel eksik\"}"
+                    } else {
+                        val outcome = container.addToPlaylist(
+                            playlistId = playlist.id,
+                            videoId = dev.eytb.policy.VideoId(video),
+                            channelId = ChannelId(channel),
+                            title = intent.getStringExtra("title") ?: video,
+                            durationSeconds = intent.getStringExtra("duration")?.toLongOrNull() ?: 0L,
+                            thumbnailUrl = intent.getStringExtra("thumb"),
+                        )
+                        val result = when (outcome) {
+                            is dev.eytb.lists.AddOutcome.Added -> "Added position=${outcome.item.position}"
+                            is dev.eytb.lists.AddOutcome.AlreadyPresent -> "AlreadyPresent"
+                            is dev.eytb.lists.AddOutcome.NotAllowed -> "NotAllowed ${outcome.channelId.value}"
+                        }
+                        dump(container, note = "playlist-add ${playlist.id.value} $video -> $result")
+                    }
+                }
+                "playlist-remove" -> withPlaylist(context, container, intent) { playlist ->
+                    val video = intent.getStringExtra("video")
+                    if (video.isNullOrBlank()) {
+                        "{\"error\":\"video eksik\"}"
+                    } else {
+                        container.removeFromPlaylist(playlist.id, dev.eytb.policy.VideoId(video))
+                        dump(container, note = "playlist-remove ${playlist.id.value} $video")
+                    }
+                }
+                "playlist-queue" -> withPlaylist(context, container, intent) { playlist ->
+                    val from = intent.getStringExtra("video")?.let { dev.eytb.policy.VideoId(it) }
+                    val plan = container.playlistQueue(playlist.id, from)
+                    dump(
+                        container,
+                        note = "playlist-queue=${plan.ids.joinToString(",") { it.value }}" +
+                            " start=${plan.startIndex} canStart=${plan.canStart}",
+                    )
+                }
+                "playlists" -> respond(context, container, dump(container, note = "playlists"))
+                // **Geçmiş** (ticket 20). İki biçim:
+                //   --es op history-clear                  → aktif profilin geçmişini siler
+                //   --es op history-delete --es video <id> → tek satırı siler
+                //
+                // Neden köprüde: "Geçmişi temizle bütçeyi sıfırlamaz" iddiasının sayısal
+                // kanıtı temizlemeden **önce** ve **sonra** aynı dump'ı okumayı gerektiriyor —
+                // ve ebeveyn ekranı PIN istiyor, PIN'i köprü bilmiyor.
+                //
+                // Yön bilinçli: bu op'lar yalnız **daraltır** (kayıt siler). İzin verme
+                // yetkisi yok: silinen bir geçmiş satırı hiçbir videoyu oynatılabilir yapmaz,
+                // çünkü oynatma kararı `PolicyEngine`'de (ADR-0001).
+                "history-clear" -> {
+                    // Kanıt **aynı yanıtta**: temizlemeden önceki ve sonraki kullanım.
+                    val before = container.usageToday().total.value
+                    container.clearHistory()
+                    val after = container.usageToday().total.value
+                    respond(
+                        context,
+                        container,
+                        dump(container, note = "history-clear usage=$before->$after"),
+                    )
+                }
+                "history-delete" -> {
+                    val raw = intent.getStringExtra("video")
+                    if (raw.isNullOrBlank()) {
+                        respond(context, container, "{\"error\":\"video eksik\"}")
+                    } else {
+                        val removed = container.deleteHistory(dev.eytb.policy.VideoId(raw))
+                        respond(
+                            context,
+                            container,
+                            dump(container, note = "history-delete=$raw silindi=${removed != null}"),
+                        )
+                    }
+                }
+                // **Profil** (ADR-0006). İki biçim:
+                //   --es op profile --es value <id>   → o profile geç (şifresiz)
+                //   --es op profile --es add <ad>     → yeni profil, aktif olur
+                //
+                // `add` neden var: iki profil arası ayrımı (allowlist/bütçe/pencere/dakika)
+                // cihazda kanıtlamanın başka yolu, ebeveyn ekranına PIN ile girmek olurdu —
+                // ve PIN'i köprü **bilmez**. Köprü burada bir yetki vermiyor: yeni profil
+                // boş allowlist ve bütçesiz doğar, yani fail-closed başlar.
+                "profile" -> {
+                    val id = intent.getStringExtra("value")
+                    val add = intent.getStringExtra("add")
+                    if (!add.isNullOrBlank()) {
+                        val created = container.addProfile(add.trim())
+                        container.switchProfile(created.id)
+                        respond(context, container, dump(container, note = "profil eklendi: ${created.id.value}"))
+                    } else if (!id.isNullOrBlank()) {
+                        val target = runCatching { dev.eytb.policy.ProfileId(id) }.getOrNull()
+                        if (target == null) {
+                            respond(context, container, "{\"error\":\"geçersiz profil kimliği\"}")
+                        } else {
+                            container.switchProfile(target)
+                            respond(context, container, dump(container, note = "profil=${target.value}"))
+                        }
+                    } else {
+                        respond(context, container, dump(container, note = "profil: değişiklik yok"))
+                    }
+                }
                 else -> respond(
                     context,
                     container,
-                    "{\"error\":\"bilinmeyen op\",\"ops\":[\"dump\",\"budget\",\"lock\",\"unlock\",\"flush\"]}",
+                    "{\"error\":\"bilinmeyen op\",\"ops\":[" +
+                        "\"dump\",\"budget\",\"cap\",\"lock\",\"unallow\",\"allow\",\"pin\"," +
+                        "\"window\",\"profile\",\"flush\",\"feed\",\"visit\",\"history-clear\",\"history-delete\"," +
+                        "\"playlists\",\"playlist-create\",\"playlist-rename\",\"playlist-delete\"," +
+                        "\"playlist-move\",\"playlist-add\",\"playlist-remove\",\"playlist-queue\"]}",
                 )
             }
         } catch (e: Throwable) {
             respond(context, container, "{\"error\":\"${esc(e.message ?: e::class.simpleName ?: "bilinmeyen")}\"}")
+        }
+    }
+
+    /**
+     * `list` alanını liste kimliği (UUID) ya da adıyla çözer.
+     *
+     * Ad yalnız **tekilse** kabul edilir: iki aynı adlı liste varsa yanlış listeye yazmak,
+     * kanıtı yanlış yapardı. Bulunamazsa açık hata döner.
+     */
+    private fun withPlaylist(
+        context: Context,
+        container: AppContainer,
+        intent: Intent,
+        block: (dev.eytb.lists.Playlist) -> String,
+    ) {
+        val raw = intent.getStringExtra("list")
+        if (raw.isNullOrBlank()) {
+            respond(context, container, "{\"error\":\"list eksik\"}")
+            return
+        }
+        val playlists = container.playlists()
+        val target = playlists.firstOrNull { it.id.value == raw }
+            ?: playlists.filter { it.name == raw }.takeIf { it.size == 1 }?.firstOrNull()
+        if (target == null) {
+            respond(context, container, "{\"error\":\"liste bulunamadı\":\"${esc(raw)}\"}")
+            return
+        }
+        respond(context, container, block(target))
+    }
+
+    /**
+     * **Listeler** bölümü — ekranın gördüğü hâl.
+     *
+     * `visible` allowlist süzgecinden geçmiştir; `total` ham satır sayısı. Kanal
+     * çıkarılınca `total` **aynı kalırken** `visible` düşer: "gizlenir, silinmez" kuralının
+     * sayısal kanıtı (ticket 21).
+     */
+    private fun playlistJson(container: AppContainer): String {
+        val playlists = container.playlists()
+        val rows = playlists.joinToString(",") { playlist ->
+            val items = container.playlistItems(playlist.id)
+            "{\"id\":\"${esc(playlist.id.value)}\",\"name\":\"${esc(playlist.name)}\"," +
+                "\"position\":${playlist.position}," +
+                "\"visible\":[${items.visible.joinToString(",") { "\"${esc(it.videoId.value)}\"" }}]," +
+                "\"visibleCount\":${items.visible.size}," +
+                "\"hidden\":${items.hiddenCount}," +
+                "\"total\":${items.total}}"
+        }
+        return "\"count\":${playlists.size},\"items\":[$rows]"
+    }
+
+    /**
+     * **Feed bölümleri** — ekranın gördüğü kuralın aynısı, sayı olarak (ticket 13).
+     *
+     * `ages` alanı yaş etiketlerinin **gerçekten** ticket 22 merdiveninden geldiğini
+     * gösteriyor ("2 gün önce" gibi): aynı videonun ekrandaki künyesi ile bu satır
+     * karşılaştırılabilir.
+     */
+    private fun feedJson(container: AppContainer): String {
+        val since = container.lastFeedVisit()
+        val channels = container.allowlist()
+        val results = channels.map { channel ->
+            channel to runCatching {
+                container.content.latestUploads(channel, max = dev.eytb.FEED_PAGE_SIZE)
+            }
+        }
+        val fetched = results.flatMap { (_, result) -> result.getOrDefault(emptyList()) }
+        // Hata **gizlenmez**: 0 video "kanalda video yok" ile "istek düştü" arasındaki
+        // farkı göstermeden kanıt sayılmaz.
+        val failures = results.mapNotNull { (_, result) -> result.exceptionOrNull() }
+        val ordered = dev.eytb.gate.chronological(fetched)
+        val sections = dev.eytb.gate.feedSections(ordered, since)
+        val now = container.now()
+        return buildString {
+            append("{\"app\":\"eytb\",\"debug\":true,\"feed\":{")
+            append("\"profile\":\"${esc(container.activeProfile().id.value)}\",")
+            append("\"lastVisit\":\"${since ?: "-"}\",")
+            append("\"pageSize\":${dev.eytb.FEED_PAGE_SIZE},")
+            append("\"channels\":${channels.size},")
+            append("\"failures\":${failures.size},")
+            append(
+                "\"failureKinds\":[" +
+                    failures.joinToString(",") { "\"${esc(it.javaClass.simpleName)}\"" } +
+                    "],",
+            )
+            append("\"total\":${ordered.size},")
+            append("\"new\":${sections.newCount},")
+            append("\"older\":${sections.olderVideos.size},")
+            append("\"newIds\":[${sections.newVideos.joinToString(",") { "\"${esc(it.videoId.value)}\"" }}],")
+            append("\"order\":[${ordered.joinToString(",") { "\"${esc(it.videoId.value)}\"" }}],")
+            append(
+                "\"ages\":[" +
+                    ordered.joinToString(",") {
+                        "\"${esc(dev.eytb.gate.uploadedAtText(it.uploadedAt, now) ?: "-")}\""
+                    } +
+                    "]",
+            )
+            append("}}")
         }
     }
 
@@ -99,14 +465,45 @@ class DebugBridge : BroadcastReceiver() {
         val remaining = budget?.let { Minutes((it.value - usage.total.value).coerceAtLeast(0)) }
         val window = container.store.window()
         val allow = container.allowlist()
+        val profiles = container.profiles()
+        val activeProfile = container.activeProfile()
 
         val perChannel = usage.perChannel.entries.joinToString(",") { (id, min) ->
             "\"${esc(container.channelName(id) ?: id.value)}\":${min.value}"
         }
 
+        // Profil başına **kullanım**: "iki profil birbirinin süresini görmez" iddiasının
+        // cihazdaki tek kanıtı. Silme onayının sayıları da buradan geliyor.
+        val profileRows = profiles.joinToString(",") { profile ->
+            val u = container.usageOf(profile.id)
+            val b = u.budget
+            val rem = b?.let { Minutes((it.value - u.total.value).coerceAtLeast(0)) }
+            buildString {
+                append("{")
+                append("\"id\":\"${esc(profile.id.value)}\",")
+                append("\"name\":\"${esc(profile.name)}\",")
+                append("\"position\":${profile.position},")
+                append("\"active\":${profile.id == activeProfile.id},")
+                append("\"total\":${u.total.value},")
+                append("\"budget\":${b?.value ?: "null"},")
+                append("\"remaining\":${rem?.value ?: "null"},")
+                append("\"channels\":${profile.allowList.size},")
+                append("\"window\":")
+                val w = profile.window
+                if (w == null) append("null") else append("{\"start\":\"${w.start}\",\"end\":\"${w.end}\"}")
+                append("}")
+            }
+        }
+
         return buildString {
             append("{")
             append("\"app\":\"eytb\",\"debug\":true,")
+            append("\"profile\":{")
+            append("\"active\":\"${esc(activeProfile.id.value)}\",")
+            append("\"name\":\"${esc(activeProfile.name)}\",")
+            append("\"count\":${profiles.size}")
+            append("},")
+            append("\"profiles\":[$profileRows],")
             append("\"usage\":{")
             append("\"total\":${usage.total.value},")
             append("\"remaining\":${remaining?.value ?: "null"},")
@@ -121,18 +518,106 @@ class DebugBridge : BroadcastReceiver() {
             append("},")
             append("\"config\":{")
             append("\"allowlist\":[${allow.joinToString(",") { "\"${esc(it.value)}\"" }}],")
+            // Kanal adları + son bilinen anlık görüntü: ekrandaki satır sayısını **ve**
+            // künyeyi köprüden doğrulayabilmek için (ticket 19 kanıtı).
+            append("\"channels\":[")
+            append(
+                allow.joinToString(",") { id ->
+                    val name = container.channelName(id)
+                    val last = container.channelSnapshots.lastVideoAt(id)
+                    // **Tavan kanıtı** (ticket 24): tavan, bugün o kanaldan geçen süre,
+                    // tavandan kalan ve kapının o kanal için **o anki** kararı. Sayısal
+                    // doğrulama tap'le değil bu satırla yapılıyor.
+                    val cap = activeProfile.caps[id]
+                    val used = usage.perChannel[id]?.value ?: 0L
+                    val capLeft = cap?.let { Minutes((it.value - used).coerceAtLeast(0)) }
+                    val decision = container.decisionFor(id)
+                    "{\"id\":\"${esc(id.value)}\",\"name\":\"${esc(name ?: "-")}\"," +
+                        "\"lastVideoAt\":\"${last ?: "-"}\"," +
+                        "\"cap\":${cap?.value ?: "null"}," +
+                        "\"used\":$used," +
+                        "\"capRemaining\":${capLeft?.value ?: "null"}," +
+                        "\"decision\":\"${decisionName(decision)}\"," +
+                        // Çocuğun **göreceği** cümle (ticket 24: ret hangi sınıra takıldığını
+                        // söyler). Ekranda görülemediğinde iddia buradan doğrulanıyor.
+                        "\"refusal\":\"${esc(denySentence(decision, window))}\"}"
+                },
+            )
+            append("],")
             append("\"window\":")
             if (window == null) append("null")
             else append("{\"start\":\"${window.start}\",\"end\":\"${window.end}\"}")
             append("},")
+            append("\"feedVisit\":\"${container.lastFeedVisit() ?: "-"}\",")
             append("\"clock\":{")
             append("\"trusted\":\"${container.clock.tick().instant}\",")
             append("\"anchorBoot\":${container.clock.anchor().bootCount}")
+            append("},")
+            // **İzleme geçmişi + "Tekrar izle"** (ticket 12). Sayısal kanıt buradan:
+            // `rows` kalıcı satır sayısı, `shelf` allowlist süzgecinden geçen şerit,
+            // `positions` ise konumun süreç ölümünden sonra **aynı** kaldığının kanıtı
+            // (dump → force-stop → aç → dump).
+            val watchRows = container.watchRows()
+            val shelf = container.continueWatching()
+            // **Geçmiş sekmesi** (ticket 20): ekranın gördüğü satırlar. `visible` allowlist
+            // süzgecinden geçmiş hâli, `resume` "Devam et" bölümü. Kanal çıkarılınca
+            // `visible` düşerken `rows` **aynı kalmalı**: süzme gizliyor, silmiyor.
+            val history = container.history()
+            append("\"watch\":{")
+            append("\"profile\":\"${esc(container.activeProfile().id.value)}\",")
+            append("\"rows\":${watchRows.size},")
+            append("\"visible\":${history.total},")
+            append("\"resume\":${history.resume.size},")
+            append("\"past\":${history.past.size},")
+            append("\"shelf\":[${shelf.joinToString(",") { "\"${esc(it.video.value)}\"" }}],")
+            append(
+                "\"positions\":{" +
+                    watchRows.joinToString(",") {
+                        "\"${esc(it.video.value)}\":${it.positionMs}"
+                    } +
+                    "},",
+            )
+            append(
+                "\"finished\":[" +
+                    watchRows.filter { it.isFinished }
+                        .joinToString(",") { "\"${esc(it.video.value)}\"" } +
+                    "],",
+            )
+            // Geçmiş sekmesinin **gördüğü** sıra (en yeni önce): "Devam et" bölümü ve alt
+            // liste. Ekrandaki satır sayısıyla birebir karşılaştırılabilir (ticket 20).
+            append(
+                "\"resumeIds\":[" +
+                    history.resume.joinToString(",") { "\"${esc(it.video.value)}\"" } +
+                    "],",
+            )
+            append(
+                "\"pastIds\":[" +
+                    history.past.joinToString(",") { "\"${esc(it.video.value)}\"" } +
+                    "]",
+            )
+            append("}")
+            // **Listeler** (ticket 21): ekranın gördüğü hâl. `visible` allowlist süzgecinden
+            // geçmiş, `total` ham satır sayısı — "gizlenir, silinmez" farkı burada.
+            append(",\"playlists\":{")
+            append(playlistJson(container))
             append("}")
             if (note != null) append(",\"note\":\"${esc(note)}\"")
             append("}")
         }
     }
+
+    /** Kapının kararı — JSON'da tek ad: "neden oynatılmıyor"un sayısal kanıtı. */
+    private fun decisionName(decision: PolicyDecision): String = when (decision) {
+        is PolicyDecision.Allowed -> "Allowed"
+        is PolicyDecision.Denied -> decision.reason.name
+    }
+
+    /** Kararın çocuğa söylenecek cümlesi; izin varsa `-`. Metin `:app`'te tek yerde. */
+    private fun denySentence(decision: PolicyDecision, window: dev.eytb.policy.Window?): String =
+        when (decision) {
+            is PolicyDecision.Allowed -> "-"
+            is PolicyDecision.Denied -> dev.eytb.refusalText(decision.reason, window)
+        }
 
     private fun esc(s: String): String = s
         .replace("\\", "\\\\")

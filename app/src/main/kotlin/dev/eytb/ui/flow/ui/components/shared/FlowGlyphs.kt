@@ -129,4 +129,71 @@ object FlowGlyphs {
                 "M21,4.41 L19.59,3 L13,9.59 V5 h-2 v8 h8 v-2 h-4.59 L21,4.41 z",
         )
     }
+
+    // --- ticket 21 (Listeler): sıralama okları + "listeye ekle" ---
+
+    val ArrowUp: ImageVector by lazy {
+        glyph("ArrowUp", "M4,12 l1.41,1.41 L11,7.83 V20 h2 V7.83 l5.58,5.59 L20,12 l-8,-8 l-8,8 z")
+    }
+
+    val ArrowDown: ImageVector by lazy {
+        glyph("ArrowDown", "M20,12 l-1.41,-1.41 L13,16.17 V4 h-2 v12.17 l-5.58,-5.59 L4,12 l8,8 l8,-8 z")
+    }
+
+    /**
+     * "Listeye ekle" — `playlist_add` (Material Icons, Apache-2.0): üç satır + artı.
+     * Sevimli bir ikon değil, üçüncü sekmenin glifiyle aynı aile (üç maddeli liste).
+     */
+    val PlaylistAdd: ImageVector by lazy {
+        glyph(
+            "PlaylistAdd",
+            "M14,10 H2 v2 h12 v-2 z M14,6 H2 v2 h12 V6 z M18,14 v-4 h-2 v4 h-4 v2 h4 v4 h2 " +
+                "v-4 h4 v-2 h-4 z M2,16 h8 v-2 H2 v2 z",
+        )
+    }
+
+    /**
+     * Satır menüsü — `more_vert` (Material Icons, Apache-2.0). Flow'un `⋮` düğmesinin
+     * eytb karşılığı: Material Icons bağımlılığı yok, glif burada.
+     */
+
+    /** Kalite — Material Icons "hd". */
+    val Hd: ImageVector by lazy {
+        glyph(
+            "Hd",
+            "M19,3 H5 C3.9,3 3,3.9 3,5 v14 c0,1.1 0.9,2 2,2 h14 c1.1,0 2,-0.9 2,-2 V5 c0,-1.1 -0.9,-2 -2,-2 z " +
+                "M11,15 H9.5 v-2.5 h-2 V15 H6 V9 h1.5 v2.5 h2 V9 H11 v6 z M18,15 h-3.5 V9 H18 v6 z",
+        )
+    }
+
+    /** Oynatma hızı — Material Icons "speed". */
+    val Speed: ImageVector by lazy {
+        glyph(
+            "Speed",
+            "M20.38,8.57 L19.15,10.42 C19.57,11.28 19.81,12.25 19.81,13.28 " +
+                "c0,3.49 -2.85,6.34 -6.34,6.34 -3.49,0 -6.34,-2.85 -6.34,-6.34 " +
+                "0,-3.49 2.85,-6.34 6.34,-6.34 1.04,0 2.05,0.26 2.94,0.72 " +
+                "l1.19,-1.86 C13.68,3.55 11.94,3 10.1,3 4.6,3 0.13,7.47 0.13,12.97 " +
+                "0,18.47 4.6,22.94 10.1,22.94 c5.5,0 9.97,-4.47 9.97,-9.97 " +
+                "0,-1.63 -0.41,-3.16 -1.12,-4.5 z M12.5,7 L11,12.5 h1.5 L14,7 z",
+        )
+    }
+
+    /** Videoyu döngüye al — Material Icons "repeat". */
+    val Repeat: ImageVector by lazy {
+        glyph(
+            "Repeat",
+            "M7,7 h10 v3 l4,-4 -4,-4 v3 H5 v6 h2 z " +
+                "M17,17 H7 v-3 l-4,4 4,4 v-3 h12 v-6 h-2 z",
+        )
+    }
+
+    val MoreVert: ImageVector by lazy {
+        glyph(
+            "MoreVert",
+            "M12,8 c1.1,0 2,-0.9 2,-2 s-0.9,-2 -2,-2 s-2,0.9 -2,2 s0.9,2 2,2 z " +
+                "M12,10 c-1.1,0 -2,0.9 -2,2 s0.9,2 2,2 s2,-0.9 2,-2 s-0.9,-2 -2,-2 z " +
+                "M12,16 c-1.1,0 -2,0.9 -2,2 s0.9,2 2,2 s2,-0.9 2,-2 s-0.9,-2 -2,-2 z",
+        )
+    }
 }
