@@ -18,7 +18,8 @@ the API shape is confirmed by our own compiling caller, ticket 29).
    completeness. The tier that is cheap is also the tier that misses back-catalogue.
 3. **The stop condition is derived, not stored.** Every re-index *regenerates* a yt-dlp download-archive from
    the DB — the 50 videos ranked 21st–70th newest — and runs with `--break-on-existing`. The sweep wall
-   therefore **floats**, and the 20 newest are re-read every time. No date watermark, no "last video id".
+   therefore **floats**, and the 20 newest are re-read every time. No date watermark, no "last video id"
+   (TubeArchivist has no watermark either; the difference is that Pinchflat's bound *moves* — §8).
 4. **A sweep never deletes.** Rows are only removed when the parent removes the source. Vanished, filtered,
    members-only and blocked videos stay in the index, distinguishable. yt-dlp's placeholder *titles* are the
    one exception — those are rejected at insert and never enter the index.
@@ -31,7 +32,7 @@ the API shape is confirmed by our own compiling caller, ticket 29).
 ## 1. Enumeration: the exact command
 
 One call per source, from `SlowIndexingHelpers.setup_file_watcher_and_kickoff_indexing/2`
-(`lib/pinchflat/slow_indexing/slow_indexing_helpers.ex:131-146`):
+(`lib/pinchflat/slow_indexing/slow_indexing_helpers.ex:130-148`):
 
 ```elixir
 command_opts =
@@ -41,7 +42,7 @@ command_opts =
 ```
 
 which lands in `MediaCollection.get_media_attributes_for_collection/3`
-(`lib/pinchflat/yt_dlp/media_collection.ex:22-58`):
+(`lib/pinchflat/yt_dlp/media_collection.ex:25-59`):
 
 ```elixir
 all_command_opts = [:simulate, :skip_download, :ignore_no_formats_error, :no_warnings] ++ command_opts
@@ -50,7 +51,7 @@ output_template  = YtDlpMedia.indexing_output_template()   # "%(.{id,title,live_
                                                            #   upload_date,timestamp,playlist_index,filename})j"
 ```
 
-rendered by `CommandRunner.run/5` (`lib/pinchflat/yt_dlp/command_runner.ex:30-52`) into:
+rendered by `CommandRunner.run/5` (`lib/pinchflat/yt_dlp/command_runner.ex:33-52`) into:
 
 ```
 yt-dlp <original_url> --simulate --skip-download --ignore-no-formats-error --no-warnings
@@ -78,8 +79,8 @@ shorts heuristic "WILL return false positives" (`yt_dlp/media.ex:145-155`). One 
 
 **Source identity** is resolved by a *second, tiny* call — `playlist_end: 1`, print
 `%(.{channel,channel_id,playlist_id,playlist_title,filename})j`
-(`media_collection.ex:63-93`). Channel vs playlist is decided by
-`playlist_id == channel_id` (`sources.ex:222-239`). So the "channel" record we hold in eytb (`UC…`) is
+(`media_collection.ex:72-99`). Channel vs playlist is decided by
+`playlist_id == channel_id` (`sources.ex:221-239`). So the "channel" record we hold in eytb (`UC…`) is
 the same artefact, obtained for free from `ChannelInfo.getInfo`.
 
 ## 2. The two index paths
@@ -92,18 +93,18 @@ the same artefact, obtained for free from `ChannelInfo.getInfo`.
 | Trigger | on add, then `index_frequency_minutes` | on add if `fast_index`, then 10 min |
 | Purpose | completeness + metadata refresh | freshness |
 
-Fast index (`fast_indexing_helpers.ex:44-92`): fetch recent ids →
+Fast index (`fast_indexing_helpers.ex:44-82`): fetch recent ids →
 `https://www.youtube.com/feeds/videos.xml?channel_id=UC…` (`youtube_rss.ex:54-58`), or
-`playlistItems` on the `UC→UU` uploads playlist if an API key is set (`youtube_api.ex:48-50`) → set-diff
+`playlistItems` on the `UC→UU` uploads playlist if an API key is set (`youtube_api.ex:46-50`) → set-diff
 against `media_items.media_id` for that source → *for each new id*, a single-video `get_media_attributes`
 call → insert. So freshness costs 1 + N requests, not a sweep.
 
 **What marks a video "known"?** Exactly one thing: **a row in `media_items`**, unique on
-`(source_id, media_id)` (`media_item.ex:121`, upsert at `media.ex:127-140`). There is no `known` column,
+`(source_id, media_id)` (`media_item.ex:120`, upsert at `media.ex:135-149`). There is no `known` column,
 no separate index table. Everything else is derived:
 `downloaded` = `media_filepath IS NOT NULL`; `pending` = the SQL predicate in
 `media_query.ex:127-137` (not downloaded, not prevented, after cutoff, matches shorts/livestream/duration/
-title-regex prefs); `other` = indexed but neither (`media_item_table_live.ex:187-212`) — i.e. the UI already
+title-regex prefs); `other` = indexed but neither (`media_item_table_live.ex:187-210`) — i.e. the UI already
 has an explicit "indexed but excluded" bucket.
 
 ## 3. Incremental refresh: no watermark
@@ -154,7 +155,7 @@ back catalogue, then filters locally. `last_indexed_at` is scheduling only, neve
 * **Members-only / unavailable / sign-in-walled**: yt-dlp's download error is matched against
   `"Video unavailable" | "Sign in to confirm" | "This video is available to this channel's members"`
   (`downloading/media_download_worker.ex:125-145`) → returns `{:ok, :non_retry}` (no Oban retry) and the
-  message is written to `media_items.last_error` (`downloading/media_downloader.ex:36-47`). The row is kept
+  message is written to `media_items.last_error` (`downloading/media_downloader.ex:34-48`). The row is kept
   and *stays pending*, so the next slow index re-enqueues it — a deliberate "retry next sweep" with no
   dedicated backoff. (Wart: it will be retried forever if it never becomes downloadable.)
 * **Vanished videos** simply stop being seen. Their row survives, `last_error` may be set from a download
@@ -175,14 +176,14 @@ back catalogue, then filters locally. `last_indexed_at` is scheduling only, neve
   never overlap, which is the actual rate-limit control.
 * Duplicate suppression: Oban `unique: [period: :infinity, states: [:available, :scheduled, :retryable]]`
   on both workers, plus an explicit `Tasks.delete_pending_tasks_for(source, worker,
-  include_executing: true)` before every kickoff (`slow_indexing_helpers.ex:36-46`) so a re-add cancels the
+  include_executing: true)` before every kickoff (`slow_indexing_helpers.ex:39-49`) so a re-add cancels the
   in-flight sweep rather than stacking behind it.
 * Per-request pacing: `--sleep-requests/--sleep-interval/--sleep-subtitles` set to
   `extractor_sleep_interval_seconds` (default **0**, `settings/setting.ex:39`) with **+0–50 % jitter**
   (`command_runner.ex:139-152`, `number_utils.ex:45-52`), plus optional `--limit-rate`.
 * Concurrency: `YT_DLP_WORKER_CONCURRENCY` default **2**, applied *per queue*
   (`config/runtime.exs:45,52-60`). The README's advice is literally "set to 1 if you're getting IP limited".
-* A persistent `--cache-dir` is reused across all runs (`command_runner.ex:105-112`) — yt-dlp amortises
+* A persistent `--cache-dir` is reused across all runs (`command_runner.ex:104-113`) — yt-dlp amortises
   player/config fetches between invocations. **NewPipeExtractor has no equivalent; this is a real loss.**
 
 ## 6. What is stored, and what search can answer offline
@@ -198,7 +199,7 @@ Search is fully local: SQLite **FTS5** over `(title, description)`, maintained b
 triggers, tokenizer migrated `porter` → **`trigram`**
 (`priv/repo/migrations/20240210051038_add_search_field_to_media_items.exs`,
 `20240523183003_change_media_items_search_index_tokenizer.exs`), queried via `Media.search/2` →
-`MediaQuery.matching_search_term/2` with `snippet()` highlighting (`media_query.ex:190-215`). The network
+`MediaQuery.matching_search_term/2` with `snippet()` highlighting (`media_query.ex:187-203`). The network
 is touched **zero** times to answer a search; `description` at index time is what makes that tolerable.
 
 ---
@@ -273,7 +274,7 @@ channels         channelId (UC…, validated startsWith "UC"), title, avatarUrl,
                  lastCompletedSweepAt, lastOutcome = completed | partial_budget | partial_error
                  newestVideoIdSeen               // for RSS diffing only, NOT a stop rule
 
-channel_cursor   channelId, sweepSeq, pageSeq,
+channel_cursor   channelId, sweepSeq, pageSeq, tab ("videos"),
                  token BLOB, ids TEXT(3),       // == Page.body + Page.ids, resume in 1 request
                  lastItemVideoId, lastItemSeenOrder   // the sweep wall, by POSITION not by date
                  // deliberately NOT saved: the tab LinkHandler (~800 KB raw JSON, ticket 05 §D2)
@@ -311,25 +312,31 @@ these indexes rot; that is exactly what ticket 29's last checkbox ("kısmi kalı
 
 ## 8. The one thing Pinchflat does that scanner-style tools get wrong
 
-Not rate limiting, not dedupe — **it refuses to let a partial sweep masquerade as a full one, and it
-refuses to let the stopping point become a stored fact.**
+Not rate limiting, not dedupe, and **not** the absence of a watermark — read the companion note
+(`docs/research/indexing-tubearchivist.md`): TubeArchivist has no watermark either; it reads a bounded
+window of the newest 50 per tab and lets its own DB act as the skip-set. Both tools refuse the naive
+"remember the last video id / cutoff date" design. The difference is *how the bound is chosen*, and that is
+where Pinchflat is right:
 
-The common shape of a channel scanner is: remember the last known video (id, or date), sweep until you hit
-it, treat everything after it as unchanged. That is cheap and it is wrong twice:
+> **A sweep is bounded per run, but the boundary is derived from the index it is updating, and the newest
+> items are re-read every run — so bounded partial runs compose into an arbitrarily deep index.**
 
-1. **Staleness exactly where it matters most.** The items nearest the wall — the newest ones, the ones whose
-   titles get edited, whose premieres go live, whose durations change — are the ones you stop reading. Error
-   probability is highest at the stop line, and a fixed stop line compounds it every pass.
-2. **A partial sweep is indistinguishable from a complete one.** If pass #7 died after 40 of 900 items, pass
-   #8 either redoes everything or — worse — concludes from the watermark that nothing is missing.
+Concretely:
 
-Pinchflat's archive is **derived, offset and rebuilt**: `limit(50) offset(20)` means the wall is chosen from
-the middle of what it already knows, so (a) the newest 20 are always re-read, and (b) if a landmark video is
-deleted, 49 other candidates still bound the sweep. There is no persisted "last seen" to go stale, and no
-way for a partial run to write itself down as authoritative — the next pass re-derives the same wall from
-the DB and simply continues.
+* **The bound is data-driven, not configuration-driven.** TA's 50 is a setting; Pinchflat's wall is computed
+  from `order_by(desc: :uploaded_at) |> limit(50) |> offset(20)`. Deepen the index and the wall moves deeper
+  on its own; there is no second code path (TA needs a repair tool with `limit=None` for the back catalogue).
+* **The 20-item offset is the anti-staleness device.** The items nearest the wall are the ones whose titles
+  get edited, whose premieres go live, whose durations change — highest change probability, right where a
+  naive scanner stops reading. Pinchflat always re-reads the 20 newest and stops *behind* them.
+* **The boundary cannot rot.** There is no stored "last seen" to go stale, and the 50-candidate archive
+  survives deletion of any single landmark. If a sweep dies at item 40 of 900, the next pass re-derives the
+  same wall from the DB and simply continues; a partial run can never write itself down as authoritative.
+* **Completeness is never claimed from the bound.** "There might be more" is `hasNextPage()`;
+  "we reached the end" is `nextPage == null` **and** an error-free last page. Pinchflat's `last_indexed_at`
+  is scheduling only — it is never a claim that the channel was walked to the end.
 
-For eytb this maps to a single invariant worth writing down in the ticket:
+For eytb this collapses to one invariant worth pasting into ticket 29:
 
 > The sweep position is persisted so a run can **resume**; it is never consulted to decide that a run is
 > **complete**. Completeness is only claimed when `nextPage == null` and the last page had no errors.
@@ -346,11 +353,13 @@ val handler = service.channelTabLHFactory.fromUrl(cursor.url) as ListLinkHandler
 ```
 
 `cursor.url` is the persisted `Page.url`, i.e. `https://www.youtube.com/youtubei/v1/browse?prettyPrint=false`,
-and `LinkHandlerFactory.fromUrl` → `acceptUrl` rejects it (`linkhandler/LinkHandlerFactory.java:74-84`,
-`"URL not accepted: "`). The URL is a constant template, not an identity (`YoutubeChannelTabExtractor.java:543`);
-`getPage(Page)` only reads `Page.body` and `Page.ids`. Rebuilding from `channel/UC…` + `["videos"]` removes
-the failure by construction. That is the shape of the fix, not the fix itself — per ticket 29 this stays
-with the implementation agent.
+and `LinkHandlerFactory.fromUrl` rejects it on the `acceptUrl`/`getId` path (`linkhandler/LinkHandlerFactory.java:72-86`,
+`"URL not accepted: "`; the concrete `getId` that throws is named in the companion note's §10). The URL is a
+constant template, not an identity (`YoutubeChannelTabExtractor.java:543`);
+`getPage(Page)` only reads `Page.body` and `Page.ids`. Rebuilding from `channel/UC…` + `["videos"]`
+(`channelTabLHFactory.fromQuery`) removes the failure by construction. That is the shape of the fix, not the
+fix itself — per ticket 29 this stays with the implementation agent; `indexing-tubearchivist.md` §10 carries
+the one-liner.
 
 ## 10. Citations
 
@@ -358,19 +367,19 @@ with the implementation agent.
 |---|---|
 | Index command options | `references/pinchflat/lib/pinchflat/yt_dlp/media_collection.ex:29` |
 | Index output template | `.../yt_dlp/media.ex:106-110` |
-| Rendered flags, cache dir, sleep+jitter | `.../yt_dlp/command_runner.ex:30-52, 105-112, 139-152` |
+| Rendered flags, cache dir, sleep+jitter | `.../yt_dlp/command_runner.ex:33-52, 104-113, 139-152` |
 | No `--flat-playlist` default | `references/yt-dlp/yt_dlp/options.py:502-510` |
 | Tab "selected" semantics | `references/yt-dlp/yt_dlp/extractor/youtube/_tab.py:656-681` |
 | `--break-on-existing` semantics | `references/yt-dlp/yt_dlp/YoutubeDL.py:1657-1674` |
 | Generated archive, offset | `.../slow_indexing/slow_indexing_helpers.ex:194-243` |
 | Slow index order of operations | `.../slow_indexing/media_collection_indexing_worker.ex:36-96` |
-| Fast index (RSS/API) | `.../fast_indexing/fast_indexing_helpers.ex:44-92`, `youtube_rss.ex:54-58`, `youtube_api.ex:48-50` |
+| Fast index (RSS/API) | `.../fast_indexing/fast_indexing_helpers.ex:44-82`, `youtube_rss.ex:54-58`, `youtube_api.ex:46-50` |
 | Frequencies | `.../sources/source.ex:79, 138-147` |
-| `pending()` / cutoff / search SQL | `.../media/media_query.ex:38-44, 123-137, 190-215` |
+| `pending()` / cutoff / search SQL | `.../media/media_query.ex:38-44, 127-137, 187-203` |
 | Non-retryable download errors | `.../downloading/media_download_worker.ex:125-145` |
 | Placeholder-title rejection | `.../media/media_item.ex:117-119`; `test/.../slow_indexing_helpers_test.exs:272-293` |
 | Only source deletion removes rows | `.../sources/sources.ex:146` |
 | FTS trigram migration | `.../priv/repo/migrations/20240523183003_*.exs` |
 | Concurrency default 2 | `.../config/runtime.exs:45, 52-60` |
-| NewPipe page/cursor API | `references/newpipeextractor/.../ChannelTabInfo.java`, `ListExtractor.java:73-135`, `YoutubeChannelTabExtractor.java:175-201, 526-545` |
+| NewPipe page/cursor API | `references/newpipeextractor/.../ChannelTabInfo.java:64`, `ListExtractor.java:73-135`, `YoutubeChannelTabExtractor.java:175-201, 526-545` |
 | Our current cursor rebuild | `data-extractor/src/main/kotlin/dev/eytb/data/NewPipeContentSource.kt:58-90` |

@@ -73,8 +73,19 @@ class NewPipeContentSource(
             )
         }
 
-        // Sonraki sayfalar: imlecin URL'inden sekme işleyicisini yeniden kur.
-        val handler = service.channelTabLHFactory.fromUrl(cursor.url) as ListLinkHandler
+        // Sonraki sayfalar — ÖLÇÜLMÜŞ HATA (ticket 22, 29): imlecin URL'ini yeniden ayrıştırmak
+        // `ParsingException: URL not accepted` veriyor. Sebep: YouTube artık imleç URL'i olarak
+        // `youtubei/v1/browse?prettyPrint=false` döndürüyor ve `fromUrl` bunu kabul etmiyor.
+        //
+        // Çözüm (docs/research/indexing-tubearchivist.md): işleyiciyi **imleç URL'inden** değil,
+        // **kanal + sekme**'den kur. `getMoreItems` yalnız `page.getBody()`/`getIds()` okur;
+        // işleyicinin URL'i yalnız boş olmamalı. Böylece imleç biçimi değişse de sayfalama kırılmaz.
+        @Suppress("UNCHECKED_CAST")
+        val handler = service.channelTabLHFactory.fromQuery(
+            "channel/" + channel.value,
+            listOf(VIDEOS_TAB),
+            "",
+        ) as ListLinkHandler
         val page = ChannelTabInfo.getMoreItems(
             service,
             handler,
@@ -194,6 +205,8 @@ class NewPipeContentSource(
             durationSeconds = duration,
             thumbnailUrl = thumbnails.lastOrNull()?.url,
             isShort = if (short) true else null,
+            // Tarih ayrıştırılamazsa `null` kalır — uydurma tarih yazılmaz (`UploadDates.kt`).
+            uploadedAt = uploadedAtOf(this),
         )
     }
 
