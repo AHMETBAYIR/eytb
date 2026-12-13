@@ -47,3 +47,24 @@ Bunun pratik maliyeti yok: proje özgür yazılım kalır, kaynak yayınlanır, 
 - `AGENTS.md` ve ADR-0002'deki "GPL-3.0-or-later" ibareleri **`GPL-3.0`** olarak düzeltilir.
 - Kopyalama listesi büyüdükçe `docs/ATTRIBUTION.md` bakım yükü olur; her kopyalama commit'inde güncellenmelidir.
 - Bir istemcinin kodu bizim mimarimize uymuyorsa (ör. Hilt enjeksiyonu), **sunumsal parçalar** alınır, ekranın kendisi yazılır. Kopyalama bir dogma değil, varsayılan.
+
+## Ek karar (ürün sahibi): **politikaya aykırı olmayan her şey kopyalanır**
+
+Flow deposu `references/flow` altında klonlu (commit `1ee128f`, 77 MB). Varsayılan artık
+"seçip kopyala" değil, **"politikaya aykırı olanı çıkar, gerisini kopyala"**. Sıfırdan yazmak
+yalnızca kaynakta karşılığı olmayan yerlerde (PIN, bütçe, allowlist, kapı) doğru cevaptır.
+
+Lisans konusu bu kararı **engellemiyor**: Flow GPL-3, eytb GPL-3 — birleştirme uyumlu.
+Bu yüzden "lisansı şimdilik boş ver" demeye gerek yok; başlık ve `ATTRIBUTION.md` kaydı
+maliyetsiz olduğu için korunur.
+
+### Kopyalama filtresi
+
+| Akıbet | Flow özelliği |
+|---|---|
+**Kopyala** | kanal ekranı · geçmiş · kaldığı yerden devam · oynatma listeleri · arama **UI'ı** · altyazı/kalite/hız ayarları · görünüm (ızgara/karanlık/AMOLED hariç tutulabilir) · bildirimler · kuyruk · uyku zamanlayıcısı · ekolayzır |
+**Uyarla** | arama (tüm YouTube yerine **allowlist içi**) · öneriler (yalnız izinli kanallardan) · shorts (kapıdan geçen) |
+**Kopyalama** | hesap/senkron, co-watch, sosyal/paylaşım, "YouTube'da aç", kapıyı atlayan doğrudan oynatma yolları, DeArrow/SponsorBlock dış servisleri |
+
+Karar ölçütü tek: **bir özellik, izin verilmeyen bir videoya giden yeni bir yol açıyor mu?**
+Açıyorsa kopyalanmaz; açmıyorsa kopyalanır.
