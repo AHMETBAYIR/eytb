@@ -1,36 +1,64 @@
-# 30: Oynatıcı — Flow'un kopyası (kod düzeyinde)
+# 30: Oynatıcı + Oynatıcı Ayarları — Flow'un kodu, sıfırdan yazılmaz
 
-**What to build:** Oynatıcı ekranı **olabildiğince Flow'un kendi kodu** olsun. Bugün
-`PlayerTransportControls`, `PlayerSeekBar`, `PlayerTimePill` kopyalandı ama ekranın kompozisyonu
-(yerleşim, jestler, otomatik gizlenme, tam ekran geçişi) hâlâ bizim yazdığımız. Bu ticket
-`references/flow/.../ui/screens/player/**` dizinini **bütün olarak** kopyalar ve yalnız üç yerde
-sapar.
+**What to build:** Ürün sahibi hedefi birebir: `docs/design/reference/flow-player-settings.png`.
+**Kural: bu ekranlar sıfırdan yazılmaz, Flow'dan kopyalanır** (ADR-0005). Elle yazım yalnız
+kaçınılmaz dikişlerde.
 
-**Blocked by:** 07 (oynatıcı), 16 (altyazı/hız), 28 (kalite menüsü)
-
-**Görsel hedef:** `docs/design/flow-player-reference.md` + `reference/flow-player-settings.png` — birebir bu. Cast ikonu yok (invariant), uyku zamanlayıcı var, scrub bölüm işaretli (bölüm verisi varsa).
+**Blocked by:** 07 (oynatıcı), 16 (altyazı/hız), 28 (kalite)
 
 **Status:** ready-for-agent
 
-- [ ] `ui/screens/player/**` + bağlı bileşenler kopyalanır; paket adları `dev.eytb.ui.flow.*`
-- [ ] Kaynak + lisans başlığı her dosyada; `docs/ATTRIBUTION.md` güncellenir
-- [ ] Çıkarılacaklar: co-watch, sohbet, oynatma listesi çipleri, SponsorBlock işaretleri, DeArrow,
-      yorum paneli, canlı sohbet, harici oynatıcı açma, Chromecast
-- [ ] **Sapma 1:** içerik yolu — Flow `Video` modelini oynatıcıya verir; biz **kapıdan** geçmiş
-      `StreamSources` veririz (`GatedContentSource`), ADR-0001 korunur
-- [ ] **Sapma 2:** kalan bütçe rozeti (`78 dk`) alt barda kalır — Flow'da yok, ürünümüz
-- [ ] **Sapma 3:** ret/gerekçe kartı (`DenyReason` → Türkçe tek cümle) — Flow'da yok
-- [ ] `PlayerView` interop kuralları korunur: `factory` bir kez (`remember`), `update` yalnız
-      `player`, `onDispose` oynatmayı **durdurmaz**
-- [ ] Jestler Flow'dan **aynen**: tek dokunma kontroller, sol/sağ çift dokunma ±10 sn, orta çift
-      oynat/duraklat, dikey kaydırma parlaklık/ses, yatay kaydırma sar
-- [ ] Hız: **tüm seviyeler** (0,5× · 0,75× · 1× · 1,25× · 1,5× · 1,75× · 2×) — Flow'un hız
-      kontrolüyle, ayrı bir "pill" icat edilmez
-- [ ] Kalite menüsü (ticket 28) Flow'un oynatıcı menü bileşeniyle
-- [ ] Regresyon: DASH merge hâlâ oynuyor, bütçe hâlâ durduruyor, kanal çıkarılınca 1 sn içinde ret
+## Kopya manifesti (ölçülmüş)
 
-#### Neden "kopya" en zor kısım değil, en kolayı
+Flow'da oynatıcı ağacı büyük: `ui/screens/player/` **106 dosya / 16.643 satır**,
+`ui/components/videoplayer/` **135 dosya / 20.510 satır**. Hepsi kopyalanmaz — yarısı canlı sohbet,
+not, dislike, ambient, shorts. Kopyalanacak **~18 dosya / ~5.700 satır**:
 
-Oynatıcı, kapı sonrası **tek bir veri biçimi** görüyor (`StreamSources`: ses URL'i + video URL'i +
-süre). Flow da aynı yerden besleniyor (Media3). Yani kopyalarken uyarlanacak yüzey küçük:
-oynatıcı nesnesi ve veri sınıfı. Geri kalan 3.000 satır **olduğu gibi** işe yarar.
+### A. Görsel dil (önce bunlar — ekranın "Flow gibi" görünmesini bunlar sağlıyor)
+| Kaynak | Neden |
+|---|---|
+`ui/components/shared/FlowSectionHeader.kt` | **turuncu bölüm etiketleri** (`Video`, `Oynatma`) |
+`ui/components/shared/FlowRowGroup.kt` | `#303030` kart grubu ve satır aralıkları |
+`ui/components/shared/FlowNavRow.kt` | ikon + etiket + sağda değer `›` satırı |
+`ui/components/shared/FlowSheetHeader.kt` | başlık + `✕` |
+`ui/components/shared/FlowBottomSheet.kt` | drag handle + alt sayfa kabuğu |
+
+### B. Ayarlar sayfası (5 dosya)
+`ui/components/videoplayer/settings/` → `PlayerSettingsSheet.kt` (298), `PlayerSettingsMainPage.kt`,
+`PlayerSettingsPages.kt` + yan dosyalar. Dikişler: `EnhancedPlayerState` → bizim oynatıcı durumu,
+`QualityOption` → bizim (ticket 28), `LocalMediaNavigator` → bizim navigasyon, `R` → bizim kaynaklar,
+`EqQuickPanel`/`equalizerSummary` → **atılır** (ekolayzır kapsam dışı).
+
+### C. Kontroller
+`PlayerTransportControls.kt` (zaten kopyalandı), `PlayerTimePill.kt` (kopyalandı),
+`MediaSeekBar.kt` + `MediaSeekTrackDrawing.kt` (kopyalandı), `VideoPlayerTopBar.kt`,
+`PlayerBottomBar.kt`, `PlayerControlsAutoHideEffects.kt`.
+
+### D. Jest ve yüzey (kopyala + yeniden bağla)
+`ui/components/videoplayer/gesture/PlayerDragGestures.kt` (597),
+`motion/DraggablePlayerGestureHandler.kt` (576), `DraggablePlayerLayout.kt` (491),
+`VideoPlayerSurface.kt` (481).
+
+### E. KopyalanMAyacaklar
+canlı sohbet (`LiveChatController`, `ChatReplay*`), `PlayerNotes`, `DislikeCountLoader`,
+`ambient/AmbientFramePipeline`, `equalizer/*`, `audiocard/*`, `shorts/*`, engagement (beğeni/paylaşım),
+cast, DeArrow/SponsorBlock, **"Sonraki Videoyu Otomatik Oynat" satırı** (ürün yasakladı).
+
+## Üç dikiş (elle yazılan tek yer)
+
+1. **İçerik yolu**: Flow oynatıcıya `Video` verir; biz **kapıdan geçmiş** `StreamSources` veririz
+   (`GatedContentSource`, ADR-0001). Oynatıcı nesnesi ve veri sınıfı uyarlanır, ekran kopya kalır.
+2. **Bütçe rozeti** (`78 dk`) alt barda — Flow'da yok, ürünümüz.
+3. **Ret kartı** (`DenyReason` → Türkçe tek cümle) — Flow'da yok.
+
+`PlayerView` interop kuralları korunur: `factory` bir kez (`remember`), `update` yalnız `player`,
+`onDispose` oynatmayı **durdurmaz**.
+
+## Kabul
+
+- [ ] Ekran, `flow-player-settings.png` ile yan yana konunca **ayırt edilemez** (kendi gözünle bak)
+- [ ] Yukarıdaki A–D dosyaları kopyalandı, başlıklarında kaynak+lisans var, `ATTRIBUTION.md` güncel
+- [ ] E'deki hiçbir dosya kopyalanmadı (özellikle otomatik oynatma satırı)
+- [ ] Jestler Flow'la aynı: dikey parlaklık/ses, yatay sar, sol/sağ çift dokunma ±10 sn, orta çift oynat/duraklat
+- [ ] Regresyon: DASH merge oynuyor · bütçe durduruyor · kanal çıkarılınca 1 sn içinde ret
+- [ ] Raporunda "baktığım Flow dosyaları → kopyaladım / çıkardım" listesi

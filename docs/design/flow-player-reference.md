@@ -49,6 +49,21 @@ Not | `0:07 zamanında not` | ❌ kapsam dışı |
 Ses Ayarları | Ses Parçası `Ses Parçası 1 ›` | ◐ yalnız birden fazla ses parçası varsa görünür |
 Açıklamalı Altyazılar | altyazı seçimi + "varsayılan açık" | ✅ ticket 16 (tercih **global**, D9) |
 
+## Bu ekran nereden geliyor (kopya manifesti)
+
+Ekranın "Flow gibi" görünmesini sağlayan şey **ayarlar sayfası değil, paylaşılan bileşenler**:
+
+```
+FlowSectionHeader  → turuncu bölüm etiketleri (Video / Oynatma / Ses)
+FlowRowGroup       → #303030 kart grubu
+FlowNavRow         → ikon + etiket + sağda değer ›
+FlowSheetHeader    → başlık + ✕
+FlowBottomSheet    → drag handle + kabuk
+```
+
+Yani kopyalanacak ilk beş dosya bunlar; `PlayerSettingsSheet` onların üstüne oturuyor.
+Tam manifest: `.scratch/eytb-v1/issues/30-oynatici-flow-kopyasi.md`.
+
 ## Uygulama notu
 
 Bu dosya `docs/briefs/` değil `docs/design/` altında: kararların değil **hedefin** kaynağı.
