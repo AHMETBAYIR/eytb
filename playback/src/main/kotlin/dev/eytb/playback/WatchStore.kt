@@ -93,10 +93,15 @@ class WatchStore {
      * Videonun bırakıldığı yer. **Bitmiş satır 0 döner**: bitmiş videoya dokunmak onu
      * baştan başlatır (ticket 12 açık sorusu 4 — öneri kabul edildi), son kareye
      * düşürmek videoyu anında bitirirdi.
+     *
+     * Okuma da **politikadan** geçiyor ([PlaybackResumePolicy.resumeStart]): 300 ms'lik bir
+     * bakış, ya da bu politikadan önce yazılmış "bitmeye 2 saniye kala" satırı 0 döner.
+     * Yazma ve okuma aynı sözleşmeyi paylaşmazsa okunan değer yazılanı yalanlar
+     * (`player-core.md` #6).
      */
     fun positionOf(profile: ProfileId, video: VideoId): Long = synchronized(lock) {
         val row = byProfile[profile]?.get(video) ?: return 0L
-        if (row.isFinished) 0L else row.positionMs.coerceAtLeast(0L)
+        if (row.isFinished) 0L else PlaybackResumePolicy.resumeStart(row.positionMs, row.durationMs)
     }
 
     fun row(video: VideoId): WatchRow? = row(active, video)
@@ -119,8 +124,14 @@ class WatchStore {
     /**
      * Konumu **ve** künyeyi tek satırda yazar (tek `INSERT`).
      *
-     * `durationMs = 0` (canlı yayın) satırı geçmişte tutar ama şeride sokmaz: kural süre
-     * bilinmeden karar veremez.
+     * `durationMs = 0` (canlı yayın, henüz çözülmemiş akış) satırı geçmişte tutar ama şeride
+     * sokmaz: kural süre bilinmeden karar veremez.
+     *
+     * **Süre korunur** (denetim `library.md` #3): yeni `durationMs` 0/negatifse satırdaki
+     * ölçü **silinmez**. Yazan taraf "bilinmiyor"u 0 ile temsil ediyor; 0'ı olduğu gibi
+     * yazmak, gerçek bir oynatmadan gelmiş süreyi ezip satırı "Devam et"ten düşürüyordu
+     * (kopya: Flow `ViewHistory.kt:224-236` — *"taking that 0 would erase the length a real
+     * playback save had recorded"*). Konum da korunan süreye kırpılır.
      */
     fun record(
         profile: ProfileId,
@@ -130,18 +141,23 @@ class WatchStore {
         durationMs: Long,
         positionMs: Long,
     ): WatchRow {
-        val row = WatchRow(
-            profile = profile,
-            video = video,
-            channel = channel,
-            title = title,
-            durationMs = durationMs.coerceAtLeast(0L),
-            positionMs = positionMs.coerceAtLeast(0L),
-            updatedAtMs = nowMs(),
-        ).clamped()
-
-        synchronized(lock) {
-            byProfile.getOrPut(profile) { HashMap() }[video] = row
+        val row = synchronized(lock) {
+            val existing = byProfile[profile]?.get(video)
+            val resolvedDuration =
+                durationMs.takeIf { it > 0L }
+                    ?: existing?.durationMs?.takeIf { it > 0L }
+                    ?: 0L
+            val written = WatchRow(
+                profile = profile,
+                video = video,
+                channel = channel,
+                title = title,
+                durationMs = resolvedDuration,
+                positionMs = positionMs.coerceAtLeast(0L),
+                updatedAtMs = nowMs(),
+            ).clamped()
+            byProfile.getOrPut(profile) { HashMap() }[video] = written
+            written
         }
         runCatching { journal?.write(row) }
         return row

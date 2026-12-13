@@ -172,6 +172,76 @@ class WatchStoreTest {
     }
 
     @Test
+    fun `sure_sifir_gelirse_kayitli_sure_korunur`() {
+        val journal = FakeJournal()
+        val store = store(journal)
+        store.recordAt(20_000L) // süre 60 sn, gerçek bir oynatmadan
+
+        // Canlı yayın / henüz çözülmemiş akış: süre 0 gelir (denetim `library.md` #3).
+        simdi = 2_000L
+        val satir = store.record(
+            profile = profilA,
+            video = video,
+            channel = kanal,
+            title = "Bir video",
+            durationMs = 0L,
+            positionMs = 25_000L,
+        )
+
+        assertEquals(60_000L, satir.durationMs, "süre 0 ile silinmez")
+        assertEquals(25_000L, satir.positionMs, "konum yine de ilerler")
+        assertEquals(
+            60_000L,
+            journal.stored[profilA to video]?.durationMs,
+            "disk de korunmuş süreyi görür, yoksa satır şeritten düşer",
+        )
+    }
+
+    @Test
+    fun `sure_sifir_gelirse_konum_korunan_sureye_kirpilir`() {
+        val journal = FakeJournal()
+        val store = store(journal)
+        store.recordAt(20_000L)
+
+        val satir = store.record(
+            profile = profilA,
+            video = video,
+            channel = kanal,
+            title = "Bir video",
+            durationMs = 0L,
+            positionMs = 90_000L, // süre bilinmiyordu, konum aşmış
+        )
+
+        assertEquals(60_000L, satir.positionMs)
+        assertTrue(satir.isFinished, "aşan konum bitmiş sayılır")
+        assertEquals(0L, store.positionOf(profilA, video))
+    }
+
+    @Test
+    fun `bitise_yakin_satir_bastan_baslar`() {
+        // Bu satır politikadan **önce** yazılmış olabilir: bitmeye 1 sn kala bırakılmış
+        // (98.3%). Yazma tarafı düzeltilse de diskteki eski satırlar okuma toleransı ister.
+        val journal = FakeJournal(
+            listOf(
+                WatchRow(
+                    profile = profilA,
+                    video = video,
+                    channel = kanal,
+                    title = "Bir video",
+                    durationMs = 60_000L,
+                    positionMs = 59_000L,
+                    updatedAtMs = 500L,
+                ),
+            ),
+        )
+
+        val store = store(journal)
+
+        assertEquals(0L, store.positionOf(video), "yoksa açılır açılmaz 1 saniyede bitiyordu")
+        assertEquals(59_000L, store.row(video)?.positionMs, "okuma satırı değiştirmez")
+    }
+
+    @Test
     fun `video_basina_tek_satir`() {
         val journal = FakeJournal()
         val store = store(journal)

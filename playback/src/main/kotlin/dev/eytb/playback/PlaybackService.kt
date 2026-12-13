@@ -232,10 +232,14 @@ class PlaybackService : MediaSessionService() {
     override fun onDestroy() {
         stopWatchWrites()
         recordResume()
+        // "Her ihtimale karşı": `stopSelf()`/sistem kaynaklı her ölüm yolu bildirimi
+        // sahipsiz bırakmasın. `stopForeground` bugüne kadar yalnız ACTION_STOP
+        // yollarındaydı (denetim `lifecycle.md` #4; kopya: NewPipe `PlayerService.cleanup()`).
+        stopForeground(STOP_FOREGROUND_REMOVE)
 
         // Kuyruk süreçle birlikte ölür: yeniden başlatılan bir servis, kullanıcının
         // istemediği bir listeyi kendiliğinden sürdürmemeli.
-            queue = null
+        queue = null
         advancing = false
 
         PlaybackRuntime.installStopHook(null)
@@ -496,18 +500,9 @@ class PlaybackService : MediaSessionService() {
             Playback.ACTION_PREPARE -> prepareSingle(args)
             Playback.ACTION_PREPARE_QUEUE -> prepareQueue(args)
             // Oynatıcı ekranından çıkıldı: oynatma durur, servis kapanır, bildirim gider.
+            // Temizliğin gövdesi **tek**: [stopFunnel] (denetim P2).
             Playback.ACTION_STOP -> {
-                // Süren hazırlık varsa sonucu artık yüklenmez.
-                prepareGeneration++
-                stopWatchWrites()
-                player?.stop()
-                player?.clearMediaItems()
-                // Kalite listesi oynatmayla yaşar: duran oynatmanın menüsü olmaz.
-                PlaybackRuntime.publishPreparedQuality(null)
-                // Bildirim de gitsin: `STATE_NONE` ile oturum susar ama bildirim
-                // foreground servisin malıdır, `stopForeground` olmadan kalır.
-                stopForeground(STOP_FOREGROUND_REMOVE)
-                stopSelf()
+                stopFunnel("oynatıcıdan çıkış")
                 Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
             }
             else -> Futures.immediateFuture(
@@ -516,19 +511,26 @@ class PlaybackService : MediaSessionService() {
         }
     }
 
-    /** Tek video: kuyruk varsa **bırakılır** (yoksa `STATE_ENDED` eski listeyi sürdürürdü). */
     /**
-     * Hazırlama **nesli**. Kullanıcı hazırlık sürerken oynatıcıdan çıkarsa (`ACTION_STOP`)
-     * nesil artar; IO'dan dönen eski sonuç **yüklenmez**.
+     * Hazırlama **nesli** — tek sayaç, **iki** hazırlama yolu ([PrepareGeneration]).
      *
-     * Cihazda ölçülen hata (2026-12-13): hazırlık sırasında geri basılınca ses hemen duruyordu
-     * ama 10 sn sonra **arka planda çalmaya başlıyordu** — `prepare` asenkron olduğu için
-     * STOP onu iptal etmiyordu. Kullanıcının şikayeti tam olarak buydu.
+     * Cihazda ölçülen hata (2026-12-13): hazırlık sırasında geri basılınca ses hemen
+     * duruyordu ama 10 sn sonra **arka planda çalmaya başlıyordu** — `prepare` asenkron
+     * olduğu için STOP onu iptal etmiyordu. Koruma o zaman yalnız tek videoya kondu ve
+     * **kuyruk yolunda açık kaldı**: `prepareQueue` sayacı hiç artırmıyordu, `playQueueStep`
+     * gelen çözümlemeyi nesil kontrolü olmadan uyguluyordu (denetim `player-core.md` #2).
+     *
+     * Artık iki yol da aynı sayacı kullanıyor; durdurmanın ([stopFunnel]) ilk işi onu
+     * geçersiz kılmak.
      */
-    private var prepareGeneration = 0
+    private val prepareGeneration = PrepareGeneration()
 
+    /**
+     * Tek video. Kuyruk varsa **bırakılır** (yoksa `STATE_ENDED` eski listeyi sürdürürdü);
+     * kalite değişiminde (`option != null`) liste korunur.
+     */
     private fun prepareSingle(args: Bundle): ListenableFuture<SessionResult> {
-        val generation = ++prepareGeneration
+        val generation = prepareGeneration.begin()
         val videoId = args.getString(Playback.EXTRA_VIDEO_ID)
             ?: return Futures.immediateFuture(
                 PlaybackOutcomes.encode(
@@ -560,7 +562,8 @@ class PlaybackService : MediaSessionService() {
 
             mainHandler.post {
                 // Nesil değiştiyse kullanıcı çıktı: sonucu **yükleme**, oynatıcıyı boşalt.
-                if (generation != prepareGeneration) {
+                if (!prepareGeneration.isCurrent(generation)) {
+                    Log.i(TAG, "hazırlama düşürüldü (tek video, nesil=$generation)")
                     player?.stop()
                     player?.clearMediaItems()
                     settled.set(SessionResult(SessionResult.RESULT_SUCCESS))
@@ -600,8 +603,11 @@ class PlaybackService : MediaSessionService() {
 
         queue = started
         advancing = true
+        // Kuyruk yolu **aynı** nesil sayacını kullanır (denetim P2): STOP bu damgayı
+        // geçersiz kılar, IO'dan dönen ilk çözümleme oynatıcıya uygulanmaz.
+        val generation = prepareGeneration.begin()
         val settled = SettableFuture.create<SessionResult>()
-        playQueueStep(settled)
+        playQueueStep(settled, generation)
         return settled
     }
 
@@ -615,7 +621,7 @@ class PlaybackService : MediaSessionService() {
      * [settled] `null` = `STATE_ENDED` sonrası ilerleme (bekleyen istek yok, gerekçe
      * denetleyicilere `halt` ile yayınlanır).
      */
-    private fun playQueueStep(settled: SettableFuture<SessionResult>?) {
+    private fun playQueueStep(settled: SettableFuture<SessionResult>?, generation: Long) {
         val cursor = queue
         if (cursor == null) {
             advancing = false
@@ -650,6 +656,16 @@ class PlaybackService : MediaSessionService() {
 
             mainHandler.post {
                 advancing = false
+                // Nesil değiştiyse kullanıcı çıktı (ya da yeni bir istek geldi): sonucu
+                // **yükleme**, oynatıcıyı boşalt. Tek videodaki korumanın aynısı — kuyruk
+                // yolunda yoktu ve çıkıştan sonra ses başlatabiliyordu (denetim P2).
+                if (!prepareGeneration.isCurrent(generation)) {
+                    Log.i(TAG, "hazırlama düşürüldü (kuyruk, nesil=$generation)")
+                    player?.stop()
+                    player?.clearMediaItems()
+                    settled?.set(SessionResult(SessionResult.RESULT_SUCCESS))
+                    return@post
+                }
                 when (step) {
                     is QueueStep.Play -> {
                         val resolution = last
@@ -706,7 +722,9 @@ class PlaybackService : MediaSessionService() {
             return
         }
         advancing = true
-        playQueueStep(settled = null)
+        // Sıradaki öğe **yeni bir istek değil**: süren hazırlığın nesli korunur, ama araya
+        // giren bir durdurma (nesil artışı) bu adımı yine düşürür.
+        playQueueStep(settled = null, generation = prepareGeneration.current())
     }
 
     // ------------------------------------------------------------------ oynatıcı olayları
@@ -722,15 +740,62 @@ class PlaybackService : MediaSessionService() {
      */
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == Playback.ACTION_STOP) {
-            prepareGeneration++
-            stopWatchWrites()
-            player?.stop()
-            player?.clearMediaItems()
-            stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf()
+            stopFunnel("arka plan")
             return START_NOT_STICKY
         }
         return super.onStartCommand(intent, flags, startId)
+    }
+
+    /**
+     * **Görev listesinden silme** (denetim `lifecycle.md` #1).
+     *
+     * Ürün kararı: arka planda oynatma yok — görev gittiyse ses de gider. Media3'ün
+     * varsayılanı bunu **yapmıyor**: `onTaskRemoved` içinde `isPlaybackOngoing() &&
+     * isAnySessionPlaying()` ise sessizce dönüyor (media3-session 1.11.1 bytecode), yani
+     * önplanda çalan bir servisi swipe durdurmuyor. Bizim durdurmamız bu yüzden
+     * `ProcessLifecycleOwner`'ın `ON_STOP` kenarına ve yutulan bir `startService`'e
+     * bağlıydı; burada olayın kendisinde, servisin içinde veriliyor.
+     *
+     * `super.onTaskRemoved` **bilinçli olarak çağrılmıyor**: gövdesi yalnız "oynatmıyorsa
+     * `pauseAllPlayersAndStopSelf()`" diyor, o da [stopFunnel]'ın bir alt kümesi. Aynı işi
+     * iki yoldan yapmak ikinci bir durdurma yolu demek olurdu (kopya: Flow
+     * `VideoPlayerService.onTaskRemoved` → `stop()` + `stopSelf()`).
+     */
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        stopFunnel("görev kaldırıldı")
+    }
+
+    /**
+     * **Durdurma hunisi — tek gövde, üç çağıran.**
+     *
+     * 1. [SessionCallback] `ACTION_STOP` — oynatıcı ekranından çıkış,
+     * 2. [onStartCommand] `ACTION_STOP` — uygulama arka plana düştü,
+     * 3. [onTaskRemoved] — görev listesinden silme.
+     *
+     * Denetim P2'nin sebebi buydu: temizlik üç yerde ayrı ayrı yazılıydı, üçüncüsü hiç
+     * yoktu ve **kuyruk hiç boşaltılmıyordu**. Sıra upstream'lerle aynı
+     * (`AbstractPlayerService.kt:493-522`): **önce konum, sonra `stop()`.**
+     */
+    private fun stopFunnel(reason: String) {
+        // 1. Süren hazırlık: tek sayaç, iki hazırlama yolu. IO'dan dönen sonuç artık düşer.
+        prepareGeneration.invalidate()
+        // 2. Konum, oynatıcı durmadan **önce** yazılır. Sonra yazmak `stop()` +
+        //    `clearMediaItems()` sonrası tanımsız bir konuma bakmak olurdu (`lifecycle.md` #2).
+        stopWatchWrites()
+        recordResume()
+        // 3. Oynatıcı durur, medya boşalır. **Kuyruk da boşalır**: `queue` kalsaydı gecikmiş
+        //    bir `STATE_ENDED` (ya da yeniden hazırlama) eski listeyi sürdürürdü.
+        player?.stop()
+        player?.clearMediaItems()
+        queue = null
+        advancing = false
+        // Kalite listesi oynatmayla yaşar: duran oynatmanın menüsü olmaz.
+        PlaybackRuntime.publishPreparedQuality(null)
+        // 4. Bildirim foreground servisin malı: `STATE_NONE` ile oturum susar ama bildirim
+        //    `stopForeground` olmadan kalır (cihazda ölçüldü, 2026-12-13).
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
+        Log.i(TAG, "durdurma hunisi: $reason")
     }
 
     /**
@@ -909,6 +974,20 @@ class PlaybackService : MediaSessionService() {
         return null
     }
 
+    /**
+     * "Kaldığı yer" yazımı — **karar** [PlaybackResumePolicy]'de, burada yalnız uygulama.
+     *
+     * Denetim P3'ün kökü: yazma *koşulsuzdu*. `stop()` + `clearMediaItems()` sonrası
+     * çalışan bir yazma 0'ı kaydedebiliyordu; canlı yayında/çözülmemiş akışta
+     * `durationMs = 0` gelince satırın ölçüsü siliniyor ve satır şeritten sessizce
+     * düşüyordu. Upstream (LibreTube `PlayerHelper.kt:834-837`) boş/IDLE oynatıcıdan gelen
+     * değeri **hiç** yazmıyor; Flow (`ViewHistory.kt:224-236`) süre 0 ise satırdaki süreyi
+     * koruyor ([WatchStore.record]).
+     *
+     * Üçüncü kural da buradan: sonun toleransı ([PlaybackResumePolicy.END_TOLERANCE_MS]).
+     * Bitmeye 1.5 saniye kala (ya da sürenin son %2'sinde) bırakılan video artık **bitmiş**
+     * yazılır; yoksa yeniden açıldığında "2 saniye oynayıp bitiyordu" (`player-core.md` #6).
+     */
     private fun recordResume() {
         val videoId = currentVideoId ?: return
         val exoPlayer = player ?: return
@@ -917,18 +996,31 @@ class PlaybackService : MediaSessionService() {
         val channel = currentChannel ?: return
         val profile = currentProfile ?: return
 
-        // `STATE_ENDED`'da konum yazılmaz: video bitti, "kaldığı yer" diye son kareyi
-        // kaydetmek bir sonraki açılışta videoyu sıfır saniyede bitirir (ilk denemede
-        // tam bu oldu: kayıt 18954 ms'te kaldı ve tekrar oynatma anında bitti).
-        if (exoPlayer.playbackState == Player.STATE_ENDED) return
+        // Süre: künye akıştan gelir. Bilinmiyorsa (canlı yayın) oynatıcının çözebildiği
+        // değere düşülür; ikisi de yoksa "bilinmiyor" kalır ve depo sakladığı süreyi korur.
+        val durationMs = currentDurationMs.takeIf { it > 0L } ?: exoPlayer.duration
+
+        val write = PlaybackResumePolicy.write(
+            positionMs = exoPlayer.currentPosition,
+            durationMs = durationMs,
+            playbackState = exoPlayer.playbackState,
+        )
+
+        val positionMs = when (write) {
+            // 0 / IDLE / ENDED: **hiç yazma**. "Konumu 0 yap" değil, "dokunma".
+            ResumeWrite.Skip -> return
+            is ResumeWrite.Position -> write.positionMs
+            // Sonun toleransı: satır bitmiş olarak yazılır (konum = süre).
+            is ResumeWrite.Finished -> write.durationMs
+        }
 
         PlaybackRuntime.watch.record(
             profile = profile,
             video = VideoId(videoId),
             channel = channel,
             title = currentTitle,
-            durationMs = currentDurationMs,
-            positionMs = exoPlayer.currentPosition,
+            durationMs = durationMs,
+            positionMs = positionMs,
         )
     }
 
