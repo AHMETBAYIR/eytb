@@ -274,10 +274,18 @@ class AppContainer(private val context: Context) {
      */
     val content: ContentSource =
         GatedContentSource(
-            // **Adlandırılmış argüman** bilinçli: `supportedVideoCodecs` son parametre ve
-            // `:app` onu geçmiyor (varsayılan VP9+H264). Sondaki lambda konumsal verilince
-            // `Set<String>`e bağlanmaya çalışılıyor — çıplak derlemede kırılan bir tuş.
-            delegate = NewPipeContentSource(fetcher, videoHeightCap = { streamHeightCap() }),
+            // **Hepsi adlandırılmış**: `supportedVideoCodecs` sondaki lambda'dan önce
+            // geliyor; konumsal vermek `Set<String>`i lambda sanıp derlemeyi kırıyordu.
+            //
+            // `CodecCapability` **geçilmeli**: ürün kararı AV1 → VP9 → H.264 ve cihaz
+            // `c2.qti.av1.decoder` bildiriyor. Geçilmezse varsayılan (VP9+H264) devreye
+            // girer ve AV1 hiç teklif edilmez — sessiz bir geri dönüş.
+            delegate =
+                NewPipeContentSource(
+                    fetcher = fetcher,
+                    videoHeightCap = { streamHeightCap() },
+                    supportedVideoCodecs = CodecCapability.supportedVideoCodecs(),
+                ),
             engineProvider = { engine() },
             // **Denetim kaydı** (ticket 18): kapı reddi bildirir, karar değişmez. Profil ve
             // zaman **o anda** okunur: kayıt, denemenin yapıldığı profile yazılmalı.

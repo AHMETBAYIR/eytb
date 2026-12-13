@@ -25,6 +25,7 @@ import androidx.media3.session.SessionResult
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import com.google.common.util.concurrent.SettableFuture
+import dev.eytb.gate.VideoOption
 import dev.eytb.gate.VideoStreams
 import dev.eytb.policy.ChannelId
 import dev.eytb.policy.DenyReason
@@ -162,7 +163,10 @@ class PlaybackService : MediaSessionService() {
             .setAllowCrossProtocolRedirects(true)
         streamSources = StreamSources(DefaultDataSource.Factory(this, httpFactory))
 
-        val exoPlayer = ExoPlayer.Builder(this)
+        val exoPlayer = ExoPlayer.Builder(this, LegacySubtitleRenderersFactory(this))
+            // Altyazı: `SingleSampleMediaSource` ham `application/ttml+xml` örnekleri üretiyor,
+            // Media3 1.11'in `TextRenderer`'ı ise yalnız önceden ayrıştırılmış cues kabul
+            // ediyor. Legacy yolu açan fabrika o yüzden burada (gerekçe: aynı dosyanın KDoc'u).
             // Ses odağı ve gürültülü ortam: uygulamanın işi, oturumun değil
             // (ticket-07 §2.1). handleAudioFocus=true → başka uygulama ses çalarsa
             // duraklar; becoming-noisy → kulaklık çıkınca duraklar.
@@ -238,6 +242,8 @@ class PlaybackService : MediaSessionService() {
         // Süreç buradan sonra ölürse muhasebe kaybı süpervizörün flush aralığıyla sınırlı
         // (`Service.onDestroy` zaten süreç öldürülünce çağrılmaz).
         PlaybackRuntime.publishPlaying(isPlaying = false, channel = null)
+        PlaybackRuntime.publishNowPlaying(null)
+        PlaybackRuntime.publishPreparedQuality(null)
 
         session?.release()
         session = null
@@ -266,6 +272,9 @@ class PlaybackService : MediaSessionService() {
             val profileId: ProfileId,
             val title: String,
             val durationMs: Long,
+            /** Menü için: seçilebilir kaliteler ve **şu an seçili** olan. */
+            val options: List<VideoOption>,
+            val selectedOption: String?,
         ) : Resolution
 
         class Failed(val outcome: PlaybackOutcome) : Resolution
@@ -276,7 +285,12 @@ class PlaybackService : MediaSessionService() {
         is Resolution.Failed -> outcome
     }
 
-    private fun resolveStreams(videoId: String, requestedStartMs: Long): Resolution {
+    private fun resolveStreams(
+        videoId: String,
+        requestedStartMs: Long,
+        /** Kalite seçeneği kimliği; `null` = kaynağın kendi seçimi (kalite değişimi değil). */
+        option: String? = null,
+    ): Resolution {
         // Profil **burada**, yani hazırlama anında yakalanır: oynatma sürerken yapılan
         // geçiş, sürmekte olan oynatmanın geçmiş satırını başka çocuğa yazmaz.
         val profile = PlaybackRuntime.watch.activeProfile()
@@ -299,7 +313,10 @@ class PlaybackService : MediaSessionService() {
         }
 
         val streams: VideoStreams = try {
-            source.streams(VideoId(videoId))
+            // **Kalite kimliği kapıya geri gider** (ADR-0001): seçenek listesi bir izin
+            // belgesi değil. Kapı, istenen temsili seçtikten sonra aynı kanal sorusunu
+            // yeniden sorar; bu yüzden kalite değiştirmek yeni bir içerik yolu açmaz.
+            source.streams(VideoId(videoId), option)
         } catch (e: Exception) {
             // ContentDenied → Refused; diğer her şey → teknik sonuç. Tek ayrım noktası.
             return Resolution.Failed(PlaybackErrorClassifier.classifyThrowable(e))
@@ -328,17 +345,18 @@ class PlaybackService : MediaSessionService() {
                 "res=${streams.video.width}x${streams.video.height} codec=${streams.video.codecs} " +
                 // Altyazı sayısı sonuç türünü değiştirmez (`PlaybackOutcome.SourcePath` tel
                 // formatı sabit); teşhis için yalnız logda görünür: "altyazı neden yok".
-                "subtitles=${streams.subtitles.size}",
+                "subtitles=${streams.subtitles.size} " +
+                // Kalite menüsünün kanıtı: kaç seçenek sunuldu ve hangisi seçili.
+                "options=${streams.videoOptions.size} selected=${streams.selectedVideoOption}",
         )
 
         // `START_FROM_RESUME` (negatif) = bellekten/diskten bilinen konumdan devam. Açık bir
-        // konum verilmişse o kazanır (ör. ileride "baştan başlat"). Bitmiş satır 0 döner:
-        // aynı video yeniden açılınca baştan başlar, son karede anında bitmez.
-        val startMs = if (requestedStartMs >= 0L) {
-            requestedStartMs
-        } else {
-            PlaybackRuntime.watch.positionOf(profile, VideoId(videoId))
-        }
+        // konum verilmişse o kazanır (kalite değişimi bu yolu kullanır — `QualitySwitch`).
+        val startMs =
+            QualitySwitch.effectiveStartMs(
+                requestedMs = requestedStartMs,
+                resumeMs = PlaybackRuntime.watch.positionOf(profile, VideoId(videoId)),
+            )
 
         return Resolution.Ready(
             outcome = PlaybackOutcome.Prepared(videoId, built.path),
@@ -350,6 +368,8 @@ class PlaybackService : MediaSessionService() {
             // Geçmiş satırının künyesi: başlık ve süre akıştan gelir, uydurulmaz.
             title = streams.title,
             durationMs = streams.durationSeconds * 1000L,
+            options = streams.videoOptions,
+            selectedOption = streams.selectedVideoOption,
         )
     }
 
@@ -384,6 +404,15 @@ class PlaybackService : MediaSessionService() {
                 channelId = resolution.channelId,
                 title = resolution.title,
                 durationMs = resolution.durationMs,
+            ),
+        )
+        // Kalite menüsü: liste hazırlama sırasında zaten üretildi, arayüz ikinci bir
+        // extraction yapmasın diye buradan yayınlanıyor (adres yok, yalnız kimlik/ölçü).
+        PlaybackRuntime.publishPreparedQuality(
+            PlaybackRuntime.PreparedQuality(
+                videoId = videoId,
+                options = resolution.options,
+                selectedOption = resolution.selectedOption,
             ),
         )
         // Yeni bir hazırlama = yeni bir umut: durdurma mandalı sıfırlanır.
@@ -473,6 +502,8 @@ class PlaybackService : MediaSessionService() {
                 stopWatchWrites()
                 player?.stop()
                 player?.clearMediaItems()
+                // Kalite listesi oynatmayla yaşar: duran oynatmanın menüsü olmaz.
+                PlaybackRuntime.publishPreparedQuality(null)
                 // Bildirim de gitsin: `STATE_NONE` ile oturum susar ama bildirim
                 // foreground servisin malıdır, `stopForeground` olmadan kalır.
                 stopForeground(STOP_FOREGROUND_REMOVE)
@@ -505,15 +536,24 @@ class PlaybackService : MediaSessionService() {
                 ),
             )
 
+        // Kalite seçimi: kimlik, **yetki değil**; `streams()` içinde kapı yeniden karar verir.
+        // `null` = kaynağın kendi seçimi (menü hiç açılmadı) — davranış eskisiyle aynı.
+        val option = args.getString(Playback.EXTRA_VIDEO_OPTION_ID)
+
+        // **Kalite değişimi kuyruğu düşürmez**: aynı video yeniden hazırlanıyor, liste
+        // ilerlemesi yerinde kalmalı. Yeni bir video hazırlamaksa (option == null) eski
+        // liste bırakılır, yoksa `STATE_ENDED` başka bir listeyi sürdürürdü.
+        if (option == null) {
             queue = null
-        advancing = false
+            advancing = false
+        }
 
         // IO'da çözümle, sonucu ana thread'de oynatıcıya uygula, sonra tamamla.
         val startMs = args.getLong(Playback.EXTRA_START_POSITION_MS, Playback.START_FROM_RESUME)
         val settled = SettableFuture.create<SessionResult>()
         ioExecutor.execute {
             val resolution = try {
-                resolveStreams(videoId, startMs)
+                resolveStreams(videoId, startMs, option)
             } catch (e: Exception) {
                 Resolution.Failed(PlaybackErrorClassifier.classifyThrowable(e))
             }

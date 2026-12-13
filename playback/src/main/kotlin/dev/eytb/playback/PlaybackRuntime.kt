@@ -1,6 +1,7 @@
 package dev.eytb.playback
 
 import dev.eytb.gate.ContentSource
+import dev.eytb.gate.VideoOption
 import dev.eytb.policy.ChannelId
 import dev.eytb.policy.DenyReason
 import dev.eytb.policy.PolicyEngine
@@ -89,6 +90,36 @@ object PlaybackRuntime {
     internal fun publishNowPlaying(item: NowPlaying?) {
         nowPlaying = item
     }
+
+    /**
+     * **Hazırlanan videonun kalite listesi** (servis yayınlar, arayüz okur).
+     *
+     * Neden köprü: menüyü çizmek için gereken liste hazırlama sırasında zaten üretiliyor
+     * (`VideoStreams.videoOptions`). Arayüzün ayrıca `ContentSource.streams()` çağırması
+     * ikinci bir extraction (ölçülen maliyet 1.6-1.9 s ve 6 HTTP çağrısı) demek olurdu —
+     * yalnız bir menü için.
+     *
+     * Taşınan şey **veri**: kimlik, yükseklik, kodek, bit hızı. Adres yok, yani kapıya
+     * yeni bir yol açılmıyor; seçim `ACTION_PREPARE` ile kimlik olarak geri dönüyor.
+     */
+    data class PreparedQuality(
+        val videoId: String,
+        val options: List<VideoOption>,
+        val selectedOption: String?,
+    )
+
+    @Volatile
+    var preparedQuality: PreparedQuality? = null
+        private set
+
+    /** `:playback` içi: kaynak kurulduğunda (veya oynatma durduğunda `null` ile) çağrılır. */
+    internal fun publishPreparedQuality(quality: PreparedQuality?) {
+        preparedQuality = quality
+    }
+
+    /** `:app` tarafı: "şu an oynayan **medya öğesi**" için liste (kuyrukta videoId'den farklı). */
+    fun qualityOf(mediaId: String?): PreparedQuality? =
+        preparedQuality?.takeIf { mediaId != null && it.videoId == mediaId }
 
     private val playingListeners = CopyOnWriteArrayList<(Boolean) -> Unit>()
     /**

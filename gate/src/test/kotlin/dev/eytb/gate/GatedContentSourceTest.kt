@@ -160,6 +160,52 @@ class GatedContentSourceTest {
     }
 
     @Test
+    fun `kalite secenekleri kapidan gecer ve adres tasimaz`() {
+        val option = VideoOption(id = "video-302", height = 720, codec = "vp9", bitrate = 2_000_000)
+        val kaynak = RecordingSource().apply {
+            streamsResult = streamsFor(izinli).copy(
+                videoOptions = listOf(option),
+                selectedVideoOption = option.id,
+            )
+        }
+        val kapi = GatedContentSource(kaynak, motor())
+
+        assertEquals(listOf(option), kapi.streams(video).videoOptions)
+        assertEquals(option.id, kapi.streams(video).selectedVideoOption)
+        // Liste bir **veri** künyesidir: `VideoOption`'da adres alanı yok, yani menüden
+        // sızdırılacak bir akış URL'i bulunmuyor (ADR-0001).
+        assertEquals(
+            emptyList<String>(),
+            VideoOption::class.java.declaredFields
+                .map { it.name }
+                .filter { it.contains("url", ignoreCase = true) },
+        )
+    }
+
+    @Test
+    fun `kalite listesi izin verilmeyen kanal icin firlatir`() {
+        // Liste, reddin görünmez bir kopyası olmamalı: yetkisiz videonun kalite listesi de
+        // verilmez. `videoOptions` bilinçli olarak `streams` üzerinden gidiyor.
+        val kaynak = RecordingSource().apply { streamsResult = streamsFor(yabanci) }
+        val kapi = GatedContentSource(kaynak, motor())
+
+        val hata = assertThrows<ContentDenied> { kapi.videoOptions(video) }
+        assertEquals(DenyReason.CHANNEL_NOT_ALLOWED, hata.reason)
+    }
+
+    @Test
+    fun `secenek kimligi kaynaga aynen gecirilir`() {
+        // Kimlik bir **tercih**: kapı onu değiştirmeden kaynağa iletir, kararı yine kendi
+        // verir. Kaynağın `streamsResult`'ı izinli kanal olduğu için sonuç izinlidir.
+        val kaynak = RecordingSource().apply { streamsResult = streamsFor(izinli) }
+        val kapi = GatedContentSource(kaynak, motor())
+
+        kapi.streams(video, option = "video-244")
+
+        assertEquals(listOf<String?>("video-244"), kaynak.requestedOptions)
+    }
+
+    @Test
     fun `allowlist'teki kanalin videosu icin adres verilir`() {
         val kaynak = RecordingSource().apply { streamsResult = streamsFor(izinli) }
         val kapi = GatedContentSource(kaynak, motor())
@@ -266,6 +312,8 @@ class GatedContentSourceTest {
         var latestResult: List<VideoSummary> = emptyList()
         var relatedResult: List<VideoSummary> = emptyList()
         var streamsResult: VideoStreams? = null
+        /** `streams()`'a gelen kalite kimlikleri — kapının kimliği değiştirmediğinin kanıtı. */
+        val requestedOptions = mutableListOf<String?>()
         var channelResult: ChannelSummary? = null
         var failOnStreams = false
 
@@ -279,8 +327,9 @@ class GatedContentSourceTest {
             return latestResult
         }
 
-        override fun streams(video: VideoId): VideoStreams {
+        override fun streams(video: VideoId, option: String?): VideoStreams {
             totalCalls++
+            requestedOptions += option
             if (failOnStreams) throw IllegalStateException("kaynak patladı")
             return streamsResult ?: throw IllegalStateException("streamsResult ayarlanmadı")
         }

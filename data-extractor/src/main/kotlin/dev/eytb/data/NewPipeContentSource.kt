@@ -4,6 +4,7 @@ import dev.eytb.gate.ChannelSummary
 import dev.eytb.gate.ContentSource
 import dev.eytb.gate.UploadsCursor
 import dev.eytb.gate.UploadsPage
+import dev.eytb.gate.VideoOption
 import dev.eytb.gate.VideoStreams
 import dev.eytb.gate.VideoSummary
 import dev.eytb.policy.ChannelId
@@ -124,7 +125,7 @@ class NewPipeContentSource(
     override fun latestUploads(channel: ChannelId, max: Int): List<VideoSummary> =
         channelUploads(channel, cursor = null).items.take(max)
 
-    override fun streams(video: VideoId): VideoStreams {
+    override fun streams(video: VideoId, option: String?): VideoStreams {
         val info = StreamInfo.getInfo(watchUrl(video))
 
         // DASH-only: muxed akış yok. Ses ve video ayrı ayrı gelir (extractor-spike.md).
@@ -135,20 +136,29 @@ class NewPipeContentSource(
         // uygulamasında kabul edilemez. Aşağıdaki seçiciler kodek uyumluluğunu ve bir üst
         // çözünürlük sınırını esas alır.
         var audioStream: AudioStream? = null
-        var videoOnlyStream: VideoStream? = null
 
         val audioIndex = TrackSelector.pickAudioIndex(info.audioStreams.map { it.toCandidate() })
         if (audioIndex != null) audioStream = info.audioStreams[audioIndex]
 
-        val videoIndex = TrackSelector.pickVideoIndex(
-            info.videoOnlyStreams.map { it.toCandidate() },
-            maxHeight = videoHeightCap(),
-        )
-        if (videoIndex != null) videoOnlyStream = info.videoOnlyStreams[videoIndex]
+        val candidates = info.videoOnlyStreams.map { it.toCandidate() }
+        val options = TrackSelector.videoOptions(candidates, videoHeightCap(), supportedVideoCodecs)
+
+        // Seçenek kimliği bir **tercih**tir, izin değil: tanınmayan/boş kimlik seçicinin
+        // kendi cevabına düşer. Menüdeki kimlik itag'dan türüyor ve itag temsil başına
+        // sabit, yani iki ayrı extraction'da aynı satırı gösteriyor.
+        val requested = option?.let { id -> options.firstOrNull { it.id == id } }
+        val videoIndex = requested
+            ?.let { chosen ->
+                info.videoOnlyStreams.indexOfFirst {
+                    VideoOption.idOf(it.itagItem?.id ?: 0) == chosen.id
+                }.takeIf { it >= 0 }
+            }
+            ?: TrackSelector.pickVideoIndex(candidates, videoHeightCap(), supportedVideoCodecs)
+
+        val videoTrackSource = videoIndex?.let { info.videoOnlyStreams[it] }
+            ?: throw IllegalStateException("${video.value}: video akışı yok")
 
         val audio = audioStream ?: throw IllegalStateException("${video.value}: ses akışı yok")
-        val videoTrackSource = videoOnlyStream
-            ?: throw IllegalStateException("${video.value}: video akışı yok")
 
         val audioTrack = DashManifests.of(audio, isVideoOnly = false, info.duration)
         // `isVideoOnly` alanı v0.27.1'de deprecated; getter'ı kullan.
@@ -170,6 +180,29 @@ class NewPipeContentSource(
             // Altyazı **ek**: listesi boş olabilir ve olmaması oynatmayı etkilemez.
             // Eşleme (mime beyaz listesi, benzersiz kimlik) `Subtitles.kt` içinde.
             subtitles = Subtitles.of(info.subtitles),
+            // Menü bu listeden çizilir; `selectedVideoOption` hangi satırın işaretli
+            // olacağını söyler. Liste **izin değil**: seçim `streams()`'e kimlik olarak geri
+            // döner ve kapı o çağrıda yeniden karar verir (ADR-0001).
+            videoOptions = options,
+            selectedVideoOption = options
+                .firstOrNull { it.id == VideoOption.idOf(videoTrackSource.itagItem?.id ?: 0) }
+                ?.id,
+        )
+    }
+
+    /**
+     * Kalite listesi — **hafif** yol: MPD üretmez, yalnız extractor'ın akış listesini eler.
+     *
+     * Üretimde bu metot doğrudan kullanılmaz: `GatedContentSource` listeyi `streams()`
+     * üzerinden alır, yoksa kanal kimliği olmadan yetki verilmiş olurdu. Buradaki hafif
+     * sürüm, kapıdan bağımsız mekanik testler ve teşhis içindir.
+     */
+    override fun videoOptions(video: VideoId): List<VideoOption> {
+        val info = StreamInfo.getInfo(watchUrl(video))
+        return TrackSelector.videoOptions(
+            info.videoOnlyStreams.map { it.toCandidate() },
+            videoHeightCap(),
+            supportedVideoCodecs,
         )
     }
 

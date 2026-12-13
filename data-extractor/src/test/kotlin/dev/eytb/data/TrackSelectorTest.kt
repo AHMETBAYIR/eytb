@@ -1,8 +1,10 @@
 package dev.eytb.data
 
 import dev.eytb.data.TrackSelector.Candidate
+import dev.eytb.gate.VideoOption
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 class TrackSelectorTest {
@@ -163,6 +165,90 @@ class TrackSelectorTest {
         )
 
         assertEquals(1, TrackSelector.pickAudioIndex(opusOnly))
+    }
+
+    // ------------------------------------------------------------------ kalite seçenekleri
+    //
+    // Menü gerçek veriden çiziliyor: aşağıdaki üç test, "kalite menüsünde tek satır var"
+    // şikâyetinin kökünü (menünün `Tracks`'ten türetilmesi) kapatan kuralın kendisi.
+
+    @Test
+    fun `secenekler yukseklik azalan ve yukseklik basina tek satir`() {
+        val options = TrackSelector.videoOptions(video, maxHeight = 1080)
+
+        // 144/240/360/480/720/1080 — H.264 ve VP9 aynı yükseklikte tek satırda birleşti.
+        assertEquals(listOf(1080, 720, 480, 360, 240, 144), options.map { it.height })
+        assertTrue(options.all { it.height > 0 })
+        // Kimlik itag'dan: 1080p'de VP9 (248), H.264 (137) değil — tercih sırası korundu.
+        assertEquals(listOf("video-248", "video-136"), options.take(2).map { it.id })
+    }
+
+    @Test
+    fun `secenek kimligi temsilin itagi ve tekil`() {
+        val options = TrackSelector.videoOptions(video, maxHeight = 1080)
+
+        assertEquals(options.size, options.map { it.id }.toSet().size) { "kimlikler çakıştı: $options" }
+        options.forEach { assertEquals(VideoOption.idOf(it.id.substringAfter("video-").toInt()), it.id) }
+    }
+
+    @Test
+    fun `kodek tercihi av1 sonra vp9 sonra h264`() {
+        val mixed = listOf(
+            Candidate(itag = 136, codec = "avc1.64001f", height = 720, bitrate = 2_000_000),
+            Candidate(itag = 247, codec = "vp9", height = 720, bitrate = 1_500_000),
+            Candidate(itag = 398, codec = "av01.0.05M.08", height = 720, bitrate = 1_200_000),
+        )
+
+        val all = TrackSelector.videoOptions(
+            mixed,
+            supportedCodecs = setOf(TrackSelector.AV1, TrackSelector.VP9, TrackSelector.H264),
+        )
+        assertEquals(listOf("video-398"), all.map { it.id }) { "aynı yükseklikte AV1 kazanmalı" }
+        assertEquals("av01.0.05M.08", all.single().codec)
+
+        // Cihaz AV1 çözemiyorsa satır **aynı** yükseklikte VP9'a düşer, kaybolmaz.
+        val withoutAv1 = TrackSelector.videoOptions(
+            mixed,
+            supportedCodecs = setOf(TrackSelector.VP9, TrackSelector.H264),
+        )
+        assertEquals(listOf("video-247"), withoutAv1.map { it.id })
+    }
+
+    @Test
+    fun `desteklenmeyen kodek secenek listesine girmez`() {
+        // Cihaz yalnız H.264 çözüyor: VP9/AV1 satırları teklif edilmemeli — çözemeyeceğimiz
+        // bir temsili seçmek videoyu açılmaz yapardı.
+        val withAll = video + Candidate(itag = 399, codec = "av01.0.05M.08", height = 1080, bitrate = 1_800_000)
+        val options = TrackSelector.videoOptions(
+            withAll,
+            maxHeight = 1080,
+            supportedCodecs = setOf(TrackSelector.H264),
+        )
+
+        assertTrue(options.none { it.codec.contains("av01") }) { "AV1 sızdı: $options" }
+        assertTrue(options.none { it.codec.contains("vp9") }) { "VP9 sızdı: $options" }
+        assertTrue(options.all { it.codec.contains("avc1") })
+        assertEquals(listOf(1080, 720, 480, 360, 240, 144), options.map { it.height })
+    }
+
+    @Test
+    fun `cozunurluk siniri secenek listesini de baglar`() {
+        // "Veri tasarrufu" açıkken (tavan 480p) menü 720p/1080p teklif etmemeli: tavan bir
+        // üst sınırdır, yalnız varsayılan seçim için değil.
+        val options = TrackSelector.videoOptions(video, maxHeight = 480)
+
+        assertEquals(listOf(480, 360, 240, 144), options.map { it.height })
+    }
+
+    @Test
+    fun `secici menudeki ilk satiri secer`() {
+        // İki liste aynı sıradan türüyor: menüde "seçili" görünen satır, hiç seçim
+        // yapılmasaydı oynayacak olan temsildir. Ayrışırlarsa kullanıcı 720p seçip 480p
+        // izleyebilir.
+        val options = TrackSelector.videoOptions(video, maxHeight = 720)
+        val picked = TrackSelector.pickVideoIndex(video, maxHeight = 720)
+
+        assertEquals(options.first().id, VideoOption.idOf(video[picked!!].itag))
     }
 
     @Test

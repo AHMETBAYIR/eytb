@@ -107,13 +107,20 @@ internal fun PlayerSettingsMainPage(
         }
     }
 
-    FlowSectionHeader("Açıklamalı Altyazılar")
-    FlowRowGroup {
-        FlowNavRow(
-            title = "Altyazılar",
-            trailingText = if (subtitlesEnabled) "Açık" else "Kapalı",
-            shape = flowRowGroupShape(0, CAPTION_ROWS),
-            onClick = { onNavigateToPage(PlayerSettingsPage.Subtitles) },
-        )
+    // "Açıklamalı Altyazılar" bölümü **yalnızca gerçekten metin izi varsa** görünür.
+    // Kural tek yerde: `PlayerSettingsState.showsSubtitleControls` — CC hapı da aynı kurala
+    // bakıyor, yoksa iki yüzeyden biri "altyazı var" derken diğeri susardı. Altyazısı
+    // olmayan videoda açılabilir bir sayfa vaat etmek, tıklayıp yalnız "Kapalı" satırı
+    // görmek demekti (ürün sahibinin bildirdiği davranış).
+    if (playerState.showsSubtitleControls) {
+        FlowSectionHeader("Açıklamalı Altyazılar")
+        FlowRowGroup {
+            FlowNavRow(
+                title = "Altyazılar",
+                trailingText = if (subtitlesEnabled) "Açık" else "Kapalı",
+                shape = flowRowGroupShape(0, CAPTION_ROWS),
+                onClick = { onNavigateToPage(PlayerSettingsPage.Subtitles) },
+            )
+        }
     }
 }

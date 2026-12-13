@@ -1,5 +1,7 @@
 package dev.eytb.data
 
+import dev.eytb.gate.VideoOption
+
 /**
  * Oynatılacak parçayı seçme kuralları — extractor tiplerinden bağımsız, saf hesap.
  *
@@ -73,17 +75,60 @@ object TrackSelector {
     fun pickVideoIndex(
         candidates: List<Candidate>,
         maxHeight: Int = MAX_VIDEO_HEIGHT,
-        /**
-         * Cihazın çözebildiği kodek aileleri (`av01`, `vp9`, `avc1`).
-         *
-         * **Varsayılan AV1'i içermez** — bilinçli: bu modül Android'siz (testler ve canary
-         * burada koşuyor), yeteneği yalnız `:app` bilebilir. `:app` `MediaCodecList`'ten
-         * gerçek listeyi geçirir; wiring unutulursa AV1 seçilmez, çözemeyeceğimiz bir akış
-         * yüklenmez. VP9 varsayılanda var: Android 10+ cihazlarda yazılım çözücüsü yaygın.
-         */
         supportedCodecs: Set<String> = setOf(VP9, H264),
-    ): Int? {
-        if (candidates.isEmpty()) return null
+    ): Int? = ranked(candidates, maxHeight, supportedCodecs).firstOrNull()?.index
+
+    /**
+     * Kullanıcıya **sunulan** kalite seçenekleri — çözünürlük azalan, yükseklik başına tek satır.
+     *
+     * ## Neden tercih sırası burada, menüde değil
+     *
+     * Menü yalnız *ne var* sorusunu cevaplar. Aynı yükseklikte iki kodek (VP9 + H.264) iki
+     * satır olsaydı kullanıcıya anlamı olmayan bir seçim sorulurdu; NewPipe da listeyi
+     * yükseklik başına tekilleştiriyor (`ListHelper.getSortedStreamVideosList`). Kalan aday,
+     * seçicinin **kendi** tercih sırasına göre en iyisidir — yani menüdeki `720p` satırı, hiç
+     * seçim yapılmasaydı oynayacak olan temsildir.
+     *
+     * ## Sınır (ebeveyn ayarı) menüyü de bağlar
+     *
+     * `maxHeight` bir üst sınırdır, yalnız varsayılan seçim için değil. Listeye sınırın
+     * üstündeki bir çözünürlük koysaydık, "veri tasarrufu" açıkken menü ebeveynin
+     * kapattığı kaliteyi sunardı — ayar sessizce delinirdi. Sınırın altında hiç aday yoksa
+     * (nadir) mevcut en küçük aday listelenir: seçilebilir tek şey odur.
+     *
+     * `height`/`itag` bilinmeyen adaylar listeye girmez: menüde `0p` satırı olamaz ve
+     * kimliksiz bir satır seçilemez.
+     */
+    fun videoOptions(
+        candidates: List<Candidate>,
+        maxHeight: Int = MAX_VIDEO_HEIGHT,
+        supportedCodecs: Set<String> = setOf(VP9, H264),
+    ): List<VideoOption> =
+        ranked(candidates, maxHeight, supportedCodecs)
+            .filter { it.value.height > 0 && it.value.itag > 0 }
+            .distinctBy { it.value.height }
+            .sortedByDescending { it.value.height }
+            .map { entry ->
+                VideoOption(
+                    id = VideoOption.idOf(entry.value.itag),
+                    height = entry.value.height,
+                    codec = entry.value.codec,
+                    bitrate = entry.value.bitrate,
+                )
+            }
+
+    /**
+     * Adayların tercih sırası — seçim ile menü **aynı** listeden türüyor, yoksa
+     * "menüde seçili görünen kalite" ile "gerçekten oynayan temsil" çelişebilirdi.
+     *
+     * İlk eleman [pickVideoIndex]'in cevabıdır.
+     */
+    private fun ranked(
+        candidates: List<Candidate>,
+        maxHeight: Int,
+        supportedCodecs: Set<String>,
+    ): List<IndexedValue<Candidate>> {
+        if (candidates.isEmpty()) return emptyList()
 
         val supported = candidates.withIndex().filter { c ->
             val family = codecFamily(c.value.codec)
@@ -100,12 +145,15 @@ object TrackSelector {
             // Sıra: çözünürlük (görsel kalite) → **kodek tercihi** (aynı kalitede daha az veri)
             // → bit hızı. Kodek ikinci sırada, çünkü 480p AV1'i 720p VP9'a tercih etmek
             // kullanıcıya daha kötü görüntü verirdi.
-            return withinCap.minWithOrNull(
+            return withinCap.sortedWith(
                 compareBy({ -it.value.height }, { codecRank(it.value.codec) }, { -it.value.bitrate }),
-            )?.index
+            )
         }
 
-        return pool.minByOrNull { it.value.height }?.index
+        // Sınırın altında hiç aday yok: en küçüğü (en az veri) başta.
+        return pool.sortedWith(
+            compareBy({ it.value.height }, { codecRank(it.value.codec) }, { -it.value.bitrate }),
+        )
     }
 
     /**

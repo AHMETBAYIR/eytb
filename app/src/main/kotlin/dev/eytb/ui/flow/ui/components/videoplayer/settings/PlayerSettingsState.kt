@@ -6,21 +6,29 @@
  * `:app` hiçbir zaman bir akış URL'si görmez: `PlaybackService` kaynağı **kapıdan** geçirip kurar
  * (ADR-0001), uygulamaya yalnızca `MediaController` ve `PlaybackOutcome` gelir.
  *
- * Bu yüzden Flow'un oynatıcı durumu burada **Media3'ün `Tracks`'inden türetilir**:
- * - "Kalite" = oynatıcıda **hazır olan tek video Representation'ı**. `VideoStreams` tek video
- *   izi taşıyor (extractor "sınırlı en iyi kodek" seçiyor), yani seçilecek ikinci bir kalite
- *   yok. Menü kopya, listesi tek satır.
- * - "Ses parçası" = `TRACK_TYPE_AUDIO` grupları; `VideoStreams` tek ses izi taşıdığı için tek satır.
- * - "Altyazı" = `TRACK_TYPE_TEXT` grupları; `VideoStreams` altyazı **taşımıyor**, yani liste boş.
+ * Bu yüzden Flow'un oynatıcı durumu iki kaynaktan türetilir:
+ * - "**Kalite**" = hazırlama anında üretilen **seçenek listesi** (`VideoStreams.videoOptions`,
+ *   servis onu `PlaybackRuntime` üzerinden yayınlıyor). `Tracks`'ten türetilmiyor: bizim DASH
+ *   MPD'miz tek `Representation` taşıyor (`NewPipeExtractor v0.27.1` çok-temsilli VOD üreticisi
+ *   sunmuyor), yani oynatıcı her zaman **tek** video izi bildirir ve menü tek satıra düşerdi.
+ *   Seçenek listesi yoksa (eski yayın, kaynak liste sunmuyor) eski davranış: `Tracks`'teki iz.
+ * - "**Ses parçası**" = `TRACK_TYPE_AUDIO` grupları; `VideoStreams` tek ses izi taşıdığı için
+ *   tek satır.
+ * - "**Altyazı**" = `TRACK_TYPE_TEXT` grupları — bunlar gerçek: `:playback` altyazıları
+ *   `SingleSampleMediaSource` çocukları olarak videoya ekliyor, yani Media3 onları metin izi
+ *   olarak bildiriyor. Liste boşsa videoda **altyazı yok** demektir; o durumda CC düğmesi ve
+ *   "Açıklamalı Altyazılar" bölümü **gizlenir** (`showsSubtitleControls`).
  *
- * Flow'da bu üç liste extractor'ın verdiği formatlardan geliyordu; bizde o veri `:app`'e
- * ulaşmıyor (ulaşmamalı da). Veri modelimizde olmayan tek şey burada adıyla yazılı.
+ * Flow'da bu üç liste extractor'ın verdiği formatlardan geliyordu; bizde extractor `:app`'e
+ * görünmüyor (ADR-0001), o yüzden kalite listesi kapının DTO'sundan geliyor: kimlik + yükseklik
+ * + kodek + bit hızı. Adres yok.
  * eytb GPL-3.0. Ayrıntı: docs/ATTRIBUTION.md
  */
 package dev.eytb.ui.flow.ui.components.videoplayer.settings
 
 import androidx.media3.common.Format
 import androidx.media3.common.Tracks
+import dev.eytb.gate.VideoOption
 
 /** Flow: `player.QualityOption`. Bizde seçilebilir tek akış var; alanlar adları korunarak taşındı. */
 data class QualityOption(
@@ -64,6 +72,14 @@ data class PlayerSettingsState(
     /** Sessiz kısımları atla — ExoPlayer'ın `skipSilenceEnabled` özelliği (Flow `AudioFeaturesManager`). */
     val isSkipSilenceEnabled: Boolean = false,
 ) {
+    /**
+     * CC düğmesi ve "Açıklamalı Altyazılar" bölümü **tek** kurala bakar: metin izi yoksa
+     * ikisi de görünmez. "Düğme var, satır yok" gibi bir tutarsızlık, bir yüzeyin
+     * yalan söylemesi demek olurdu (altyazısı olmayan videoda "Altyazılar: Kapalı" satırı
+     * açılabilir bir sayfa vaat ediyordu).
+     */
+    val showsSubtitleControls: Boolean get() = availableSubtitles.isNotEmpty()
+
     companion object {
         /**
          * `Tracks` → ayarlar sayfasının durumu. Hiçbir şey uydurulmaz: oynatıcı bir iz
@@ -74,24 +90,41 @@ data class PlayerSettingsState(
             playbackSpeed: Float,
             isLooping: Boolean,
             isSkipSilenceEnabled: Boolean = false,
+            /**
+             * Hazırlama anında üretilen kalite seçenekleri (`VideoStreams.videoOptions`).
+             * Boşsa kalite satırları `Tracks`'ten türetilir — tek izli eski davranış.
+             */
+            videoOptions: List<VideoOption> = emptyList(),
+            /** Bu liste içinden **şu an seçili** olanın kimliği. */
+            selectedVideoOption: String? = null,
         ): PlayerSettingsState {
             val videoFormats = tracks.formatsOf(C_TRACK_TYPE_VIDEO)
             val selectedVideo = videoFormats.firstOrNull { it.second }
 
+            // Oynayan temsilin **gerçek** yüksekliği: rozet ve "Otomatik" özeti buna bakar.
+            // Seçenek listesi bir tekliftir, oynayan iz ise olgudur; ikisi çelişirse olgu kazanır.
+            val playingHeight = selectedVideo?.first?.height ?: 0
+            val selectedOption = videoOptions.firstOrNull { it.id == selectedVideoOption }
+
             val qualities =
-                videoFormats
-                    .mapNotNull { it.first.height.takeIf { height -> height > 0 } }
-                    .distinct()
-                    .sortedDescending()
-                    .map { height ->
-                        QualityOption(
-                            height = height ?: 0,
-                            label = height?.let { "${it}p" } ?: "Kaynak",
-                            // Tek Representation: akış anahtarı yüksekliğe bağlı, çünkü
-                            // oynatıcıda seçilecek başka bir video izi yok.
-                            streamKey = height?.let { "video-$it" },
-                        )
-                    }
+                if (videoOptions.isNotEmpty()) {
+                    qualityRowsOf(videoOptions)
+                } else {
+                    videoFormats
+                        .mapNotNull { it.first.height.takeIf { height -> height > 0 } }
+                        .distinct()
+                        .sortedDescending()
+                        .map { height ->
+                            QualityOption(
+                                height = height,
+                                label = "${height}p",
+                                // Tek Representation: akış anahtarı yüksekliğe bağlı, çünkü
+                                // oynatıcıda seçilecek başka bir video izi yok. `null` bırakmak
+                                // satırın **seçilemez** olması demek (tek kalite = seçim yok).
+                                streamKey = null,
+                            )
+                        }
+                }
 
             val audioFormats = tracks.formatsOf(C_TRACK_TYPE_AUDIO)
             val selectedAudioIndex =
@@ -101,10 +134,11 @@ data class PlayerSettingsState(
 
             return PlayerSettingsState(
                 availableQualities = qualities,
-                // "Otomatik" seçeneği yok: oynatılacak başka akış yok, seçim yapılamaz.
-                currentQuality = selectedVideo?.first?.height ?: 0,
-                currentQualityKey = selectedVideo?.first?.height?.let { "video-$it" },
-                effectiveQuality = selectedVideo?.first?.height ?: 0,
+                // "Otomatik" satırı yok: seçenek listesi kaynağın sunduğu temsillerdir ve
+                // seçim yapılmazsa zaten listenin başındaki (seçicinin seçtiği) oynar.
+                currentQuality = selectedOption?.height ?: playingHeight,
+                currentQualityKey = selectedOption?.id,
+                effectiveQuality = playingHeight.takeIf { it > 0 } ?: (selectedOption?.height ?: 0),
                 availableAudioTracks =
                     audioFormats.map { (format, _) ->
                         AudioTrackOption(
@@ -127,6 +161,28 @@ data class PlayerSettingsState(
             isSkipSilenceEnabled = isSkipSilenceEnabled,
             )
         }
+
+        /**
+         * Kalite seçenekleri → menü satırları. Saf: `Tracks` de gerekmiyor, o yüzden
+         * Android'siz test edilebiliyor (`PlayerSettingsStateTest`).
+         *
+         * Kurallar:
+         * - **Sıra kaynağınki**: kaynak yükseklik azalan gönderiyor; menü onu yeniden
+         *   sıralamaz (ikinci bir sıralama kuralı, iki farklı liste demek olurdu).
+         * - **Etiket yükseklik**: kodek kullanıcıya gösterilmez (NewPipe da yükseklik
+         *   gösteriyor). `codecKey` yalnız seçim verisi.
+         * - **`streamKey` = seçenek kimliği**: kalite değişimi bu kimliği `ACTION_PREPARE`e
+         *   koyuyor; `null` bırakmak satırı seçilemez yapardı.
+         */
+        internal fun qualityRowsOf(videoOptions: List<VideoOption>): List<QualityOption> =
+            videoOptions.map { option ->
+                QualityOption(
+                    height = option.height,
+                    label = "${option.height}p",
+                    streamKey = option.id,
+                    codecKey = option.codec,
+                )
+            }
 
         private fun Tracks.formatsOf(trackType: Int): List<Pair<Format, Boolean>> =
             groups

@@ -88,7 +88,7 @@ class GatedContentSourceProviderTest {
                 VideoSummary(video, channelId, "başlık", 60, null, null),
             )
 
-        override fun streams(video: VideoId): VideoStreams = streams()
+        override fun streams(video: VideoId, option: String?): VideoStreams = streams()
 
         override fun related(video: VideoId): List<VideoSummary> = emptyList()
 

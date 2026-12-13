@@ -1,0 +1,20 @@
+# RECORDED FIXTURE — gerçek YouTube yanıtından kaydedildi (offline test girdisi).
+#
+# Video: Kurzgesagt, `fEjvSbI_PT4` — 2026-12-13'te cihazda ölçüldü:
+#   adb -s localhost:5555 shell am broadcast -n dev.eytb/.debug.DebugBridge \
+#     -a dev.eytb.DEBUG --es op tracks --es video fEjvSbI_PT4
+# Kaydedilen liste extractor'ın `StreamInfo.getSubtitles()` çıktısının DTO izdüşümüdür.
+#
+# Neden bu dosya: "altyazılar gerçekten geliyor mu" sorusu bir birim testinde, ağ olmadan
+# cevaplanabilmeli. Elle uydurulmuş bir liste (`en`, `de`, `tr`) gerçek dünyanın iki
+# özelliğini kaçırırdı: (a) aynı dilde iki parça olabiliyor (yazılı TR + otomatik EN↔),
+# (b) YouTube otomatik parçayı ayrı bir *dil* olarak değil, aynı dilin ASR sürümü olarak veriyor.
+#
+# Neden yalnız dört sütun: imzalı `timedtext` adresleri süresi geçmiş olarak da işe yaramaz
+# ve repoya yazılmaz. Kaydedilen şey **yapı**: dil, üretim türü, etiket, mime.
+#
+# Biçim (TAB ile ayrılmış, `#` yorum):
+#   languageTag <TAB> auto <TAB> label <TAB> mimeType
+en	false	English	application/ttml+xml
+it	false	Italian	application/ttml+xml
+en	true	English (auto-generated)	application/ttml+xml

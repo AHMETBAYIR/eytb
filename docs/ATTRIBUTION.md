@@ -157,6 +157,31 @@ Ticket 30 notu: `PlayerControlsAutoHideEffects.kt`, `FlowSectionHeader.kt`, `Flo
 kopyalanmadı: ikisi de Flow'un `EnhancedPlayerManager` singleton'ına, PiP/ambient/360 yüzeyine
 ve mini-player navigasyonuna bağlı (bkz. `docs/handoff/30-wiring.md`).
 
+**Ticket 34 — Altyazı + kalite menüsü** (ürün sahibi: *"başka istemcilerin kaliteli kodunu
+implemente et"*). Burada **kopyalanan şey mekanizmanın kendisi**, icat edilmiş bir menü değil.
+Ölçülen gerçek: `NewPipeExtractor v0.27.1` çok-temsilli VOD MPD'si üretmiyor (JAR'da yalnız
+`YoutubeProgressiveDashManifestCreator`, `YoutubeOtfDashManifestCreator`,
+`YoutubePostLiveStreamDvrDashManifestCreator` var), yani kalite değişimi **yeniden hazırlama**
+demek — LibreTube'ın SABR'sız yolda yaptığı da bu.
+
+| Kaynak (LibreTube, GPL-3.0) | Hedef (eytb) | Satır |
+|---|---|---|
+| `services/AbstractPlayerService.kt` — `SET_RESOLUTION` (173-180) ve `SET_CAPTION_TRACK` (182-200) | `playback/QualitySwitch.kt` + `EytbPlayerScreen.applyTextOverride` | 53 |
+| `ui/views/CustomExoPlayerView.kt` — `getAvailableResolutions` (1006-1016), `onQualityClicked` (1018-1044) | `TrackSelector.videoOptions` (aşağıdaki NewPipe satırıyla birlikte) | — |
+| `obj/VideoResolution.kt` (`name`, `resolution`) | `PlayerSettingsState.qualityRowsOf` (`label`, `height`) | — |
+
+| Kaynak (NewPipe, GPL-3.0) | Hedef (eytb) | Satır |
+|---|---|---|
+| `util/ListHelper.java` — `getSortedStreamVideosList` (yükseklik başına **tek** satır, çözünürlük azalan) | `data-extractor/TrackSelector.videoOptions` | — |
+| `player/helper/PlaybackParameterDialog.java` | **kopyalanmadı**: okundu, içinde video/ses **kalitesi** yok — hız/perde/`skipSilence` diyaloğu. Kalite seçimi NewPipe'da `ListHelper` + `TrackSelectionParameters` üzerinden yürüyor, o yüzden yukarıdaki iki satır kullanıldı | — |
+
+Ticket 34'te **elle yazılanlar**: `VideoOption` DTO'su (`:gate` — kimlik + yükseklik + kodek +
+bit hızı, **adres yok**), `TrackSelector.ranked` (AV1 → VP9 → H.264 sırasının menüyle tek
+kaynaktan üretilmesi), `PlaybackService.resolveStreams(option)` (kimliği kapıya geri verme),
+`QualitySwitch.effectiveStartMs` (açık konumun devam işaretini yenmesi). LibreTube'da kalite
+`TrackSelectionParameters.setMin/MaxVideoSize` ile seçiliyor çünkü onun kaynağı tüm temsilleri
+taşıyor; bizim kaynağımız taşımadığı için aynı yerden **yeniden hazırlama** yapılıyor.
+
 **Ticket 31 — Uzun basma menüsü + indirme popup'ları** (ürün sahibi: *"videoya basılı tutma
 ve indirme popup'ları aynen Flow'unki gibi olsun, kodu kopyala"*). Başlıklar: kaynak yol +
 GPL-3.0; özellik çıkarımları dosyaların kendi başlıklarında tek tek yazılı.

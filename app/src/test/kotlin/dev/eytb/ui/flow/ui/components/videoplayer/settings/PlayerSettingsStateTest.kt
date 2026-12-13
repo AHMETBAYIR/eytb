@@ -1,0 +1,82 @@
+package dev.eytb.ui.flow.ui.components.videoplayer.settings
+
+import dev.eytb.gate.VideoOption
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+
+/**
+ * Oynatıcı ayarlarının **veri kuralları** — Android'siz test edilebilen kısım.
+ *
+ * İki kullanıcı şikâyeti burada pinleniyor:
+ * 1. "Kalite kısmında sadece 720p var" — menü artık `Tracks`'ten değil, kaynağın sunduğu
+ *    seçenek listesinden çiziliyor: satır sayısı seçenek sayısıdır.
+ * 2. "Altyazı satırı var ama altyazı yok" — tek kural (`showsSubtitleControls`) hem CC
+ *    hapını hem "Açıklamalı Altyazılar" bölümünü gizliyor.
+ */
+class PlayerSettingsStateTest {
+
+    private val options = listOf(
+        VideoOption(id = "video-302", height = 720, codec = "vp9", bitrate = 2_327_226),
+        VideoOption(id = "video-244", height = 480, codec = "vp9", bitrate = 755_190),
+        VideoOption(id = "video-243", height = 360, codec = "vp9", bitrate = 459_986),
+        VideoOption(id = "video-278", height = 144, codec = "vp9", bitrate = 97_515),
+    )
+
+    @Test
+    fun `secenekler menu satirlarina donusur ve sira korunur`() {
+        val rows = PlayerSettingsState.qualityRowsOf(options)
+
+        // Şikâyetin tam tersi: 4 seçenek → 4 satır. Sıra kaynağınki (yükseklik azalan).
+        assertEquals(4, rows.size)
+        assertEquals(listOf(720, 480, 360, 144), rows.map { it.height })
+        assertEquals(listOf("720p", "480p", "360p", "144p"), rows.map { it.label })
+    }
+
+    @Test
+    fun `her satir secilebilir bir kimlik tasir`() {
+        val rows = PlayerSettingsState.qualityRowsOf(options)
+
+        // `streamKey` = `VideoOption.id`: `ACTION_PREPARE` bu kimliği taşıyor. `null` olsaydı
+        // satır çizilir ama dokunulunca hiçbir şey olmazdı ("menü var, seçim yok").
+        assertEquals(options.map { it.id }, rows.mapNotNull { it.streamKey })
+        assertTrue(rows.all { it.streamKey != null })
+    }
+
+    @Test
+    fun `kodek gizlenir ama veri olarak kalir`() {
+        val rows = PlayerSettingsState.qualityRowsOf(options)
+
+        // Kodek tercihi arka planda (AV1 → VP9 → H.264); kullanıcıya yükseklik gösterilir.
+        assertFalse(rows.any { it.label.contains("vp9", ignoreCase = true) })
+        assertEquals(options.map { it.codec }, rows.map { it.codecKey })
+    }
+
+    @Test
+    fun `secenek listesi bossa menu bos`() {
+        // Kaynak liste sunmuyorsa satır uydurulmaz: `PlayerSettingsState.from` bu durumda
+        // `Tracks`'teki tek ize düşüyor (tek izli eski davranış), seçilemez satır üretmiyor.
+        assertEquals(emptyList<QualityOption>(), PlayerSettingsState.qualityRowsOf(emptyList()))
+    }
+
+    @Test
+    fun `altyazi izi yoksa hem cc hapi hem satir gizlenir`() {
+        val state = PlayerSettingsState(availableSubtitles = emptyList())
+
+        assertFalse(state.showsSubtitleControls) { "altyazı yok ama satır/düğme görünür" }
+    }
+
+    @Test
+    fun `altyazi izi varsa satir gorunur`() {
+        val state =
+            PlayerSettingsState(
+                availableSubtitles = listOf(SubtitleOption(label = "English", language = "en", index = 0)),
+            )
+
+        assertTrue(state.showsSubtitleControls)
+        // Seçim yoksa "Kapalı": varsayılan davranış altyazıyı kendiliğinden açmaz.
+        assertNull(state.selectedSubtitleIndex)
+    }
+}

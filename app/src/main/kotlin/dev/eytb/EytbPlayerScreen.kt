@@ -59,6 +59,7 @@ import androidx.media3.ui.PlayerView
 import dev.eytb.playback.Playback
 import dev.eytb.playback.PlaybackOutcome
 import dev.eytb.playback.PlaybackRuntime
+import dev.eytb.playback.QualitySwitch
 import dev.eytb.ui.flow.ui.components.shared.BrightnessOverlay
 import dev.eytb.ui.flow.ui.components.shared.VolumeOverlay
 import dev.eytb.ui.flow.ui.components.shared.playbackSpeedLabel
@@ -71,6 +72,7 @@ import dev.eytb.ui.flow.ui.components.videoplayer.controls.compactPlayerQualityB
 import dev.eytb.ui.flow.ui.components.videoplayer.controls.playerQualityBadgeLabel
 import dev.eytb.ui.flow.ui.components.videoplayer.gesture.playerDragGestures
 import dev.eytb.ui.flow.ui.components.videoplayer.settings.PlayerSettingsState
+import dev.eytb.ui.flow.ui.components.videoplayer.settings.QualityOption
 import dev.eytb.ui.flow.ui.components.videoplayer.settings.SettingsMenuDialog
 import dev.eytb.ui.flow.ui.screens.player.PlaybackSpeedContext
 import dev.eytb.ui.flow.ui.screens.player.PlaybackSpeedPolicy
@@ -251,6 +253,12 @@ internal fun EytbPlayerScreen(
     var tracks by remember { mutableStateOf<Tracks?>(null) }
     // Metin izleri düz liste: seçicideki satır (`SubtitleOption.index`) ile aynı sırada.
     val subtitleTracks = remember(tracks) { textTracksOf(tracks) }
+    // **Kalite listesi** servisten gelir, `Tracks`'ten değil: bizim DASH MPD'miz tek
+    // `Representation` taşıyor (upstream extractor çok-temsilli VOD üreticisi sunmuyor),
+    // yani `currentTracks` her zaman **tek** video izi gösterir. Menüdeki öteki satırlar
+    // hazırlama anında üretilen seçenek listesidir (`PlaybackRuntime.preparedQuality`).
+    // Adres taşımaz; seçim `Playback.prepare(option = …)` ile kimlik olarak geri döner.
+    val preparedQuality = PlaybackRuntime.preparedQuality
     // Varsayılan karar bu video için uygulandı mı? `null` = henüz. Değer **medya öğesi
     // kimliği**: kuyrukta sıradaki video açıldığında ekran aynı kalır (`videoId` değişmez),
     // yani "hangi video için uygulandı" bilgisi videoId ile tutulamaz.
@@ -399,20 +407,72 @@ internal fun EytbPlayerScreen(
                 .build()
     }
 
-    fun applyTextOverride(track: TextTrackRef) {
-        val player = controller ?: return
+    /**
+     * Altyazı seçimini uygula — **önce doğrula, sonra yaz**.
+     *
+     * ## Neden bu kadar dikkatli (cihazdaki çökme)
+     *
+     * `TrackSelectionOverride` bir `TrackGroup` **nesnesi** taşır. Grup nesneleri her
+     * yeniden hazırlamada yeniden üretilir (`SingleSampleMediaSource` çocukları her seferinde
+     * yeni `TrackGroup` yapar), yani seçicide tutulan referans bir sonraki hazırlamada
+     * **bayat**lar. Bayat grupla override yazmanın iki zararı var: (1) seçim **sessizce**
+     * hiçbir şey yapmaz — ekran "altyazı açık" der, metin gelmez; (2) grup nesnesine
+     * doğrudan indeksle erişen yol, o grup oynatıcının izlerinden kalktığında tutarsız
+     * durumda kalır. Ürün sahibinin bildirdiği "altyazıyı açınca çöküyor" arızasının
+     * tek şüpheli yolu buydu (ticket 34); aşağıdaki kontrol onu **temsil edilemez** hâle
+     * getiriyor, çünkü bayat grupla parametre yazılmıyor.
+     *
+     * ## Kaynağı: LibreTube `AbstractPlayerService.kt:188-200` (`SET_CAPTION_TRACK`)
+     *
+     * Upstream, altyazıyı **grup nesnesiyle değil**, parçanın `language` + `roleFlags`
+     * tercihiyle seçiyor ve bunu `trackSelector.updateParameters` ile yazıyor. Bu, yeniden
+     * hazırlamaya dayanıklıdır: tercih oynatıcıda kalır, grup nesnesi saklanmaz. Biz aynı
+     * iki tercihi yazıyoruz **ve** doğrulanmış grup için override'ı da ekliyoruz — override
+     * `DefaultTrackSelector`'da tercihten üstündür, yani kullanıcının seçtiği **o satır**
+     * kazanır; tercih ise yeniden hazırlamadan sonra seçimin dil olarak yaşamasını sağlar.
+     *
+     * @return `true` = seçim uygulandı; `false` = parça artık oynatıcıda yok (override
+     *   temizlendi, metin türü kapatıldı). Çağıran, `false` gördüğünde arayüzü
+     *   "altyazı yok" durumunda bırakmalı.
+     */
+    fun applyTextOverride(track: TextTrackRef): Boolean {
+        val player = controller ?: return false
+
+        // **Doğrulama**: parça gerçekten şu anki izlerde mi? Grup **aynı nesne** olarak ve
+        // indeks de grubun içinde olmak zorunda. Bayat referansı yazmak yerine hiçbir şey
+        // yapmıyoruz: "seçim tutmuş gibi görünüp tutmaması" bu projede yasak desen.
+        val live = player.currentTracks.groups.firstOrNull { group ->
+            group.type == C.TRACK_TYPE_TEXT &&
+                group.mediaTrackGroup == track.group.mediaTrackGroup &&
+                track.trackIndex in 0 until group.length
+        }
+        if (live == null) {
+            Log.w(
+                TAG,
+                "altyazı izi oynatıcıda yok: ${track.languageTag} (grup bayat) — seçim yazılmadı",
+            )
+            setTrackTypeDisabled(true)
+            return false
+        }
+
+        val roleFlags = live.getTrackFormat(track.trackIndex).roleFlags
         player.trackSelectionParameters =
             player.trackSelectionParameters
                 .buildUpon()
                 .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
                 .clearOverridesOfType(C.TRACK_TYPE_TEXT)
-                // Grup **nesne** olarak verilir: kimlikle seçim `MergingMediaPeriod`'ın
-                // `i:" + id` öneki yüzünden denetleyicide başka bir kimliğe bakar
-                // (ticket 16 §3.4) ve yeniden hazırlamada bayatlar.
+                // Yeniden hazırlamaya dayanıklı kısım (LibreTube): dil + rol bayrağı
+                // tercihi oynatıcıda kalır, grup nesnesi saklanmaz.
+                .apply {
+                    track.languageTag?.let { setPreferredTextLanguage(it) }
+                    setPreferredTextRoleFlags(roleFlags)
+                }
+                // Anlık, kesin seçim: **doğrulanmış** grup nesnesi.
                 .setOverrideForType(
-                    TrackSelectionOverride(track.group.mediaTrackGroup, track.trackIndex),
+                    TrackSelectionOverride(live.mediaTrackGroup, track.trackIndex),
                 )
                 .build()
+        return true
     }
 
     /** Tek parça seç (ya da `null` = kapat) ve kararı **oturum belleğine** yaz. */
@@ -420,9 +480,13 @@ internal fun EytbPlayerScreen(
         if (track == null) {
             PlayerSessionSubtitles.rememberOff()
             setTrackTypeDisabled(true)
-        } else {
+        } else if (applyTextOverride(track)) {
             PlayerSessionSubtitles.rememberOn(track.languageTag)
-            applyTextOverride(track)
+        } else {
+            // Parça oynatıcıda **yok** (grup bayat): tercih "açık" yazılsaydı ekran
+            // altyazının açık olduğunu söylerken hiçbir metin görünmezdi.
+            PlayerSessionSubtitles.rememberOff()
+            setTrackTypeDisabled(true)
         }
         subtitlesResolvedFor = currentMediaId()
         interactionTick++
@@ -454,7 +518,11 @@ internal fun EytbPlayerScreen(
     LaunchedEffect(controller, videoId, tracks) {
         val player = controller ?: return@LaunchedEffect
         val mediaId = player.currentMediaItem?.mediaId ?: videoId
-        if (subtitlesResolvedFor == mediaId) return@LaunchedEffect
+        // Karar **medya öğesi + seçili kalite** için bir kez: kalite değişimi kaynağı
+        // yeniden kurar ve metin izlerinin grup **nesneleri** yenilenir. Yalnız medya
+        // öğesine bakılsaydı eski karar "uygulanmış" sayılır ve altyazı sessizce kaybolurdu.
+        val resolvedKey = mediaId + "#" + (PlaybackRuntime.qualityOf(mediaId)?.selectedOption ?: "-")
+        if (subtitlesResolvedFor == resolvedKey) return@LaunchedEffect
 
         val wanted = PlayerSessionSubtitles.isEnabled(container.subtitleDefaultOn())
 
@@ -468,7 +536,7 @@ internal fun EytbPlayerScreen(
                 .build()
 
         if (!wanted) {
-            subtitlesResolvedFor = mediaId
+            subtitlesResolvedFor = resolvedKey
             return@LaunchedEffect
         }
 
@@ -478,7 +546,7 @@ internal fun EytbPlayerScreen(
             // açılmaz (`availableSubtitles.isEmpty()` → CC hapı zaten görünmez).
             if (tracks?.groups?.isNotEmpty() == true) {
                 setTrackTypeDisabled(true)
-                subtitlesResolvedFor = mediaId
+                subtitlesResolvedFor = resolvedKey
             }
             return@LaunchedEffect
         }
@@ -495,10 +563,46 @@ internal fun EytbPlayerScreen(
             // Cihaz diline uyan parça yok: **rastgele dil açılmaz**. Anlamadığı dilde altyazı,
             // altyazısızlıktan kötüdür.
             setTrackTypeDisabled(true)
-        } else {
-            applyTextOverride(chosen)
+        } else if (!applyTextOverride(chosen)) {
+            // İz bildirilmiş görünüyordu ama uygulanamadı (grup bayat): metin türü kapatılır,
+            // ekran "açık" demez — `chooseSubtitle` ile aynı kural.
+            setTrackTypeDisabled(true)
         }
-        subtitlesResolvedFor = mediaId
+        subtitlesResolvedFor = resolvedKey
+    }
+
+    /**
+     * **Kalite değiştir** — kaynağı seçilen temsille yeniden hazırla, konumu koru.
+     *
+     * Kaynak: LibreTube `services/AbstractPlayerService.kt:173-180` (`SET_RESOLUTION`) ve
+     * `ui/views/CustomExoPlayerView.kt:1015-1044` (`onQualityClicked`). Upstream kaliteyi
+     * `TrackSelectionParameters` ile seçiyor çünkü onun kaynağı tüm temsilleri taşıyor.
+     * **Bizim kaynağımız taşımıyor**: `NewPipeExtractor v0.27.1` çok-temsilli VOD MPD'si
+     * üretmiyor (yalnız `YoutubeProgressiveDashManifestCreator`, tek `Representation`).
+     * Bu yüzden kalite seçimi = seçilen temsille **yeniden hazırlama** — LibreTube'ın
+     * SABR'sız yolda yaptığının aynısı.
+     *
+     * Konum `QualitySwitch.startPositionMs` ile **açıkça** gönderilir: `prepare()` tek başına
+     * videoyu 0'a döndürürdü. Oturum durmaz: aynı `ExoPlayer`, aynı medya öğesi kimliği,
+     * aynı bildirim.
+     */
+    fun chooseQuality(option: QualityOption) {
+        val player = controller ?: return
+        // Kimliksiz satır seçilemez: `streamKey` olmayan tek satırlı yedek menü seçim sunmaz.
+        val id = option.streamKey ?: return
+        val mediaId = player.currentMediaItem?.mediaId ?: videoId
+        // Zaten seçili olanı yeniden hazırlamak oynatmayı boşuna keserdi.
+        if (PlaybackRuntime.qualityOf(mediaId)?.selectedOption == id) return
+
+        subtitlesResolvedFor = null
+        Playback.prepare(
+            controller = player,
+            videoId = mediaId,
+            startPositionMs = QualitySwitch.startPositionMs(player.currentPosition),
+            option = id,
+            onOutcome = { outcome = it },
+        )
+        interactionTick++
     }
 
     // --------------------------------------------------------------------- bütçe rozeti
@@ -532,12 +636,17 @@ internal fun EytbPlayerScreen(
     var addToPlaylist by remember { mutableStateOf(false) }
     val nowPlaying = PlaybackRuntime.nowPlaying
 
+    // Kalite listesi **hazırlanan** öğe için: kuyrukta sıradaki video açıldığında liste de
+    // onunla değişir (medya öğesi kimliği anahtardır, ekrandaki `videoId` değil).
+    val qualityOfPlayingItem = PlaybackRuntime.qualityOf(currentMediaId())
     val settingsState =
         PlayerSettingsState.from(
             tracks = tracks ?: Tracks.EMPTY,
             playbackSpeed = speed,
             isLooping = isLooping,
             isSkipSilenceEnabled = skipSilence,
+            videoOptions = qualityOfPlayingItem?.options.orEmpty(),
+            selectedVideoOption = qualityOfPlayingItem?.selectedOption,
         )
     val subtitlesEnabled = settingsState.selectedSubtitleIndex != null
 
@@ -726,7 +835,7 @@ internal fun EytbPlayerScreen(
                     videoTitle = title,
                     channelName = null,
                     isSubtitlesEnabled = subtitlesEnabled,
-                    showsSubtitlesToggle = settingsState.availableSubtitles.isNotEmpty(),
+                    showsSubtitlesToggle = settingsState.showsSubtitleControls,
                     topPadding = 0.dp,
                     horizontalPadding = { 4.dp },
                     verticalPadding = 4.dp,
@@ -798,6 +907,7 @@ internal fun EytbPlayerScreen(
                     container.store.saveSkipSilence(enabled)
                     controller?.let { Playback.setSkipSilence(it, enabled) }
                 },
+                onQualitySelected = { option -> chooseQuality(option) },
                 onSubtitleSelected = { index -> chooseSubtitle(subtitleTracks.getOrNull(index)) },
                 onDisableSubtitles = { chooseSubtitle(null) },
             )

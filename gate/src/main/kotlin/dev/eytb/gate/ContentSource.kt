@@ -108,6 +108,47 @@ data class SubtitleTrack(
 }
 
 /**
+ * Bir **kalite seçeneği** — oynatıcının "Kalite" menüsündeki tek satır.
+ *
+ * ## Neden URL değil, **kimlik**
+ *
+ * Bu tür bir *teklif*tir, bir *izin* değil (ADR-0001). Menüde görünmesi hiçbir şeyi
+ * oynatılabilir yapmaz: seçilen kimlik `streams(video, option)`'a geri verilir ve kapı o
+ * çağrıda **yeniden** karar verir. Adres taşısaydı liste, kapının dışında dolaşan bir
+ * yetenek belgesi olurdu.
+ *
+ * ## Neden yükseklik başına **tek** satır
+ *
+ * Kullanıcı kodek seçmez; kodek tercihi (AV1 → VP9 → H.264) `:data-extractor`'daki
+ * `TrackSelector`'ın işi.
+ * Aynı yükseklikte iki kodek iki satır olsaydı çocuğa anlamı olmayan bir seçim
+ * sorulurdu. Bu yüzden aynı yükseklikten **tek** aday listelenir ve `id` o adayın
+ * kimliğidir.
+ *
+ * Kaynak, NewPipe'ın `ListHelper.getSortedStreamVideosList`'i ile aynı sırayı izler:
+ * çözünürlük **azalan** (720p üstte, 144p altta).
+ */
+data class VideoOption(
+    /** Kararlı kimlik — `video-<itag>`. Extractor'ın itag'ı temsil başına sabittir. */
+    val id: String,
+    /** Piksel yüksekliği (`720`). Menüde `"720p"` diye yazılır. */
+    val height: Int,
+    /** Kodek ailesi: `av01`, `vp9`, `avc1`. Kullanıcıya **gösterilmez** (seçim verisi). */
+    val codec: String,
+    /** Tepe bit hızı (bit/s) — aynı yükseklikteki adaylar arasında son belirleyici. */
+    val bitrate: Int,
+) {
+    companion object {
+        /**
+         * `itag` → seçenek kimliği. Tek kaynak: `:data-extractor` üretirken, `:playback`
+         * seçerken ve testler buraya bakar. `itag` temsil başına sabit olduğu için kimlik
+         * iki ayrı extraction'da aynı çıkar — yeniden hazırlama bunu varsayıyor.
+         */
+        fun idOf(itag: Int): String = "video-$itag"
+    }
+}
+
+/**
  * Oynatılabilir akışlar. `channelId` burada taşınır çünkü **içerik kapısı**'nın
  * kararını verebilmesi için videonun hangi kanala ait olduğunu bilmesi gerekir —
  * ve bu bilgi yalnızca kaynaktan gelebilir.
@@ -147,6 +188,16 @@ data class VideoStreams(
      * "altyazı yok" ile "altyazı bilinmiyor" arasında bir ayrım oynatıcıya yaramaz.
      */
     val subtitles: List<SubtitleTrack> = emptyList(),
+    /**
+     * Bu video için **sunulan** kalite seçenekleri (çözünürlük azalan).
+     *
+     * `video` her zaman bunlardan **biri**dir; `selectedVideoOption` hangisi olduğunu söyler.
+     * Liste bir izin değildir (bkz. [VideoOption]): seçim yapıldığında kapı yeniden karar
+     * verir. Boş liste "kaynak seçenek sunmuyor" demektir ve oynatıcı menüsü tek satıra düşer.
+     */
+    val videoOptions: List<VideoOption> = emptyList(),
+    /** [videoOptions] içinden **seçilmiş** olanın kimliği; `null` = bilinmiyor. */
+    val selectedVideoOption: String? = null,
 ) {
     /**
      * Eski düz alanlar korunur: `:gate`'in dışındaki kod ve testler adresleri böyle okuyor.
@@ -237,8 +288,27 @@ interface ContentSource {
     /** Kanalın en son videoları — ilk sayfa, tek istek. Akış ekranı bunu kullanır. */
     fun latestUploads(channel: ChannelId, max: Int = 30): List<VideoSummary>
 
-    /** Bir videonun oynatılabilir akışları. */
-    fun streams(video: VideoId): VideoStreams
+    /**
+     * Bir videonun oynatılabilir akışları.
+     *
+     * @param option [videoOptions]'tan bir kimlik (`video-137`). `null` = kaynağın kendi
+     *   seçimi (kodek tercihi + çözünürlük sınırı). Tanınmayan bir kimlik **hata değildir**:
+     *   kaynak kendi seçimine döner — kimlik bir izin değil, bir tercihtir. Bu yüzden
+     *   uydurma bir kimlik göndermek kapıyı açmaz, yalnız yok sayılır.
+     */
+    fun streams(video: VideoId, option: String? = null): VideoStreams
+
+    /**
+     * Videonun **sunulan** kalite seçenekleri (çözünürlük azalan, yükseklik başına tek satır).
+     *
+     * Neden ayrı metot: menü açılmadan önce liste gerekebilir ve o çağrı bir MPD üretmek
+     * zorunda değil. **Yetki vermez**: listede görünmek oynatma izni değildir (ADR-0001);
+     * seçim [streams] üzerinden geri döner.
+     *
+     * Varsayılan boş liste: kaynağı olmayan (test sahteleri) uygulamalar tek satırlı menüye
+     * düşer, yani bu metodu uygulamamak sessiz bir yanlış değil, dar bir varsayılandır.
+     */
+    fun videoOptions(video: VideoId): List<VideoOption> = emptyList()
 
     /** Bir videoyla ilgili videolar. */
     fun related(video: VideoId): List<VideoSummary>

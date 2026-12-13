@@ -46,6 +46,17 @@ object Playback {
     /** `Long` — başlangıç konumu (ms); negatifse servis [WatchStore]'dan okur. */
     const val EXTRA_START_POSITION_MS = "dev.eytb.playback.extra.START_POSITION_MS"
 
+    /**
+     * `String` — **kalite seçeneği kimliği** (`video-137`). URL değil, kimlik.
+     *
+     * Neden gövdede kimlik var da adres yok: kimlik bir *tercih*tir. Servis onu
+     * `ContentSource.streams(video, option)`'a geri verir ve kapı o çağrıda **yeniden**
+     * karar verir (ADR-0001). Tanınmayan kimlik hata değil: kaynak kendi seçimine döner.
+     *
+     * Yoksa davranış eskisi gibi: kaynağın kendi seçimi (kodek tercihi + çözünürlük sınırı).
+     */
+    const val EXTRA_VIDEO_OPTION_ID = "dev.eytb.playback.extra.VIDEO_OPTION_ID"
+
     /** Bu değer "bellekteki devam konumunu kullan" demektir. */
     const val START_FROM_RESUME: Long = -1L
 
@@ -189,11 +200,19 @@ object Playback {
         controller: MediaController,
         videoId: String,
         startPositionMs: Long,
+        /**
+         * Kalite seçeneği kimliği (`VideoOption.id`). `null` = kaynağın kendi seçimi.
+         * Kalite değişiminde [QualitySwitch.startPositionMs] ile birlikte kullanılır.
+         */
+        option: String? = null,
         onOutcome: (PlaybackOutcome) -> Unit,
     ) {
         val args = Bundle().apply {
             putString(EXTRA_VIDEO_ID, videoId)
             putLong(EXTRA_START_POSITION_MS, startPositionMs)
+            // Boş kimlik **yazılmaz**: "seçim yok" ile "boş kimlik" ayrı şeyler değil,
+            // ama servisteki `getString` ikisini de `null`a indirger; yazmamak niyeti açık tutar.
+            option?.takeIf { it.isNotBlank() }?.let { putString(EXTRA_VIDEO_OPTION_ID, it) }
         }
 
         val future = controller.sendCustomCommand(

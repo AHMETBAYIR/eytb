@@ -81,10 +81,14 @@ class GatedContentSource private constructor(
         return delegate.latestUploads(channel, max).filter { isAllowed(it.channelId) }
     }
 
-    override fun streams(video: VideoId): VideoStreams {
+    override fun streams(video: VideoId, option: String?): VideoStreams {
         // Kanal kimliği ancak kaynaktan öğrenilebilir; bu yüzden burada bir çağrı
         // kaçınılmaz. Kritik olan, adresin karardan önce çağırana verilmemesi.
-        val streams = delegate.streams(video)
+        //
+        // **Kalite seçimi karardan önce geçiyor ama kararı değiştirmiyor** (ADR-0001):
+        // istenen temsil kaynakta seçilir, sonra "bu videonun kanalı izinli mi" sorusu
+        // **aynı** biçimde sorulur. Seçenek kimliği bir izin değil, bir tercih.
+        val streams = delegate.streams(video, option)
 
         return when (val decision = policy().decide(video, streams.channelId)) {
             is PolicyDecision.Allowed -> streams
@@ -94,6 +98,17 @@ class GatedContentSource private constructor(
             }
         }
     }
+
+    /**
+     * Kalite listesi — **kapıdan** geçerek, yani [streams] ile aynı yoldan.
+     *
+     * Neden kaynağın hafif listesini doğrudan çağırmıyoruz: liste kanal kimliği
+     * taşımadığı için yetki verilemezdi ve iki farklı karar noktası doğardı. Burada
+     * maliyet bir extraction fazlası değil: `streams()` zaten listenin üretildiği
+     * çağrıdır. İzin verilmeyen kanalda bu metot **fırlatır** — liste, reddin
+     * görünmez bir kopyası olmamalı.
+     */
+    override fun videoOptions(video: VideoId): List<VideoOption> = streams(video).videoOptions
 
     /**
      * Denetim kaydı — **yan etki, karar değil** ([DenialRecorder] sözleşmesi).

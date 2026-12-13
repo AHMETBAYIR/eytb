@@ -109,7 +109,7 @@ class DenialRecordTest {
 
         override fun latestUploads(channel: ChannelId, max: Int): List<VideoSummary> = listOf()
 
-        override fun streams(video: VideoId): VideoStreams {
+        override fun streams(video: VideoId, option: String?): VideoStreams {
             streamsCalls++
             return streams ?: throw IllegalStateException("akış yok")
         }
