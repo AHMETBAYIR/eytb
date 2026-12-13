@@ -11,7 +11,9 @@ kaynak satırlarıyla, riskler, açık sorular).
 
 **Kısmen yapıldı:** Kısmen: dinamik renk opt-in anahtarı var (ebeveyn → Görünüm, varsayılan kapalı). Eksik: karanlık mod (sistem/açık/koyu), liste/ızgara, thumbnail kalitesi, veri tasarrufu.
 
-- [ ] Karanlık mod: sistem / açık / koyu üç seçenek
+- [ ] Karanlık mod: sistem / açık / koyu üç seçenek (D11 — **yapılacak**)
+- [ ] (D12) Veri tasarrufu açıkken tavan **480p**; thumbnail kalitesini ezmez
+- [ ] Görünüm ayarları **cihaz başına** (D11 kararı: tema, profil seçiminden önce çiziliyor)
 - [ ] Feed liste veya ızgara; varsayılan **liste**, normal istemci yoğunluğu
 - [ ] Thumbnail kalitesi (düşük/orta/yüksek) ve veri tasarrufu anahtarı
 - [ ] Veri tasarrufu açıkken oynatma için düşük çözünürlük sınırı uygulanır

@@ -14,6 +14,7 @@ kaynak satırlarıyla, riskler, açık sorular).
 - [ ] Yarıda kalanlar üstte "Devam et"; bitirilmişler altta, soluk
 - [ ] Tek videoyu sil (kaydır veya uzun bas) · hepsini temizle (onay diyaloglu)
 - [ ] "Geçmişi temizle" **bütçeyi sıfırlamaz** — iki ayrı şey, karıştırılmamalı
+- [ ] "Geçmişi temizle" **devam konumunu da siler** (D5) — "sildim ama 12. dakikada başlıyor" olmaz
 - [ ] Boş durum: "Henüz bir şey izlemedin" + İzle sekmesine dönüş
 - [ ] Gizlilik notu: geçmiş **cihazda**, sunucuya gitmez; ebeveyn ekranında "geçmişi temizle" düğmesi de var
 

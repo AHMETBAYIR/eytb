@@ -11,7 +11,10 @@ kaynak satırlarıyla, riskler, açık sorular).
 
 - [ ] İzleme geçmişi tutulur ve **yalnızca allowlist içindeki** videolardan oluşur
 - [ ] Konum kalıcıdır (süreç ölümünde kaybolmaz) ve oynatma 10 sn'de bir tek transaction'da yazar
-- [ ] Feed'in üstünde "Tekrar izle" satırı: en son yarıda kalan 5–10 video
+- [ ] Feed'in **en üstünde** "**Kaldığın yerden**" satırı: en son yarıda kalan 5–10 video (D1, D3)
+- [ ] Kanal allowlist'ten çıkınca geçmiş **gizlenir, silinmez**; geri eklenirse geri gelir (D2)
+- [ ] Bitmiş videoya dokunulunca **0'dan** başlar, son kareden değil (D4)
+- [ ] Geçmiş **sınırsız** büyür; v1'de budama yok (D6)
 - [ ] Bir video bitirildiğinde "tekrar izle"den düşer, geçmişte kalır
 - [ ] Kanal allowlist'ten çıkarılırsa o kanalın geçmiş/tekrar-izle satırları **anında** görünmez olur
 - [ ] Otomatik oynatma (sıradaki video) **yoktur**; yerine yalnızca bu satır vardır
