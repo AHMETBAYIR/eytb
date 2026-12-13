@@ -1,0 +1,46 @@
+Ticket 36 — liste süzgeci cihaz kanıtı (Deniz profili, yerel emülatör/localhost:5555)
+
+Komut (kapıdan geçen liste sorgusu):
+  am broadcast -n dev.eytb/.debug.DebugBridge -a dev.eytb.DEBUG \
+    --es op channel-playlists --es channel UCsXVk37bltHxD1rDPwtNM8Q \
+    --es playlist PLFs4vir_WsTygaVbFuJquGLnjwc9Jmdz8
+
+1) Kanal allowlist'te (Kurzgesagt) — süzgeç koşuyor, hiçbir öğe düşmüyor:
+   {"count":9,"probe":{"playlist":"PLFs4vir_WsTygaVbFuJquGLnjwc9Jmdz8","items":22},
+    "filtered":[...,{"playlist":"PLFs4vir_WsTygaVbFuJquGLnjwc9Jmdz8","total":22,"kept":22,"filtered":false}]}
+
+2) Kanal allowlist'ten çıkarıldı (`--es op unallow`) — aynı liste kimliğiyle:
+   {"allowed":false,"count":0,"playlists":[],"probe":{"playlist":"PLFs4vir_WsTygaVbFuJquGLnjwc9Jmdz8","items":0},
+    "filtered":[...,{"playlist":"PLFs4vir_WsTygaVbFuJquGLnjwc9Jmdz8","total":22,"kept":0,"filtered":true}]}
+
+   - `allowed:false` + `count:0`      → `channelPlaylists` allowlist dışı kanalda kaynağa **hiç gitmiyor**
+   - `probe.items:0`                  → `playlistItems` tüm öğeleri eledi
+   - `total:22, kept:0, filtered:true` → süzgeç gerçekten çalıştı; 22 öğe 0'a indi (ADR-0007)
+
+3) Logcat (PlaylistFilterLog, aynı çağrıdan):
+   12-13 16:25:46.941  I EytbPlaylistFilter: liste=PLFs4vir_WsTygaVbFuJquGLnjwc9Jmdz8 gelen=22 kalan=0 suzuldu=true
+
+Ekran görüntüleri: channel-page.png (başlık + 4 sekme + video listesi), playlists-tab.png
+(Oynatma listeleri sekmesi: 9 liste, "22 video" gibi sayilar).
+
+Test durumu geri alındı: Kurzgesagt yeniden allowlist'e eklendi (3 kanal), profil Deniz,
+günlük bütçe 60 dk — kanıt öncesi durumun aynısı.
+
+--- Ek kapsam: kitaplığa kaydetme (ticket 36 "Kitaplığa kaydetme") ---
+
+Kanal sayfasında "What if..." satırının yer imine dokunuldu (ekran: playlist-saved.png —
+dolu yer imi, diğer satırlar boş). `Listeler` sekmesi: lists-saved.png —
+"Kanaldan kaydedilenler" bölümü, satır künyesi "Kurzgesagt · 22 video".
+
+Depo kanıtı (kurulum sonrası hayatta kaldı → v1→v2 göçü ve yazma çalışıyor):
+  am broadcast -n dev.eytb/.debug.DebugBridge -a dev.eytb.DEBUG --es op saved-playlists
+  {"profile":"p-444ed469","count":1,
+   "saved":[{"playlist":"PLFs4vir_WsTygaVbFuJquGLnjwc9Jmdz8",
+             "channel":"UCsXVk37bltHxD1rDPwtNM8Q","channelName":"Kurzgesagt",
+             "name":"What if...","videoCount":22,"savedAt":1797169029318}]}
+
+Kayıt `(profile_id, playlist_id)` ile tutuluyor: aynı liste çift dokunuşta çoğalmıyor
+(`SqlitePlaylistStore` v2, `PRIMARY KEY (profile_id, playlist_id)`).
+
+Kanıt sonrası kitaplık eski hâline döndürüldü (`saved-playlist-remove`) ve bütçe 60'a
+çekildi; test satırı cihazda bırakılmadı.

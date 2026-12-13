@@ -1,0 +1,6 @@
+#1 POST https://www.youtube.com/youtubei/v1/browse?$fields=sidebar,header,microformat,alerts&prettyPrint=false
+{"context":{"client":{"hl":"en-GB","gl":"US","clientName":"WEB","clientVersion":"2.20261210.10.00","originalUrl":"https://www.youtube.com","platform":"DESKTOP","utcOffsetMinutes":0},"request":{"internalExperimentFlags":[],"useSsl":true},"user":{"lockedSafetyMode":false}},"browseId":"VLPLFs4vir_WsTygaVbFuJquGLnjwc9Jmdz8","params":"wgYCCAA%3D"}
+
+#2 POST https://www.youtube.com/youtubei/v1/browse?prettyPrint=false
+{"context":{"client":{"hl":"en-GB","gl":"US","clientName":"WEB","clientVersion":"2.20261210.10.00","originalUrl":"https://www.youtube.com","platform":"DESKTOP","utcOffsetMinutes":0},"request":{"internalExperimentFlags":[],"useSsl":true},"user":{"lockedSafetyMode":false}},"continuation":"4qmFsgJdEiRWTFBMRnM0dmlyX1dzVHlnYVZiRnVKcXVHTG5qd2M5Sm1kejgaEENBRENCZ0lJQUElM0QlM0SaAiJQTEZzNHZpcl9Xc1R5Z2FWYkZ1
+

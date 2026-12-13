@@ -53,6 +53,7 @@ import dev.eytb.playback.PlaybackRuntime
 import dev.eytb.playback.WatchRow
 import dev.eytb.policy.DenyReason
 import dev.eytb.ui.flow.ui.components.rememberFeedGridLayout
+import dev.eytb.ui.flow.ui.screens.channel.ChannelScreenTab
 import dev.eytb.ui.flow.ui.components.shared.FlowNewItemsButton
 import dev.eytb.ui.flow.ui.components.shared.FlowSpinner
 import dev.eytb.ui.flow.ui.components.shared.animateMediaListItem
@@ -109,8 +110,37 @@ private sealed interface Screen {
     /** Bir sekmenin kökü. */
     data class Tab(val tab: EytbTab) : Screen
 
-    /** Kanallar sekmesinin iç sayfası: bir kanalın videoları. */
-    data class ChannelVideos(val channelId: String, val channelName: String) : Screen
+    /** Kanallar sekmesinin iç sayfası: bir kanalın videoları + sekmeleri. */
+    data class ChannelVideos(
+        val channelId: String,
+        val channelName: String,
+        /** Geri dönüşte açılacak sekme: liste detayından dönüş **aynı** sekmeye düşsün. */
+        val tab: ChannelScreenTab = ChannelScreenTab.Videos,
+    ) : Screen
+
+    /**
+     * Bir **kanal listesi**nin detayı (ticket 36) — kanal sayfasının "Oynatma listeleri"
+     * sekmesinden açılır.
+     *
+     * Yerel `Screen.PlaylistDetail`'ten ayrı bir durak: o çocuğun **kendi** listesi
+     * (`:lists`, ticket 21), bu ise YouTube'daki bir **içerik** listesi. İkisi
+     * karıştırılmamalı (ticket 36 tablosu): yerel liste düzenlenir, kanal listesi yalnız
+     * izlenir ve her öğesi oynatma anında kapıdan geçer (ADR-0007).
+     */
+    data class ChannelPlaylist(
+        val channelId: String,
+        val channelName: String,
+        val playlistId: String,
+        val playlistName: String,
+        /**
+         * Kaydın bildirdiği öğe sayısı (`null` = bilinmiyor).
+         *
+         * "Liste boş" ile "liste **dolu ama izinli video yok**" ayrımı bu sayıya dayanıyor
+         * (`:lists/SavedChannelPlaylist.savedPlaylistEmptiness`): kanal allowlist'ten
+         * çıktığında liste boşalır ve arayüz tek satır açıklama yazar — sessiz boş ekran yok.
+         */
+        val expectedCount: Int? = null,
+    ) : Screen
 
     /** Oynatıcı; [back] oynatıcıdan çıkınca dönülecek durak (feed ya da kanal sayfası). */
     data class Player(
@@ -166,6 +196,7 @@ private val Screen.isChild: Boolean
     get() =
         this is Screen.Tab ||
             this is Screen.ChannelVideos ||
+            this is Screen.ChannelPlaylist ||
             this is Screen.Player ||
             this is Screen.PlaylistDetail ||
             this is Screen.Search ||
@@ -328,6 +359,19 @@ private fun ChildFlow(
                 onOpenPlaylist = { id, name ->
                     setScreen(Screen.PlaylistDetail(id, name))
                 },
+                // **Kanaldan kaydedilen** liste: yerel listenin detayı değil, kapıdan geçen
+                // kanal listesi ekranı (ADR-0007). Kaynak kanal kimliği saklanıyor.
+                onOpenChannelPlaylist = { saved ->
+                    setScreen(
+                        Screen.ChannelPlaylist(
+                            channelId = saved.channelId.value,
+                            channelName = saved.channelName,
+                            playlistId = saved.playlistId,
+                            playlistName = saved.name,
+                            expectedCount = saved.videoCount,
+                        ),
+                    )
+                },
                 onSelectTab = selectTab,
             )
 
@@ -344,9 +388,55 @@ private fun ChildFlow(
             container = container,
             channelId = dev.eytb.policy.ChannelId(current.channelId),
             channelName = current.channelName,
+            initialTab = current.tab,
             onBack = { setScreen(Screen.Tab(EytbTab.Channels)) },
             onSelectTab = selectTab,
             onOpenVideo = { video -> openPlayer(video, current) },
+            // Liste **yeni bir oynatma yolu değil**: detay ekranı öğeleri yine kapıdan
+            // (`playlistItems`) okuyor ve satıra dokunuş yine `Screen.Player` (ADR-0001).
+            onOpenPlaylist = { playlist ->
+                setScreen(
+                    Screen.ChannelPlaylist(
+                        channelId = current.channelId,
+                        channelName = current.channelName,
+                        playlistId = playlist.id,
+                        playlistName = playlist.name,
+                        expectedCount = playlist.videoCount,
+                    ),
+                )
+            },
+        )
+
+        is Screen.ChannelPlaylist -> ChannelPlaylistRoute(
+            container = container,
+            playlistId = current.playlistId,
+            playlistName = current.playlistName,
+            channelName = current.channelName,
+            expectedCount = current.expectedCount,
+            // Geri: kanal sayfası, **listeler sekmesi** açık (kullanıcı yukarı değil yana çıkar).
+            onBack = {
+                setScreen(
+                    Screen.ChannelVideos(
+                        channelId = current.channelId,
+                        channelName = current.channelName,
+                        tab = ChannelScreenTab.Playlists,
+                    ),
+                )
+            },
+            onSelectTab = selectTab,
+            onPlayQueue = { ids, startIndex, title ->
+                // Kuyruk yalnız **kimlik** taşır; her öğe oynatılırken kapıdan yeniden geçer
+                // (ADR-0007 + ADR-0001).
+                val first = ids.getOrNull(startIndex) ?: return@ChannelPlaylistRoute
+                setScreen(
+                    Screen.Player(
+                        videoId = first,
+                        title = title,
+                        back = current,
+                        queue = PlaylistQueue(ids, startIndex),
+                    ),
+                )
+            },
         )
 
         is Screen.Player -> EytbPlayerScreen(

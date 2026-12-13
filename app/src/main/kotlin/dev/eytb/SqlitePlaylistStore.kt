@@ -9,6 +9,7 @@ import dev.eytb.lists.PlaylistId
 import dev.eytb.lists.PlaylistItem
 import dev.eytb.lists.PlaylistRules
 import dev.eytb.lists.PlaylistStore
+import dev.eytb.lists.SavedChannelPlaylist
 import dev.eytb.policy.ChannelId
 import dev.eytb.policy.ProfileId
 import dev.eytb.policy.VideoId
@@ -23,7 +24,7 @@ import dev.eytb.policy.VideoId
  * (bütçe, geçmiş, listeler) oraya konmaz — bütçe de bu yüzden ayrı dosyada
  * (`SqliteBudgetJournal`). Liste silmek, çocuğun kendi kurduğu bir şeyi silmek olurdu.
  *
- * ## Şema (v1)
+ * ## Şema (v2)
  *
  * ```
  * playlists(id, profile_id, name, position, created_at)
@@ -35,6 +36,11 @@ import dev.eytb.policy.VideoId
  * `PRIMARY KEY (playlist_id, video_id)` **yapısal** dedupe: "aynı video iki kez eklenmez"
  * bir `if` değil, şemanın söylediği şey (Flow'un `PlaylistVideoCrossRef`'i aynı fikri
  * Room'da kuruyor).
+ *
+ * v2 (ticket 36) `saved_channel_playlists` tablosunu ekliyor: kanaldan **kitaplığa
+ * kaydedilen** listeler. Ayrı tablo, çünkü o satırlar düzenlenebilir yerel listeler değil;
+ * `(profile_id, playlist_id)` birincil anahtarı çift kaydı yapısal olarak engelliyor — ikon
+ * iki kez dokunulsa da tek satır kalır.
  *
  * ## `PRAGMA foreign_keys=ON` neden burada
  *
@@ -86,6 +92,28 @@ class SqlitePlaylistStore(context: Context) :
         db.execSQL(
             "CREATE INDEX $INDEX_ITEMS_ORDER ON $TABLE_ITEMS (playlist_id, position)",
         )
+        createSavedChannelPlaylists(db)
+    }
+
+    /**
+     * Kanal listeleri kitaplığı (ticket 36). Birincil anahtar `(profile_id, playlist_id)`:
+     * aynı liste aynı profilde **tek** satırdır (çift dokunma satır çoğaltmaz).
+     */
+    private fun createSavedChannelPlaylists(db: SQLiteDatabase) {
+        db.execSQL(
+            "CREATE TABLE $TABLE_SAVED (" +
+                "profile_id TEXT NOT NULL, " +
+                "playlist_id TEXT NOT NULL, " +
+                "channel_id TEXT NOT NULL, " +
+                "channel_name TEXT NOT NULL, " +
+                "name TEXT NOT NULL, " +
+                "video_count INTEGER, " +
+                "saved_at INTEGER NOT NULL, " +
+                "PRIMARY KEY (profile_id, playlist_id))",
+        )
+        db.execSQL(
+            "CREATE INDEX $INDEX_SAVED_ORDER ON $TABLE_SAVED (profile_id, saved_at)",
+        )
     }
 
     /**
@@ -95,7 +123,9 @@ class SqlitePlaylistStore(context: Context) :
      * v1'den başka sürüm yok; yeni bir sürüm gerekirse buraya açıkça yazılır.
      */
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        // Gelecekteki göç burada.
+        // v1 → v2: yalnız **yeni tablo**. Var olan liste/öğe satırlarına dokunulmuyor —
+        // "asla drop" kuralı (yukarıdaki KDoc).
+        if (oldVersion < 2) createSavedChannelPlaylists(db)
     }
 
     // ------------------------------------------------------------------ listeler
@@ -304,6 +334,7 @@ class SqlitePlaylistStore(context: Context) :
         try {
             db.delete(TABLE_ITEMS, "profile_id = ?", arrayOf(profile.value))
             db.delete(TABLE_PLAYLISTS, "profile_id = ?", arrayOf(profile.value))
+            db.delete(TABLE_SAVED, "profile_id = ?", arrayOf(profile.value))
             db.setTransactionSuccessful()
         } finally {
             db.endTransaction()
@@ -321,6 +352,83 @@ class SqlitePlaylistStore(context: Context) :
         return ids
     }
 
+    // ------------------------------------------- kanaldan kaydedilen listeler
+
+    override fun savedChannelPlaylists(profile: ProfileId): List<SavedChannelPlaylist> {
+        val saved = ArrayList<SavedChannelPlaylist>()
+        readableDatabase.query(
+            TABLE_SAVED,
+            SAVED_COLUMNS,
+            "profile_id = ?",
+            arrayOf(profile.value),
+            null,
+            null,
+            "saved_at DESC",
+        ).use { cursor ->
+            while (cursor.moveToNext()) saved += cursor.toSavedChannelPlaylist()
+        }
+        return saved
+    }
+
+    override fun savedChannelPlaylist(profile: ProfileId, playlistId: String): SavedChannelPlaylist? =
+        readableDatabase.query(
+            TABLE_SAVED,
+            SAVED_COLUMNS,
+            "profile_id = ? AND playlist_id = ?",
+            arrayOf(profile.value, playlistId),
+            null,
+            null,
+            null,
+            "1",
+        ).use { cursor -> if (cursor.moveToFirst()) cursor.toSavedChannelPlaylist() else null }
+
+    override fun isChannelPlaylistSaved(profile: ProfileId, playlistId: String): Boolean =
+        readableDatabase.rawQuery(
+            "SELECT 1 FROM $TABLE_SAVED WHERE profile_id = ? AND playlist_id = ?",
+            arrayOf(profile.value, playlistId),
+        ).use { cursor -> cursor.moveToFirst() }
+
+    /**
+     * `CONFLICT_REPLACE`: aynı `(profil, liste)` ikinci kez yazılırsa satır **güncellenir**,
+     * çoğalmaz. Ad/sayı kaynakta değişmiş olabilir; kayıt tazelenir.
+     */
+    override fun saveChannelPlaylist(entry: SavedChannelPlaylist) {
+        val values =
+            ContentValues().apply {
+                put("profile_id", entry.profileId.value)
+                put("playlist_id", entry.playlistId)
+                put("channel_id", entry.channelId.value)
+                put("channel_name", entry.channelName)
+                put("name", entry.name)
+                if (entry.videoCount == null) putNull("video_count") else put("video_count", entry.videoCount)
+                put("saved_at", entry.savedAtMs)
+            }
+        writableDatabase.insertWithOnConflict(
+            TABLE_SAVED,
+            null,
+            values,
+            SQLiteDatabase.CONFLICT_REPLACE,
+        )
+    }
+
+    override fun removeChannelPlaylist(profile: ProfileId, playlistId: String): Boolean =
+        writableDatabase.delete(
+            TABLE_SAVED,
+            "profile_id = ? AND playlist_id = ?",
+            arrayOf(profile.value, playlistId),
+        ) > 0
+
+    private fun android.database.Cursor.toSavedChannelPlaylist(): SavedChannelPlaylist =
+        SavedChannelPlaylist(
+            playlistId = getString(0),
+            profileId = ProfileId(getString(1)),
+            channelId = ChannelId(getString(2)),
+            channelName = getString(3),
+            name = getString(4),
+            videoCount = if (isNull(5)) null else getInt(5),
+            savedAtMs = getLong(6),
+        )
+
     private fun android.database.Cursor.toItem(): PlaylistItem = PlaylistItem(
         playlistId = PlaylistId(getString(0)),
         profileId = ProfileId(getString(1)),
@@ -335,13 +443,25 @@ class SqlitePlaylistStore(context: Context) :
 
     private companion object {
         const val DB_NAME = "eytb_playlists.db"
-        const val DB_VERSION = 1
+        const val DB_VERSION = 2
         const val TABLE_PLAYLISTS = "playlists"
         const val TABLE_ITEMS = "playlist_items"
+        const val TABLE_SAVED = "saved_channel_playlists"
         const val INDEX_PLAYLISTS_ORDER = "playlists_order"
         const val INDEX_ITEMS_ORDER = "playlist_items_order"
+        const val INDEX_SAVED_ORDER = "saved_channel_playlists_order"
 
         val PLAYLIST_COLUMNS = arrayOf("id", "profile_id", "name", "position", "created_at")
+
+        val SAVED_COLUMNS = arrayOf(
+            "playlist_id",
+            "profile_id",
+            "channel_id",
+            "channel_name",
+            "name",
+            "video_count",
+            "saved_at",
+        )
 
         val ITEM_COLUMNS = arrayOf(
             "playlist_id",

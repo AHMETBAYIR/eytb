@@ -169,6 +169,28 @@ object FlowGlyphs {
     }
 
     /**
+     * **Kitaplığa kaydet** — boş yer imi (`bookmark_border`, Material Icons, Apache-2.0).
+     *
+     * Kanal sayfasındaki liste satırının durumu bu ikondan okunuyor (ticket 36): boş =
+     * kayıtlı değil, [BookmarkFilled] = kayıtlı. Dokunmak kaydı çevirir.
+     */
+    val Bookmark: ImageVector by lazy {
+        glyph(
+            "Bookmark",
+            "M17,3 H7 c-1.1,0 -1.99,0.9 -1.99,2 L5,21 l7,-3 l7,3 V5 c0,-1.1 -0.9,-2 -2,-2 z " +
+                "M17,18 l-5,-2.18 L7,18 V5 h10 v13 z",
+        )
+    }
+
+    /** Kayıtlı liste — dolu yer imi (`bookmark`, Material Icons, Apache-2.0). */
+    val BookmarkFilled: ImageVector by lazy {
+        glyph(
+            "BookmarkFilled",
+            "M17,3 H7 c-1.1,0 -1.99,0.9 -1.99,2 L5,21 l7,-3 l7,3 V5 c0,-1.1 -0.9,-2 -2,-2 z",
+        )
+    }
+
+    /**
      * Satır menüsü — `more_vert` (Material Icons, Apache-2.0). Flow'un `⋮` düğmesinin
      * eytb karşılığı: Material Icons bağımlılığı yok, glif burada.
      */

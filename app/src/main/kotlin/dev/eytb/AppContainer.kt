@@ -22,6 +22,7 @@ import dev.eytb.download.LocalLibrary
 import dev.eytb.download.LocalPlaybackDecision
 import dev.eytb.download.LocalPlaybackGate
 import dev.eytb.download.TransformerTrackMuxer
+import dev.eytb.gate.ChannelPlaylist
 import dev.eytb.gate.ChannelSummary
 import dev.eytb.gate.ContentSource
 import dev.eytb.gate.GatedContentSource
@@ -33,6 +34,7 @@ import dev.eytb.lists.PlaylistItem
 import dev.eytb.lists.PlaylistQueuePlan
 import dev.eytb.lists.PlaylistRules
 import dev.eytb.lists.PlaylistStore
+import dev.eytb.lists.SavedChannelPlaylist
 import dev.eytb.lists.VisibleItems
 import dev.eytb.lists.playlistQueuePlan
 import dev.eytb.lists.visibleItems
@@ -265,6 +267,12 @@ class AppContainer(private val context: Context) {
         private set
 
     /**
+     * **Liste süzgeci makbuzları** (ticket 36): "allowlist dışı kanalın videosu listeden
+     * düştü" iddiasının cihazdaki kanıtı. Yalnız son 24 kayıt, bellek içinde.
+     */
+    internal val playlistFilters = PlaylistFilterLog()
+
+    /**
      * **Kapılı** içerik kaynağı. Ham `NewPipeContentSource` uygulamaya verilmez:
      * tek yol kuralı (ADR-0001). Motor her kararda yeniden kurulur (sınıf KDoc'u).
      *
@@ -292,6 +300,15 @@ class AppContainer(private val context: Context) {
             denial = dev.eytb.gate.DenialRecorder { attempt ->
                 runCatching { denialLog.record(store.activeProfileId(), now(), attempt) }
                     .onFailure { android.util.Log.e("EytbApp", "denetim kaydı", it) }
+            },
+            // **Liste süzgeci makbuzu** (ticket 36, ADR-0007): süzgeç her liste açılışında
+            // kaç öğenin geldiğini/kaldığını bildiriyor. Karar değişmiyor — makbuz bir yan
+            // etki; yazıcı patlarsa süzgeç yine uygulanmış olur.
+            playlistFilter = dev.eytb.gate.PlaylistFilterSink { receipt ->
+                runCatching {
+                    playlistFilters.record(receipt)
+                    PlaylistFilterLog.log(receipt)
+                }.onFailure { android.util.Log.e("EytbApp", "liste süzgeci kaydı", it) }
             },
         )
 
@@ -1012,6 +1029,68 @@ class AppContainer(private val context: Context) {
     /** "Listeye ekle" yüzeyi: bu video hangi listelerde var? (işaret için) */
     fun playlistsContaining(videoId: dev.eytb.policy.VideoId): Set<PlaylistId> =
         playlistJournal.playlistIdsContaining(store.activeProfileId(), videoId)
+
+    // ------------------------------------- kanaldan kaydedilen listeler (ticket 36)
+
+    /**
+     * **Kanal listeleri kitaplığı** — kaydedilen listeler, en yeni kayıt önce.
+     *
+     * Yerel [playlists] listesinden ayrı okunuyor: ikisi ayrı şey (biri düzenlenebilir,
+     * öteki kaynaktan bir görünüm). `Listeler` sekmesi ikisini **ayrı bölüm** olarak
+     * çiziyor, böylece hangisinin ne olduğu karışmıyor.
+     */
+    fun savedChannelPlaylists(): List<SavedChannelPlaylist> =
+        playlistJournal.savedChannelPlaylists(store.activeProfileId())
+
+    fun savedChannelPlaylist(playlistId: String): SavedChannelPlaylist? =
+        playlistJournal.savedChannelPlaylist(store.activeProfileId(), playlistId)
+
+    /** Kanal sayfasındaki yer imi ikonunun durumu. */
+    fun isChannelPlaylistSaved(playlistId: String): Boolean =
+        playlistJournal.isChannelPlaylistSaved(store.activeProfileId(), playlistId)
+
+    /**
+     * Yer imini aç/kapat — çocuk yapabilir, **PIN yok** (ADR-0007 Q2 = b).
+     *
+     * Kaydetmek **izin vermez**: yazılan şey bir *kayıt defteri* satırıdır (kimlik + ad);
+     * liste açıldığında her video yine `content.playlistItems` ile kanal allowlist'ine göre
+     * süzülür. Kanal allowlist'ten çıkarsa satır **silinmez** (kullanıcı verisi), liste boş
+     * görünür — [dev.eytb.lists.savedPlaylistEmptiness] o durumu `AllFiltered` diye ayırıyor.
+     *
+     * @return yeni durum: `true` = artık kayıtlı.
+     */
+    fun toggleSavedChannelPlaylist(
+        channel: ChannelId,
+        channelName: String,
+        playlist: ChannelPlaylist,
+    ): Boolean {
+        val profile = store.activeProfileId()
+        val saved = playlistJournal.isChannelPlaylistSaved(profile, playlist.id)
+        if (saved) {
+            playlistJournal.removeChannelPlaylist(profile, playlist.id)
+        } else {
+            playlistJournal.saveChannelPlaylist(
+                SavedChannelPlaylist(
+                    playlistId = playlist.id,
+                    profileId = profile,
+                    channelId = channel,
+                    channelName = channelName,
+                    name = playlist.name,
+                    videoCount = playlist.videoCount,
+                    savedAtMs = now().toEpochMilli(),
+                ),
+            )
+        }
+        bump()
+        return !saved
+    }
+
+    /** Kaydı kaldırır; `false` = zaten kayıtlı değildi. */
+    fun removeSavedChannelPlaylist(playlistId: String): Boolean {
+        val removed = playlistJournal.removeChannelPlaylist(store.activeProfileId(), playlistId)
+        if (removed) bump()
+        return removed
+    }
 
     /**
      * **Kuyruk planı** — yalnız kimlik taşır, izin taşımaz (bkz. `PlaylistQueuePlan`).

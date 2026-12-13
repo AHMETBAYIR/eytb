@@ -56,4 +56,30 @@ interface PlaylistStore {
 
     /** "Listeye ekle" yüzeyi: bu video hangi listelerde var? (işaret için) */
     fun playlistIdsContaining(profile: ProfileId, video: VideoId): Set<PlaylistId>
+
+    // ------------------------------------------- kanaldan kaydedilen listeler
+
+    /**
+     * Profilin **kanaldan kaydettiği** listeler, en yeni kayıt önce.
+     *
+     * Yerel [playlists] listesinden **ayrı** okunuyor: ikisi ayrı tablo, ayrı tür. Birleştirme
+     * çağıranın işi (arayüz iki bölüm çiziyor), çünkü iki satır farklı şeyler söylüyor:
+     * biri çocuğun kurduğu liste, öteki kaynaktan bir görünüm.
+     */
+    fun savedChannelPlaylists(profile: ProfileId): List<SavedChannelPlaylist>
+
+    fun savedChannelPlaylist(profile: ProfileId, playlistId: String): SavedChannelPlaylist?
+
+    /** Kanal sayfasındaki yer imi ikonunun durumu — tek sorgu. */
+    fun isChannelPlaylistSaved(profile: ProfileId, playlistId: String): Boolean
+
+    /**
+     * Kaydeder. Aynı kimlikle ikinci çağrı **zarar vermez** (yine tek satır): çift dokunma
+     * ya da iki ekrandan kaydetme satırı çoğaltmamalı. Var olan satır güncellenir
+     * (ad/sayı değişmiş olabilir).
+     */
+    fun saveChannelPlaylist(entry: SavedChannelPlaylist)
+
+    /** Kaydı kaldırır; `false` = zaten kayıtlı değildi. */
+    fun removeChannelPlaylist(profile: ProfileId, playlistId: String): Boolean
 }

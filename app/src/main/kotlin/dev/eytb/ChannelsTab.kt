@@ -24,8 +24,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import dev.eytb.gate.ChannelPlaylist
 import dev.eytb.gate.ContentDenied
-import dev.eytb.gate.UploadsCursor
 import dev.eytb.gate.VideoSummary
 import dev.eytb.gate.uploadedAtText
 import dev.eytb.policy.ChannelId
@@ -33,8 +33,10 @@ import dev.eytb.ui.flow.ui.components.channel.ChannelRow
 import dev.eytb.ui.flow.ui.components.shared.FlowEmptyState
 import dev.eytb.ui.flow.ui.components.shared.animateMediaListItem
 import dev.eytb.ui.flow.ui.components.shared.FlowLoadingIndicator
-import dev.eytb.ui.flow.ui.screens.channel.ChannelPageState
 import dev.eytb.ui.flow.ui.screens.channel.ChannelScreen
+import dev.eytb.ui.flow.ui.screens.channel.ChannelScreenTab
+import dev.eytb.ui.flow.ui.screens.channel.ChannelTabController
+import dev.eytb.ui.flow.ui.screens.channel.ChannelUiState
 import java.time.Instant
 import java.time.ZoneId
 import kotlinx.coroutines.Dispatchers
@@ -269,85 +271,87 @@ private data class ChannelRowState(
 // ---------------------------------------------------------------- kanal sayfası
 
 /**
- * Kanal videoları sayfası: yükleme, ilk sayfa, "daha fazla", hata + yeniden dene.
+ * Kanal sayfası rotası — **Flow kopyası ekran** (`ChannelScreen`) + bizim veri bağlantısı.
  *
- * Sayfalama `UploadsCursor` ile yürür (sayfa numarası yok: kaynak continuation token'ı
- * kullanıyor). Tüm okumalar `AppContainer.content` üzerinden, yani kapıdan geçer.
+ * ## Neden burada, `ChannelScreen`'de değil
+ *
+ * Flow'un `ChannelScreen`'i `hiltViewModel()` ile VM'i kendisi kuruyor. eytb'de DI yok:
+ * ekran **durumsuz** (girdi olarak durum + denetleyici alır), veri bağlantısı burada
+ * kuruluyor. Böylece kopyalanan UI dosyaları `:app`'in konteynerini hiç görmüyor ve
+ * test/önizleme için tek girdi kalıyor.
+ *
+ * ## Kapı (ADR-0001)
+ *
+ * Tüm okumalar `container.content` üzerinden: `channelUploads`, `channelPlaylists`,
+ * `playlistItems`, `channelDetails` — hepsi `GatedContentSource`'tan geçiyor. Ekranın
+ * elinde adres yok; karta dokunuş `Screen.Player` durağına gidiyor (aynı tek yol).
+ *
+ * ## Kanal allowlist'ten çıkınca
+ *
+ * `revision` okunuyor: ebeveyn kanalı çıkarınca `AppContainer.removeChannel` onu artırır.
+ * `allowed` o an `false` olur ve sayfa **anında** kapanır (`onBack`) — "izni kalkan
+ * içerik ekranda kalmasın" kuralının kanal sayfasındaki karşılığı.
+ *
+ * ## Çevrimdışı
+ *
+ * Denetleyici bir sekmeyi bir kez yüklediyse sonraki hata onu **silmez**: liste yerinde
+ * kalır, üstüne tek satır uyarı düşer (`ChannelTabState.error` → `ChannelInlineWarning`).
+ * Hiç yüklenemezse `ChannelRequestErrorState` + "Yeniden dene" — çökme yok.
  */
 @Composable
 internal fun ChannelVideosRoute(
     container: AppContainer,
     channelId: ChannelId,
     channelName: String,
+    initialTab: ChannelScreenTab = ChannelScreenTab.Videos,
     onBack: () -> Unit,
     onSelectTab: (EytbTab) -> Unit,
     onOpenVideo: (VideoSummary) -> Unit,
+    onOpenPlaylist: (ChannelPlaylist) -> Unit,
 ) {
+    val revision = container.revision
+    val allowed = remember(revision) { container.allowlist().contains(channelId) }
+    LaunchedEffect(allowed) { if (!allowed) onBack() }
+
     val scope = rememberCoroutineScope()
     val now = rememberNow(container)
+    var selectedTab by remember(channelId, initialTab) { mutableStateOf(initialTab) }
 
-    var state by remember(channelId) { mutableStateOf<ChannelPageState>(ChannelPageState.Loading) }
-    var cursor by remember(channelId) { mutableStateOf<UploadsCursor?>(null) }
-    var attempt by remember(channelId) { mutableIntStateOf(0) }
+    // Yer imi durumu **tek** okuma: 9 liste satırı her karede depoyu ayrı ayrı sorgulamasın.
+    // `revision` anahtarda: kaydet/kaldır ikonu aynı karede dönmeli.
+    val savedPlaylistIds = remember(revision) {
+        container.savedChannelPlaylists().map { it.playlistId }.toHashSet()
+    }
 
-    LaunchedEffect(channelId, attempt) {
-        state = ChannelPageState.Loading
-        cursor = null
-        val result = withContext(Dispatchers.IO) {
-            runCatching { container.content.channelUploads(channelId, cursor = null) }
-        }
-        state =
-            result.fold(
-                onSuccess = { page ->
-                    cursor = page.next
-                    ChannelPageState.Loaded(
-                        videos = page.items,
-                        hasMore = page.next != null,
-                    )
-                },
-                onFailure = { error ->
-                    Log.w(TAG, "kanal açılamadı: ${channelId.value}", error)
-                    ChannelPageState.Failed(errorLine(container, error))
-                },
-            )
+    // Denetleyici **yalnız kanala** bağlı: yer imi kaydetmek `revision`'ı artırıyor, ama
+    // sekme verisini yeniden yüklemek gereksiz bir istek olurdu (ve listeyi başa sarardı).
+    // Allowlist'ten çıkışta sayfa zaten kapanıyor (`allowed`), yani eski izinle yüklenmiş
+    // liste ekranda kalmıyor.
+    val controller = remember(channelId) {
+        ChannelTabController(
+            channel = channelId,
+            content = container.content,
+            scope = scope,
+            errorText = { error -> errorLine(container, error) },
+        )
     }
 
     ChannelScreen(
-        channelName = channelName,
-        avatarUrl = null,
-        state = state,
+        uiState = ChannelUiState(channelId = channelId, name = channelName, selectedTab = selectedTab),
+        controller = controller,
         now = now,
+        feedLayout = container.feedLayout(),
         onBack = onBack,
         onSelectTab = onSelectTab,
-        onRetry = { attempt++ },
-        onLoadMore = {
-            val loaded = state as? ChannelPageState.Loaded
-            val next = cursor
-            if (loaded != null && next != null && !loaded.loadingMore) {
-                state = loaded.copy(loadingMore = true, error = null)
-                scope.launch {
-                    val result = withContext(Dispatchers.IO) {
-                        runCatching { container.content.channelUploads(channelId, cursor = next) }
-                    }
-                    state =
-                        result.fold(
-                            onSuccess = { page ->
-                                cursor = page.next
-                                loaded.copy(
-                                    videos = loaded.videos + page.items,
-                                    hasMore = page.next != null,
-                                    loadingMore = false,
-                                )
-                            },
-                            onFailure = { error ->
-                                Log.w(TAG, "sonraki sayfa alınamadı: ${channelId.value}", error)
-                                loaded.copy(loadingMore = false, error = errorLine(container, error))
-                            },
-                        )
-                }
-            }
+        onTabSelected = { tab -> selectedTab = tab },
+        onRetryTab = { tab -> controller.retry(tab) },
+        onOpenVideo = onOpenVideo,
+        onOpenPlaylist = onOpenPlaylist,
+        // Yer imi durumu `revision`'dan okunuyor: kaydet/kaldır aynı karede ikona yansımalı.
+        isPlaylistSaved = { playlistId -> playlistId in savedPlaylistIds },
+        onTogglePlaylistSave = { playlist ->
+            container.toggleSavedChannelPlaylist(channelId, channelName, playlist)
         },
-        onVideoClick = onOpenVideo,
         watchProgress = { video -> watchProgressOf(video) },
         accessibilityLabel = { video ->
             listOfNotNull(

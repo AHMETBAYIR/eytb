@@ -1,5 +1,7 @@
 package dev.eytb.data
 
+import dev.eytb.gate.ChannelDetails
+import dev.eytb.gate.ChannelPlaylist
 import dev.eytb.gate.ChannelSummary
 import dev.eytb.gate.ContentSource
 import dev.eytb.gate.UploadsCursor
@@ -18,9 +20,12 @@ import org.schabi.newpipe.extractor.StreamingService
 import org.schabi.newpipe.extractor.channel.ChannelInfo
 import org.schabi.newpipe.extractor.channel.ChannelInfoItem
 import org.schabi.newpipe.extractor.channel.tabs.ChannelTabInfo
+import org.schabi.newpipe.extractor.exceptions.ContentNotAvailableException
 import org.schabi.newpipe.extractor.linkhandler.ListLinkHandler
 import org.schabi.newpipe.extractor.localization.ContentCountry
 import org.schabi.newpipe.extractor.localization.Localization
+import org.schabi.newpipe.extractor.playlist.PlaylistInfo
+import org.schabi.newpipe.extractor.playlist.PlaylistInfoItem
 import org.schabi.newpipe.extractor.search.SearchInfo
 import org.schabi.newpipe.extractor.services.youtube.linkHandler.YoutubeSearchQueryHandlerFactory
 import org.schabi.newpipe.extractor.stream.AudioStream
@@ -124,6 +129,54 @@ class NewPipeContentSource(
 
     override fun latestUploads(channel: ChannelId, max: Int): List<VideoSummary> =
         channelUploads(channel, cursor = null).items.take(max)
+
+    /**
+     * Kanalın **kendi** oynatma listeleri (ticket 36).
+     *
+     * Yol: kanal yanıtındaki sekmelerden `playlists` filtresini taşıyanı bul, o sekmeyi aç
+     * ve `PlaylistInfoItem`'ları eşle. Sekme listesi kanalın kendi yanıtından geliyor
+     * ([channelUploads] ile aynı gerekçe): kimlikten yeniden kurmak sekmeyi bulamıyor.
+     *
+     * **Kimlik taşınır, adres taşınmaz**: listeyi açmak `playlistItems`'a yalnız `list=`
+     * parametresinin değerini geçiriyor (ADR-0007). Adres burada, `:data-extractor`'ın
+     * içinde kalıyor; `:app` yalnız kimliği görüyor.
+     */
+    override fun channelPlaylists(channel: ChannelId): List<ChannelPlaylist> {
+        val info = ChannelInfo.getInfo(channelUrl(channel))
+        val tab = info.tabs.firstOrNull { it.contentFilters.contains(PLAYLISTS_TAB) }
+            ?: return emptyList()
+
+        val tabInfo = ChannelTabInfo.getInfo(service, tab)
+        return tabInfo.relatedItems.filterIsInstance<PlaylistInfoItem>().mapNotNull { it.toPlaylist() }
+    }
+
+    /**
+     * Bir listedeki videolar — ilk sayfa.
+     *
+     * Boş liste normaldir: kaynak `ContentNotAvailableException` fırlatırsa (liste silinmiş,
+     * gizli, boş) bu "içerik yok" demektir, "bağlantı yok" değil. Diğer istisnalar
+     * yukarı çıkıyor: bir ağ hatasını boş listeye çevirmek, çevrimdışı uyarısını sessizce
+     * yutmak olurdu (ticket 36: "çevrimdışı: son bilinen liste + tek satır uyarı").
+     */
+    override fun playlistItems(playlistId: String): List<VideoSummary> =
+        try {
+            PlaylistInfo.getInfo(playlistUrl(playlistId))
+                .relatedItems
+                .filterIsInstance<StreamInfoItem>()
+                .map { it.toSummary() }
+        } catch (notAvailable: ContentNotAvailableException) {
+            emptyList()
+        }
+
+    /** Kanalın Hakkında künyesi: ad + açıklama. Bağlantı taşınmaz (çıkış yolu yok). */
+    override fun channelDetails(channel: ChannelId): ChannelDetails? {
+        val info = ChannelInfo.getInfo(channelUrl(channel))
+        return ChannelDetails(
+            channelId = channel,
+            name = info.name,
+            description = info.description?.takeIf { it.isNotBlank() },
+        )
+    }
 
     override fun streams(video: VideoId, option: String?): VideoStreams {
         val info = StreamInfo.getInfo(watchUrl(video))
@@ -273,6 +326,7 @@ class NewPipeContentSource(
 
     private companion object {
         const val VIDEOS_TAB = "videos"
+        const val PLAYLISTS_TAB = "playlists"
         const val UC_PREFIX = "UC"
         const val YOUTUBE = "https://www.youtube.com"
 
@@ -296,6 +350,27 @@ class NewPipeContentSource(
         fun watchUrl(video: VideoId): String = "$YOUTUBE/watch?v=${video.value}"
 
         fun channelUrl(channel: ChannelId): String = "$YOUTUBE/channel/${channel.value}"
+
+        /** Liste kimliği → YouTube adresi. Tek yön: adres **yalnız** burada, geri dönüşü yok. */
+        fun playlistUrl(playlistId: String): String = "$YOUTUBE/playlist?list=$playlistId"
+
+        /**
+         * Kanal listesi satırı → [ChannelPlaylist].
+         *
+         * `streamCount` bilinmediğinde extractor `-1` döndürüyor; o değer sayı olarak
+         * yazılamaz ("-1 video" olmaz), bu yüzden `null`'a çevriliyor.
+         */
+        fun PlaylistInfoItem.toPlaylist(): ChannelPlaylist? {
+            val id = url.substringAfter("list=", missingDelimiterValue = "")
+                .substringBefore('&')
+                .takeIf { it.isNotBlank() }
+                ?: return null
+            return ChannelPlaylist(
+                id = id,
+                name = name,
+                videoCount = streamCount.takeIf { it >= 0 }?.toInt(),
+            )
+        }
 
         fun videoIdFromUrl(url: String): String {
             val fromQuery = url.substringAfter("v=", missingDelimiterValue = "")

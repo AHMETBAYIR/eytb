@@ -6,10 +6,16 @@
  */
 package dev.eytb
 
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.AlertDialog
@@ -17,6 +23,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -26,13 +33,17 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.eytb.lists.Playlist
 import dev.eytb.lists.PlaylistId
+import dev.eytb.lists.SavedChannelPlaylist
 import dev.eytb.ui.flow.ui.components.shared.FlowEmptyState
 import dev.eytb.ui.flow.ui.components.shared.FlowGlyphs
 import dev.eytb.ui.flow.ui.components.shared.FlowReorderButtons
@@ -74,11 +85,16 @@ import dev.eytb.ui.flow.ui.screens.playlists.PlaylistCompactRow
 internal fun PlaylistsTab(
     container: AppContainer,
     onOpenPlaylist: (PlaylistId, String) -> Unit,
+    onOpenChannelPlaylist: (SavedChannelPlaylist) -> Unit,
     onSelectTab: (EytbTab) -> Unit,
 ) {
     val revision = container.revision
     // Sürüme bağlı: oluşturma/silme/taşıma ve kanal çıkarma aynı karede görünmeli.
     val playlists = remember(revision) { container.playlists() }
+    // **Kanaldan kaydedilenler** (ticket 36): ayrı tablo, ayrı bölüm. Yerel listeyle
+    // karışmıyor: biri çocuğun kurduğu liste, öteki kaynaktan bir görünüm — adı
+    // değişmez, öğeleri düzenlenmez, yalnız kaydı kaldırılır.
+    val savedChannelPlaylists = remember(revision) { container.savedChannelPlaylists() }
     val rows = remember(revision) {
         playlists.map { playlist ->
             val items = container.playlistItems(playlist.id)
@@ -102,7 +118,7 @@ internal fun PlaylistsTab(
             TextButton(onClick = { creating = true }) { Text("Yeni liste") }
         },
     ) {
-        if (rows.isEmpty()) {
+        if (rows.isEmpty() && savedChannelPlaylists.isEmpty()) {
             FlowEmptyState(
                 title = "Henüz listen yok",
                 subtitle = "Kendi listelerini kurup videoları biriktirebilirsin. Listeler " +
@@ -116,6 +132,27 @@ internal fun PlaylistsTab(
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(bottom = 8.dp),
             ) {
+                if (savedChannelPlaylists.isNotEmpty()) {
+                    item(key = "saved-header") { PlaylistsSectionLabel("Kanaldan kaydedilenler") }
+                    items(savedChannelPlaylists, key = { "saved:${it.playlistId}" }) { saved ->
+                        SavedChannelPlaylistRow(
+                            saved = saved,
+                            onClick = { onOpenChannelPlaylist(saved) },
+                            onRemove = { container.removeSavedChannelPlaylist(saved.playlistId) },
+                            modifier = animateMediaListItem(),
+                        )
+                    }
+                }
+
+                if (rows.isNotEmpty()) {
+                    // Yerel listeler başlığı yalnız iki bölüm varken: tek bölümlü ekranda
+                    // başlık gürültü olurdu (feed'in "grubu olmayan listeye başlık yazılmaz"
+                    // kuralının aynısı).
+                    if (savedChannelPlaylists.isNotEmpty()) {
+                        item(key = "local-header") { PlaylistsSectionLabel("Listelerim") }
+                    }
+                }
+
                 items(rows, key = { it.playlist.id.value }) { row ->
                     val index = rows.indexOf(row)
                     val playlist = row.playlist
@@ -292,4 +329,69 @@ internal fun DeletePlaylistDialog(
         confirmButton = { TextButton(onClick = onConfirm) { Text("Sil") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Vazgeç") } },
     )
+}
+
+/** Liste sekmesinin bölüm başlığı — `titleSmall` `onSurfaceVariant`, 16/12 dp. */
+@Composable
+private fun PlaylistsSectionLabel(text: String) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.titleSmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 4.dp),
+    )
+}
+
+/**
+ * **Kanaldan kaydedilen** liste satırı (ticket 36 ek kapsam).
+ *
+ * Künye **kaynak kanalı** yazıyor (`"Seri: …" · Kurzgesagt`): kayıtlı liste yerel bir
+ * listeyle karışmasın ve çocuk nereden geldiğini görsün. Sağdaki dolu yer imi kaydı
+ * kaldırıyor — kanal sayfasındaki aynı ikonun karşılığı (tek kavram, iki yer).
+ *
+ * Satıra dokunmak listeyi **kapıdan** açıyor (`Screen.ChannelPlaylist`); kayıt bir izin
+ * değil, sadece bir yer imi (ADR-0007).
+ */
+@Composable
+private fun SavedChannelPlaylistRow(
+    saved: SavedChannelPlaylist,
+    onClick: () -> Unit,
+    onRemove: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .clickable(onClick = onClick)
+                .padding(start = 16.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = saved.name,
+                style = MaterialTheme.typography.bodyLarge,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = listOfNotNull(saved.channelName, saved.videoCount?.let { "$it video" })
+                    .joinToString(" · "),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        IconButton(onClick = onRemove, modifier = Modifier.size(48.dp)) {
+            Icon(
+                imageVector = FlowGlyphs.BookmarkFilled,
+                contentDescription = "Kitaplıktan kaldır",
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(24.dp),
+            )
+        }
+    }
 }

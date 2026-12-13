@@ -313,6 +313,38 @@ interface ContentSource {
     /** Bir videoyla ilgili videolar. */
     fun related(video: VideoId): List<VideoSummary>
 
+    /**
+     * Kanalın **kendi** oynatma listeleri (ticket 36, "Oynatma listeleri" sekmesi).
+     *
+     * Liste bir **düzen**dir, izin değil (ADR-0007): burada dönen kimlikler yalnız bir
+     * listeyi *açar*; içindeki videolar [playlistItems] ile gelir ve her oynatma yine
+     * kapıdan geçer. Bu yüzden dönen tür adres değil **kimlik** taşır.
+     *
+     * Allowlist dışı kanal için kaynak **hiç çağrılmaz** ([GatedContentSource]).
+     */
+    fun channelPlaylists(channel: ChannelId): List<ChannelPlaylist> = emptyList()
+
+    /**
+     * Bir listedeki videolar — ilk sayfa.
+     *
+     * Kapı bu listeyi **kanal bazında** süzer: allowlist'te olmayan kanalın videosu
+     * sessizce **düşer** (satır olarak bile görünmez, "kullanılamıyor" yazılmaz — ADR-0007).
+     * Süzgeç bir gizleme değil, veri filtresidir: düşen öğenin kimliği arayüze hiç gitmez.
+     */
+    fun playlistItems(playlistId: String): List<VideoSummary> = emptyList()
+
+    /**
+     * Kanalın **Hakkında** sekmesi için künyesi: ad + açıklama (ticket 36).
+     *
+     * Neden ayrı metot: [channelUploads] kanal yanıtını okuyup **atıyor** (açıklama o
+     * yanıtta var ama `ContentSource`'un akış sözleşmesinde yeri yok). Hakkında sekmesi
+     * tembel açıldığı için bu, sayfa açılışına ek bir istek getirmiyor.
+     *
+     * **İçerik taşımaz**: yalnız ad ve açıklama. Bağlantılar da taşınmaz — çocuk
+     * uygulamasından dışarı çıkış yolu yok (ADR-0001).
+     */
+    fun channelDetails(channel: ChannelId): ChannelDetails? = null
+
     /** Kanalı handle/URL ile çözer — **ebeveyn modu**: kanal allowlist'e eklemek için. */
     fun resolveChannel(handleOrUrl: String): ChannelSummary?
 

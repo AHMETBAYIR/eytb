@@ -85,7 +85,6 @@ ADR-0005: UI kodu ve ek özellikler **kopyalanarak** alınır; sıfırdan yazıl
 **Ticket 19 — Kanallar sekmesi** (aynı politikayla kopyalandı: başlık + özellik çıkarımı +
 veri modeli eşlemesi; abone sayısı, paylaş, bildirim zili, oynatma listesi çipleri ve
 sekmeler **silindi**):
-
 | Kaynak (Flow) | Hedef (eytb) | Satır |
 |---|---|---|
 | `ui/screens/channel/ChannelScreen.kt` | `ui/flow/ui/screens/channel/ChannelScreen.kt` | 232 |
@@ -103,6 +102,49 @@ tablosunda gerçek yolla yazılı. `ChannelScreen.kt`'te Hilt, Paging 3, sekmele
 `ChannelHeaderSection`'dan banner, abone ol, bildirim zili, not, AI bandı ve
 abone/görüntüleme sayıları çıkarıldı; `ChannelAvatar`'da Coil yerine eytb'nin
 `RemoteImage`'ı ve baş harf yedeği var.
+
+**Ticket 36 — Kanal sayfası = Flow'un orijinali** (ürün sahibi: *"channels page must look
+like original flow channel page"*). Sekmeler **sabit ve ürün kararı**: Videolar · Canlı ·
+Oynatma listeleri · Hakkında. Kaynak dosyaların başlıkları kaynak yolu + GPL-3.0 taşıyor;
+her birinde özellik çıkarımı yazılı.
+
+| Kaynak (Flow) | Hedef (eytb) | Satır |
+|---|---|---|
+| `ui/screens/channel/ChannelScreen.kt` | `ui/flow/ui/screens/channel/ChannelScreen.kt` | 89 |
+| `ui/screens/channel/ChannelContent.kt` | `ui/flow/ui/screens/channel/ChannelContent.kt` | 477 |
+| `ui/screens/channel/ChannelScreenTab.kt` | `ui/flow/ui/screens/channel/ChannelScreenTab.kt` | 46 |
+| `ui/screens/channel/ChannelUiState.kt` | `ui/flow/ui/screens/channel/ChannelUiState.kt` | 46 |
+| `ui/screens/channel/ChannelTabController.kt` | `ui/flow/ui/screens/channel/ChannelTabController.kt` | 174 |
+| `ui/screens/channel/ChannelRequestErrorState.kt` | `ui/flow/ui/screens/channel/ChannelRequestErrorState.kt` | 58 |
+| `ui/components/channel/ChannelAboutSection.kt` | `ui/flow/ui/components/channel/ChannelAboutSection.kt` | 120 |
+| `ui/components/channel/ChannelCards.kt` | `ui/flow/ui/components/channel/ChannelCards.kt` | 97 |
+| `ui/components/channel/ChannelHeaderSection.kt` | `ui/flow/ui/components/channel/ChannelHeaderSection.kt` | 118 |
+| `ui/components/channel/ChannelTabRow.kt` | `ui/flow/ui/components/channel/ChannelTabRow.kt` | 84 |
+| `ui/components/channel/ChannelReadingPane.kt` | `ui/flow/ui/components/channel/ChannelReadingPane.kt` | 46 |
+| **toplam (11 dosya)** | | **1353** |
+
+Ticket 36'da **kopyalanmayanlar** (hepsi bilinçli, gerekçe dosyaların kendi başlıklarında):
+`ChannelViewModel.kt` (Flow'un Hilt + Paging + Room veri katmanı — biz `:gate`'in
+`ContentSource`'una bağlanıyoruz), `ChannelCommunityController.kt` (topluluk gönderisi yok),
+`ChannelRequestDiagnostics.kt` (Flow'a özgü tanı), `ChannelSearchResults.kt` (kanal içi arama
+yok), `SectionTarget.kt` (Home rafları yok), `ChannelBanner.kt` (ürün kararı: banner yok —
+baş harf bloğu). Çağrısı olmayan kopya ölü kod olurdu (ADR-0005).
+
+Ticket 36'da **elle yazılanlar** (kopya değil, çünkü Flow'un karşılığı Coil/Paging/`MediaItem`
+taşıyor ya da karşılığı yok): `ui/components/channel/ChannelPlaylistRow.kt` (107 — Flow'un
+`PlaylistCard` LIST satırının **geometrisi** alındı, gövdesi değil: kapak yok, çünkü kanal
+listesi künyesi adres taşımaz), `ChannelPlaylistRoute.kt` (255 — kanal listesi detayı;
+Flow'un liste detayı `MediaItem` yani adres taşıyan bir kuyruk kuruyor, ADR-0001 gereği
+kopyalanmaz), `PlaylistFilterLog.kt` (53 — liste süzgeci makbuzları),
+`:gate/ChannelPlaylist.kt` (74 — yeni kapı yüzeyi) ve `:data-extractor`'daki
+`channelPlaylists` / `playlistItems` / `channelDetails` eşlemeleri.
+
+Ticket 36 ek kapsamı ("playlists must be saveable to my own library") tamamen **bizim**:
+`:lists/SavedChannelPlaylist.kt` (86 — kayıt modeli + `savedPlaylistEmptiness` boşluk kuralı),
+`SqlitePlaylistStore` v2 (`saved_channel_playlists` tablosu; v1→v2 göçü yalnız tablo ekler),
+`PlaylistsTab.kt`'teki "Kanaldan kaydedilenler" bölümü ve `ChannelPlaylistRow`'daki yer imi
+(`FlowGlyphs.Bookmark`/`BookmarkFilled`, yol verisi Material Icons, Apache-2.0). Kaydetmek
+izin vermez: liste açıldığında öğeler yine `GatedContentSource.playlistItems`'tan geçer.
 
 
 **Ticket 30 — Oynatıcı + Oynatıcı Ayarları** (ürün sahibi kararı: "evet direkt kopyası olsun";

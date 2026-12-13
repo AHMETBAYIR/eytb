@@ -42,6 +42,7 @@ class GatedContentSource private constructor(
     private val engine: PolicyEngine?,
     private val engineProvider: (() -> PolicyEngine)?,
     private val denial: DenialRecorder,
+    private val playlistFilter: PlaylistFilterSink,
 ) : ContentSource {
 
     /** Sabit motor: kurulumdan sonra politika değişmiyorsa (testler, tek ayarlı yollar). */
@@ -49,7 +50,8 @@ class GatedContentSource private constructor(
         delegate: ContentSource,
         engine: PolicyEngine,
         denial: DenialRecorder = DenialRecorder.NONE,
-    ) : this(delegate, engine, null, denial)
+        playlistFilter: PlaylistFilterSink = PlaylistFilterSink.NONE,
+    ) : this(delegate, engine, null, denial, playlistFilter)
 
     /**
      * Üretim yolu: politika **her kararda** yeniden okunur (yukarıdaki KDoc).
@@ -59,7 +61,8 @@ class GatedContentSource private constructor(
         delegate: ContentSource,
         engineProvider: () -> PolicyEngine,
         denial: DenialRecorder = DenialRecorder.NONE,
-    ) : this(delegate, null, engineProvider, denial)
+        playlistFilter: PlaylistFilterSink = PlaylistFilterSink.NONE,
+    ) : this(delegate, null, engineProvider, denial, playlistFilter)
 
     private fun policy(): PolicyEngine = engineProvider?.invoke() ?: requireNotNull(engine) {
         "GatedContentSource: motor ya da tedarikçi verilmeli"
@@ -124,6 +127,40 @@ class GatedContentSource private constructor(
 
     override fun related(video: VideoId): List<VideoSummary> =
         delegate.related(video).filter { isAllowed(it.channelId) }
+
+    /**
+     * Kanalın **kendi listeleri**. Allowlist dışı kanal için kaynağa hiç gitmiyoruz (aynı
+     * kural [channelUploads] ile): kanal listeden çıkınca listeleri de anında düşer.
+     */
+    override fun channelPlaylists(channel: ChannelId): List<ChannelPlaylist> =
+        if (!isAllowed(channel)) emptyList() else delegate.channelPlaylists(channel)
+
+    /**
+     * Liste içindeki videolar — **kanal bazında** süzülür (ADR-0007).
+     *
+     * Buradaki filtre bir gizleme değil veri filtresidir: düşen satırın kimliği arayüze
+     * hiç ulaşmaz, yani "kullanılamıyor" diye bir satır **doğamaz**. Liste bir izin
+     * birimi değildir; süzgeç düşse bile oynatma yolu zaten kapıdan geçer ([streams]).
+     *
+     * Süzgecin çalıştığı [playlistFilter] makbuzuyla kanıtlanır — yan etki, karar değil.
+     */
+    override fun playlistItems(playlistId: String): List<VideoSummary> {
+        val items = delegate.playlistItems(playlistId)
+        val kept = items.filter { isAllowed(it.channelId) }
+        runCatching {
+            playlistFilter.record(
+                PlaylistFilterReceipt(playlistId = playlistId, total = items.size, kept = kept.size),
+            )
+        }
+        return kept
+    }
+
+    /**
+     * Hakkında sekmesinin künyesi. Allowlist dışı kanal için `null`: sayfa zaten boş açılır
+     * ([channelUploads]), künye de onu takip eder (fail-closed).
+     */
+    override fun channelDetails(channel: ChannelId): ChannelDetails? =
+        if (!isAllowed(channel)) null else delegate.channelDetails(channel)
 
     /**
      * Ebeveyn modu: kanal çözmek izinli. Çocuk modu bu yolu çağırmaz.

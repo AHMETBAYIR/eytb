@@ -610,6 +610,67 @@ class DebugBridge : BroadcastReceiver() {
                     val deleted = container.deleteAllDownloads()
                     respondDump(context, container, note = "download-delete-all=$deleted")
                 }
+                // **Kanal listeleri** (ticket 36) — `--es channel <UC…>`.
+                //
+                // Neden köprüde: "allowlist dışı kanalın videosu listede görünmüyor"
+                // iddiasının sayısal kanıtı iki sayıdan geliyor — kaynaktan gelen öğe sayısı
+                // ve arayüze kalan öğe sayısı. Süzgeç **sessiz** (ADR-0007), yani ekranda
+                // "3 video gizlendi" gibi bir satır yok; kanıt buradan okunuyor.
+                //
+                // Yön bilinçli: bu op **içerik izni vermiyor**. `channelPlaylists` allowlist
+                // dışı kanalda kaynağa bile gitmiyor; `playlistItems` yalnız kapının süzdüğü
+                // listeyi döndürüyor ve hiçbir adres/akış üretmiyor (ADR-0001).
+                "channel-playlists" -> {
+                    val raw = intent.getStringExtra("channel")?.trim()
+                    val probe = intent.getStringExtra("playlist")?.trim()
+                    if (raw.isNullOrBlank()) {
+                        respond(context, container, "{\"error\":\"channel eksik\"}")
+                    } else {
+                        val pending = goAsync()
+                        Thread {
+                            try {
+                                respond(context, container, channelPlaylistsJson(container, ChannelId(raw), probe))
+                            } catch (t: Throwable) {
+                                respond(
+                                    context,
+                                    container,
+                                    "{\"error\":\"${esc(t.message ?: t.javaClass.simpleName ?: "bilinmeyen")}\"}",
+                                )
+                            } finally {
+                                pending.finish()
+                            }
+                        }.start()
+                    }
+                }
+                // **Kanaldan kaydedilen liste** kitaplığı (ticket 36 ek kapsam).
+                //
+                // Neden köprüde: kayıt kullanıcı verisi (ADR-0007: kaydetmek izin vermez,
+                // silmek izin geri almaz), ama cihazda *satırın gerçekten yazıldığı* ancak
+                // buradan okunabiliyor — `run-as` bu cihazda SELinux yüzünden çalışmıyor.
+                // Yön bilinçli: `saved-playlist-remove` **yalnız kaydı kaldırır**; içerik
+                // izni vermiyor, oynatma kararı yine kapıda (ADR-0001).
+                "saved-playlists" -> {
+                    val rows = container.savedChannelPlaylists().joinToString(",") { saved ->
+                        "{\"playlist\":\"${esc(saved.playlistId)}\",\"channel\":\"${esc(saved.channelId.value)}\"," +
+                            "\"channelName\":\"${esc(saved.channelName)}\",\"name\":\"${esc(saved.name)}\"," +
+                            "\"videoCount\":${saved.videoCount ?: -1},\"savedAt\":${saved.savedAtMs}}"
+                    }
+                    respond(
+                        context,
+                        container,
+                        "{\"profile\":\"${esc(container.activeProfile().id.value)}\",\"count\":" +
+                            "${container.savedChannelPlaylists().size},\"saved\":[$rows]}",
+                    )
+                }
+                "saved-playlist-remove" -> {
+                    val id = intent.getStringExtra("playlist")?.trim()
+                    if (id.isNullOrBlank()) {
+                        respond(context, container, "{\"error\":\"playlist eksik\"}")
+                    } else {
+                        val removed = container.removeSavedChannelPlaylist(id)
+                        respond(context, container, "{\"playlist\":\"${esc(id)}\",\"removed\":$removed}")
+                    }
+                }
                 else -> respond(
                     context,
                     container,
@@ -618,6 +679,7 @@ class DebugBridge : BroadcastReceiver() {
                         "\"window\",\"profile\",\"flush\",\"feed\",\"visit\",\"history-clear\",\"history-delete\"," +
                         "\"playlists\",\"playlist-create\",\"playlist-rename\",\"playlist-delete\"," +
                         "\"playlist-move\",\"playlist-add\",\"playlist-remove\",\"playlist-queue\"," +
+                        "\"channel-playlists\",\"saved-playlists\",\"saved-playlist-remove\"," +
                         "\"denial-probe\",\"denial-clear\",\"index\",\"index-reset\",\"tracks\"," +
                         "\"download\",\"download-cancel\",\"download-delete\",\"download-delete-all\"]}",
                 )
@@ -829,6 +891,51 @@ class DebugBridge : BroadcastReceiver() {
             append("\"high\":\"${esc(dev.eytb.gate.ThumbnailTiers.urlFor(sample, dev.eytb.gate.ThumbnailQuality.HIGH) ?: "-")}\"")
             // Üç kapanış: `thumbnail`, `feed`, kök nesne.
             append("}}}")
+        }
+    }
+
+    /**
+     * Kanal listeleri + süzgeç makbuzları (ticket 36, ADR-0007).
+     *
+     * Her liste için `items` = **kapıdan geçmiş** öğe sayısı (arayüzün gördüğü sayı).
+     * `filtered` bölümü son liste açılışlarının makbuzları: `total` kaynaktan gelen,
+     * `kept` allowlist'te kalan. `kept < total` ise süzgeç o listede en az bir öğeyi düşürdü.
+     */
+    private fun channelPlaylistsJson(
+        container: AppContainer,
+        channel: ChannelId,
+        probePlaylist: String? = null,
+    ): String {
+        val name = container.channelName(channel)
+        val playlists = container.content.channelPlaylists(channel)
+        // Tek liste **kimlikle** de sorgulanabiliyor: kanal allowlist'ten çıktıktan sonra
+        // `channelPlaylists` boş döner ama liste hâlâ açılabilir — o zaman ne olacağını
+        // gösteren tek kanıt bu (`gelen=N kalan=0`).
+        val probeItems = probePlaylist
+            ?.let { id -> runCatching { container.content.playlistItems(id) }.getOrDefault(emptyList()) }
+            ?.size
+        val rows = playlists.joinToString(",") { playlist ->
+            val items = runCatching { container.content.playlistItems(playlist.id) }.getOrDefault(emptyList())
+            "{\"id\":\"${esc(playlist.id)}\",\"name\":\"${esc(playlist.name)}\"," +
+                "\"declared\":${playlist.videoCount ?: -1},\"items\":${items.size}}"
+        }
+        val receipts = container.playlistFilters.recent().joinToString(",") { receipt ->
+            "{\"playlist\":\"${esc(receipt.playlistId)}\",\"total\":${receipt.total}," +
+                "\"kept\":${receipt.kept},\"filtered\":${receipt.filtered}}"
+        }
+        return buildString {
+            append("{")
+            append("\"channel\":\"${esc(channel.value)}\",")
+            append("\"name\":\"${esc(name ?: "-")}\",")
+            // Allowlist'te değilse kaynak **hiç çağrılmıyor**: liste boş, ağ isteği yok.
+            append("\"allowed\":${container.decisionFor(channel) is PolicyDecision.Allowed},")
+            append("\"count\":${playlists.size},")
+            append("\"playlists\":[$rows],")
+            if (probePlaylist != null) {
+                append("\"probe\":{\"playlist\":\"${esc(probePlaylist)}\",\"items\":${probeItems ?: 0}},")
+            }
+            append("\"filtered\":[$receipts]")
+            append("}")
         }
     }
 
