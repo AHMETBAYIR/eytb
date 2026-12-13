@@ -34,6 +34,11 @@ Kapsam ve kararlar: `.scratch/eytb-v1/spec.md`, `docs/adr/`, `GLOSSARY.md`.
 - **x86 yok**: `abiFilters` yalnızca `arm64-v8a`, `armeabi-v7a`.
 - **`media3-cast` yasak — sebep F-Droid değil, LİSANS:** Google Cast SDK kapalı kaynaktır, GPL-3.0 lisanslı bir uygulamayla birleştirilemez. `media3-decoder-ffmpeg` ise artık **serbest** (LGPL/GPL, GPL-3 ile uyumlu) — gerekiyorsa kullanılır, ama APK boyutu ve derleme yükü yüzünden önce Media3 `Transformer` tercih edilir.
 - **Uygulama sabitleme / kiosk / Device Owner YOK.** `startLockTask`, `setLockTaskPackages`, `LOCK_TASK` modu, ekran sabitleme, `DevicePolicyManager` kullanılmaz — ne üründe ne testte. Ebeveyn kilidi **uygulama içidir**: PIN + `ParentSession` + `RelockPolicy`. Cihaz seviyesinde kilit kullanıcıyı telefonundan kilitleyebilir ve zaten ADR-0001/0002'de reddedildi. `am start --lock-task` ile test etmek de yasak.
+- **Reklam yok — yapısal, tesadüf değil.** YouTube reklamı **oynatıcıya** enjekte edilir; biz
+  YouTube'un oynatıcısını kullanmıyoruz. `YoutubeProgressiveDashManifestCreator` ham ses/video
+  akışlarını veriyor ve MPD'yi **biz** üretiyoruz (tek `Representation`, yalnız `googlevideo.com`).
+  Bu yüzden reklam engelleyici katman yok, olmasına gerek de yok. **Bozulursa** (bir gün akışlara
+  reklam karışırsa) canary kırmızı olur; sessizce geçmesin diye ticket 25 ile test altına alındı.
 - **Kod kopyalanarak alınır** (ADR-0005). UI ve ek özellikler mevcut istemcilerden kopyalanıp
   uyarlanır: kaynak+lisans başlığı, kullanılmadığımız özellikler silinir, veri modeli bizim
   DTO'ya eşlenir, `docs/ATTRIBUTION.md` güncellenir.
