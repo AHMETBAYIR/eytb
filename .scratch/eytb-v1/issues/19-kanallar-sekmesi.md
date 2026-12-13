@@ -4,6 +4,9 @@
 
 **Blocked by:** 23 (profil — veri modeli), 07 (feed + oynatıcı), 03 (kapı), 22 (video tarihi — "son video 2 gün önce" için)
 
+**Ön çalışma:** `docs/briefs/19.md` — uygulamadan önce oku (dosya haritası, kopyalanacak
+kaynak satırlarıyla, riskler, açık sorular).
+
 **Status:** ready-for-agent
 
 - [ ] Alt navigasyon **beş** sekme: `İzle` · `Kanallar` · `Geçmiş` · `Listeler` · `Ebeveyn`

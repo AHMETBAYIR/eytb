@@ -4,6 +4,9 @@
 
 **Blocked by:** 07 (oynatıcı)
 
+**Ön çalışma:** `docs/briefs/16.md` — uygulamadan önce oku (dosya haritası, kopyalanacak
+kaynak satırlarıyla, riskler, açık sorular).
+
 **Status:** ready-for-agent
 
 **Kısmen yapıldı:** Kısmen: oynatma hızı var — görünür '1×' hapı, 1×→1,25×→1,5×→2×, `setPlaybackSpeed` ile gerçekten uygulanıyor, oturum boyunca korunuyor. Eksik: altyazı aç/kapa + kanal seçimi, 'varsayılan açık' tercihi.

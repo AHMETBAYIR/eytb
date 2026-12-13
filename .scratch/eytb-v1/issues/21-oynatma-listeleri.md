@@ -4,6 +4,9 @@
 
 **Blocked by:** 23 (profil — veri modeli), 03 (kapı), 07 (oynatıcı)
 
+**Ön çalışma:** `docs/briefs/21.md` — uygulamadan önce oku (dosya haritası, kopyalanacak
+kaynak satırlarıyla, riskler, açık sorular).
+
 **Status:** ready-for-agent
 
 - [ ] Liste oluştur / yeniden adlandır / sil; sıralama (yukarı-aşağı) ve öğe silme

@@ -4,6 +4,9 @@
 
 **Blocked by:** 07 (feed)
 
+**Ön çalışma:** `docs/briefs/17.md` — uygulamadan önce oku (dosya haritası, kopyalanacak
+kaynak satırlarıyla, riskler, açık sorular).
+
 **Status:** ready-for-agent
 
 **Kısmen yapıldı:** Kısmen: dinamik renk opt-in anahtarı var (ebeveyn → Görünüm, varsayılan kapalı). Eksik: karanlık mod (sistem/açık/koyu), liste/ızgara, thumbnail kalitesi, veri tasarrufu.

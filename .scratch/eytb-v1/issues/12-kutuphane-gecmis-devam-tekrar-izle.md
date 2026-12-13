@@ -4,6 +4,9 @@
 
 **Blocked by:** 23 (profil — veri modeli), 07 (feed + oynatıcı), 03 (kapı)
 
+**Ön çalışma:** `docs/briefs/12.md` — uygulamadan önce oku (dosya haritası, kopyalanacak
+kaynak satırlarıyla, riskler, açık sorular).
+
 **Status:** ready-for-agent
 
 - [ ] İzleme geçmişi tutulur ve **yalnızca allowlist içindeki** videolardan oluşur

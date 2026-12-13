@@ -4,6 +4,9 @@
 
 **Blocked by:** 23 (profil — veri modeli), 12 (izleme geçmişi + kalıcı konum), 03 (kapı)
 
+**Ön çalışma:** `docs/briefs/20.md` — uygulamadan önce oku (dosya haritası, kopyalanacak
+kaynak satırlarıyla, riskler, açık sorular).
+
 **Status:** ready-for-agent
 
 - [ ] Liste **yalnızca allowlist içindeki** videolardan oluşur; kanal çıkarılınca o kanalın satırları anında görünmez olur
