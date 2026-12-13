@@ -319,6 +319,30 @@ bağlı), `:download/DownloadProgressBoard.kt` (canlı ilerleme tahtası — def
 ilerleme tutmaz), `:download/LibraryRoots.kt` (profil kökü + tek seferlik devralma, ADR-0006),
 `EytbDownloadsEntry` (`İzle` başlığındaki simge).
 
+**Ticket 34 — Yatay ızgara** (başlık + özellik çıkarımı). Tek dosya kopyalandı: sütun kuralı.
+Grid **gövdesi** (`HomeFeedGrid.kt`, 180 satır) kopyalanmadı — Flow'un gövdesi 13 iç import
+(satır planı, `rememberFeedGridPlan`, shorts şeridi, sonsuz kaydırma alt bilgisi, `homeFeedRows`)
+taşıyor; eytb'nin karışık gövdesi (şerit + iki bölüm başlığı + kartlar) zaten var ve tek
+`LazyVerticalGrid` olarak yeniden yazıldı (`app/…/EytbRoot.kt`, `ChildFeed`).
+
+| Kaynak (Flow) | Hedef (eytb) | Satır |
+|---|---|---|
+| `ui/components/FeedGridLayout.kt` | `app/…/ui/flow/ui/components/FeedGridLayout.kt` | 165 → 190 (hedef dosya) |
+| `ui/theme/Dimensions.kt` (`ItemSpacing = 12.dp`) | aynı dosya (`ItemSpacing`) | — |
+| `ui/components/FeedGridPolicy.kt` (`FEED_MAX_AUTO_COLUMNS = 3`) | aynı dosya | — |
+
+Ticket 34'te **kopyalanmayanlar** (gerekçeler hedef dosyanın başlığında): `WindowSizeClass`
+bağımlılığı (600/840 dp eşiği **sayı olarak** alındı, `androidx.window` ağacı `:app`'e
+girmedi), `HomeFeedColumns` (yerine eytb'nin `FeedLayout`'u), `VideoCardStyle` /
+`LocalVideoCardPreferences` / `cardsBleed` / `thumbnailsBleed` (kart stili tercihi ve tam
+genişlik taşan liste yok), `rowWidth` + `listContentPadding` (ızgarayla hizalanması gereken
+ayrı liste satırı yok).
+
+Ticket 34'te **elle yazılanlar**: `LazyGridItemScope.animateMediaListItem()` (Flow'un dosyasında
+ızgara varyantı çıkarılmıştı; aynı üç sayı ızgara alıcısıyla tekrar yazıldı —
+`app/…/shared/FlowInteractionModifiers.kt`), `ChildFeed`'in tek ızgara gövdesi ve tam genişlik
+`span` öğeleri.
+
 ### Lisans sonucu
 
 LibreTube ve Flow **GPL-3.0 (yalnız v3)** olduğu için eytb'nin lisansı **`GPL-3.0`**

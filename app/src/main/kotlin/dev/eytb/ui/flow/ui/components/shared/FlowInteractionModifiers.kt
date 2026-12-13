@@ -14,6 +14,7 @@ import androidx.compose.animation.core.EaseOutCubic
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.lazy.LazyItemScope
+import androidx.compose.foundation.lazy.grid.LazyGridItemScope
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
@@ -100,6 +101,21 @@ fun Modifier.thumbnailGradientOverlay(
     }
 
 fun LazyItemScope.animateMediaListItem(): Modifier =
+    Modifier.animateItem(
+        fadeInSpec = tween(ITEM_FADE_IN_MILLIS, easing = EaseOutCubic),
+        fadeOutSpec = tween(ITEM_FADE_OUT_MILLIS, easing = EaseInCubic),
+        placementSpec = spring(dampingRatio = ITEM_PLACEMENT_DAMPING, stiffness = Spring.StiffnessLow),
+    )
+
+/**
+ * Aynı animasyon, **ızgara** öğesi için (ticket 34).
+ *
+ * Flow'un dosyasında bu varyant çıkarılmıştı, çünkü eytb'de ızgara yoktu; dikey feed artık tek
+ * bir `LazyVerticalGrid` olduğu için aynı üç sayı [LazyGridItemScope] alıcısıyla tekrar
+ * yazılıyor. Ayrı bir `LazyColumn` kalsaydı liste ile ızgara farklı animasyon eğrileri
+ * kullanırdı.
+ */
+fun LazyGridItemScope.animateMediaListItem(): Modifier =
     Modifier.animateItem(
         fadeInSpec = tween(ITEM_FADE_IN_MILLIS, easing = EaseOutCubic),
         fadeOutSpec = tween(ITEM_FADE_OUT_MILLIS, easing = EaseInCubic),

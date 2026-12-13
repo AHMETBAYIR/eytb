@@ -53,8 +53,17 @@ enum class AppTheme {
 }
 
 /**
- * Feed düzeni. **Varsayılan `LIST`** (ticket 17) ve liste **normal istemci yoğunluğunda** —
+ * Feed düzeni. **Varsayılan `LIST`** (ticket 17) ve **normal istemci yoğunluğunda** —
  * çocuk için büyütülmüş dokunma hedefi ya da dev metin yok (spec §"Yoğunluk kuralı").
+ *
+ * **Sütun sayısı** (ticket 34) bu tercihin kendisinde değil, ölçülen genişlikte:
+ * `ui/flow/ui/components/FeedGridLayout.kt` (`feedGridLayoutFor`).
+ *
+ * - `LIST` → **otomatik**: dar/dikey pencerede tek sütun (bugünkü liste), geniş pencerede
+ *   sığdığı kadar sütun (2–3). Ürün sahibinin "yatayda ızgara" isteği varsayılan seçenekte
+ *   teslim olsun diye otomatik dal burada.
+ * - `GRID` → **sabit iki sütun**, her genişlikte (ticket 17'nin cihazda doğrulanmış
+ *   davranışı). Kullanıcı tercihi varsa sabit sütun — Flow'un `columnPreference` dalı.
  */
 enum class FeedLayout {
     LIST,

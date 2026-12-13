@@ -812,12 +812,16 @@ internal fun ParentScreen(container: AppContainer, onLock: () -> Unit, onSelectT
                         },
                     )
 
-                    // **Feed düzeni**: varsayılan liste, **normal istemci yoğunluğu** (spec).
+                    // **Feed düzeni** (ticket 17 → 34): varsayılan otomatik — dikeyde liste,
+                    // yatayda ızgara. Etiket "Otomatik" çünkü sütun sayısı artık **ölçülen
+                    // genişlikten** geliyor (`feedGridLayoutFor`); "Izgara" her genişlikte iki
+                    // sütunu sabitler. **Normal istemci yoğunluğu** (spec).
                     AppearanceChoice(
                         title = "Feed düzeni",
-                        body = "Liste tek sütun; ızgara iki sütun, aynı videolar.",
+                        body = "Otomatik: dikeyde tek sütun, yatayda sığdığı kadar (en fazla üç). " +
+                            "Izgara: her genişlikte iki sütun.",
                         options = listOf(
-                            FeedLayout.LIST to "Liste",
+                            FeedLayout.LIST to "Otomatik",
                             FeedLayout.GRID to "Izgara",
                         ),
                         selected = feedLayout,
