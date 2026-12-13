@@ -14,6 +14,7 @@ import dev.eytb.data.NewPipeContentSource
 import dev.eytb.gate.ChannelSummary
 import dev.eytb.gate.ContentSource
 import dev.eytb.gate.GatedContentSource
+import dev.eytb.gate.ThumbnailQuality
 import dev.eytb.lists.AddOutcome
 import dev.eytb.lists.Playlist
 import dev.eytb.lists.PlaylistId
@@ -245,9 +246,13 @@ class AppContainer(private val context: Context) {
     /**
      * **Kapılı** içerik kaynağı. Ham `NewPipeContentSource` uygulamaya verilmez:
      * tek yol kuralı (ADR-0001). Motor her kararda yeniden kurulur (sınıf KDoc'u).
+     *
+     * Tavan parametresi (ticket 17) **kapının arkasında**: `streamHeightCap()` her oynatmada
+     * okunuyor, `ContentSource` imzası değişmiyor ve tavan yalnız parça **seçimini**
+     * daraltıyor — izin/ret kararı hâlâ `GatedContentSource`'ta (ADR-0001).
      */
     val content: ContentSource =
-        GatedContentSource(NewPipeContentSource(fetcher)) { engine() }
+        GatedContentSource(NewPipeContentSource(fetcher) { streamHeightCap() }) { engine() }
 
     init {
         // Geri yükleme: diske yazılmış dakikalar ve dakika kırpıntısı deftere geri oynatılır.
@@ -856,6 +861,68 @@ class AppContainer(private val context: Context) {
 
     fun saveDynamicColor(enabled: Boolean) {
         store.saveDynamicColor(enabled)
+        bump()
+    }
+
+    // -------------------------------------------------------------------- görünüm (17)
+
+    /**
+     * **Karanlık mod** (ticket 17, D11): `SYSTEM` / `LIGHT` / `DARK`, cihaz başına.
+     * `revision` artırılıyor: `MainActivity` onu okuduğu için tema aynı karede yeniden kurulur
+     * (yeniden başlatma istemez).
+     */
+    fun themeMode(): AppTheme = store.themeMode()
+
+    fun saveThemeMode(mode: AppTheme) {
+        store.saveThemeMode(mode)
+        bump()
+    }
+
+    /** **Feed düzeni**: liste (varsayılan) veya ızgara. */
+    fun feedLayout(): FeedLayout = store.feedLayout()
+
+    fun saveFeedLayout(layout: FeedLayout) {
+        store.saveFeedLayout(layout)
+        bump()
+    }
+
+    /**
+     * **Thumbnail kalitesi**. Yazma `bump()` çağırıyor ama feed'i **yeniden çekmiyor**:
+     * `ChildFeed` artık `revision`'a değil allowlist değerine bağlı (risk R1), yalnız
+     * kartlar yeniden çizilir — yani ağ turu yok, uçak modunda liste silinmez.
+     */
+    fun thumbnailQuality(): ThumbnailQuality = store.thumbnailQuality()
+
+    fun saveThumbnailQuality(quality: ThumbnailQuality) {
+        store.saveThumbnailQuality(quality)
+        bump()
+    }
+
+    /** **Veri tasarrufu** (D12): açıkken oynatma tavanı 480p. Thumbnail'i ezmez. */
+    fun dataSaver(): Boolean = store.dataSaver()
+
+    fun saveDataSaver(enabled: Boolean) {
+        store.saveDataSaver(enabled)
+        bump()
+    }
+
+    /**
+     * Oynatma için video çözünürlük tavanı — `NewPipeContentSource`'a verilen tek değer.
+     *
+     * Sayı `:app`'te: `:app` extractor tiplerini görmez, `TrackSelector` de `:data-extractor`
+     * içinde. İki sabit (`DataSaverMaxHeight`, `DefaultMaxHeight`) tek yerde (`Appearance.kt`)
+     * duruyor ve eşleşmeleri `:app` testinde kilitli.
+     */
+    fun streamHeightCap(): Int = if (store.dataSaver()) DataSaverMaxHeight else DefaultMaxHeight
+
+    /**
+     * Altyazı **varsayılan açık** tercihi (ticket 16). Global anahtar (D9): dil tercihi
+     * profilin kısıtı değil. Oynatıcı her yeni videoda bunu okur.
+     */
+    fun subtitleDefaultOn(): Boolean = store.subtitleDefaultOn()
+
+    fun saveSubtitleDefaultOn(enabled: Boolean) {
+        store.saveSubtitleDefaultOn(enabled)
         bump()
     }
 

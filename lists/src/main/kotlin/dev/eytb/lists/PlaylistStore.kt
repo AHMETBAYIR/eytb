@@ -1,0 +1,59 @@
+package dev.eytb.lists
+
+import dev.eytb.policy.ProfileId
+import dev.eytb.policy.VideoId
+
+/**
+ * Liste kalıcılığı — **arayüz**, SQLite uyarlaması `:app`'te (`SqlitePlaylistStore`).
+ *
+ * Ayrım `:data-index`/`:index-room` ve `WatchStore`/`WatchJournal` çiftlerinin aynısı:
+ * kurallar (dedupe, sıra) burada saf ve testli, SQL orada. `:lists` Android görmediği için
+ * bu arayüzü uygulayan tek sınıf `:app`'te yaşıyor.
+ *
+ * **Her metot profil kimliği alır**, `null` almaz: profil yalıtımı (ADR-0006) sorgunun
+ * içinde `WHERE profile_id = ?` olarak duruyor, çağıranın hatırlamasına bırakılmıyor.
+ */
+interface PlaylistStore {
+
+    /** Profilin listeleri, `position` sırasına göre. */
+    fun playlists(profile: ProfileId): List<Playlist>
+
+    fun playlist(profile: ProfileId, id: PlaylistId): Playlist?
+
+    /** Yeni liste; pozisyon çağıranın verdiği `position` (sonda: `MAX+1`). */
+    fun create(playlist: Playlist)
+
+    fun rename(profile: ProfileId, id: PlaylistId, name: String)
+
+    /** Liste **ve öğeleri** silinir (`ON DELETE CASCADE`). */
+    fun delete(profile: ProfileId, id: PlaylistId)
+
+    /** Listelerin sırasını tek işlemde yazar (ara durumda çift pozisyon görünmesin). */
+    fun reorder(profile: ProfileId, ordered: List<Playlist>)
+
+    /** Bir listenin öğeleri, `position` sırasına göre. */
+    fun items(profile: ProfileId, id: PlaylistId): List<PlaylistItem>
+
+    /**
+     * Satırı yazar. Pozisyon **burada** atanır (`MAX(position)+1`), aynı işlemin içinde:
+     * çağıranın okuduğu liste bayat olabilir.
+     *
+     * `false` = yazılmadı: `(liste, video)` zaten var (`INSERT OR IGNORE`). Bu bir kural
+     * değil, yapısal teklik — asıl karar [PlaylistRules.add]'da.
+     */
+    fun insert(item: PlaylistItem): Boolean
+
+    fun remove(profile: ProfileId, id: PlaylistId, video: VideoId)
+
+    /** Sıra değişikliğini tek işlemde yazar (silme sonrası boşluk kapatma dahil). */
+    fun rewritePositions(profile: ProfileId, id: PlaylistId, items: List<PlaylistItem>)
+
+    /** Profil silme onayının sayısı (ADR-0006: sayıyla söylenir). */
+    fun count(profile: ProfileId): Int
+
+    /** Bütün listeler + öğeleri — profil silinirken. */
+    fun deleteProfile(profile: ProfileId)
+
+    /** "Listeye ekle" yüzeyi: bu video hangi listelerde var? (işaret için) */
+    fun playlistIdsContaining(profile: ProfileId, video: VideoId): Set<PlaylistId>
+}

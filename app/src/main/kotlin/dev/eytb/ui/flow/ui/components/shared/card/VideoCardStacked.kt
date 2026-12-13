@@ -19,10 +19,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
 import dev.eytb.gate.VideoSummary
 import dev.eytb.ui.flow.ui.components.shared.pressScale
 import dev.eytb.ui.flow.ui.components.shared.videoMetadataLine
 import dev.eytb.ui.flow.ui.theme.cardTitle
+import dev.eytb.ui.flow.ui.theme.cardTitleSmall
 
 /*
  * Özellik çıkarımı — ve birebir korunan **geometri**:
@@ -35,6 +37,11 @@ import dev.eytb.ui.flow.ui.theme.cardTitle
  * 12 dp yan iç boşluk (`VideoCardDefaults.Inset`), başlıktan sonra 6 dp
  * (`StackedTextSpacing`), başlık `cardTitle` (16/20) iki satır ellipsis, künye `bodySmall`
  * (12/16) `onSurfaceVariant`.
+ *
+ * `dense` eklendi (ticket 17): Flow'un yoğun kart dalı (`FW VideoCardStacked.kt:139-184`) —
+ * yan iç boşluk `DenseInset`, başlık `cardTitleSmall`, başlık–künye arası 2 dp, künye 1 satır,
+ * thumbnail köşesi `shapes.medium` (12 dp). Izgarada iki kart yan yana sığar; liste görünümü
+ * (varsayılan) **değişmez**.
  */
 @Composable
 internal fun VideoCardStacked(
@@ -47,8 +54,11 @@ internal fun VideoCardStacked(
     contentDescription: String? = null,
     /** Künye satırının sağındaki ek içerik (ticket 21: "listeye ekle"). */
     trailing: (@Composable () -> Unit)? = null,
+    /** Yoğun (ızgara) kart: Flow'un dört sayısı uygulanır. Varsayılan `false`. */
+    dense: Boolean = false,
 ) {
     val interaction = remember { MutableInteractionSource() }
+    val inset = if (dense) VideoCardDefaults.DenseInset else VideoCardDefaults.Inset
 
     Column(
         modifier =
@@ -56,7 +66,7 @@ internal fun VideoCardStacked(
                 .fillMaxWidth()
                 .pressScale(interaction, pressedScale = 0.98f)
                 .clickable(interactionSource = interaction, indication = null, onClick = onClick)
-                .padding(horizontal = VideoCardDefaults.Inset, vertical = VideoCardDefaults.RowVerticalPadding),
+                .padding(horizontal = inset, vertical = VideoCardDefaults.RowVerticalPadding),
     ) {
         VideoCardThumbnail(
             thumbnailUrl = video.thumbnailUrl,
@@ -64,15 +74,22 @@ internal fun VideoCardStacked(
             watchProgress = watchProgress,
             contentDescription = contentDescription,
             modifier = Modifier.fillMaxWidth(),
+            // Yoğun kartta `shapes.medium` (12 dp), listede `shapes.large` (16 dp).
+            cornerRadius = if (dense) 12.dp else 16.dp,
         )
 
         Column(
-            modifier = Modifier.fillMaxWidth().padding(top = VideoCardDefaults.Inset),
-            verticalArrangement = Arrangement.spacedBy(VideoCardDefaults.StackedTextSpacing),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(top = if (dense) VideoCardDefaults.DenseDetailsTopPadding else VideoCardDefaults.Inset),
+            verticalArrangement = Arrangement.spacedBy(
+                if (dense) VideoCardDefaults.DenseTextSpacing else VideoCardDefaults.StackedTextSpacing,
+            ),
         ) {
             Text(
                 text = video.title,
-                style = MaterialTheme.typography.cardTitle,
+                style = if (dense) MaterialTheme.typography.cardTitleSmall else MaterialTheme.typography.cardTitle,
                 color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,

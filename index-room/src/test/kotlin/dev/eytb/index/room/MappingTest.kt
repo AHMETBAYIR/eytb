@@ -16,6 +16,7 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import java.time.Instant
 
 /**
  * Depolama satırı ↔ saf tip dönüşümleri.
@@ -163,6 +164,36 @@ class MappingTest {
             { assertEquals(-1, summary.durationSeconds) },
             { assertNull(summary.isShort) },
             { assertEquals("https://i.ytimg.com/vi/x/default.jpg", summary.thumbnailUrl) },
+            { assertNull(summary.uploadedAt, "tarihsiz satır tarihsiz kalır") },
+        )
+    }
+
+    @Test
+    fun `yayin tarihi epoch saniye olarak yazilir ve geri okunur`() {
+        val an = Instant.parse("2026-12-11T09:30:41Z")
+
+        val entity = summary(uploadedAt = an).toEntity(channel, verified = false, now = 10)
+
+        assertAll(
+            // Saniye çözünürlüğü korunur: aynı günün videoları sıralanabilsin.
+            { assertEquals(an.epochSecond, entity.uploadedAt) },
+            { assertEquals(an, entity.asSearchRow().toSummary().uploadedAt) },
+            // `uploaded_text` / `uploaded_precise` bilinçli olarak yazılmıyor.
+            { assertNull(entity.uploadedText) },
+            { assertFalse(entity.uploadedPrecise) },
+        )
+    }
+
+    @Test
+    fun `tarihsiz ozet eski satir gibi null yazar`() {
+        // Kanal akışı tarih vermezse satır bugünküyle aynı kalır: eski satırlar geçerli,
+        // sıralamada sonda (SQLite `DESC`'te NULL'lar sonda).
+        val entity = summary().toEntity(channel, verified = false, now = 10)
+
+        assertAll(
+            { assertNull(entity.uploadedAt) },
+            // `uploaded_at` NULL olan satır aramada tarihsiz özet verir → künye tarihsiz.
+            { assertNull(entity.asSearchRow().toSummary().uploadedAt) },
         )
     }
 
@@ -200,12 +231,28 @@ class MappingTest {
         )
     }
 
-    private fun summary(durationSeconds: Long = 300, isShort: Boolean? = null) = VideoSummary(
+    /** Satırın arama sorgusundan döneceği hâli: `video` → `SearchRow` izdüşümü. */
+    private fun VideoEntity.asSearchRow() = SearchRow(
+        videoId = videoId,
+        channelId = channelId,
+        title = title,
+        durationSeconds = durationSeconds,
+        thumbnailUrl = thumbnailUrl,
+        isShort = isShort,
+        uploadedAt = uploadedAt,
+    )
+
+    private fun summary(
+        durationSeconds: Long = 300,
+        isShort: Boolean? = null,
+        uploadedAt: Instant? = null,
+    ) = VideoSummary(
         videoId = VideoId("dQw4w9WgXcQ"),
         channelId = channel,
         title = "Kılıç Ustası",
         durationSeconds = durationSeconds,
         thumbnailUrl = null,
         isShort = isShort,
+        uploadedAt = uploadedAt,
     )
 }

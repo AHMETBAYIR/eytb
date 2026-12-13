@@ -20,6 +20,9 @@ data class SearchRow(
     val thumbnailUrl: String?,
     @ColumnInfo(name = "is_short")
     val isShort: Boolean?,
+    /** Epoch saniye; `NULL` = kaynak tarih vermedi. */
+    @ColumnInfo(name = "uploaded_at")
+    val uploadedAt: Long? = null,
 )
 
 /**
@@ -49,7 +52,8 @@ interface IndexDao {
      */
     @Query(
         """
-        SELECT v.video_id, v.channel_id, v.title, v.duration_s, v.thumbnail_url, v.is_short
+        SELECT v.video_id, v.channel_id, v.title, v.duration_s, v.thumbnail_url, v.is_short,
+               v.uploaded_at
         FROM video_fts
         JOIN video AS v ON v.id = video_fts.rowid
         WHERE video_fts MATCH :matchQuery

@@ -152,6 +152,27 @@ Ticket 30 notu: `PlayerControlsAutoHideEffects.kt`, `FlowSectionHeader.kt`, `Flo
 kopyalanmadı: ikisi de Flow'un `EnhancedPlayerManager` singleton'ına, PiP/ambient/360 yüzeyine
 ve mini-player navigasyonuna bağlı (bkz. `docs/handoff/30-wiring.md`).
 
+**Ticket 16 — Altyazı (veri yolu + seçim kuralları)** (aynı politika: başlık + özellik
+çıkarımı + veri modeli eşlemesi; kaynak commit `1ee128f`). Filtre: hiçbiri izin verilmeyen bir
+videoya yeni yol açmıyor — hepsi **kapıdan geçmiş tek videonun içindeki** parça seçimi.
+
+| Kaynak (Flow) | Hedef (eytb) | Satır |
+|---|---|---|
+| `player/media/MediaLoader.kt` (468-545 `mergeSubtitleSourcesIfNeeded`) | `:playback/SubtitleSources.kt` | 171 |
+| `player/media/MediaLoader.kt` (547-576 `SubtitleLoadErrorHandlingPolicy`) | `:playback/SubtitleSources.kt` (aynı dosya) | — |
+| `player/stream/CaptionTrackResolver.kt` (153-183 `bestMatch`, `baseLanguage`) | `app/…/PlayerSubtitleChoice.kt` | 74 |
+
+Ticket 16'da **kopyalanmayanlar**: `CaptionTrackResolver.resolveTracklist()` +
+`ResolvedCaption`/`CaptionFormat` (Flow InnerTube yanıtını doğrudan okuyor; bizde yanıt
+extractor'da kalıyor — kopyalamak ikinci bir veri modeli doğururdu, ADR-0005 kural 2);
+`timedTextUrl()` (`fmt=` parametresini extractor kuruyor); `Srv3SubtitleParser` + 
+`FlowSubtitleDecoderFactory` (yalnız `fmt=srv3` için; Media3'ün `TtmlParser`'ı var);
+`SubtitleTimingCard` (gecikme), `SubtitleCustomizer`/`SubtitleStyle` (stil),
+`LocalSubtitleFiles` (yerel dosya), `SubtitleSelection` (URL ile seçim — bizde URL denetleyiciye
+hiç gitmiyor). Ticket 16'da **elle yazılanlar**: `:gate.SubtitleTrack` DTO'su,
+`:data-extractor/Subtitles.kt` (mime beyaz listesi + benzersiz kimlik; hiçbir istemcide
+karşılığı yok), `subtitle_default_on` tercihi ve `Tracks` → seçim eşlemesi.
+
 **Ticket 21 — Listeler sekmesi** (aynı politikayla kopyalandı: başlık + özellik çıkarımı +
 veri modeli eşlemesi). Kaynak commit `1ee128f`.
 
@@ -193,6 +214,38 @@ M3 Expressive küçük ölçüler ve `motionScheme` — gerekçeleri hedef dosya
 Tazelik şeridinin kendisi (`FreshnessStrip`) **elle yazıldı**: NewPipe'ın sürümü bir View +
 `fragment_feed.xml`; bizim şerit tek satır metin + "Yenile", yani kopyalanacak bir gövde yok.
 Yaş etiketi `:gate/UploadedAtText.kt`'ten geliyor (ticket 22), ikinci bir biçim yazılmadı.
+
+**Ticket 17 — Görünüm (karanlık mod, liste/ızgara, thumbnail kalitesi, veri tasarrufu)**
+(başlık + özellik çıkarımı; kaynak commit `1ee128f`). ADR-0005 filtresi: hiçbiri izin
+verilmeyen bir videoya **yeni yol açmıyor** — thumbnail eşlemesi kapıdan gelen URL'nin yol
+parçasını değiştiriyor (URL `videoId`'den **kurulmuyor**), ızgara yalnız aynı kartları ikiye
+bölüyor, veri tasarrufu parça seçimini **daraltıyor** (480p).
+
+| Kaynak (Flow) | Hedef (eytb) | Satır |
+|---|---|---|
+| `data/local/ThumbnailQuality.kt` (enum + `fromName`) | `:gate/ThumbnailTiers.kt` | 154 |
+| `data/images/ThumbnailTierPolicy.kt` (tier adları, kare boyutları, `thumbnailNames` yedek zinciri) | `:gate/ThumbnailTiers.kt` (aynı dosya) | — |
+| `ui/theme/Theme.kt` (246-260 `resolveFlowThemeSlot`, fikir) | `app/…/Appearance.kt` (`AppTheme.isDark`) | 90 |
+
+Ticket 17'de **kopyalanmayanlar** (gerekçeleri hedef dosyaların başlıklarında):
+`YouTubeThumbnail.kt` + `DrawnSizeImageInterceptor.kt` (URL'yi `videoId`'den kuruyor — kaptan
+geçmeyen ikinci bir adres yüzeyi, ADR-0001); `ThumbnailTierPolicy.pick(...)` (çizilen boyutu
+ölçmek Coil gerektiriyor, bizde görsel yükleyici bağımlılığı yok), `ThumbnailQuality.OFF`,
+`effective(isWifi, …)` (bizde ağ tipi ayrımı yok); `FeedGridLayout.kt` (beş bağımlılık ağacı:
+`WindowSizeClass`, kart stili/yoğunluğu, boyutlar — bizim ihtiyacımız sabit iki sütun);
+Flow'un 26 paletli katalogu, `AMOLED`, `CustomTheme`, `systemLightThemeMode`/`systemDarkThemeMode`
+eksenleri. `VideoCardStacked`/`MediaVideoCard`/`VideoCardThumbnail` kopyalarına yoğun kart dalı
+**eklendi** (aynı dosyalar, yeni satır sayıları yukarıdaki tablolarda güncellenmedi — ayrı iş).
+
+Ticket 17'de **elle yazılanlar**: `AppTheme`/`FeedLayout` (Flow'da karşılığı `ThemeMode`
+kataloğu; bizde iki değerli eksen), `ParentStore` anahtarları, `ParentScreen` görünüm kartı ve
+`DebugBridge`'in `appearance` bloğu.
+
+Ticket 17'de **cihazda ölçülen bir düzeltme**: YouTube her video için her thumbnail boyutunu
+üretmiyor (2005 tarihli bir videoda `hq720`, `maxresdefault` ve `sddefault` **404**, `hqdefault`
+ve `mqdefault` 200). Flow'un `thumbnailNames` yedek zinciri bu yüzden kopyalandı
+(`urlCandidates` = `[istenen, hqdefault]`): aksi hâlde varsayılan "yüksek" seviyesi eski
+videoların thumbnail'ini boş bırakırdı.
 
 ### Lisans sonucu
 

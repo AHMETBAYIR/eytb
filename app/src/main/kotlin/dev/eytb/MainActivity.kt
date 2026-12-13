@@ -1,21 +1,31 @@
 package dev.eytb
 
 import android.Manifest
+import android.app.Activity
 import android.content.pm.PackageManager
+import android.graphics.drawable.ColorDrawable
 import android.os.Build
 import android.os.Bundle
+import android.view.View
+import android.view.WindowInsetsController
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalContext
 
 /**
  * Tek etkinlik, dört durak (bkz. [EytbRoot]).
@@ -70,16 +80,63 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            // Sürümü oku: ebeveyn "Görünüm" anahtarını çevirdiğinde tema yeniden kurulur.
+            // **Görünüm** (ticket 17): sürümü oku ki ebeveyn bir ayarı yazdığında tema,
+            // düzen ve thumbnail kalitesi **aynı karede** yeniden kurulsun (yeniden
+            // başlatma istemez). `SYSTEM` sistemin gece modunu izler.
             container.revision
-            EytbTheme(dynamicColor = container.dynamicColor()) {
-                Surface(modifier = Modifier.fillMaxSize()) {
-                    EytbRoot(
-                        container = container,
-                        onPinScreenVisible = { pinVisible = it },
-                    )
+            val theme = container.themeMode()
+            val dark = theme.isDark(isSystemInDarkTheme())
+
+            CompositionLocalProvider(LocalThumbnailQuality provides container.thumbnailQuality()) {
+                EytbTheme(theme = theme, dynamicColor = container.dynamicColor()) {
+                    KeepSystemBarsInverted(dark = dark)
+
+                    Surface(modifier = Modifier.fillMaxSize()) {
+                        EytbRoot(
+                            container = container,
+                            onPinScreenVisible = { pinVisible = it },
+                        )
+                    }
                 }
             }
+        }
+    }
+}
+
+/**
+ * Pencere arka planı + sistem çubuğu ikonları temayı izler (ticket 17, risk R3).
+ *
+ * Neden gerekli: platform teması `android:Theme.Material.Light.NoActionBar`
+ * (`res/values/themes.xml`), `enableEdgeToEdge` yok ve çubuk görünümü hiç ayarlanmıyordu.
+ * Koyu içerik + açık pencere arka planı = **soğuk açılışta beyaz kare** ve açık temaya göre
+ * çizilmiş durum çubuğu ikonları (koyu zeminde kaybolur).
+ *
+ * Desen `EytbPlayerScreen`'deki `KeepScreenOnImmersive`'den: düz platform API'leri,
+ * `WindowCompat` için yeni bağımlılık **gerekmiyor** (repo çizgisi: eytb'ye yardımcı
+ * kütüphane eklenmez). Pencere arka planı da boyanıyor: `Surface` çizilene kadar görünen
+ * şey odur.
+ */
+@Composable
+private fun KeepSystemBarsInverted(dark: Boolean) {
+    val background = MaterialTheme.colorScheme.background
+    val window = (LocalContext.current as? Activity)?.window
+
+    LaunchedEffect(dark, background, window) {
+        if (window == null) return@LaunchedEffect
+        window.setBackgroundDrawable(ColorDrawable(background.toArgb()))
+
+        // Açık zeminde **koyu** ikon (LIGHT_* bayrakları "zemin açık" demek), koyu zeminde
+        // bayrak yok = açık ikon. Bayrak adı tersine okunuyor; karıştırmamak için tek satır.
+        val lightIcons = !dark
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            window.insetsController?.setSystemBarsAppearance(
+                if (lightIcons) WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS else 0,
+                WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS,
+            )
+        } else {
+            @Suppress("DEPRECATION")
+            window.decorView.systemUiVisibility =
+                if (lightIcons) View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR else 0
         }
     }
 }

@@ -140,9 +140,71 @@ class DebugBridge : BroadcastReceiver() {
                         respond(context, container, dump(container, note = "window=$st-$en ok=$ok"))
                     }
                 }
+                // **Görünüm** (ticket 17). `--es theme system|light|dark`,
+                // `--es layout list|grid`, `--es thumb low|medium|high`, `--es datasaver on|off`.
+                // Verilmeyen alan değişmez; dönen `dump` yazılanı gösterir.
+                //
+                // Neden köprüde: dört tercih de ebeveyn ekranında ve cihazdaki PIN bilinmiyor.
+                // Yön bilinçli — bu op **içerik izni vermiyor**: tema/düzen/thumbnail/veri
+                // tasarrufu yalnız görüntü ve parça seçimini **daraltıyor** (480p tavanı),
+                // kapıya dokunmuyor (ADR-0001). `budget`/`subtitles` op'larıyla aynı sınıf.
+                "appearance" -> {
+                    val theme = intent.getStringExtra("theme")?.uppercase()
+                    val layout = intent.getStringExtra("layout")?.uppercase()
+                    val thumb = intent.getStringExtra("thumb")?.uppercase()
+                    val saver = intent.getStringExtra("datasaver")?.lowercase()?.let {
+                        when (it) {
+                            "on", "true", "1" -> true
+                            "off", "false", "0" -> false
+                            else -> null
+                        }
+                    }
+                    if (theme == null && layout == null && thumb == null && saver == null) {
+                        respond(
+                            context,
+                            container,
+                            "{\"error\":\"theme|layout|thumb|datasaver eksik\"}",
+                        )
+                    } else {
+                        theme?.let { container.saveThemeMode(dev.eytb.AppTheme.fromName(it)) }
+                        layout?.let { container.saveFeedLayout(dev.eytb.FeedLayout.fromName(it)) }
+                        thumb?.let {
+                            container.saveThumbnailQuality(dev.eytb.gate.ThumbnailQuality.fromName(it))
+                        }
+                        saver?.let { container.saveDataSaver(it) }
+                        respond(
+                            context,
+                            container,
+                            dump(
+                                container,
+                                note = "appearance theme=$theme layout=$layout thumb=$thumb saver=$saver",
+                            ),
+                        )
+                    }
+                }
                 "flush" -> {
                     container.flushBudget("debug")
                     respond(context, container, dump(container, note = "flushed"))
+                }
+                // **Altyazı varsayılanı** (ticket 16). `--es value on|off`.
+                //
+                // Neden köprüde: tercih ebeveyn ekranında ve cihazdaki PIN bilinmiyor. Yön
+                // bilinçli — bu op yalnız bir **görünüm/tercih** bayrağını çeviriyor; içerik
+                // izni vermiyor, kapıya dokunmuyor (ADR-0001). `budget`/`cap` op'larıyla aynı
+                // sınıf: test edilebilirlik için var, üründe yüzeyi yok.
+                "subtitles" -> {
+                    val value = intent.getStringExtra("value")?.lowercase()
+                    val on = when (value) {
+                        "on", "true", "1" -> true
+                        "off", "false", "0" -> false
+                        else -> null
+                    }
+                    if (on == null) {
+                        respond(context, container, "{\"error\":\"value on|off olmalı\"}")
+                    } else {
+                        container.saveSubtitleDefaultOn(on)
+                        respond(context, container, dump(container, note = "subtitles.defaultOn=$on"))
+                    }
                 }
                 // **Feed ziyareti damgası** (ticket 13). `--es value <ISO-8601>` ya da `-`.
                 //
@@ -440,9 +502,20 @@ class DebugBridge : BroadcastReceiver() {
                     ordered.joinToString(",") {
                         "\"${esc(dev.eytb.gate.uploadedAtText(it.uploadedAt, now) ?: "-")}\""
                     } +
-                    "]",
+                    "],",
             )
-            append("}}")
+            // **Thumbnail URL biçimi** (ticket 17 risk R2): extractor'ın gerçekten verdiği
+            // adres + üç kalite seviyesinin ürettiği adres. Kalite eşlemesi tutmuyorsa
+            // (tanınmayan host/biçim) üç değer **aynı** kalır ve bu satır bunu gösterir —
+            // yani "ayar sessizce hiçbir şey yapmıyor" iddiası ölçülebilir olur.
+            val sample = ordered.firstOrNull()?.thumbnailUrl
+            append("\"thumbnail\":{")
+            append("\"raw\":\"${esc(sample ?: "-")}\",")
+            append("\"low\":\"${esc(dev.eytb.gate.ThumbnailTiers.urlFor(sample, dev.eytb.gate.ThumbnailQuality.LOW) ?: "-")}\",")
+            append("\"medium\":\"${esc(dev.eytb.gate.ThumbnailTiers.urlFor(sample, dev.eytb.gate.ThumbnailQuality.MEDIUM) ?: "-")}\",")
+            append("\"high\":\"${esc(dev.eytb.gate.ThumbnailTiers.urlFor(sample, dev.eytb.gate.ThumbnailQuality.HIGH) ?: "-")}\"")
+            // Üç kapanış: `thumbnail`, `feed`, kök nesne.
+            append("}}}")
         }
     }
 
@@ -549,6 +622,21 @@ class DebugBridge : BroadcastReceiver() {
             else append("{\"start\":\"${window.start}\",\"end\":\"${window.end}\"}")
             append("},")
             append("\"feedVisit\":\"${container.lastFeedVisit() ?: "-"}\",")
+            // **Görünüm tercihleri** (ticket 17): dört anahtar + oynatmaya uygulanan tavan.
+            // Ekrandaki seçim ile depodaki değerin aynı olduğunun sayısal kanıtı buradan
+            // alınıyor; `cap` veri tasarrufu anahtarının **gerçekten** 480'e indiğini gösterir.
+            append("\"appearance\":{")
+            append("\"theme\":\"${container.themeMode().name}\",")
+            append("\"layout\":\"${container.feedLayout().name}\",")
+            append("\"thumb\":\"${container.thumbnailQuality().name}\",")
+            append("\"dataSaver\":${container.dataSaver()},")
+            append("\"cap\":${container.streamHeightCap()}")
+            append("},")
+            // **Altyazı tercihi** (ticket 16): global anahtar (D9). Ekranda görülen anahtarla
+            // depodaki değerin aynı olduğunun sayısal kanıtı buradan alınıyor.
+            append("\"subtitles\":{")
+            append("\"defaultOn\":${container.subtitleDefaultOn()}")
+            append("},")
             append("\"clock\":{")
             append("\"trusted\":\"${container.clock.tick().instant}\",")
             append("\"anchorBoot\":${container.clock.anchor().bootCount}")

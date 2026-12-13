@@ -63,7 +63,10 @@ reddetti), iki satır başlık.
 
 **Karar:** Media3 `PlayerView` + `MediaController`; çift dokunma ±10 sn; kontrol paneli
 3 saniyede kaybolur; **oynatma hızı VAR** (ürün sahibi istedi — istemcilerdeki gibi,
-oynatıcıdan tek dokunuşla erişilir), kalite seçimi ve altyazı v1'de menüde yok.
+oynatıcıdan tek dokunuşla erişilir). **Altyazı da VAR** (ticket 16 · D9): varsayılan
+**kapalı**, tek dokunuşla açılır, parça seçimi Flow'un `Oynatıcı Ayarları` sayfasında;
+"varsayılan açık" tercihi ebeveyn → Görünüm. Kalite menüsü ticket 28/30 ile geldi ama
+**tek satır** (oynatıcı tek `Representation` taşıyor).
 
 **Gerekçe:** Sentiment raporunun en net bulgusu — kullanıcılar "reklamsız" diye övmüyor,
 **"hiç fark etmiyorum"** diye övüyor. Bizim kapımız tap ile oynatma arasına bir karar
@@ -182,7 +185,8 @@ Ama ekran kötü görünüyorsa çocuk için kötü görünüyor — düzeltilec
 **Hata** | Ortada kart: tek cümle + tek düğme ("Tekrar dene"). Ham hata metni yok |
 **Ret** | Aynı kart ama düğme "Tamam"; gerekçe `DenyReason` → Türkçe cümle (§4 tablosu) |
 **Kaldırılacak** | `"kaynak: DASH …"` tanı metni. Serbest duran "Geri"/"Yenile" düğmeleri. Varsayılan ExoPlayer kontrolü |
-**Yapılmayacak** | Kalite/altyazı menüsü (v1'de yok), jest katmanı (parlaklık/ses kaydırma), PiP, **otomatik** kuyruk (feed/ilgili video zinciri). **Hız var** — tek dokunuş, alt bar üstünde. **Liste kuyruğu var** (ticket 21): yalnız elle başlatılır, üst barda "listeye ekle" düğmesi, atlanan öğe için bloklamayan "atlandı" şeridi |
+**Yapılmayacak** | PiP, **otomatik** kuyruk (feed/ilgili video zinciri), reklam engelleyici katman (reklam zaten oynatıcıya enjekte edilmiyor — AGENTS) |
+**Yapıldı (sonradan)** | **Hız** — tek dokunuş, alt bar üstünde (ticket 16/30) · **kalite + altyazı menüsü** — Flow'un `Oynatıcı Ayarları` kopyası (ticket 30; altyazı veri yolu ticket 16) · **jest katmanı** — dikey parlaklık/ses, yatay sar (ticket 30) · **liste kuyruğu** — yalnız elle başlatılır, üst barda "listeye ekle", atlanan öğe için bloklamayan "atlandı" şeridi (ticket 21) · **ekran açık** — yalnız oynarken/tamponlarken (ticket 16)
 
 ### Nasıl
 

@@ -23,11 +23,23 @@ object VideoCardDefaults {
     /** The card's side inset, and the gap between its thumbnail and text. */
     val Inset: Dp = 12.dp
 
+    /**
+     * A **dense** (grid) card's side inset: two of them make the 8 dp gap between thumbnails
+     * (`FW MediaVideoCard.kt:37`) — kopyalandı, sayı Flow'dan.
+     */
+    val DenseInset: Dp = 4.dp
+
     /** The gap above and below a card's content — Flow's 8 dp row rhythm. */
     val RowVerticalPadding: Dp = 8.dp
 
     /** The gap between a stacked card's title and the line under it. */
     val StackedTextSpacing: Dp = 6.dp
+
+    /** Yoğun kartta başlık–künye arası: `FW VideoCardStacked.kt` `DenseTextSpacing`. */
+    val DenseTextSpacing: Dp = 2.dp
+
+    /** Yoğun kartta künyenin üstündeki boşluk: `FW VideoCardStacked.kt` `DenseDetailsTopPadding`. */
+    val DenseDetailsTopPadding: Dp = 6.dp
 }
 
 /**
@@ -46,6 +58,11 @@ object VideoCardDefaults {
  * `trailing` eklendi (ticket 21): akışta "listeye ekle" için **görünür** bir yol gerekiyor
  * ve künye satırını çizen tek yer bu kart. Varsayılanı `null`, yani diğer çağrı yerleri
  * değişmiyor.
+ *
+ * `dense` eklendi (ticket 17): ızgara düzeni iki sütuna sığsın diye Flow'un yoğun kartı —
+ * yan iç boşluk 12→4 dp, başlık `cardTitleSmall`, künye 1 satır, thumbnail köşesi 12 dp.
+ * Varsayılan `false` = bugünkü liste görünümü; kararı çağıran veriyor (`EytbRoot`),
+ * kart kendi kendine "hangi düzen" sorusunu sormuyor.
  */
 @Composable
 fun MediaVideoCard(
@@ -57,6 +74,7 @@ fun MediaVideoCard(
     contentDescription: String? = null,
     uploadedLabel: String? = null,
     trailing: (@Composable () -> Unit)? = null,
+    dense: Boolean = false,
 ) {
     VideoCardStacked(
         video = video,
@@ -67,5 +85,6 @@ fun MediaVideoCard(
         modifier = modifier,
         contentDescription = contentDescription,
         trailing = trailing,
+        dense = dense,
     )
 }

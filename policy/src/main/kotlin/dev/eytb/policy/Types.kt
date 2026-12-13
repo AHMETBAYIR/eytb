@@ -49,6 +49,21 @@ class AllowList(channelIds: Set<ChannelId>) {
 
     fun contains(channel: ChannelId): Boolean = ids.contains(channel)
 
+    /** Üyeler — sıralama çağıranın işi; küme kopyası döner. */
+    fun ids(): Set<ChannelId> = ids
+
+    /**
+     * Değer eşitliği: iki allowlist aynı kimlikleri taşıyorsa aynıdır.
+     *
+     * Bir `Profile` veri sınıfı olduğu için bu şart: referans eşitliğiyle iki eşit profil
+     * "farklı" görünür ve testler/karşılaştırmalar yanlış tarafa düşer.
+     */
+    override fun equals(other: Any?): Boolean = other is AllowList && other.ids == ids
+
+    override fun hashCode(): Int = ids.hashCode()
+
+    override fun toString(): String = "AllowList(${ids.size} kanal)"
+
     companion object {
         val EMPTY = AllowList(emptySet())
     }

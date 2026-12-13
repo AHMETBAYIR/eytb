@@ -5,7 +5,10 @@ import dev.eytb.policy.BudgetLedger
 import dev.eytb.policy.ChannelId
 import dev.eytb.policy.Minutes
 import dev.eytb.policy.PolicyEngine
-import dev.eytb.policy.Schedule
+import dev.eytb.policy.Profile
+import dev.eytb.policy.ProfileId
+import dev.eytb.policy.TimeOfDay
+import dev.eytb.policy.Window
 import dev.eytb.policy.TrustedClock
 import dev.eytb.policy.VideoId
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -39,9 +42,14 @@ class GatedContentSourceProviderTest {
             elapsedNow = { Duration.ZERO },
         )
         return PolicyEngine(
-            allowList = if (izinli) AllowList(setOf(kanal)) else AllowList.EMPTY,
-            schedule = Schedule.everyDay(6, 0, 23, 59),
-            budget = Minutes(120),
+            profile = Profile(
+                id = ProfileId.DEFAULT,
+                name = "Çocuk",
+                position = 0,
+                allowList = if (izinli) AllowList(setOf(kanal)) else AllowList.EMPTY,
+                budget = Minutes(120),
+                window = Window(TimeOfDay(6, 0), TimeOfDay(23, 59)),
+            ),
             ledger = BudgetLedger(),
             clock = clock,
         )

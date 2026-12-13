@@ -69,6 +69,29 @@ class TrackSelectorTest {
     }
 
     @Test
+    fun `veri tasarrufu tavaninda 480p secilir`() {
+        // Ticket 17 (D12): veri tasarrufu açıkken tavan 480p. Aynı liste, iki farklı tavan —
+        // kural tavandan bağımsız çalışıyor, tavan yalnız sınırı taşıyor.
+        val index = TrackSelector.pickVideoIndex(video, maxHeight = 480)
+
+        assertEquals(4, index)                                   // itag 135, 480p
+        assertEquals(480, video[index!!].height)
+    }
+
+    @Test
+    fun `veri tasarrufu tavaninin altinda aday yoksa en kucugu secilir`() {
+        val onlyHd = listOf(
+            Candidate(itag = 136, codec = "avc1.4d401f", height = 720, bitrate = 2_000_000),
+            Candidate(itag = 137, codec = "avc1.640028", height = 1080, bitrate = 4_000_000),
+        )
+
+        val index = TrackSelector.pickVideoIndex(onlyHd, maxHeight = 480)
+
+        assertEquals(0, index)
+        assertEquals(720, onlyHd[index!!].height)
+    }
+
+    @Test
     fun `bos liste icin secim yok`() {
         assertNull(TrackSelector.pickVideoIndex(emptyList()))
         assertNull(TrackSelector.pickAudioIndex(emptyList()))

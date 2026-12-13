@@ -66,8 +66,8 @@ data class PalettePair(
  * Flow Desktop's `expandPalette`: the container ladder blends the text colour into the surface, so
  * each step always stands apart from the surface and the background whatever the palette's tint.
  *
- * Özellik çıkarımı: `AMOLED` varyantı ve sabit siyah merdiveni kaldırıldı (eytb v1'de karanlık
- * mod yok).
+ * Özellik çıkarımı: `AMOLED` varyantı ve sabit siyah merdiveni kaldırıldı (eytb'de tek
+ * karanlık merdiven var; `AMOLED` ayrı bir ürün kararı).
  */
 fun PaletteSeed.expand(variant: ThemeVariant): PaletteColors {
     val dark = variant == ThemeVariant.DARK

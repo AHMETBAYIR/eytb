@@ -14,7 +14,7 @@ class BudgetLedgerConcurrencyTest {
     @Test
     fun `es zamanli yazmalar kaybolmaz`() {
         val ledger = BudgetLedger()
-        val cycle = Instant.parse("2026-12-14T20:00:00Z")
+        val cycle = BudgetKey(ProfileId.DEFAULT, Instant.parse("2026-12-14T20:00:00Z"))
 
         val threads = 4
         val perThread = 500
@@ -36,7 +36,7 @@ class BudgetLedgerConcurrencyTest {
     @Test
     fun `okuma ve yazma ayni anda guvenli`() {
         val ledger = BudgetLedger()
-        val cycle = Instant.parse("2026-12-14T20:00:00Z")
+        val cycle = BudgetKey(ProfileId.DEFAULT, Instant.parse("2026-12-14T20:00:00Z"))
         val errors = java.util.concurrent.atomic.AtomicInteger(0)
 
         val writer = Thread { repeat(2000) { ledger.record(cycle, Minutes(1)) } }

@@ -8,15 +8,17 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyItemScope
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items as gridItems
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.CircularProgressIndicator
@@ -59,6 +61,15 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 private const val TAG = "EytbUi"
+
+/** Izgara düzeninde sütun sayısı (ticket 17).
+ *
+ * Sabit iki sütun bilinçli: Flow sütun sayısını `androidx.window.WindowSizeClass` + kart
+ * stili + yoğunluk tercihlerinden türetiyor (`FeedGridLayout.kt`), yani beş bağımlılık ağacı.
+ * Hedef telefon; iki sütun 6–15 yaş için normal istemci yoğunluğu (ürün kararı: çocuk için
+ * büyütülmüş hedef yok). Tablet için sütun türetmek ayrı bir iş.
+ */
+private const val GRID_COLUMNS = 2
 
 /**
  * Feed sayfasının kanal başına istediği video sayısı — tek yerde (ticket 13).
@@ -401,6 +412,14 @@ private fun ChildFlow(
  * Görsel dil üslup D: tam genişlikte 16:9 thumbnail (12 dp yan boşluk, 16 dp köşe),
  * iki satır başlık, `kanal`, süre rozeti ve izleme ilerlemesi — kart bileşeni Flow'dan
  * kopyalandı (`ui/flow/.../card/MediaVideoCard.kt`). Avatar ve görüntüleme yok.
+ *
+ * ## "Yeni videolar" bölümü (ticket 13)
+ *
+ * Liste **tek zaman eksenine** oturur (`chronological`) ve **son ziyaret** damgasına göre
+ * bölünür (`feedSections`): son ziyaretten sonra yayınlananlar "Yeni videolar" başlığının
+ * altında, geri kalanı "Önceki videolar" altında. Kural `:gate`'te, çünkü orada emülatörsüz
+ * test ediliyor; burada yalnız çizim var. Yaş etiketi de tek yerden (`uploadedAtText`,
+ * ticket 22) — "12 dk önce" metninin ikinci bir biçimi **yok**.
  */
 @Composable
 private fun ChildFeed(
@@ -445,9 +464,21 @@ private fun ChildFeed(
     }
 
     val listState = rememberLazyListState()
+    val gridState = rememberLazyGridState()
     val scope = rememberCoroutineScope()
 
-    LaunchedEffect(revision, refresh) {
+    // **Görünüm** (ticket 17): liste (varsayılan) veya ızgara. `container.revision` bu
+    // bileşende okunduğu için ebeveyn düzeni değiştirdiği anda yeniden çizilir.
+    val feedLayout = container.feedLayout()
+    val grid = feedLayout == FeedLayout.GRID
+
+    // Tazeleme anahtarı **allowlist değeri**, `revision` değil (ticket 17 risk R1):
+    // görünüm yazmaları da `revision`'ı artırıyor, ve `revision` anahtar olsaydı her tema/
+    // thumbnail/veri tasarrufu değişikliği bir **ağ turu** demek olurdu — çevrimdışıyken
+    // liste silinip "Ağ ya da kaynak hatası" yazardı. `channels` `remember(revision)`
+    // içinden geliyor ama eşit listeler `equals` ile aynı sayılıyor: allowlist değişince
+    // tazelenir, yalnız görünüm değişince tazelenmez.
+    LaunchedEffect(channels, refresh) {
         error = null
         denyReason = null
 
@@ -552,35 +583,86 @@ private fun ChildFeed(
                 // Listeyi **saran** Box: "Yeni videolar" düğmesi listenin üstünde yüzsün,
                 // kaydırmayla birlikte kaymasın (Flow `HomeFeedBody`: aynı katman).
                 else -> Box(modifier = Modifier.fillMaxSize()) {
-                    LazyColumn(
-                        state = listState,
-                        modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(bottom = 8.dp),
-                    ) {
-                        // **Tekrar izle** — feed'in **üstünde**, ilk kartın üstünde (ticket 12).
-                        // Otomatik oynatmanın yerine geçen tek şey bu: geriye bakar, sıradaki
-                        // videoyu üretmez (ADR-0001).
-                        item(key = "continue-watching") {
-                            ContinueWatchingShelf(
-                                rows = watchShelf,
-                                channelName = { id -> container.channelName(id) },
-                                onOpen = onOpenVideo,
-                            )
-                        }
+                    if (grid) {
+                        // **Izgara** (ticket 17): iki sütun, Flow'un yoğun kartı (`dense`).
+                        // Bölüm başlıkları ve "Tekrar izle" şeridi tam genişlik (`maxLineSpan`):
+                        // bölümleme listeyle **aynı** kalır, yalnız kartlar daralır.
+                        LazyVerticalGrid(
+                            state = gridState,
+                            columns = GridCells.Fixed(GRID_COLUMNS),
+                            modifier = Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(bottom = 8.dp),
+                        ) {
+                            item(key = "continue-watching", span = { GridItemSpan(maxLineSpan) }) {
+                                ContinueWatchingShelf(
+                                    rows = watchShelf,
+                                    channelName = { id -> container.channelName(id) },
+                                    onOpen = onOpenVideo,
+                                )
+                            }
 
-                        // **Yeni videolar** bölümü (ticket 13). Grubu olmayan bir listeye
-                        // başlık yazılmaz: tek bölümün etiketi gürültü olurdu.
-                        if (sections.newVideos.isNotEmpty()) {
-                            item(key = "section-new") { FeedSectionHeader("Yeni videolar") }
-                            items(sections.newVideos, key = { it.videoId.value }) { video ->
-                                FeedVideoCard(video, container, now, onOpen, { addToPlaylist = it })
+                            if (sections.newVideos.isNotEmpty()) {
+                                item(key = "section-new", span = { GridItemSpan(maxLineSpan) }) {
+                                    FeedSectionHeader("Yeni videolar")
+                                }
+                                gridItems(sections.newVideos, key = { it.videoId.value }) { video ->
+                                    FeedVideoCard(video, container, now, onOpen, { addToPlaylist = it }, dense = true)
+                                }
+                                if (sections.olderVideos.isNotEmpty()) {
+                                    item(key = "section-old", span = { GridItemSpan(maxLineSpan) }) {
+                                        FeedSectionHeader("Önceki videolar")
+                                    }
+                                }
                             }
-                            if (sections.olderVideos.isNotEmpty()) {
-                                item(key = "section-old") { FeedSectionHeader("Önceki videolar") }
+                            gridItems(sections.olderVideos, key = { it.videoId.value }) { video ->
+                                FeedVideoCard(video, container, now, onOpen, { addToPlaylist = it }, dense = true)
                             }
                         }
-                        items(sections.olderVideos, key = { it.videoId.value }) { video ->
-                            FeedVideoCard(video, container, now, onOpen, { addToPlaylist = it })
+                    } else {
+                        LazyColumn(
+                            state = listState,
+                            modifier = Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(bottom = 8.dp),
+                        ) {
+                            // **Tekrar izle** — feed'in **üstünde**, ilk kartın üstünde (ticket 12).
+                            // Otomatik oynatmanın yerine geçen tek şey bu: geriye bakar, sıradaki
+                            // videoyu üretmez (ADR-0001).
+                            item(key = "continue-watching") {
+                                ContinueWatchingShelf(
+                                    rows = watchShelf,
+                                    channelName = { id -> container.channelName(id) },
+                                    onOpen = onOpenVideo,
+                                )
+                            }
+
+                            // **Yeni videolar** bölümü (ticket 13). Grubu olmayan bir listeye
+                            // başlık yazılmaz: tek bölümün etiketi gürültü olurdu.
+                            if (sections.newVideos.isNotEmpty()) {
+                                item(key = "section-new") { FeedSectionHeader("Yeni videolar") }
+                                items(sections.newVideos, key = { it.videoId.value }) { video ->
+                                    FeedVideoCard(
+                                        video,
+                                        container,
+                                        now,
+                                        onOpen,
+                                        { addToPlaylist = it },
+                                        modifier = animateMediaListItem(),
+                                    )
+                                }
+                                if (sections.olderVideos.isNotEmpty()) {
+                                    item(key = "section-old") { FeedSectionHeader("Önceki videolar") }
+                                }
+                            }
+                            items(sections.olderVideos, key = { it.videoId.value }) { video ->
+                                FeedVideoCard(
+                                    video,
+                                    container,
+                                    now,
+                                    onOpen,
+                                    { addToPlaylist = it },
+                                    modifier = animateMediaListItem(),
+                                )
+                            }
                         }
                     }
 
@@ -588,11 +670,17 @@ private fun ChildFeed(
                     // (ticket 13). Görünürlük tek kaynaktan: yeni öğe var **ve** liste başında
                     // değil. Liste zaten baştaysa düğme "gördüğün şeyin yerine git" derdi;
                     // başa dönüldüğü an kendiliğinden kaybolur (Flow'un yana kaydırıp kapatması
-                    // bu yüzden kopyalanmadı).
+                    // bu yüzden kopyalanmadı). Izgarada da aynı düğme: iki düzen aynı davranışı
+                    // paylaşır, ikinci bir "yeni öğe" yolu yok.
+                    val firstVisible = if (grid) gridState.firstVisibleItemIndex else listState.firstVisibleItemIndex
                     FlowNewItemsButton(
-                        visible = sections.newCount > 0 && listState.firstVisibleItemIndex > 0,
+                        visible = sections.newCount > 0 && firstVisible > 0,
                         label = "Yeni videolar (${sections.newCount})",
-                        onClick = { scope.launch { listState.animateScrollToItem(0) } },
+                        onClick = {
+                            scope.launch {
+                                if (grid) gridState.animateScrollToItem(0) else listState.animateScrollToItem(0)
+                            }
+                        },
                         modifier = Modifier.align(Alignment.TopCenter),
                     )
                 }
@@ -642,12 +730,20 @@ private fun AddToPlaylistButton(onClick: () -> Unit) {
  * Oynatma yolu değişmiyor: dokunuş mevcut `Screen.Player` durağına gider (ADR-0001).
  */
 @Composable
-private fun LazyItemScope.FeedVideoCard(
+private fun FeedVideoCard(
     video: VideoSummary,
     container: AppContainer,
     now: Instant,
     onOpen: (VideoSummary) -> Unit,
     onAddToPlaylist: (VideoSummary) -> Unit,
+    /** Izgara düzeninde yoğun kart (ticket 17); listede varsayılan `false`. */
+    dense: Boolean = false,
+    /**
+     * Liste varyantı `LazyItemScope.animateMediaListItem()` veriyor (öğe animasyonu); ızgarada
+     * o eklenti `LazyItemScope`'a bağlı olduğu için yalnız `Modifier` geçiyor — animasyon
+     * ikinci bir kopya olarak yazılmadı.
+     */
+    modifier: Modifier = Modifier,
 ) {
     MediaVideoCard(
         video = video,
@@ -656,10 +752,11 @@ private fun LazyItemScope.FeedVideoCard(
         watchProgress = watchProgressOf(video),
         onClick = { onOpen(video) },
         contentDescription = accessibilityLabel(video, container),
-        modifier = animateMediaListItem(),
+        modifier = modifier,
         // **Listeye ekle** (ticket 21): künye satırının sağında, oynatmayı
         // başlatmadan. Tek yazma; oynatma yolu değişmiyor (ADR-0001).
         trailing = { AddToPlaylistButton(onClick = { onAddToPlaylist(video) }) },
+        dense = dense,
     )
 }
 
@@ -825,10 +922,17 @@ private fun EmptyState(
  * **Uygulama kilidi** — bütçe bittiğinde ya da pencere kapandığında tam ekran.
  *
  * Tasarım kuralı (`docs/design/v1-screens.md` §4): azarlamayan, **tek cümle**, gerekçeli.
- * Ses yok, kırmızı yok, ikon yok. Tek ek eylem **ebeveyn modu**: süreyi uzatmanın tek yolu
- * PIN'dir; "devam et" gibi kimlik doğrulamasız bir kısayol **bilinçli olarak yok**.
+ * Ses yok, kırmızı yok, ikon yok, **etiket yok** — kartın içinde yalnız "ne oldu + ne zaman
+ * devam eder" cümlesi ve **tek** düğme var (ticket 14 maddesi birebir okunuyor).
  *
- * Kiosk değil: bu bir Compose ekranı, sistem kilidi değil.
+ * Tek ek eylem **ebeveyn modu**: süreyi uzatmanın tek yolu PIN'dir; "devam et" gibi kimlik
+ * doğrulamasız bir kısayol **bilinçli olarak yok** (Flow'un `TimesUpScreen`'inde var, bizde
+ * bir hata olurdu).
+ *
+ * Kiosk değil: bu bir Compose ekranı, sistem kilidi değil. Geri tuşu burada bir `BackHandler`
+ * ile yutulmuyor — tuş uygulamadan çıkar, ama kilidi **açmaz**: gerekçe politikadan geliyor
+ * (`SessionSupervisor` → `AppContainer.lockReason`), bir ekran bayrağından değil. Uygulama
+ * yeniden açıldığında kilit yerinde durur (cihaz kanıtı: `reports/ticket-14/`).
  */
 @Composable
 private fun LockScreen(
@@ -849,20 +953,14 @@ private fun LockScreen(
         EytbCard {
             Column(
                 modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Text(
-                    text = "mola",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
                 Text(
                     text = refusalText(reason, window),
                     style = MaterialTheme.typography.titleLarge,
                     textAlign = TextAlign.Center,
                 )
-                Spacer(Modifier.height(4.dp))
                 OutlinedButton(onClick = onParent) { Text("Ebeveyn modu") }
             }
         }

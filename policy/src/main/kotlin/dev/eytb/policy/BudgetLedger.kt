@@ -3,52 +3,62 @@ package dev.eytb.policy
 import java.time.Instant
 
 /**
- * **Günlük bütçe**'nin tüketim defteri — toplam ve **kanal başına**.
+ * Defterin anahtarı: **hangi profil**, **hangi bütçe penceresi döngüsü**.
+ *
+ * İki boyut birlikte anahtar olur, çünkü ikisi de "hangi süre sayılıyor" sorusunu
+ * değiştirir:
+ *
+ * - `profile`: ADR-0006 — iki çocuk birbirinin süresini **görmez**. Profil anahtarın
+ *   parçası olmasa, kardeşin 20 dakikası diğerinin bütçesinden düşerdi.
+ * - `cycleStart`: **program penceresi**'nin açılışı (gece yarısı değil). Profil başına
+ *   pencere farklı olduğu için döngü de profil başına hesaplanır.
+ */
+data class BudgetKey(val profile: ProfileId, val cycleStart: Instant)
+
+/**
+ * **Günlük bütçe**'nin tüketim defteri — profil başına, toplam ve **kanal başına**.
  *
  * Ölçülen şey artık *oynatma* süresi değil, **uygulamada geçirilen süre**dir: uygulama
  * önplanda olduğu süre ile arka planda ses çaldığı sürenin birleşimi. Defter bunu bilmez;
- * yalnızca "şu döngüde şu kanaldan şu kadar süre geçti" bilgisini tutar. Ölçümü yapan
- * katman `:app`'tedir.
+ * yalnızca "şu profilde, şu döngüde, şu kanaldan şu kadar süre geçti" bilgisini tutar.
+ * Ölçümü yapan katman `:app`'tedir.
  *
  * **Kanal başına** ayrım, veliye "bugün ne kadar, hangi kanaldan" sorusunu cevaplamak için
  * tutulur. Kanal bilinmeyen süre (feed'de gezinme, oynatma yokken uygulama açık) yalnızca
  * toplama yazılır.
  *
- * Anahtar, **program penceresi**'nin açılış anıdır: bütçe gece yarısında değil, pencerenin
- * açılışında sıfırlanır. Yeni bir döngü yeni bir anahtar demektir.
- *
  * **İş parçacığı güvenliği**: icra/oynatma iş parçacığı yazar, kapı ve arayüz okur.
  * Senkronize olmasa `HashMap` kayıt kaybeder ve bütçe — yani bir güvenlik sınırı — sessizce
- * kayar. Test sinyallidir: senkronizasyon kaldırılınca kırmızı olur.
+ * kayar. Test sinyalidir: senkronizasyon kaldırılınca kırmızı olur.
  *
  * Bu sınıf bellektedir; kalıcılık uygulama katmanının işidir (defter + saat çıpası **tek**
- * işlemde yazılmalı).
+ * işlemde yazılmalı, satırlar `profile_id` ile anahtarlanmalı).
  */
-class BudgetLedger(initial: Map<Instant, Minutes> = emptyMap()) {
+class BudgetLedger(initial: Map<BudgetKey, Minutes> = emptyMap()) {
 
-    private val consumed: MutableMap<Instant, Minutes> = initial.toMutableMap()
+    private val consumed: MutableMap<BudgetKey, Minutes> = initial.toMutableMap()
 
     /** Döngü → kanal → süre. Toplam her zaman bu haritanın toplamından büyük veya eşittir. */
-    private val perChannel: MutableMap<Instant, MutableMap<ChannelId, Minutes>> = mutableMapOf()
+    private val perChannel: MutableMap<BudgetKey, MutableMap<ChannelId, Minutes>> = mutableMapOf()
 
     /** Döngüde geçirilen **toplam** süre. */
     @Synchronized
-    fun consumedIn(cycleStart: Instant): Minutes = consumed[cycleStart] ?: Minutes.ZERO
+    fun consumedIn(key: BudgetKey): Minutes = consumed[key] ?: Minutes.ZERO
 
     /** Döngüde **belirli bir kanaldan** geçirilen süre. */
     @Synchronized
-    fun consumedIn(cycleStart: Instant, channel: ChannelId): Minutes =
-        perChannel[cycleStart]?.get(channel) ?: Minutes.ZERO
+    fun consumedIn(key: BudgetKey, channel: ChannelId): Minutes =
+        perChannel[key]?.get(channel) ?: Minutes.ZERO
 
     /** Döngüdeki kanal başına süre. Salt-okunur kopya döner. */
     @Synchronized
-    fun perChannel(cycleStart: Instant): Map<ChannelId, Minutes> =
-        perChannel[cycleStart]?.toMap() ?: emptyMap()
+    fun perChannel(key: BudgetKey): Map<ChannelId, Minutes> =
+        perChannel[key]?.toMap() ?: emptyMap()
 
     /** Kanal bilinmeyen süre (uygulama açık, oynatma yok — ya da kanal hâlâ çözülmedi). */
     @Synchronized
-    fun record(cycleStart: Instant, watched: Minutes) {
-        record(cycleStart, watched, channel = null)
+    fun record(key: BudgetKey, watched: Minutes) {
+        record(key, watched, channel = null)
     }
 
     /**
@@ -58,18 +68,34 @@ class BudgetLedger(initial: Map<Instant, Minutes> = emptyMap()) {
      * kanal dağılımına yazılmaz, ama toplamdan düşmez.
      */
     @Synchronized
-    fun record(cycleStart: Instant, watched: Minutes, channel: ChannelId?) {
+    fun record(key: BudgetKey, watched: Minutes, channel: ChannelId?) {
         if (watched == Minutes.ZERO) return
 
-        consumed[cycleStart] = consumedIn(cycleStart) + watched
+        consumed[key] = consumedIn(key) + watched
 
         if (channel != null) {
-            val byChannel = perChannel.getOrPut(cycleStart) { mutableMapOf() }
+            val byChannel = perChannel.getOrPut(key) { mutableMapOf() }
             byChannel[channel] = (byChannel[channel] ?: Minutes.ZERO) + watched
         }
     }
 
     @Synchronized
-    fun remaining(budget: Minutes, cycleStart: Instant): Minutes =
-        Minutes((budget.value - consumedIn(cycleStart).value).coerceAtLeast(0))
+    fun remaining(budget: Minutes, key: BudgetKey): Minutes =
+        Minutes((budget.value - consumedIn(key).value).coerceAtLeast(0))
+
+    /**
+     * Defterde verisi olan profiller — kalıcılık ve profilin toplam kullanımı için.
+     *
+     * Silinen profil burada görünmemeli: `clear` çağrılmadan silmek, dakikaları yeni bir
+     * profile miras bırakır.
+     */
+    @Synchronized
+    fun profiles(): Set<ProfileId> = consumed.keys.map { it.profile }.toSet()
+
+    /** Bir profilin bütün döngülerini unutur — **profil silindiğinde** (ADR-0006 silme onayı). */
+    @Synchronized
+    fun clear(profile: ProfileId) {
+        consumed.keys.removeAll { it.profile == profile }
+        perChannel.keys.removeAll { it.profile == profile }
+    }
 }

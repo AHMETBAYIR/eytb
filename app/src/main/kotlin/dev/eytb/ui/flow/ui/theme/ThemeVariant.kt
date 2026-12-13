@@ -6,8 +6,8 @@
 package dev.eytb.ui.flow.ui.theme
 
 /**
- * Bir paletin hangi varyantı. eytb v1 açık temayla çalışıyor; `DARK` palette dosyasında
- * duruyor (Flow'un kendi Cream Paper karanlık değerleri) ama arayüz onu seçmiyor.
- * `AMOLED` çıkarıldı: kapsamda karanlık mod yok.
+ * Bir paletin hangi varyantı. eytb iki varyantı da çiziyor (ticket 17): hangisinin
+ * seçildiğine `AppTheme` karar verir (`SYSTEM` sistemin gece modunu izler).
+ * `AMOLED` çıkarıldı: ayrı bir siyah merdiven eytb'nin kapsamında yok.
  */
 enum class ThemeVariant { LIGHT, DARK }

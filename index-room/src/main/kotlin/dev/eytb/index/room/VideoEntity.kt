@@ -19,10 +19,12 @@ import androidx.room.PrimaryKey
  *   bir kanalın satırları arasında monoton. `AUTOINCREMENT` bilinçli: kanal çıkarılıp
  *   satırlar silindiğinde rowid yeniden kullanılırsa eşit tarihli satırlarda sıralama
  *   anahtarı oynar; `AUTOINCREMENT` bunu imkânsız kılar.
- * - `uploaded_at` **NULL olabilir**: `VideoSummary` bugün yükleme tarihini taşımıyor
- *   (`gate/.../ContentSource.kt`), uydurulmuş bir tarih yazmıyoruz. Sıralama SQLite'ta
- *   `uploaded_at DESC` (NULL'lar sonda) + `id DESC` ile yapılıyor; alan dolduğunda
- *   sıralama kendiliğinden gerçek tarihe döner.
+ * - `uploaded_at` **NULL olabilir**: kaynak tarih vermezse (canlı yayın, ayrıştırılamayan
+ *   metin) `NULL` yazılır — uydurma tarih yok. Sıralama SQLite'ta `uploaded_at DESC`
+ *   (NULL'lar sonda) + `id DESC` ile yapılıyor; tarihli satırlar kendi arasında gerçek
+ *   tarihe göre sıralanır, tarihsizler sonda kalır. Sütun `v1`'den beri nullable olarak
+ *   şemada (`ticket 06` ileriye dönük eklemişti), ticket 22 onu **doldurmaya** başladı:
+ *   şema değişmediği için migration gerekmedi, eski satırlar `NULL` ile geçerli kaldı.
  * - `is_short` **üç değerli** (`NULL` = bilinmiyor): kanal akışı `lockupViewModel`
  *   yolundan geldiği için `false` "shorts değil" demek değil (ticket 05 §5).
  * - `owner_verified` = 1 **yalnızca** oynatıcı yanıtından (`streams().channelId`) yazılır;
@@ -66,12 +68,26 @@ data class VideoEntity(
     val durationSeconds: Long?,
     @ColumnInfo(name = "thumbnail_url")
     val thumbnailUrl: String?,
-    /** Yaklaşık epoch saniye; `NULL` = kaynak tarih vermedi (bkz. sınıf notu). */
+    /**
+     * Yayın tarihi, **epoch saniye** (`VideoSummary.uploadedAt`'ten). `NULL` = kaynak tarih
+     * vermedi (bkz. sınıf notu). Saniye çözünürlüğü bilinçli: aynı günün videoları arasında
+     * sıralama bozulmasın.
+     */
     @ColumnInfo(name = "uploaded_at")
     val uploadedAt: Long?,
-    /** "3 yıl önce" — yaklaşıklığın kaynağı (`DateWrapper.isApproximation()`). */
+    /**
+     * "3 yıl önce" metni — **yazılmıyor.** Tarih artık yapısal olarak [uploadedAt]'te;
+     * metni de saklamak aynı bilginin ikinci, ayrıştırılmamış kopyası olurdu. Sütun, şema
+     * migration'ı yapmamak için duruyor (indeks türetilebilir bir önbellek, ama gereksiz
+     * şema değişikliği cihazda eski satırları siler).
+     */
     @ColumnInfo(name = "uploaded_text")
     val uploadedText: String?,
+    /**
+     * Tarih kesin mi? **Yazılmıyor, `false` kalıyor.** `:gate` yaklaşıklığı
+     * (`DateWrapper.isApproximation()`) taşımıyor: göreli biçim her durumda aynı, ve
+     * "kesin" diye işaretlenmiş yaklaşık bir tarih, işaretlenmemiş olandan daha yanlış olurdu.
+     */
     @ColumnInfo(name = "uploaded_precise")
     val uploadedPrecise: Boolean,
     /** `NULL` = bilinmiyor. `false` **"shorts değil" demek değildir.** */

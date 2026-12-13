@@ -34,3 +34,6 @@ include(":download")
 include(":index-room")
 include(":net")
 include(":canary")
+
+// Yerel oynatma listeleri (ticket 21): veri modeli + saf kurallar, Android'siz.
+include(":lists")

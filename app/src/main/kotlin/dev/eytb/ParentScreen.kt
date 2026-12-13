@@ -23,6 +23,9 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -43,6 +46,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.eytb.gate.ChannelSummary
+import dev.eytb.gate.ThumbnailQuality
 import dev.eytb.policy.ChannelId
 import dev.eytb.policy.Minutes
 import java.net.HttpURLConnection
@@ -65,7 +69,9 @@ import kotlinx.coroutines.withContext
  *
  * Chrome üslup D: düz app bar (`titleLarge` bold), `surface` alt navigasyon, `background`
  * üstünde `elevation 0` / 16 dp köşeli kartlar. **Mantık ve metinler değişmedi**; yalnızca
- * bölümler kartlara taşındı ve "Görünüm" bölümü eklendi (dinamik renk opt-in).
+ * bölümler kartlara taşındı ve "Görünüm" bölümü eklendi: dinamik renk (opt-in), karanlık
+ * mod, feed düzeni, thumbnail kalitesi ve veri tasarrufu (ticket 17). Beşi de **cihaz
+ * başına** ve anında uygulanır; çocuk modunda yüzeyi yok (PIN arkasında).
  */
 @Composable
 internal fun ParentScreen(container: AppContainer, onLock: () -> Unit, onSelectTab: (EytbTab) -> Unit) {
@@ -90,6 +96,20 @@ internal fun ParentScreen(container: AppContainer, onLock: () -> Unit, onSelectT
     var windowStatus by remember { mutableStateOf<String?>(null) }
 
     var dynamicColor by remember { mutableStateOf(container.dynamicColor()) }
+
+    // **Görünüm** (ticket 17, D11): dört tercih, hepsi cihaz başına ve **anında** uygulanır —
+    // yazma `AppContainer.bump()` çağırıyor, `MainActivity` `revision`'ı okuduğu için tema
+    // aynı karede yeniden kuruluyor (yeniden başlatma yok). Yüzey **yalnız burası** (PIN
+    // arkasında): çocuk modunda bu ayarlar
+    // değiştirilemez.
+    var themeMode by remember { mutableStateOf(container.themeMode()) }
+    var feedLayout by remember { mutableStateOf(container.feedLayout()) }
+    var thumbnailQuality by remember { mutableStateOf(container.thumbnailQuality()) }
+    var dataSaver by remember { mutableStateOf(container.dataSaver()) }
+
+    // **Altyazı varsayılan açık** (ticket 16): oynatıcı yeni videoyu açarken uygulanır.
+    // Global tercih (D9) — profil başına değil, çünkü bu bir dil/cihaz ayarı.
+    var subtitleDefaultOn by remember { mutableStateOf(container.subtitleDefaultOn()) }
 
     // **Geçmiş** (ticket 20): temizleme onayı. Onay **gerekiyor**: geri dönüşü olmayan
     // tek geçmiş işlemi bu (tek satır silmenin geri al şeridi var).
@@ -639,6 +659,81 @@ internal fun ParentScreen(container: AppContainer, onLock: () -> Unit, onSelectT
             EytbCard {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     EytbSectionTitle("Görünüm")
+
+                    // **Karanlık mod** (ticket 17, D11). Varsayılan `Sistem`: cihazı izler.
+                    AppearanceChoice(
+                        title = "Tema",
+                        body = "Sistem cihazın gece modunu izler; Açık/Koyu onu ezer.",
+                        options = listOf(
+                            AppTheme.SYSTEM to "Sistem",
+                            AppTheme.LIGHT to "Açık",
+                            AppTheme.DARK to "Koyu",
+                        ),
+                        selected = themeMode,
+                        onSelect = { mode ->
+                            themeMode = mode
+                            container.saveThemeMode(mode)
+                        },
+                    )
+
+                    // **Feed düzeni**: varsayılan liste, **normal istemci yoğunluğu** (spec).
+                    AppearanceChoice(
+                        title = "Feed düzeni",
+                        body = "Liste tek sütun; ızgara iki sütun, aynı videolar.",
+                        options = listOf(
+                            FeedLayout.LIST to "Liste",
+                            FeedLayout.GRID to "Izgara",
+                        ),
+                        selected = feedLayout,
+                        onSelect = { layout ->
+                            feedLayout = layout
+                            container.saveFeedLayout(layout)
+                        },
+                    )
+
+                    // **Thumbnail kalitesi**: yüksek = bugünkü davranış (en büyük görsel).
+                    AppearanceChoice(
+                        title = "Thumbnail kalitesi",
+                        body = "Düşük ve orta daha az veri harcar; görsel küçük gelir.",
+                        options = listOf(
+                            ThumbnailQuality.LOW to "Düşük",
+                            ThumbnailQuality.MEDIUM to "Orta",
+                            ThumbnailQuality.HIGH to "Yüksek",
+                        ),
+                        selected = thumbnailQuality,
+                        onSelect = { quality ->
+                            thumbnailQuality = quality
+                            container.saveThumbnailQuality(quality)
+                        },
+                    )
+
+                    // **Veri tasarrufu** (D12): tavan 480p. Thumbnail'i **ezmez** — iki ayrı
+                    // anahtar, gizli bağ yok (ticket 17).
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Veri tasarrufu",
+                                style = MaterialTheme.typography.bodyLarge,
+                            )
+                            Text(
+                                text = "Oynatma en fazla 480p olur. Thumbnail kalitesini değiştirmez.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Switch(
+                            checked = dataSaver,
+                            onCheckedChange = { enabled ->
+                                dataSaver = enabled
+                                container.saveDataSaver(enabled)
+                            },
+                        )
+                    }
+
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
@@ -650,7 +745,9 @@ internal fun ParentScreen(container: AppContainer, onLock: () -> Unit, onSelectT
                                 style = MaterialTheme.typography.bodyLarge,
                             )
                             Text(
-                                text = "Kapalıyken sıcak kâğıt paleti. Açıkken duvar kâğıdının renkleri.",
+                                // "Kendi paleti" — hangi paletin çizildiğine Tema satırı karar
+                                // veriyor; burada sabit bir renk adı yazmak karanlık modda yalan olurdu.
+                                text = "Kapalıyken temanın kendi paleti. Açıkken duvar kâğıdının renkleri.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -660,6 +757,35 @@ internal fun ParentScreen(container: AppContainer, onLock: () -> Unit, onSelectT
                             onCheckedChange = { enabled ->
                                 dynamicColor = enabled
                                 container.saveDynamicColor(enabled)
+                            },
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Altyazılar varsayılan açık",
+                                style = MaterialTheme.typography.bodyLarge,
+                            )
+                            Text(
+                                // "Cihaz dilinde" cümlesi şart: seçim cihaz diline uyan parçayla
+                                // yapılıyor. Uymayan parça varsa altyazı açılmaz, rastgele dil
+                                // seçilmez — yanlış dilde altyazı, altyazısızlıktan kötü.
+                                text = "Yeni videolar cihaz dilinde altyazıyla başlar. " +
+                                    "Altyazı yoksa ya da dil uymuyorsa açılmaz.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Switch(
+                            checked = subtitleDefaultOn,
+                            onCheckedChange = { enabled ->
+                                subtitleDefaultOn = enabled
+                                container.saveSubtitleDefaultOn(enabled)
                             },
                         )
                     }
@@ -756,6 +882,43 @@ private fun parseTimeOfDay(text: String): Pair<Int, Int>? {
     val minute = parts[1].toIntOrNull() ?: return null
     if (hour !in 0..23 || minute !in 0..59) return null
     return hour to minute
+}
+
+/**
+ * **Görünüm** satırı: başlık + açıklama + iki/üç seçenekli segment düğmesi.
+ *
+ * Neden segment düğmesi: seçenek sayısı üçü geçmiyor, hepsi aynı anda görünüyor ve seçili
+ * olan **tek bakışta** okunuyor. Flow'un ayarlar sayfası bunun yerine "satır · sağda değer ›"
+ * + alt sayfa kullanıyor (`docs/design/flow-player-reference.md`); orada seçenek sayısı büyük
+ * (26 palet, kalite listesi) — burada alt sayfa açmak için sebep yok.
+ */
+@Composable
+private fun <T> AppearanceChoice(
+    title: String,
+    body: String,
+    options: List<Pair<T, String>>,
+    selected: T,
+    onSelect: (T) -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(text = title, style = MaterialTheme.typography.bodyLarge)
+        Text(
+            text = body,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+            options.forEachIndexed { index, (value, label) ->
+                SegmentedButton(
+                    selected = value == selected,
+                    onClick = { onSelect(value) },
+                    shape = SegmentedButtonDefaults.itemShape(index = index, count = options.size),
+                ) {
+                    Text(label)
+                }
+            }
+        }
+    }
 }
 
 /**

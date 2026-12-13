@@ -43,3 +43,11 @@ _Avoid_: sunucu saati, NTP
 **İndirme**:
 Çevrimdışı izlenmek üzere cihaza alınmış video kopyası. Bir yetki değildir: **içerik kapısı**'ndan geçer, dolayısıyla kanalı **kanal allowlist**'ten çıkarıldığında oynatılamaz hale gelir.
 _Avoid_: kayıt, cache, kopya
+
+**İzleme geçmişi**:
+Bir **profil**in izlediği videoların kalıcı kaydı: her satır video kimliği, kanalı, başlığı, süresi ve **bırakılan yer** ile birlikte tutulur. Yalnız **kanal allowlist** içindeki videolar görünür — kanal çıkarılınca satır silinmez, görünmez olur; kanal geri eklenince geri gelir.
+_Avoid_: geçmiş listesi, watch history, son izlenenler
+
+**Tekrar izle**:
+Feed'in üstündeki şerit: yarıda bırakılan videoların en son izlenenden geriye sıralanmış hâli (%3–%90 arası). **Otomatik oynatma**'nın yerine geçer: sıradaki videoyu üretmez, yalnız çocuğun kendi bıraktığı yerlere döner. Video bitirilince şeritten düşer, **izleme geçmişi**'nde kalır.
+_Avoid_: autoplay, öneriler, sıradaki video, kaldığın yerden

@@ -6,7 +6,10 @@ import dev.eytb.policy.ChannelId
 import dev.eytb.policy.DenyReason
 import dev.eytb.policy.Minutes
 import dev.eytb.policy.PolicyEngine
-import dev.eytb.policy.Schedule
+import dev.eytb.policy.Profile
+import dev.eytb.policy.ProfileId
+import dev.eytb.policy.TimeOfDay
+import dev.eytb.policy.Window
 import dev.eytb.policy.TrustedClock
 import dev.eytb.policy.VideoId
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -44,13 +47,18 @@ class LocalPlaybackGateTest {
     /** Defter paylaşılır: yeni motor kurmak tüketilmiş bütçeyi geri vermez. */
     private val ledger = BudgetLedger()
 
-    private val schedule = Schedule.everyDay(6, 0, 23, 59)
+    private val window = Window(TimeOfDay(6, 0), TimeOfDay(23, 59))
 
     private fun engine(allowList: AllowList, budget: Minutes? = Minutes(120)): PolicyEngine =
         PolicyEngine(
-            allowList = allowList,
-            schedule = schedule,
-            budget = budget,
+            profile = Profile(
+                id = ProfileId.DEFAULT,
+                name = "Çocuk",
+                position = 0,
+                allowList = allowList,
+                budget = budget,
+                window = window,
+            ),
             ledger = ledger,
             clock = TrustedClock.fresh(
                 zone = zone,
@@ -241,9 +249,14 @@ class LocalPlaybackGateTest {
         val gece = LocalDateTime.of(2026, 12, 14, 3, 0)
         val holder = EngineHolder(
             PolicyEngine(
-                allowList = AllowList(setOf(izinli)),
-                schedule = schedule,
-                budget = Minutes(120),
+                profile = Profile(
+                    id = ProfileId.DEFAULT,
+                    name = "Çocuk",
+                    position = 0,
+                    allowList = AllowList(setOf(izinli)),
+                    budget = Minutes(120),
+                    window = window,
+                ),
                 ledger = ledger,
                 clock = TrustedClock.fresh(
                     zone = zone,

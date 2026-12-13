@@ -45,6 +45,17 @@ import java.util.Locale
 class NewPipeContentSource(
     fetcher: HttpFetcher,
     private val service: StreamingService = ServiceList.YouTube,
+    /**
+     * Video parçasının üst çözünürlük sınırı (piksel yüksekliği) — **her oynatmada** okunur.
+     *
+     * Neden parametre (ticket 17): "veri tasarrufu" açıkken tavan 480p'ye iner (D12).
+     * Sınır burada, kapının **arkasında** duruyor: `ContentSource` imzası değişmiyor
+     * (ADR-0006'daki "motor kendi içinde çözer" disiplini) ve tavan yalnızca **seçimi
+     * daraltıyor** — izin/ret kararı hâlâ `GatedContentSource`'ta (ADR-0001). Bir videonun
+     * reddedilmesi tavanla gevşemez; sınırın altında aday yoksa `TrackSelector` en küçüğü
+     * seçer (gereksiz büyük indirmeyi önlemek).
+     */
+    private val videoHeightCap: () -> Int = { TrackSelector.MAX_VIDEO_HEIGHT },
 ) : ContentSource {
 
     init {
@@ -118,7 +129,10 @@ class NewPipeContentSource(
         val audioIndex = TrackSelector.pickAudioIndex(info.audioStreams.map { it.toCandidate() })
         if (audioIndex != null) audioStream = info.audioStreams[audioIndex]
 
-        val videoIndex = TrackSelector.pickVideoIndex(info.videoOnlyStreams.map { it.toCandidate() })
+        val videoIndex = TrackSelector.pickVideoIndex(
+            info.videoOnlyStreams.map { it.toCandidate() },
+            maxHeight = videoHeightCap(),
+        )
         if (videoIndex != null) videoOnlyStream = info.videoOnlyStreams[videoIndex]
 
         val audio = audioStream ?: throw IllegalStateException("${video.value}: ses akışı yok")
@@ -142,6 +156,9 @@ class NewPipeContentSource(
             video = videoTrack.track,
             audioDashManifest = audioTrack.dashManifest,
             videoDashManifest = videoTrack.dashManifest,
+            // Altyazı **ek**: listesi boş olabilir ve olmaması oynatmayı etkilemez.
+            // Eşleme (mime beyaz listesi, benzersiz kimlik) `Subtitles.kt` içinde.
+            subtitles = Subtitles.of(info.subtitles),
         )
     }
 

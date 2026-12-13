@@ -5,6 +5,7 @@ import android.content.SharedPreferences
 import dev.eytb.auth.AttemptState
 import dev.eytb.auth.AttemptStore
 import dev.eytb.auth.PinRecord
+import dev.eytb.gate.ThumbnailQuality
 import dev.eytb.policy.AllowList
 import dev.eytb.policy.ChannelId
 import dev.eytb.policy.Minutes
@@ -345,6 +346,50 @@ class ParentStore(context: Context) : AttemptStore {
     // -------------------------------------------------------------------- görünüm
 
     /**
+     * **Karanlık mod** (ticket 17, D11): `SYSTEM` / `LIGHT` / `DARK`. Cihaz başına —
+     * gerekçe [AppTheme] KDoc'unda. Varsayılan `SYSTEM`.
+     */
+    fun themeMode(): AppTheme = AppTheme.fromName(prefs.getString(KEY_THEME_MODE, null))
+
+    fun saveThemeMode(mode: AppTheme) {
+        prefs.edit().putString(KEY_THEME_MODE, mode.name).commit()
+    }
+
+    /**
+     * **Feed düzeni**: liste veya ızgara. Varsayılan **liste** (ticket 17).
+     * `revision` anahtarına bağlı yazma değil: `AppContainer.saveFeedLayout` sürümü artırır.
+     */
+    fun feedLayout(): FeedLayout = FeedLayout.fromName(prefs.getString(KEY_FEED_LAYOUT, null))
+
+    fun saveFeedLayout(layout: FeedLayout) {
+        prefs.edit().putString(KEY_FEED_LAYOUT, layout.name).commit()
+    }
+
+    /**
+     * **Thumbnail kalitesi**: düşük / orta / yüksek. Varsayılan `HIGH` — bugünkü davranış
+     * (extractor'ın verdiği en büyük görsel) korunur, yani mevcut kurulumda görsel değişmez.
+     *
+     * Tip `:gate`'ten geliyor ([dev.eytb.gate.ThumbnailQuality]): URL eşlemesi de orada
+     * (`ThumbnailTiers`), Android'siz test edilebiliyor.
+     */
+    fun thumbnailQuality(): ThumbnailQuality =
+        ThumbnailQuality.fromName(prefs.getString(KEY_THUMBNAIL_QUALITY, null))
+
+    fun saveThumbnailQuality(quality: ThumbnailQuality) {
+        prefs.edit().putString(KEY_THUMBNAIL_QUALITY, quality.name).commit()
+    }
+
+    /**
+     * **Veri tasarrufu** (D12): açıkken oynatma tavanı 480p. Thumbnail kalitesini **ezmez** —
+     * iki ayrı anahtar, gizli bağ yok. Varsayılan kapalı.
+     */
+    fun dataSaver(): Boolean = prefs.getBoolean(KEY_DATA_SAVER, false)
+
+    fun saveDataSaver(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_DATA_SAVER, enabled).commit()
+    }
+
+    /**
      * **Dinamik renk opt-in** (`FW Theme.kt:219-226`): varsayılan `false`, yani sıcak
      * Cream Paper paleti. Açıkken ve API ≥ 31'de sistem (duvar kâğıdı) renkleri kullanılır.
      *
@@ -503,6 +548,16 @@ class ParentStore(context: Context) : AttemptStore {
 
         /** Görünüm: sistem renkleri (varsayılan kapalı, sıcak palet). */
         const val KEY_DYNAMIC_COLOR = "dynamic_color"
+
+        /**
+         * Görünüm (ticket 17) — dört anahtar, hepsi **global** (cihaz başına, D11), bu yüzden
+         * `PROFILE_KEYS`'e girmez. Yokken "bugünkü görünüm"ü üretirler: `SYSTEM` (cihazda
+         * karanlık varsa koyu), `LIST`, `HIGH` thumbnail, veri tasarrufu kapalı.
+         */
+        const val KEY_THEME_MODE = "theme_mode"
+        const val KEY_FEED_LAYOUT = "feed_layout"
+        const val KEY_THUMBNAIL_QUALITY = "thumbnail_quality"
+        const val KEY_DATA_SAVER = "data_saver"
 
         /**
          * Oynatıcı: altyazı varsayılan açık mı (ticket 16). **Global** — D9: dil tercihi

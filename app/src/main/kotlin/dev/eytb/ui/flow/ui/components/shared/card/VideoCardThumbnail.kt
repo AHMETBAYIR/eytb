@@ -15,12 +15,18 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import dev.eytb.LocalThumbnailQuality
 import dev.eytb.formatDuration
+import dev.eytb.gate.ThumbnailTiers
 import dev.eytb.ui.flow.ui.components.shared.MediaTextBadge
 import dev.eytb.ui.flow.ui.components.shared.RemoteImage
 import dev.eytb.ui.flow.ui.components.shared.ThumbnailWatchProgress
@@ -33,6 +39,10 @@ import dev.eytb.ui.flow.ui.components.shared.ThumbnailWatchProgress
  *
  * Kalanlar birebir Flow'un yerleşimi: 16:9, köşe `MaterialTheme.shapes.large` (=16 dp),
  * sağ altta süre rozeti 8 dp içeride, alt kenarda 3 dp izleme ilerlemesi.
+ *
+ * Ticket 17'de iki ekleme: [cornerRadius] parametresi (ızgara kartında 12 dp) ve **thumbnail
+ * kalitesi**. Kalite, adresi **kapıdan gelen** biçimde değiştirir (`ThumbnailTiers.urlFor`):
+ * `videoId`'den yeni URL **kurulmaz** (ADR-0001) ve tanınmayan biçim aynen geçer.
  */
 
 private val BadgePadding = 8.dp
@@ -47,6 +57,11 @@ private const val THUMBNAIL_ASPECT = 16f / 9f
  * satırı**nın 152 dp'lik küçük görseli için: aynı çizim iki yerde ayrı yazılmasın diye
  * parametre eklendi (Flow'un `width: Dp` parametresinin eytb'deki karşılığı — kaynakta
  * zorunluydu, burada varsayılanı tam genişlik).
+ *
+ * [cornerRadius]: Flow'da `stackedThumbnailShape(dense, fullBleed)` bir `Shape` döndürüyor
+ * (`shapes.large` 16 dp / yoğun kartta `shapes.medium` 12 dp). Burada aynı iki sayı bir `Dp`
+ * olarak taşınıyor: kopya dosyada `Shape` parametresi, çağrı yerlerinde `MaterialTheme`
+ * okuması gerektirirdi.
  */
 @Composable
 internal fun VideoCardThumbnail(
@@ -56,8 +71,20 @@ internal fun VideoCardThumbnail(
     contentDescription: String?,
     modifier: Modifier = Modifier,
     width: Dp? = null,
+    cornerRadius: Dp = 16.dp,
 ) {
-    val shape = RoundedCornerShape(16.dp)
+    val shape = RoundedCornerShape(cornerRadius)
+    // Kalite **burada** uygulanıyor: kart thumbnail'ı çizen tek yer burası (`MediaRow`,
+    // geçmiş satırı, kanal sayfası hepsi buradan geçiyor). Kanal avatarları başka bir
+    // bileşende ve `ytimg.com` host'unda olmadığı için eşleme onlara dokunmuyor.
+    //
+    // **İki adres, sırayla** (Flow `thumbnailNames`): istenen boyut her videoda üretilmiyor
+    // (cihazda ölçüldü: 2005 tarihli bir videoda `hq720`/`sddefault` 404, `hqdefault` 200).
+    // İlk adres düşerse `RemoteImage`'ın `onError`'ü bir sonrakine geçiriyor; böylece
+    // "yüksek kalite" eski videoyu **boş** bırakmıyor, en az `hqdefault`'a düşüyor.
+    val quality = LocalThumbnailQuality.current
+    val candidates = remember(thumbnailUrl, quality) { ThumbnailTiers.urlCandidates(thumbnailUrl, quality) }
+    var attempt by remember(candidates) { androidx.compose.runtime.mutableIntStateOf(0) }
     Box(
         modifier =
             modifier
@@ -67,9 +94,10 @@ internal fun VideoCardThumbnail(
                 .background(MaterialTheme.colorScheme.surfaceContainerHigh),
     ) {
         RemoteImage(
-            url = thumbnailUrl,
+            url = candidates.getOrNull(attempt),
             contentDescription = contentDescription,
             modifier = Modifier.fillMaxSize(),
+            onError = { if (attempt + 1 < candidates.size) attempt++ },
         )
 
         MediaTextBadge(

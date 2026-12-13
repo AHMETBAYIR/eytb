@@ -3,7 +3,6 @@ package dev.eytb.policy
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
-import java.time.DayOfWeek
 import java.time.Duration
 
 class PolicyEngineTest {
@@ -12,17 +11,31 @@ class PolicyEngineTest {
     private val digerKanal = ChannelId("kanal-diger")
     private val video = VideoId("video-1")
 
-    private val pazartesiAksami = Schedule(
-        mapOf(DayOfWeek.MONDAY to listOf(Window(TimeOfDay(20, 0), TimeOfDay(22, 0)))),
-    )
+    private val aksamPenceresi = Window(TimeOfDay(20, 0), TimeOfDay(22, 0))
 
+    /**
+     * Motor **profilden** kurulur (ADR-0006): allowlist, bütçe ve pencere tek nesnede.
+     * Varsayılan profil her gün 20:00–22:00 — `FakeTime` pazartesi akşamında duruyor.
+     */
     private fun motor(
         allowList: AllowList = AllowList(setOf(izinliKanal)),
-        schedule: Schedule = pazartesiAksami,
+        window: Window? = aksamPenceresi,
         budget: Minutes? = Minutes(30),
         ledger: BudgetLedger = BudgetLedger(),
         time: FakeTime = FakeTime(),
-    ) = PolicyEngine(allowList, schedule, budget, ledger, time.clock)
+        profileId: ProfileId = ProfileId.DEFAULT,
+    ) = PolicyEngine(
+        profile = Profile(
+            id = profileId,
+            name = "Çocuk",
+            position = 0,
+            allowList = allowList,
+            budget = budget,
+            window = window,
+        ),
+        ledger = ledger,
+        clock = time.clock,
+    )
 
     @Test
     fun `kanal allowlist'te degilse reddedilir`() {
@@ -101,7 +114,7 @@ class PolicyEngineTest {
 
     @Test
     fun `program penceresi yapilandirilmamissa reddedilir`() {
-        val karar = motor(schedule = Schedule.EMPTY).decide(video, izinliKanal)
+        val karar = motor(window = null).decide(video, izinliKanal)
 
         assertEquals(PolicyDecision.Denied(DenyReason.NO_SCHEDULE_CONFIGURED), karar)
     }

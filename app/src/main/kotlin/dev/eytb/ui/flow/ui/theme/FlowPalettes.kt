@@ -8,12 +8,12 @@ package dev.eytb.ui.flow.ui.theme
 import androidx.compose.ui.graphics.Color
 
 /**
- * Flow'un yerleşik palet kataloğu — **tek palete indirildi**.
- *
- * eytb v1'de tema seçici yok: sıcak "Cream Paper" varsayılan, dinamik renk opt-in
- * (`docs/design/v1-screens.md` §"Seçilen üslup: D"). Flow'un diğer 25 paleti, özel tema
- * editörü ve tema kataloğu kapsam dışı olduğu için çıkarıldı; **değerler** Flow'un kendi
- * `ThemeMode.CREAM_LIGHT` girdisinden birebir alındı (`FlowPalettes.kt:717-748`).
+ * Flow'un palet çifti — **tek çifte indirildi**: sıcak "Cream Paper" (açık) ve Flow'un
+ * `ThemeMode.DARK` bloğu (koyu). Hangisinin çizileceğine `AppTheme` karar verir (ticket 17:
+ * sistem/açık/koyu); dinamik renk opt-in (`docs/design/v1-screens.md` §"Seçilen üslup: D").
+ * Flow'un diğer 25 paleti, özel tema editörü ve `AMOLED` kapsam dışı olduğu için çıkarıldı;
+ * **değerler** Flow'un kendi `CREAM_LIGHT` (`FlowPalettes.kt:717-748`) ve `DARK`
+ * (`FlowPalettes.kt:36-45`) girdilerinden birebir alındı.
  */
 object FlowPalettes {
     private val palettes: Map<ThemeMode, PalettePair> =

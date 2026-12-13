@@ -9,6 +9,7 @@ import dev.eytb.index.backfill.CursorCodec
 import dev.eytb.index.backfill.ResumeCursor
 import dev.eytb.policy.ChannelId
 import dev.eytb.policy.VideoId
+import java.time.Instant
 
 /**
  * Depolama satırları ile saf tipler arasındaki dönüşümler.
@@ -50,6 +51,8 @@ internal fun BackfillProgress.applyTo(row: ChannelEntity): ChannelEntity = row.c
  * Arama sonucu satırı → [VideoSummary].
  *
  * `isShort` üç değerli kalır: `NULL` "bilinmiyor"dur, `false` "shorts değil" değil.
+ * `uploaded_at` `NULL` ise özette de `null`: göreli metin (`:gate` `uploadedAtText`)
+ * o alanı **hiç** yazmaz.
  */
 internal fun SearchRow.toSummary(): VideoSummary = VideoSummary(
     videoId = VideoId(videoId),
@@ -58,6 +61,7 @@ internal fun SearchRow.toSummary(): VideoSummary = VideoSummary(
     durationSeconds = durationSeconds ?: UNKNOWN_DURATION,
     thumbnailUrl = thumbnailUrl,
     isShort = isShort,
+    uploadedAt = uploadedAt?.let(Instant::ofEpochSecond),
 )
 
 /**
@@ -66,7 +70,9 @@ internal fun SearchRow.toSummary(): VideoSummary = VideoSummary(
  * **Katlama burada, tek yerde:** indekslenen metin [TurkishFold.fold] çıktısıdır ve
  * sorgu da aynı fonksiyondan geçer. İki taraf ayrışırsa arama sessizce boş döner.
  *
- * Uydurulmayan alanlar: `uploaded_at` `NULL` (kaynak özet tarih taşımıyor) ve
+ * `uploaded_at` **epoch saniye** olarak yazılır; kaynak tarih vermediyse `NULL` kalır
+ * (uydurma tarih yok — canlı yayın, ayrıştırılamayan metin). `uploaded_text` /
+ * `uploaded_precise` bilinçli olarak yazılmıyor (bkz. [VideoEntity]).
  * `owner_verified` yalnızca oynatıcı yanıtından gelen yazmada `true`.
  */
 internal fun VideoSummary.toEntity(channel: ChannelId, verified: Boolean, now: Long): VideoEntity = VideoEntity(
@@ -77,7 +83,7 @@ internal fun VideoSummary.toEntity(channel: ChannelId, verified: Boolean, now: L
     titleFolded = TurkishFold.fold(title),
     durationSeconds = durationSeconds.takeIf { it >= 0 },
     thumbnailUrl = thumbnailUrl,
-    uploadedAt = null,
+    uploadedAt = uploadedAt?.epochSecond,
     uploadedText = null,
     uploadedPrecise = false,
     isShort = isShort,

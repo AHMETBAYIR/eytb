@@ -3,10 +3,15 @@ package dev.eytb.canary
 import dev.eytb.data.NewPipeContentSource
 import dev.eytb.gate.ContentDenied
 import dev.eytb.gate.GatedContentSource
+import dev.eytb.gate.SubtitleTrack
 import dev.eytb.policy.AllowList
 import dev.eytb.policy.BudgetLedger
 import dev.eytb.policy.ChannelId
 import dev.eytb.policy.Minutes
+import dev.eytb.policy.Profile
+import dev.eytb.policy.ProfileId
+import dev.eytb.policy.TimeOfDay
+import dev.eytb.policy.Window
 import dev.eytb.policy.PolicyEngine
 import dev.eytb.policy.Schedule
 import dev.eytb.policy.TrustedClock
@@ -61,10 +66,17 @@ internal object CanaryCheck {
         }
 
         // Kapı: yalnızca jawed'ın kanalı izinli, her gün açık bir pencere, bol bütçe.
+        // `PolicyEngine` artık tek tek ayar değil **profil** alıyor (ticket 23); canary da
+        // ürünün gerçek yolundan geçmeli, o yüzden bir profil kuruluyor.
         val engine = PolicyEngine(
-            allowList = AllowList(setOf(jawed.channelId)),
-            schedule = Schedule.everyDay(0, 0, 23, 59),
-            budget = Minutes(600),
+            profile = Profile(
+                id = ProfileId.DEFAULT,
+                name = "Canary",
+                position = 0,
+                allowList = AllowList(setOf(jawed.channelId)),
+                budget = Minutes(600),
+                window = Window(TimeOfDay(0, 0), TimeOfDay(23, 59)),
+            ),
             ledger = BudgetLedger(),
             clock = TrustedClock.fresh(
                 zone = java.time.ZoneId.of("UTC"),
@@ -90,6 +102,11 @@ internal object CanaryCheck {
         val videoManifest =
             DashManifestProbe.verify("video", streams.videoDashManifest, streams.video)
 
+        // 2c) Altyazı: yapısal doğrulama + gerçek gövde probe'u.
+        // **Uydurma beklenti yok**: "Me at the zoo" altyazısız olabilir; liste boşsa patlamaz,
+        // `subtitles=none` yazar. Boşken patlamak canary'yi yalancı yapardı.
+        val subtitleReport = verifySubtitles(streams.subtitles)
+
         // 3) Allowlist dışı kanal: kapı gerçek yolda ret veriyor mu
         val denied = runCatching { gated.streams(VideoId(OTHER_CHANNEL_VIDEO_ID)) }
         check(denied.exceptionOrNull() is ContentDenied) {
@@ -105,10 +122,69 @@ internal object CanaryCheck {
             append("video=${streams.videoId.value} title=\"${streams.title}\" ")
             append("audioProbe=$audioProbe videoProbe=$videoProbe ")
             append("$audioManifest $videoManifest ")
+            append("$subtitleReport ")
             append("feedItems=${page.items.size} hasNext=${page.next != null} ")
             append("denied=${(denied.exceptionOrNull() as ContentDenied).reason} ")
             append("requests=${fetcher.requests.get()} pot=false")
         }
+    }
+
+    /**
+     * Altyazı adımı (ticket 16).
+     *
+     * İki katman:
+     * 1. **Yapısal**: kimlik benzersiz, dil etiketi dolu, mime beyaz listede
+     *    (`SubtitleTrack.SUPPORTED_MIME_TYPES`), adres `https`.
+     * 2. **Gerçek gövde**: ilk parçaya `Range`siz GET → 200 ve gövde gerçekten bir altyazı
+     *    (`WEBVTT` ya da TTML `<tt`). Bu olmadan "extractor altyazı veriyor" iddiası,
+     *    adresin 403/429 döndüğü durumu gizlerdi.
+     *
+     * Liste boşsa **durdurmaz**: `subtitles=none`. "Bu video altyazısız" bilgisi
+     * yeşil canary'yi kırmızıya çevirmemeli.
+     */
+    private fun verifySubtitles(tracks: List<SubtitleTrack>): String {
+        if (tracks.isEmpty()) return "subtitles=none"
+
+        check(tracks.map { it.id }.toSet().size == tracks.size) {
+            "altyazı kimlikleri benzersiz değil: ${tracks.map { it.id }}"
+        }
+        tracks.forEach { track ->
+            check(track.languageTag.isNotBlank()) { "altyazı dil etiketi boş: ${track.id}" }
+            check(track.label.isNotBlank()) { "altyazı etiketi boş: ${track.id}" }
+            check(track.mimeType in SubtitleTrack.SUPPORTED_MIME_TYPES) {
+                "altyazı mime beyaz listede değil: ${track.mimeType}"
+            }
+            check(track.url.startsWith("https://")) { "altyazı adresi https değil: ${track.url}" }
+        }
+
+        val first = tracks.first()
+        val body =
+            HttpClient.newBuilder()
+                .followRedirects(HttpClient.Redirect.NORMAL)
+                .connectTimeout(Duration.ofSeconds(20))
+                .build()
+                .send(
+                    HttpRequest.newBuilder(URI.create(first.url))
+                        .timeout(Duration.ofSeconds(30))
+                        .GET()
+                        .build(),
+                    HttpResponse.BodyHandlers.ofString(),
+                )
+
+        check(body.statusCode() == 200) { "altyazı adresi ${body.statusCode()} döndü" }
+        val text = body.body()
+        check(text.contains("WEBVTT") || text.contains("<tt")) {
+            "altyazı gövdesi ayrıştırılabilir metin değil (${text.length}B)"
+        }
+
+        // Gövdenin **şekli** de raporlanır: Media3'ün `TtmlParser`'ı `<tt>` kökü ve `<p>`
+        // cue'ları arıyor. Yalnız "200 döndü" demek, boş ya da biçimsiz bir gövdeyi de
+        // yeşil gösterirdi.
+        val cues = Regex("<p[\\s>]").findAll(text).count()
+        check(cues > 0) { "altyazı gövdesinde hiç cue yok (<p>): ${text.length}B" }
+
+        return "subtitles=${tracks.size} first=${first.languageTag}/${first.mimeType} " +
+            "body=${text.length}B cues=$cues"
     }
 
     /** Medya URL'inden gerçekten bayt geldiğini doğrular: 2xx + beklenen uzunluk. */

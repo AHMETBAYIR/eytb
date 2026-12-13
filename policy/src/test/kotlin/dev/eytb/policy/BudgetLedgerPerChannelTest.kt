@@ -11,7 +11,7 @@ import java.time.Instant
  */
 class BudgetLedgerPerChannelTest {
 
-    private val cycle = Instant.parse("2026-12-14T07:00:00Z")
+    private val cycle = BudgetKey(ProfileId.DEFAULT, Instant.parse("2026-12-14T07:00:00Z"))
     private val jawed = ChannelId("UC4QobU6STFB0P71PMvOGN5A")
     private val diger = ChannelId("UCsXVk37bltHxD1rDPwtNM8Q")
 
@@ -57,7 +57,7 @@ class BudgetLedgerPerChannelTest {
 
     @Test
     fun `dongu degisince kanal dagilimi sifirlanir`() {
-        val next = Instant.parse("2026-12-15T07:00:00Z")
+        val next = BudgetKey(ProfileId.DEFAULT, Instant.parse("2026-12-15T07:00:00Z"))
         val ledger = BudgetLedger()
 
         ledger.record(cycle, Minutes(9), jawed)

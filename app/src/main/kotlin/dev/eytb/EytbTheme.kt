@@ -19,31 +19,45 @@ import dev.eytb.ui.flow.ui.theme.toColorScheme
  * Üslup: **D — Flow**. Renk, tipografi ve şekiller Flow'dan **kopyalanmış** dosyalardan
  * geliyor (`app/src/main/kotlin/dev/eytb/ui/flow/`), elle yazılmış token'lardan değil:
  *
- * - Palet: `FlowPalettes.kt` → `ThemeMode.CREAM_LIGHT` ("Cream Paper", sıcak kâğıt).
- *   Konteyner merdiveni `PaletteSeed.expand` ve `PaletteColors.toColorScheme` ile aynı
- *   üründen türetiliyor.
+ * - Palet: `FlowPalettes.kt` → iki mod, ikisi de Flow'un kendi değerleri.
  * - Tipografi: `Type.kt` → `flowTypography(FlowFontFamily)`; `cardTitle` 16/20,
  *   `bodySmall` 12/16, `labelSmall` 11/16.
  * - Şekiller: Material varsayılanı; Flow shapes override etmiyor, yani `large` = **16 dp**
  *   (kart/thumbnail) ve `extraSmall` = **4 dp** (süre rozeti) — tasarımın istediği sayılar.
  *
- * **Dinamik renk opt-in.** Flow'da dinamik renk bir *mod*dur (`Theme.kt:219-226`), varsayılan
- * değil; burada da öyle: varsayılan Cream Paper, ebeveyn modundaki "Görünüm" anahtarı
- * açıksa ve API ≥ 31 ise sistem paleti.
+ * ## Karanlık mod (ticket 17, D11)
  *
- * **Varsayılan koyu** (ürün sahibi kararı): Flow `ThemeMode.DARK` karanlık bloğu —
- * yüzey `#1D1D1D`, birincil `#FF0000`. Referans ekran
- * (`docs/design/reference/flow-player-settings.png`) bu paletle çekildi.
+ * Üç mod, cihaz başına (`AppTheme`): `SYSTEM` sistemin gece modunu izler, `LIGHT`/`DARK` onu
+ * ezer. Çözümleme tek satır: `theme.isDark(isSystemInDarkTheme())` — Flow'un
+ * `resolveFlowThemeSlot` fikri, 26 paletli katalog ve `AMOLED` ekseni olmadan.
+ *
+ * İki palet, ikisi de Flow'dan:
+ * - **Koyu** → `ThemeMode.DARK` koyu bloğu (yüzey `#1D1D1D`, birincil `#FF0000`). Bu, ürün
+ *   sahibinin onayladığı referans ekranın paleti (`docs/design/reference/flow-player-settings.png`);
+ *   cihaz gece modundayken görünen şey **değişmiyor**.
+ * - **Açık** → `ThemeMode.CREAM_LIGHT` açık bloğu ("Cream Paper", sıcak kâğıt).
+ *
+ * **Dinamik renk opt-in.** Flow'da dinamik renk bir *mod*dur (`Theme.kt:219-226`), varsayılan
+ * değil; burada da öyle: varsayılan paletler, ebeveyn modundaki "Görünüm" anahtarı açıksa ve
+ * API ≥ 31 ise sistem paleti. Koyu varyantta `dynamicDarkColorScheme` (Flow `Theme.kt:222-224`),
+ * yani sistem paleti de temanın karanlığını izler.
  */
 @Composable
-internal fun EytbTheme(dynamicColor: Boolean, content: @Composable () -> Unit) {
+internal fun EytbTheme(
+    theme: AppTheme,
+    dynamicColor: Boolean,
+    content: @Composable () -> Unit,
+) {
     val context = LocalContext.current
-    val dark = FlowPalettes.forMode(ThemeMode.DARK).colorsFor(ThemeVariant.DARK).toColorScheme(ThemeVariant.DARK)
+    val dark = theme.isDark(androidx.compose.foundation.isSystemInDarkTheme())
+    val variant = if (dark) ThemeVariant.DARK else ThemeVariant.LIGHT
+
     val scheme =
         if (dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            dynamicDarkColorScheme(context)
+            if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
         } else {
-            dark
+            val mode = if (dark) ThemeMode.DARK else ThemeMode.CREAM_LIGHT
+            FlowPalettes.forMode(mode).colorsFor(variant).toColorScheme(variant)
         }
 
     MaterialTheme(

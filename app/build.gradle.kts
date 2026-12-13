@@ -55,6 +55,12 @@ dependencies {
     implementation(libs.androidx.compose.ui.graphics)
     implementation(libs.androidx.compose.ui.tooling.preview)
     implementation(libs.androidx.compose.material3)
+    // `androidx.compose.foundation` alias'ı **açıkça eklenmedi**: `LazyColumn`,
+    // `LazyVerticalGrid` (ticket 17) ve `animateItem` bugüne kadar olduğu gibi material3'ün
+    // transitif bağımlılığından geliyor. Açıkça yazmak denendi: çözümleme ağacı
+    // `androidx.core:core:1.13.1`'e kaydı ve depo **bağımlılık doğrulaması**
+    // (`gradle/verification-metadata.xml`) o sürümü tanımadığı için build düştü. Doğrulama
+    // dosyasını yeniden üretmek (yeni artifact'lere güven yazmak) bu ticket'ın işi değil.
 
     // Kapı + politika + extractor adaptörü. `:data-extractor` extractor'ı `implementation`
     // ile tuttuğu için extractor tipleri buraya **derleme zamanında** sızmaz.
@@ -91,4 +97,17 @@ dependencies {
     debugImplementation(libs.androidx.media3.exoplayer)
 
     debugImplementation(libs.androidx.compose.ui.tooling)
+
+    // `:app`'in kendi JVM testi: ret cümleleri (`DenyTextsTest`). Ekranın kendisi seam
+    // değil (spec §"Test kararları"), ama `DenyReason` → cümle eşlemesi saf bir fonksiyon:
+    // "her gerekçe tek cümle" ve "ret ağ hatası gibi görünmez" iddiaları emülatörsüz
+    // doğrulanır. Aynı JUnit 5 düzeni `:index-room` ile aynı.
+    testImplementation(platform(libs.junit.bom))
+    testImplementation(libs.junit.jupiter)
+    testRuntimeOnly(libs.junit.platform.launcher)
+    testImplementation(kotlin("test"))
+}
+
+tasks.withType<Test>().configureEach {
+    useJUnitPlatform()
 }
