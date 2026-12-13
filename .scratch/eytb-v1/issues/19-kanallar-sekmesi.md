@@ -59,3 +59,18 @@ Ekran görüntüsü: `adb -s localhost:5555 exec-out screencap -p > "$TMPDIR/kan
 1. `screencap` ile Kanallar sekmesi ve bir kanalın video listesi (2 görüntü)
 2. `dump` çıktısında allowlist ile sekmedeki kanal sayısı **aynı**
 3. Kanal allowlist'ten çıkarıldıktan sonra `dump` + ekranda satırın kaybolması
+
+## Kopyalama kuralı (ADR-0005 — varsayılan yol)
+
+Bu işi yaparken **önce mevcut istemcilerde karşılığını ara**: `references/flow` (asıl kaynak),
+`references/newpipe`, `references/libretube`. Bir istemcide bu işin mantıklı bir karşılığı varsa
+**kopyala ve uyarla** — sıfırdan yazmak değil:
+
+- kaynak + lisans başlığı dosyanın başına (`Kaynak: Flow (GPL-3.0), <yol>`),
+- kullanmayacağımız özellikleri **sil** (ölü kod bırakma),
+- veri modelini bizim DTO'ya eşle (iki model yan yana yaşamaz),
+- `docs/ATTRIBUTION.md`'ye satır ekle,
+- filtre: izin verilmeyen videoya **yeni bir yol** açıyor mu? Açıyorsa kopyalama, gerekçesini yaz.
+
+**Karşılığı yoksa** sıfırdan yaz — ama raporunda **"şu istemcilere baktım, karşılığı yok / uymuyor,
+şu yüzden"** diye tek cümle yaz. Bu cümle yoksa iş eksik sayılır.

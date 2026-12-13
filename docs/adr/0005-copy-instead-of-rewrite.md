@@ -68,3 +68,13 @@ maliyetsiz olduğu için korunur.
 
 Karar ölçütü tek: **bir özellik, izin verilmeyen bir videoya giden yeni bir yol açıyor mu?**
 Açıyorsa kopyalanmaz; açmıyorsa kopyalanır.
+
+## "Mantıklıysa"nın ölçülebilir hâli
+
+Belirsiz bir "uygunsa kopyala" kuralı pratikte "hiç kopyalama"ya dönüşür — çünkü sıfırdan yazmak
+daha tanıdık. Bu yüzden kural bir **çıktı** istiyor: her uygulama raporunda
+
+> baktığım istemciler: Flow `<yol>`, LibreTube `<yol>` → **kopyaladım / karşılığı yok / uymuyor**, çünkü …
+
+cümlesi yoksa iş **eksik** sayılır. Kontrol edilebilir tek şey bu: iddia değil, kaynak adı.
+Ticket şablonlarına bu kural yazıldı (`.scratch/eytb-v1/issues/*.md`).

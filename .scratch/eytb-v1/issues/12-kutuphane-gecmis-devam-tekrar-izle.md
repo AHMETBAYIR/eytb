@@ -12,3 +12,18 @@
 - [ ] Bir video bitirildiğinde "tekrar izle"den düşer, geçmişte kalır
 - [ ] Kanal allowlist'ten çıkarılırsa o kanalın geçmiş/tekrar-izle satırları **anında** görünmez olur
 - [ ] Otomatik oynatma (sıradaki video) **yoktur**; yerine yalnızca bu satır vardır
+
+## Kopyalama kuralı (ADR-0005 — varsayılan yol)
+
+Bu işi yaparken **önce mevcut istemcilerde karşılığını ara**: `references/flow` (asıl kaynak),
+`references/newpipe`, `references/libretube`. Bir istemcide bu işin mantıklı bir karşılığı varsa
+**kopyala ve uyarla** — sıfırdan yazmak değil:
+
+- kaynak + lisans başlığı dosyanın başına (`Kaynak: Flow (GPL-3.0), <yol>`),
+- kullanmayacağımız özellikleri **sil** (ölü kod bırakma),
+- veri modelini bizim DTO'ya eşle (iki model yan yana yaşamaz),
+- `docs/ATTRIBUTION.md`'ye satır ekle,
+- filtre: izin verilmeyen videoya **yeni bir yol** açıyor mu? Açıyorsa kopyalama, gerekçesini yaz.
+
+**Karşılığı yoksa** sıfırdan yaz — ama raporunda **"şu istemcilere baktım, karşılığı yok / uymuyor,
+şu yüzden"** diye tek cümle yaz. Bu cümle yoksa iş eksik sayılır.
