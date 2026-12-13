@@ -1,4 +1,4 @@
-# 35: Çevrimdışı öneri motoru — Flow'un feed birleştiricisi
+# 35: Çevrimdışı sıralama + öneri — Flow'un feed birleştiricisi
 
 **What to build:** Ana sayfa, Flow'un **feed birleştirme/sıralama** hattıyla kurulsun; sıralayıcı
 **çevrimdışı** ve **yalnız allowlist içinde** çalışsın. Ürün sahibi: *"implement offline suggestion
@@ -46,7 +46,13 @@ Yani motor **bizim**: çevrimdışı, yerel indeks + izleme geçmişi üzerinden
 4. **Görülmüşü geri çek**: izlenmiş ve bitirilmiş videolar düşük ağırlık
 5. **Taze kanal önyükleme**: hiç izlenmemiş izinli kanaldan en az 1 video ilk ekranda (yeni eklenen kanal görünür olsun)
 
-## Politika sınırı (ADR-0001)
+## Politika sınırı (ADR-0001 + ADR-0008)
+
+**Öneri izinli havuzun içinde çalışır** (ADR-0008): izlediğine bakıp aynı/benzer **izinli**
+kanaldan yeni video çıkarır. **Keşif yüzeyi yoktur** — allowlist dışından içerik getiren hiçbir yol
+açılmaz. Kanal çıkarılınca önerileri anında düşer.
+
+## Politik sınır (eski not)
 
 Öneri **yalnız izinli kanalların** videolarını önerebilir; indeks zaten allowlist ile dolu, sıralayıcı
 da aktif profilin allowlist'ini girdi olarak alır. "Benzer videolar" gibi bir yüzey eklenirse

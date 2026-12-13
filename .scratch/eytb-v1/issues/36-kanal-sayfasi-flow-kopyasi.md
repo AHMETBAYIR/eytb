@@ -41,7 +41,7 @@ Flow'da ayrıca Shorts ve Topluluk var — bizde **yok** (ürün kararı).
 **Kanalın listeleri** | YouTube'daki **içerik**: kanalın kendi oluşturduğu listeler | kanal sayfası, bu ticket |
 **Kendi listelerim** | çocuğun/ailenin yerel listeleri (ticket 21) | `Listeler` sekmesi |
 
-İkincisi karıştırılmamalı: kanal listesi bir **içerik** kaynağıdır, dolayısıyla kapıdan geçer —
+İkincisi karıştırılmamalı: kanal listesi bir **içerik** kaynağıdır ama **izin vermez** (ADR-0007) —
 liste açıldığında her video **oynatma anında** yeniden `GatedContentSource`'dan çözülür
 (kuyruk "önceden onaylanmış" sayılmaz, ADR-0001). Kanal allowlist'ten çıkınca liste de gider.
 
@@ -61,6 +61,7 @@ fun ContentSource.channelPlaylists(channel: ChannelId): List<ChannelPlaylist>
       sayısı ve görüntüleme **yok** (tasarım kararı)
 - [ ] Sekmeler: **Videolar · Canlı · Oynatma listeleri · Hakkında**; sekme değişimi kaydırma konumunu sıfırlıyor
 - [ ] Kanalın listeleri açılıyor, liste içi videolar oynuyor ve **her oynatma kapıdan geçiyor**
+- [ ] Listede **allowlist dışı kanala ait videolar görünmüyor** (sessizce gizlenir; "kullanılamıyor" satırı yok — ADR-0007)
 - [ ] `channelPlaylists` + `playlistItems` kapıya eklendi (kimlik taşır, URL taşımaz)
 - [ ] Video listesi **ızgara** (ticket 34 ile aynı sütun kuralı) ve dikeyde liste
 - [ ] Çevrimdışı: son bilinen liste + tek satır uyarı; çökme yok

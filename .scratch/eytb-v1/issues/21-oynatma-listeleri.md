@@ -59,6 +59,12 @@ NewPipe `database/playlist/model/PlaylistStreamEntity.kt` (PK `(playlist_id, ind
 Flow'un `PlaylistDetailViewModel.onPlayPlaylist(videos, …)` + `QueuePageSource` →
 **kopyalanmadı**, çünkü listeyi `MediaItem`'a çevirip **kapıyı atlıyor** (ADR-0001).
 
+#### Dışarıdan liste ekleme (ADR-0007)
+
+Kitaplığa **YouTube'daki bir kanal listesi** de eklenebilir (çocuk dahil). Eklemek **izin vermez**:
+liste bir görünümdür, içindeki her video oynatma anında kanal allowlist'ine göre süzülür; allowlist
+dışı kanalların videoları listede **görünmez**.
+
 #### Politika sınırı
 
 Kuyruk, kapıyı **atlamaz**: her öğe oynatma anında `GatedContentSource`'dan geçer. Bu yüzden
