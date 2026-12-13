@@ -22,13 +22,14 @@ software cannot do for you.
 | certificate DN | `CN=eytb, O=eytb, C=TR` | `apksigner verify --print-certs` |
 | **certificate SHA-256** | `dba0b010e79dde3d61888c42e74fdaab418cc4c02a6437c0f832edbe91513b03` | `apksigner verify --print-certs`, `:app:signingReport` |
 | certificate SHA-1 | `51d386cdf441f713d7bbaa7a3c2949bedd5040a1` | same |
-| signed APK (debug machine) | `app/build/outputs/apk/release/app-release.apk`, 13,075,110 bytes, APK SHA-256 `0d45286e072a24cad64905660a0621424834ff9ad24ce3e8275e7b65627c16c5` | `sha256sum` |
+| signed APK (debug machine) | `app/build/outputs/apk/release/app-release.apk` — 13,075,110–13,485,666 bytes across runs (dex splitting varies), last build APK SHA-256 `d144e589a651ccb632bc647ae3a4da9fc861fcb59da66f9fe0ca1349bacd0f74` | `sha256sum` |
 | signature schemes | v2 `true`, v3 `true`, v1 `false` | `apksigner verify --verbose` |
 
 The **certificate SHA-256 is permanent** and is the value the world compares. The APK
-SHA-256 above is one build on one machine and changes with every rebuild — two consecutive
-builds from the same tree produced identical byte sizes but different digests (`63c29ec9…`
-then `0d45286e…`, measured 2026-12-13). So the APK digest is only meaningful inside a
+SHA-256 above is one build on one machine and changes with every rebuild. Measured
+2026-12-13: four builds of the same tree produced `63c29ec9…`, `0d45286e…`, `61948a9b…`,
+`d144e589…`, and the size moved between 13,075,110 and 13,485,666 bytes because the dex
+split itself varies (4 or 5 `classesN.dex`). So the APK digest is only meaningful inside a
 `SHA256SUMS` file next to one specific release, and a reproducible build is **not yet**
 satisfied — that is an explicit precondition for F-Droid (`docs/release-runbook.md` §6.3).
 

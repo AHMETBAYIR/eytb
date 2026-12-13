@@ -149,8 +149,8 @@ from the environment and lets AGP align and sign during `assembleRelease`:
 ```
 
 Output: `app/build/outputs/apk/release/app-release.apk` — **already aligned and signed**
-(13,075,110 bytes for versionCode 1 on 2026-12-13; the number will differ, its existence
-will not). The build prints one line naming the keystore and the certificate SHA-256, so
+(13.1–13.5 MB for versionCode 1 when measured on 2026-12-13; the size and the APK digest
+vary between runs because the dex split does — see §6.3 — its existence will not). The build prints one line naming the keystore and the certificate SHA-256, so
 the fingerprint is visible in the log you will paste into the release note.
 
 With no `EYTB_KEYSTORE_PASSWORD` in the environment the same command prints a SKIPPED line

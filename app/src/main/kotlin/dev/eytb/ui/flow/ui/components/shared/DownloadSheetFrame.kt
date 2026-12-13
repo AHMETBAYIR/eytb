@@ -54,11 +54,13 @@ internal fun DownloadSheetFrame(
 ) {
     QuickActionsSheet(onDismiss = onDismiss, expandFully = true) { close ->
         FlowSheetHeader(title = title, onClose = close, showDragHandle = false, dividerAlpha = null)
+        // **İç içe kaydırma YOK.** Dıştaki `QuickActionsSheet` zaten `verticalScroll`
+        // içinde; burada ikinci bir kaydırıcı açmak cihazda çökme verdi
+        // ("Vertically scrollable component was measured with an infinity maximum height").
         Column(
             modifier =
                 Modifier
                     .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
                     .padding(top = 12.dp),
         ) {
             content()

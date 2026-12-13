@@ -14,7 +14,7 @@ BUILD SUCCESSFUL
 $ ls -l app/build/outputs/apk/release/app-release.apk
 -rw------- 13075110 app/build/outputs/apk/release/app-release.apk
 $ sha256sum app/build/outputs/apk/release/app-release.apk
-0d45286e072a24cad64905660a0621424834ff9ad24ce3e8275e7b65627c16c5
+d144e589a651ccb632bc647ae3a4da9fc861fcb59da66f9fe0ca1349bacd0f74
 
 $ apksigner verify --verbose app/build/outputs/apk/release/app-release.apk
 Verifies
@@ -37,7 +37,7 @@ Valid until: Thursday, April 30, 2054
 ```
 
 APK SHA-256 yalnız bu derleme içindir; **sertifika** SHA-256 kalıcıdır. İki ardışık derleme
-aynı boyutu (13.075.110) ve **farklı** APK özetini verdi (`63c29ec9…`, `0d45286e…`) — yani
+aynı boyutu (13.075.110 … 13.485.666) ve **farklı** APK özetini verdi (`63c29ec9…`, `61948a9b…, `d144e589…`) — yani
 bayt-bayt yeniden üretilebilirlik henüz yok; F-Droid `Binaries` önkoşulu bu (runbook §6.3).
 
 ## Atlanan yol (ortamda parola yok)
