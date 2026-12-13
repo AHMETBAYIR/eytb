@@ -10,6 +10,11 @@ kalite değiştirme** — Flow'un oynatıcı menüsüyle **aynı görsel dilde**
 
 **Status:** ready-for-agent
 
+> **TICKET 30'A DEVREDİLDİ.** Kalite menüsü Flow'un `PlayerSettingsPages` kopyasının içinde geliyor.
+> Bu ticket'ta **iş yapma**; 30'u bekle, sonra kalite davranışını (`MAX_VIDEO_HEIGHT` yalnız o seçim
+> için aşılır, indirmeler etkilenmez) doğrula.
+
+
 - [ ] Varsayılan kalite: `Otomatik (720p'ye kadar)` / `480p` / `720p` / `1080p` — **profil başına**
       (4 yaşındaki 480p, 13 yaşındaki 1080p isteyebilir)
 - [ ] Oynatıcıda kalite menüsü: mevcut kalite işaretli, seçim **oynatmayı kesmeden** uygulanır

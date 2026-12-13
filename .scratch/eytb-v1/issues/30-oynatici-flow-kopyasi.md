@@ -4,7 +4,10 @@
 **Kural: bu ekranlar sıfırdan yazılmaz, Flow'dan kopyalanır** (ADR-0005). Elle yazım yalnız
 kaçınılmaz dikişlerde.
 
-**Blocked by:** 07 (oynatıcı), 16 (altyazı/hız), 28 (kalite)
+**Blocked by:** 07 (oynatıcı)
+
+**Kapsam:** 16 (hız seviyeleri + altyazı) ve 28 (kalite menüsü) **bu ticket'a devredildi.**
+Ürün sahibi kararı: oynatıcı "direkt kopyası" olsun — menüler de kopyayla gelir.
 
 **Status:** ready-for-agent
 

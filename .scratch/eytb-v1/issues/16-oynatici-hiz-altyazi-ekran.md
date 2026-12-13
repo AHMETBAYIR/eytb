@@ -11,6 +11,11 @@ kaynak satırlarıyla, riskler, açık sorular).
 
 **Status:** ready-for-agent
 
+> **TICKET 30'A DEVREDİLDİ.** Altyazı menüsü ve hız seviyeleri, Flow oynatıcısının birebir kopyası
+> içinde yapılıyor (ürün sahibi: "direkt kopyası olsun"). Bu ticket'ta **iş yapma**; sadece
+> 30'un kapsadığını doğrula ve raporunda "30 kapsadı" yaz.
+
+
 **Kısmen yapıldı:** Kısmen: oynatma hızı var — görünür '1×' hapı, 1×→1,25×→1,5×→2×, `setPlaybackSpeed` ile gerçekten uygulanıyor, oturum boyunca korunuyor. Eksik: altyazı aç/kapa + kanal seçimi, 'varsayılan açık' tercihi.
 
 - [ ] Oynatma hızı **tüm seviyeler**: 0,5× · 0,75× · 1× · 1,25× · 1,5× · 1,75× · 2× (D7), oynatıcıdan tek dokunuşla
