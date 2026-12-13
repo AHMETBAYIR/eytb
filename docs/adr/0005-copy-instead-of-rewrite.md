@@ -78,3 +78,17 @@ daha tanıdık. Bu yüzden kural bir **çıktı** istiyor: her uygulama raporund
 
 cümlesi yoksa iş **eksik** sayılır. Kontrol edilebilir tek şey bu: iddia değil, kaynak adı.
 Ticket şablonlarına bu kural yazıldı (`.scratch/eytb-v1/issues/*.md`).
+
+## Fork değil, vendoring
+
+Kopyalama ilişkisi netleştirildi: eytb Flow'un **forku değil**. Belirli dosyalar **sabit bir
+commit'ten** (`1ee128f`) kopyalanır, bizim arayüzlerimize uyarlanır, **upstream ile birleştirilmez**.
+Fork olsaydı upstream commit'lerini birleştirirdik ve onların mimarisini/veri katmanını miras alırdık.
+
+Ölçüm (2026-12-13): bizim kod 25.279 satır, kopya 2.492 (**%8**); oynatıcı kopyası planlandığında ~%24.
+
+İlişki şu iki durumda **fork** olarak yeniden adlandırılır: (1) kopya payı %50'yi aşarsa,
+(2) Flow'un veri katmanı (ViewModel/Hilt/repository) ithal edilirse. O noktadan sonra upstream
+sürüm takibi, güvenlik yamaları ve geri katkı zorunlu hâle gelir.
+
+Süreç, pin ve upgrade politikası: `docs/VENDORED.md` · envanter: `tools/vendored.sh`.

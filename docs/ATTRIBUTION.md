@@ -75,7 +75,29 @@ ADR-0005: UI kodu ve ek özellikler **kopyalanarak** alınır; sıfırdan yazıl
 | `ui/components/shared/card/VideoCardThumbnail.kt` | `…/card/VideoCardThumbnail.kt` | 134 |
 | `ui/components/videoplayer/controls/PlayerTransportControls.kt` | `…/videoplayer/controls/PlayerTransportControls.kt` | 304 |
 | `ui/components/videoplayer/controls/PlayerTimePill.kt` | `…/videoplayer/controls/PlayerTimePill.kt` | 105 |
-| **toplam** | **19 dosya** | **1746** |
+| **toplam (19 dosya)** | | **1746** |
+
+**Ticket 19 — Kanallar sekmesi** (aynı politikayla kopyalandı: başlık + özellik çıkarımı +
+veri modeli eşlemesi; abone sayısı, paylaş, bildirim zili, oynatma listesi çipleri ve
+sekmeler **silindi**):
+
+| Kaynak (Flow) | Hedef (eytb) | Satır |
+|---|---|---|
+| `ui/screens/channel/ChannelScreen.kt` | `ui/flow/ui/screens/channel/ChannelScreen.kt` | 232 |
+| `ui/screens/channel/ChannelRequestErrorState.kt` | `ui/flow/ui/screens/channel/ChannelRequestErrorState.kt` | 58 |
+| `ui/components/channel/ChannelCards.kt` | `ui/flow/ui/components/channel/ChannelCards.kt` | 97 |
+| `ui/components/channel/ChannelHeaderSection.kt` | `ui/flow/ui/components/channel/ChannelHeaderSection.kt` | 105 |
+| `ui/components/shared/ChannelAvatar.kt` | `ui/flow/ui/components/shared/ChannelAvatar.kt` | 113 |
+| `ui/components/shared/FlowStates.kt` | `ui/flow/ui/components/shared/FlowStates.kt` | 114 |
+| **toplam (6 dosya)** | | **719** |
+
+Ticket 19 notu: `references/flow` ağacında `ui/components/shared/channel/` yok; kanal
+bileşenleri `ui/components/channel/` altında. Ticket metnindeki yol bu yüzden kaynak
+tablosunda gerçek yolla yazılı. `ChannelScreen.kt`'te Hilt, Paging 3, sekmeler
+(`ChannelTabKind`/`HorizontalPager`), paylaş, ızgara geçişi ve kanal içi arama çıkarıldı;
+`ChannelHeaderSection`'dan banner, abone ol, bildirim zili, not, AI bandı ve
+abone/görüntüleme sayıları çıkarıldı; `ChannelAvatar`'da Coil yerine eytb'nin
+`RemoteImage`'ı ve baş harf yedeği var.
 
 
 ### Lisans sonucu
