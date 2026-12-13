@@ -7,15 +7,57 @@
 **Ön çalışma:** `docs/briefs/21.md` — uygulamadan önce oku (dosya haritası, kopyalanacak
 kaynak satırlarıyla, riskler, açık sorular).
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Liste oluştur / yeniden adlandır / sil; sıralama (yukarı-aşağı) ve öğe silme
-- [ ] Videoyu listeye ekleme: oynatıcıda ve feed'de "listeye ekle" aksiyonu; aynı video iki kez eklenmez
-- [ ] Listeye yalnızca **allowlist içindeki** videolar girebilir; kapı kararı yine **oynatma anında** verilir (ADR-0001)
-- [ ] Kanal allowlist'ten çıkarılırsa o öğeler listede görünmez olur; liste kalır, öğe dönerse geri gelir
-- [ ] Listedeki video oynatılırken liste **kuyruk** olur; sıradaki öğe allowlist dışındaysa atlanır (sessizce değil, "atlandı" notuyla)
-- [ ] "Tümünü oynat" yalnızca izin verilen öğeleri çalar
-- [ ] Boş durum: "Henüz listen yok" + oluştur düğmesi
+**Yapıldı:** Sekme dolu (`app/PlaylistsTab.kt`): liste oluştur/adlandır/sil, yukarı-aşağı sıralama
+(erişilebilirlik eylemiyle), öğe sıralama ve öğe silme. Detay (`app/PlaylistDetailRoute.kt`):
+16:9 kapak + ad + sayaç + "Tümünü oynat", satır başına ↑/↓/✕. Veri `:lists` modülünde (saf,
+JVM testli: dedupe/sıra/görünürlük/kuyruk planı, 21 test) + `app/SqlitePlaylistStore.kt`
+(ayrı dosya `eytb_playlists.db`, `PRAGMA foreign_keys=ON`, `ON DELETE CASCADE`,
+`PRIMARY KEY (playlist_id, video_id)` = yapısal dedupe, profil başına `profile_id`).
+Ekleme yüzeyi hem feed kartında hem oynatıcı üst barında (`AddToPlaylistSheet`; "zaten listede"
+işaretli, yeni liste aynı sayfada). Kuyruk: `Playback.ACTION_PREPARE_QUEUE` **yalnız kimlik
+taşır**, her öğe sırası geldiğinde `GatedContentSource.streams()`'ten yeniden geçer; atlama
+kararı `:playback/PlaybackQueue.kt` (karar tablosu, 11 JVM testi) ve atlanan öğe
+`PlaybackRuntime.lastSkip` + dinleyicilerle "2. video atlandı. …" şeridi olarak oynatıcıda
+görünür (4 sn, bloklamaz). Profil silme artık **beşinci** depoyu da siliyor (`playlistCount`
+gerçek sayı döndürüyor).
+
+Cihazda kanıt (`reports/ticket-21/`, debug köprüsü yeni `playlist-*` op'larıyla):
+ayni video ikinci kez → `AlreadyPresent` (toplam 1'de kaldı); izinsiz kanaldan ekleme →
+`NotAllowed` (satır yazılmadı); kanal çıkarılınca `total=2 visible=0 hidden=2`, geri eklenince
+`visible=2` (**öğe silinmedi, gizlendi**); kuyruk planı `jNQXAC9IVRw,jNQXAC9IVRx`, kanal
+çıkınca boş plan (`canStart=false`); kuyruktan oynatma `kaynak hazır: video=jNQXAC9IVRw
+path=DASH_MERGED` (gerçek akış, kapıdan geçti).
+
+- [x] Liste oluştur / yeniden adlandır / sil; sıralama (yukarı-aşağı) ve öğe silme
+- [x] Videoyu listeye ekleme: oynatıcıda ve feed'de "listeye ekle" aksiyonu; aynı video iki kez eklenmez
+- [x] Listeye yalnızca **allowlist içindeki** videolar girebilir; kapı kararı yine **oynatma anında** verilir (ADR-0001)
+- [x] Kanal allowlist'ten çıkarılırsa o öğeler listede görünmez olur; liste kalır, öğe dönerse geri gelir
+- [x] Listedeki video oynatılırken liste **kuyruk** olur; sıradaki öğe allowlist dışındaysa atlanır (sessizce değil, "atlandı" notuyla)
+- [x] "Tümünü oynat" yalnızca izin verilen öğeleri çalar
+- [x] Boş durum: "Henüz listen yok" + oluştur düğmesi
+
+**Cihazda kapatılmayan tek şey:** *canlı* atlama anı (kuyruk oynarken sıradaki öğenin kanalı
+allowlist'ten çıkarılıp "atlandı" şeridinin ekranda görülmesi) cihazda tetiklenmedi: o senaryo
+**iki gerçek kanal** istiyor (biri oynarken öteki çıkarılacak) ve etkin profilde tek kanal var
+(`jawed`). Ayrıca `PlaybackEnforcer` oynayan öğenin kanalı çıkınca oynatmayı zaten durduruyor,
+yani senaryo "öğe-1 A kanalından oynuyor + B çıkarıldı + öğe-2 B'den" demek. Karar tablosu
+(`PlaybackQueueTest`, 11 test) ve yayın yolu (`PlaybackRuntime.publishSkip` → oynatıcı şeridi)
+birim testinde ve kodda doğru; cihaz kanıtı için B kanalından gerçek bir video kimliği
+gerekiyor. Felaket değil: kapı yolu değişmedi, atlama yalnız *görsel* doğrulanmadı.
+
+**Kopyalama raporu (ADR-0005):** baktığım istemciler: Flow
+`ui/screens/playlists/{PlaylistCompactRow,PlaylistsReorderList,PlaylistDetailDialogs,PlaylistDetailList}.kt`,
+`ui/components/shared/{MediaRow,FlowReorderButtons}.kt`, `ui/components/library/PlaylistDetailHeader.kt`,
+`data/local/{entity/PlaylistVideoCrossRef,dao/PlaylistDao}.kt` → **kopyaladım** (başlık +
+özellik çıkarımı + DTO eşlemesi; satırlar `docs/ATTRIBUTION.md`).
+LibreTube `db/obj/LocalPlaylistItem.kt` → **uyuyor** (künye satırda = çevrimdışı render fikri
+alındı) ama dedupe'ı elle yapıyor; biz Flow'un `(playlist, video)` PK'sını aldık.
+NewPipe `database/playlist/model/PlaylistStreamEntity.kt` (PK `(playlist_id, index)`) →
+**uymuyor**: aynı video iki kez eklenebiliyor, ticket "iki kez eklenmez" diyor.
+Flow'un `PlaylistDetailViewModel.onPlayPlaylist(videos, …)` + `QueuePageSource` →
+**kopyalanmadı**, çünkü listeyi `MediaItem`'a çevirip **kapıyı atlıyor** (ADR-0001).
 
 #### Politika sınırı
 

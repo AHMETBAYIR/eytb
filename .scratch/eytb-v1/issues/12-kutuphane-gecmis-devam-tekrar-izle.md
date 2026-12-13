@@ -33,3 +33,18 @@ Bu işi yaparken **önce mevcut istemcilerde karşılığını ara**: `reference
 
 **Karşılığı yoksa** sıfırdan yaz — ama raporunda **"şu istemcilere baktım, karşılığı yok / uymuyor,
 şu yüzden"** diye tek cümle yaz. Bu cümle yoksa iş eksik sayılır.
+
+## Comments
+
+**Uygulandı (2026-12-13), commit yok — ağaçta duruyor.**
+
+- `:playback/WatchProgress.kt` (`WatchRow`, `ContinueWatchingRule` Flow kopyası, `continueWatching`,
+  `WatchJournal`), `:playback/WatchStore.kt` (bellek + write-through, `markFinished`),
+  `PlaybackRuntime.watch` / `installWatch`, `PlaybackService` 10 sn yazma döngüsü.
+- `:app/SqliteWatchJournal.kt` (`eytb_watch.db` v1), `AppContainer` (hydrate/geçiş/silme),
+  `ContinueWatchingShelf.kt`, feed'in üstünde şerit, `dump`'ta `watch` bloğu.
+- **Cihazda bulunan ve düzeltilen hata:** `STATE_ENDED` geri çağrısı `onIsPlayingChanged(false)`'dan
+  önce geliyor; `!isPlayingNow` kopyasına bakan savunma yüzünden **bitirme hiç çalışmıyordu**
+  (video şeritten düşmüyordu). Koruma artık oynatıcının o anki hâline bakıyor.
+- Kalan: bitirme kenarı cihazda **yeniden** doğrulanamadı (açılış/ekran görüntüsü bütçesi doldu);
+  `:playback:test` kapsıyor (`markFinished…`, `bitirilmis_video…`), cihaz kanıtı bekliyor.

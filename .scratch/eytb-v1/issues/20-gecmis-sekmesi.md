@@ -7,16 +7,25 @@
 **Ön çalışma:** `docs/briefs/20.md` — uygulamadan önce oku (dosya haritası, kopyalanacak
 kaynak satırlarıyla, riskler, açık sorular).
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Liste **yalnızca allowlist içindeki** videolardan oluşur; kanal çıkarılınca o kanalın satırları anında görünmez olur
-- [ ] Satır: thumbnail (küçük, solda), başlık 2 satır, kanal adı, "3 gün önce izlendi", izleme ilerlemesi
-- [ ] Yarıda kalanlar üstte "Devam et"; bitirilmişler altta, soluk
-- [ ] Tek videoyu sil (kaydır veya uzun bas) · hepsini temizle (onay diyaloglu)
-- [ ] "Geçmişi temizle" **bütçeyi sıfırlamaz** — iki ayrı şey, karıştırılmamalı
-- [ ] "Geçmişi temizle" **devam konumunu da siler** (D5) — "sildim ama 12. dakikada başlıyor" olmaz
-- [ ] Boş durum: "Henüz bir şey izlemedin" + İzle sekmesine dönüş
-- [ ] Gizlilik notu: geçmiş **cihazda**, sunucuya gitmez; ebeveyn ekranında "geçmişi temizle" düğmesi de var
+**Yapıldı:** Ekran tamam (`app/HistoryTab.kt`): "Devam et" bölümü üstte, bitmişler altta
+soluk; satır = 152 dp thumbnail (süre rozeti + 3 dp ilerleme), 2 satır başlık,
+`kanal · 3 gün önce izlendi`. Tek öğe silme **kaydır** ya da **uzun bas** + "Geri al"
+şeridi; "Temizle" onay diyaloğlu. Boş durum ticket 19'daki metinle korunuyor.
+`WatchJournal`'a `delete`/`clear`, `WatchStore`'a `delete`/`clear`/`restore` eklendi;
+`historySections` (saf kural, JVM testli) allowlist **üyeliğiyle** süzüyor, `decideChannel`
+ile değil. Cihazda kanıt: `history-clear usage=7->7` (bütçe sıfırlanmadı), kanal çıkarılınca
+`rows=1 visible=0`, soğuk açılışta `rows=0 usage=6` (devam konumu da silindi).
+
+- [x] Liste **yalnızca allowlist içindeki** videolardan oluşur; kanal çıkarılınca o kanalın satırları anında görünmez olur
+- [x] Satır: thumbnail (küçük, solda), başlık 2 satır, kanal adı, "3 gün önce izlendi", izleme ilerlemesi
+- [x] Yarıda kalanlar üstte "Devam et"; bitirilmişler altta, soluk
+- [x] Tek videoyu sil (kaydır veya uzun bas) · hepsini temizle (onay diyaloglu)
+- [x] "Geçmişi temizle" **bütçeyi sıfırlamaz** — iki ayrı şey, karıştırılmamalı
+- [x] "Geçmişi temizle" **devam konumunu da siler** (D5) — "sildim ama 12. dakikada başlıyor" olmaz
+- [x] Boş durum: "Henüz bir şey izlemedin" + İzle sekmesine dönüş
+- [x] Gizlilik notu: geçmiş **cihazda**, sunucuya gitmez; ebeveyn ekranında "geçmişi temizle" düğmesi de var
 
 #### Politika sınırı
 
@@ -37,3 +46,45 @@ Bu işi yaparken **önce mevcut istemcilerde karşılığını ara**: `reference
 
 **Karşılığı yoksa** sıfırdan yaz — ama raporunda **"şu istemcilere baktım, karşılığı yok / uymuyor,
 şu yüzden"** diye tek cümle yaz. Bu cümle yoksa iş eksik sayılır.
+
+## Comments
+
+### 2026-12-13 — uygulama notları (taze oturum için)
+
+**Kısmen yapılmış olan (ticket 12'den):** `WatchRow`, `WatchJournal`, `WatchStore`,
+`SqliteWatchJournal`, `continueWatching` ve `ContinueWatchingShelf` **zaten vardı**; bu
+ticket onları yeniden yazmadı, üzerine ekranı kurdu. Bu yüzden "geçmiş kaydı" işi tekrar
+yapılmadı — eksik olan üç şey tamamlandı: **silme** (tek satır + hepsi), **iki bölümlü
+liste kuralı** ve **ekran**.
+
+**Yeni/değişen dosyalar**
+
+- `app/src/main/kotlin/dev/eytb/HistoryTab.kt` — ekran (Devam et + Bitirilenler + boş durum
+  + geri alınabilir silme + onay diyaloğu + gizlilik notu).
+- `playback/src/main/kotlin/dev/eytb/playback/WatchProgress.kt` — `HistorySections` +
+  `historySections()` (saf kural) ve `WatchJournal.delete/clear`.
+- `playback/src/main/kotlin/dev/eytb/playback/WatchStore.kt` — `delete`, `clear`, `restore`.
+- `app/src/main/kotlin/dev/eytb/SqliteWatchJournal.kt` — `delete(profile, video)`, `clear(profile)`.
+- `app/src/main/kotlin/dev/eytb/AppContainer.kt` — `history()`, `deleteHistory()`,
+  `clearHistory()`, `restoreHistory()`.
+- `app/src/main/kotlin/dev/eytb/HistoryTab.kt`, `EytbRoot.kt` — `ComingSoonTab(History)` → `HistoryTab`.
+- `app/src/main/kotlin/dev/eytb/ParentScreen.kt` — "Geçmiş" kartı + "Geçmişi temizle" (onay).
+- `app/src/debug/kotlin/dev/eytb/debug/DebugBridge.kt` — `dump.watch`'e `visible/resume/past/
+  resumeIds/pastIds`; `history-clear` ve `history-delete` op'ları (yalnız daraltır).
+- Kopyalananlar: `ui/flow/.../shared/MediaRow.kt`, `ui/flow/.../library/SwipeToDelete.kt`,
+  `ui/flow/.../library/HistoryRow.kt`; `docs/ATTRIBUTION.md` güncellendi.
+
+**İki kural tek yerde:** `historySections` allowlist **üyeliğine** bakar
+(`AllowList.contains`), `PolicyEngine.decideChannel`'a **değil**: bütçe bitince geçmişin
+"Henüz bir şey izlemedin" demesi çocuğun verisi hakkında yanlış cümle olurdu.
+
+**Cihazda ölçülen (dump):** `watch.visible` 1→0 (kanal çıkarıldı, `rows` 1 kaldı) → 1 (geri
+eklendi); `history-clear` yanıtı `usage=7->7`; soğuk açılışta `rows=0 usage=6` (bütçe diskten
+geri geldi, geçmiş ve devam konumu gelmedi).
+
+**Kapatılmayan tek şey:** görsel doğrulamada iki boşluk kaldı, ikisi de **ekran görüntüsü
+bütçesinden**: (a) "Devam et" bölümünün ekran görüntüsü — video 19 sn olduğu için çekim
+anında bitti; bölüm sayısal olarak kanıtlı (`dump-b-devam-devamda.json`: `resume=1`,
+`resumeIds=[jNQXAC9IVRw]`, `pos=2745/19000`); (b) ebeveyn ekranındaki "Geçmişi temizle"
+düğmesi — PIN bilinmiyor, ekran hiç açılamadı; düğmenin çağırdığı yol (`clearHistory`)
+köprüden kanıtlı ama **düğme gözle görülmedi**.
