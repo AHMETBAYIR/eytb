@@ -10,9 +10,9 @@ import androidx.compose.foundation.indication
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.requiredHeight
+import androidx.compose.foundation.layout.requiredHeightIn
+import androidx.compose.foundation.layout.requiredWidthIn
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
@@ -44,11 +44,12 @@ internal val PlayerTouchTargetSize = 48.dp
  * [PlayerTouchTargetSize] box instead of on the visual surface.
  *
  * `modifier` sizes the **slot** — what the parent layout sees. The interactive box inside it is
- * `requiredHeight(48.dp)` + `widthIn(min = 48.dp)`, so it may overhang the slot by a few dp:
- * the target grows while the row it sits in keeps its measurements, i.e. neighbouring pills
- * and buttons do not move by a single pixel. Compose does not clip hit testing to a parent's
- * layout bounds (only `clip`/`clipToBounds` does that), so the overhang is genuinely tappable,
- * not just drawn.
+ * `requiredHeightIn(48.dp)` + `requiredWidthIn(min = 48.dp)`, so it may overhang the slot by a
+ * few dp: the target grows while the row it sits in keeps its measurements, i.e. neighbouring
+ * pills and buttons do not move by a single pixel. (`required*` is deliberate: plain `sizeIn`
+ * would be clamped back to the 32 dp slot and the target would stay 32 dp.) Compose does not
+ * clip hit testing to a parent's layout bounds (only `clip`/`clipToBounds` does that), so the
+ * overhang is genuinely tappable, not just drawn.
  *
  * Semantics belong to the interactive box and [clickable] merges its descendants, so TalkBack's
  * focus rectangle and `contentDescription` describe the full 48 dp target.
@@ -67,8 +68,8 @@ internal fun PlayerTouchTarget(
         Box(
             modifier =
                 Modifier
-                    .requiredHeight(PlayerTouchTargetSize)
-                    .widthIn(min = PlayerTouchTargetSize)
+                    .requiredHeightIn(min = PlayerTouchTargetSize)
+                    .requiredWidthIn(min = PlayerTouchTargetSize)
                     .clickable(
                         interactionSource = interactionSource,
                         indication = null,

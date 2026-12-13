@@ -76,6 +76,16 @@ adb install -r -t app/build/outputs/apk/debug/app-debug.apk
 
 `/tmp` yazılamaz — `$TMPDIR` kullan. AGP'nin Maven `aapt2`'si x86_64 olduğu için bu cihazda `~/.gradle/gradle.properties` içinde `android.aapt2FromMavenOverride` gerekir (commit edilmez, CI'de gerekmez).
 
+## Commit disiplini
+
+- **Ajan çalışırken `git add -A` YASAK.** Paralel ajan dosya yazar; `-A` onun *yarım* işini
+  commit'e süpürür ve geçmiş yalan söyler (bir kez oldu: `49c5c88` oynatıcının ara sürümünü
+  aldı). Yol **açıkça** verilir: `git add <dosyalar>`.
+- Ajan bitmeden commit atılmaz; bitince `git status --short` okunur ve beklenen dosya sayısı
+  doğrulanır.
+- Commit mesajı **ölçülen** şeyi yazar (test adı, cihaz çıktısı, sayı). "Düzeltildi" tek başına
+  kanıt değildir.
+
 ## Agent skills
 
 ### Issue tracker

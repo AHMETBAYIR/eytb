@@ -20,14 +20,22 @@ yüzeyini (`PlayerView`) yeniden yaratmamayı sağlıyor. Bedeli: `configChanges
 
 ## 2. Erişilebilirlik — bulgular
 
-### 2.1 Dokunma hedefi: oynatıcı düğmeleri 32 dp — **İHLAL** (GÖZLENDİ)
+### 2.1 Dokunma hedefi: oynatıcı düğmeleri 32 dp — **DÜZELTİLDİ** (ticket 39, cihazda ölçüldü)
 
-`EytbPlayerScreen.kt:979` → `pillHeight = 32.dp`, `pillsRowMinHeight = 40.dp`.
+Eski durum: `EytbPlayerScreen.kt` → `pillHeight = 32.dp`, `pillsRowMinHeight = 40.dp`;
+`PlayerIconButton.kt` bunu **bilerek** yapmıştı (*"IconButton reserves a 48dp minimum
+interactive size, which would grow a 28dp pill's slot"*) — yani `FilledIconButton` seçilmiş ki
+48 dp tabanı uygulanmasın. Gerekçe doğruydu (komşular kaymasın), sonuç yanlıştı (hedef yarı
+yarıya).
 
-`PlayerIconButton.kt` bunu **bilerek** yapmış: *"IconButton reserves a 48dp minimum interactive
-size, which would grow a 28dp pill's slot"*. Yani `FilledIconButton` seçilmiş ki 48 dp tabanı
-uygulanmasın. Görsel 32 dp olabilir, **dokunma alanı 48 dp olmalı**: `Modifier.size(48.dp)` +
-içinde 32 dp yüzey. Bugün 4–15 yaş aralığının küçük ucundaki çocuk için hedef yarı yarıya.
+Bugün: `PlayerTouchTarget` sarmalayıcısı — görsel yüzey `buttonSize` (32 dp), **dokunma
+kutusu** `requiredHeightIn(48.dp)` + `requiredWidthIn(min = 48.dp)`, yerleşim kutusu hâlâ
+32 dp (slot'u taşır, komşu kaymaz). `required*` şart; `sizeIn` 32 dp kısıtına geri kırpılıyordu.
+`pillsRowMinHeight` 40 → 48, satır `zIndex(3f)` ile şerit jestinin üstünde.
+
+Cihazda (`uiautomator`, 411 dpi, 1 dp = 2.57 px): Tam ekran düğümü `[947,2151][1070,2274]`
+= 123×123 px = **47.9×47.9 dp**; üst bar düğmeleri de 123×123 px; süre ve kalite hapları
+48 dp. Taşan bant tıklanabilir: `(953, 2264)` noktası tam ekranı açtı.
 
 ### 2.2 Etiketsiz ikon düğmeleri — ÖNERİ
 
