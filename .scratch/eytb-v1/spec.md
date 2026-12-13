@@ -140,7 +140,8 @@ Bu repoda önceki örnek yok — proje sıfırdan. En yakın referans, araştır
 ## Kapsam dışı
 
 - **Shorts** — dikey sonsuz kaydırma akışı yok; allowlist'teki kısa videolar normal feed'de görünür.
-- **Canlı yayınlar** — DASH VOD hattı; canlı desteklenmez, dokununca tek cümleyle reddedilir.
+- ~~Canlı yayınlar~~ → **artık destekleniyor** (ticket 37, ürün kararı). Canlıda seek/hız/indirme
+  yoktur; bütçe aynı işler.
 
 - **Escape guard**: cihazdaki resmî YouTube uygulamasını engelleme veya gizleme. Erişilebilirlik ya da device-owner yetkisi gerektiriyor ve v1 için açıkça reddedildi.
 - Çoklu çocuk profili, çocuk başına bütçe veya allowlist. (**Abonelik grupları** v1 sonrası: allowlist küçükken anlamlı değil.)
