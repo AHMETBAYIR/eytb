@@ -55,6 +55,22 @@ object FlowGlyphs {
         glyph("KeyboardArrowDown", "M7.41,8.59 L12,13.17 l4.59,-4.58 L18,10 l-6,6 l-6,-6 z")
     }
 
+    /**
+     * Büyüteç — arama alanı (ticket 26). Yol verisi Material `Search` glifi.
+     *
+     * Flow'un kopyalanan arama alanı `Icons.Rounded.Search` bekliyordu; bu projede ikon
+     * bağımlılığı olmadığı için glif burada tanımlı (dosya başlığındaki gerekçe).
+     */
+    val Search: ImageVector by lazy {
+        glyph(
+            "Search",
+            "M15.5,14 h-0.79 l-0.28,-0.27 C15.41,12.59 16,11.11 16,9.5 C16,5.91 13.09,3 9.5,3 " +
+                "C5.91,3 3,5.91 3,9.5 C3,13.09 5.91,16 9.5,16 c1.61,0 3.09,-0.59 4.23,-1.57 " +
+                "l0.27,0.28 v0.79 l5,4.99 L20.49,19 l-4.99,-5 z M9.5,14 C7.01,14 5,11.99 5,9.5 " +
+                "C5,7.01 7.01,5 9.5,5 C11.99,5 14,7.01 14,9.5 C14,11.99 11.99,14 9.5,14 z",
+        )
+    }
+
     val Settings: ImageVector by lazy {
         glyph(
             "Settings",

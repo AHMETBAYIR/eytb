@@ -55,12 +55,6 @@ dependencies {
     implementation(libs.androidx.compose.ui.graphics)
     implementation(libs.androidx.compose.ui.tooling.preview)
     implementation(libs.androidx.compose.material3)
-    // `androidx.compose.foundation` alias'ı **açıkça eklenmedi**: `LazyColumn`,
-    // `LazyVerticalGrid` (ticket 17) ve `animateItem` bugüne kadar olduğu gibi material3'ün
-    // transitif bağımlılığından geliyor. Açıkça yazmak denendi: çözümleme ağacı
-    // `androidx.core:core:1.13.1`'e kaydı ve depo **bağımlılık doğrulaması**
-    // (`gradle/verification-metadata.xml`) o sürümü tanımadığı için build düştü. Doğrulama
-    // dosyasını yeniden üretmek (yeni artifact'lere güven yazmak) bu ticket'ın işi değil.
 
     // Kapı + politika + extractor adaptörü. `:data-extractor` extractor'ı `implementation`
     // ile tuttuğu için extractor tipleri buraya **derleme zamanında** sızmaz.
@@ -74,6 +68,11 @@ dependencies {
     // PIN doğrulama, deneme merdiveni ve yeniden kilitlenme kuralları (ADR-0004).
     // `:auth` Android'siz saf Kotlin; buradaki tek işi SharedPreferences adaptörü.
     implementation(project(":auth"))
+
+    // **Yerel arama indeksi** (ticket 06 · 26, ADR-0003): Room/FTS4 deposu ve arama sorgusu.
+    // Kotlin tarafındaki arayüz `:data-index`'te (Android'siz test edilir), Room uyarlaması
+    // burada. `:index-room` ağ modüllerine bağlı **değil**, yani arama yolu ağa çıkamaz.
+    implementation(project(":index-room"))
 
     // `ProcessLifecycleOwner` — **ebeveyn modu**'nun arka plandan dönüşte kilitlenmesi
     // (ticket-04 §4). Etkinliklerin bileşimi sayıldığı için arka plan oynatma servisi

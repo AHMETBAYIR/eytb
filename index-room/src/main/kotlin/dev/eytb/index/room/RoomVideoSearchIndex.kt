@@ -209,6 +209,8 @@ class RoomVideoSearchIndex(
         videoCount = dao.videoCount(),
         trackedChannels = dao.trackedChannelCount(),
         preparingChannels = dao.preparingChannelCount(),
+        // "Tamam mı?" sorusunun tek cevabı: hedef derinliğine ulaşmayan kanal kaldı mı?
+        incompleteChannels = dao.incompleteChannelCount(),
     )
 
     /** Bu `videoId`'lerden indekste zaten olanlar — sayfa başına tek sorgu. */

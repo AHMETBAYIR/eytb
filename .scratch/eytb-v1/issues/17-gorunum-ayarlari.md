@@ -9,17 +9,25 @@ kaynak satırlarıyla, riskler, açık sorular).
 
 **Görsel hedef:** `docs/design/flow-player-reference.md` — aynı kart/etiket/anahtar dili (ayarlar sayfası deseni).
 
-**Status:** ready-for-agent
+**Status:** done
 
 **Kısmen yapıldı:** Kısmen: dinamik renk opt-in anahtarı var (ebeveyn → Görünüm, varsayılan kapalı). Eksik: karanlık mod (sistem/açık/koyu), liste/ızgara, thumbnail kalitesi, veri tasarrufu.
 
-- [ ] Karanlık mod: sistem / açık / koyu üç seçenek (D11 — **yapılacak**)
-- [ ] (D12) Veri tasarrufu açıkken tavan **480p**; thumbnail kalitesini ezmez
-- [ ] Görünüm ayarları **cihaz başına** (D11 kararı: tema, profil seçiminden önce çiziliyor)
-- [ ] Feed liste veya ızgara; varsayılan **liste**, normal istemci yoğunluğu
-- [ ] Thumbnail kalitesi (düşük/orta/yüksek) ve veri tasarrufu anahtarı
-- [ ] Veri tasarrufu açıkken oynatma için düşük çözünürlük sınırı uygulanır
-- [ ] Tercihler kalıcı ve `ParentStore`'da; çocuk modunda **değiştirilemez** (veli ayarı)
+**Tamamlandı (ticket 17, cihazda doğrulandı):** dört eksik kalem de yapıldı — tema `SYSTEM/LIGHT/DARK`
+(`AppTheme`, cihaz başına), feed `LIST/GRID` (varsayılan liste, ızgara Flow'un yoğun kartı),
+thumbnail `LOW/MEDIUM/HIGH` (`:gate/ThumbnailTiers`, hqdefault yedek zinciriyle), veri tasarrufu
+(tavan 480p, thumbnail'i ezmez). Hepsi `ParentStore`'da kalıcı, yazma `bump()` ile **anında**
+uygulanıyor (yeniden başlatma yok) ve yüzeyi yalnız ebeveyn ekranı (PIN arkasında).
+Kanıt: `reports/ticket-17/` (4 ekran görüntüsü + `dump-*.json`), `docs/ATTRIBUTION.md`
+(Ticket 17 tablosu).
+
+- [x] Karanlık mod: sistem / açık / koyu üç seçenek (D11 — **yapılacak**)
+- [x] (D12) Veri tasarrufu açıkken tavan **480p**; thumbnail kalitesini ezmez
+- [x] Görünüm ayarları **cihaz başına** (D11 kararı: tema, profil seçiminden önce çiziliyor)
+- [x] Feed liste veya ızgara; varsayılan **liste**, normal istemci yoğunluğu
+- [x] Thumbnail kalitesi (düşük/orta/yüksek) ve veri tasarrufu anahtarı
+- [x] Veri tasarrufu açıkken oynatma için düşük çözünürlük sınırı uygulanır
+- [x] Tercihler kalıcı ve `ParentStore`'da; çocuk modunda **değiştirilemez** (veli ayarı)
 
 ## Kopyalama kuralı (ADR-0005 — varsayılan yol)
 

@@ -64,6 +64,34 @@ interface IndexDao {
     fun search(matchQuery: String, limit: Int): List<SearchRow>
 
     /**
+     * **Arama ekranı**'nın sorgusu (ticket 26): aynı arama, ama sonuç kümesi **aktif
+     * profilin allowlist'i** ile sınırlı.
+     *
+     * Neden [search] yerine bu: indeks kanal başına değil *cihaz* başına tektir; iki
+     * profilin allowlist'i farklıdır (ADR-0006). Süzme **SQL'de** yapılıyor, Kotlin'de
+     * değil — `results.filter { }` satırı bir gün silinirse sonuç sessizce allowlist
+     * dışına taşardı; `WHERE` cümlesi silinirse sorgu **hiç satır** döndürmez (fail-closed).
+     *
+     * `:channelIds` **boş olamaz** (SQLite'ta `x IN ()` sözdizimi hatasıdır): boş allowlist
+     * çağrılmadan önce `VideoSearch` tarafından `NoChannels` durumuna çevrilir.
+     *
+     * `:matchQuery` [dev.eytb.index.TurkishFold.toMatchQuery]'den geçmiş olmalı — [search]
+     * ile aynı sözleşme (yalnız `[a-z0-9]` + `*`, bağlı parametre, `AND` yok).
+     */
+    @Query(
+        """
+        SELECT v.video_id, v.channel_id, v.title, v.duration_s, v.thumbnail_url, v.is_short,
+               v.uploaded_at
+        FROM video_fts
+        JOIN video AS v ON v.id = video_fts.rowid
+        WHERE video_fts MATCH :matchQuery AND v.channel_id IN (:channelIds)
+        ORDER BY v.uploaded_at DESC, v.id DESC
+        LIMIT :limit
+        """,
+    )
+    fun searchScoped(matchQuery: String, channelIds: List<String>, limit: Int): List<SearchRow>
+
+    /**
      * Kapının **isteksiz ret** yolu: sahip oynatma yanıtıyla teyit edilmişse kanal kimliği.
      *
      * Yalnız `owner_verified = 1` satırlar döner; kanal listesinden yazılmış (teyitsiz)
@@ -132,4 +160,14 @@ interface IndexDao {
 
     @Query("SELECT COUNT(*) FROM channel WHERE removed_at IS NULL AND index_state IN ('pending', 'indexing')")
     fun preparingChannelCount(): Int
+
+    /**
+     * İzlenen ama **hedef derinliğine ulaşmamış** kanal sayısı — `IndexStatus.partial`.
+     *
+     * `preparingChannelCount`'tan farkı: `failed` (ve tanınmayan her durum) da sayılır.
+     * "Hazırlanıyor" bir ilerleme rozeti, "tamam değil" ise bir **iddia**dır; ikincisi daha
+     * geniştir ve arama ekranının alan altı satırını o belirler (ticket 26).
+     */
+    @Query("SELECT COUNT(*) FROM channel WHERE removed_at IS NULL AND index_state != 'ready'")
+    fun incompleteChannelCount(): Int
 }

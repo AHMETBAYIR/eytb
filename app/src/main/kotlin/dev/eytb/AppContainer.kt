@@ -318,6 +318,31 @@ class AppContainer(private val context: Context) {
         }
     }
 
+    // ------------------------------------------------------- yerel arama indeksi (06 · 26)
+
+    private val indexDb: dev.eytb.index.room.EytbIndexDatabase by lazy {
+        dev.eytb.index.room.EytbIndexDatabase.open(context)
+    }
+
+    val index: dev.eytb.index.room.RoomVideoSearchIndex by lazy {
+        dev.eytb.index.room.RoomVideoSearchIndex(indexDb)
+    }
+
+    /**
+     * Arama — **yalnız yerel indeks** (ADR-0003). `allowList`/`status` tedarikçi olarak
+     * geçiyor: her sorguda taze okunur, yoksa "kanal çıkarılınca sonuç anında düşer"
+     * maddesi bir sonraki açılışa sarkardı.
+     */
+    val videoSearch: dev.eytb.index.room.VideoSearch by lazy {
+        dev.eytb.index.room.VideoSearch(
+            store = dev.eytb.index.room.RoomSearchStore(indexDb.indexDao()),
+            allowList = { store.allowlistIds() },
+            status = { index.status() },
+        )
+    }
+
+    fun search(text: String): dev.eytb.index.room.SearchPage = videoSearch.search(text)
+
     fun onForegroundChanged(isForeground: Boolean) {
         foreground = isForeground
         supervisor.onVisibilityChanged(isForeground)

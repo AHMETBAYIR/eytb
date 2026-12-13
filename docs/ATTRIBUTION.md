@@ -215,37 +215,26 @@ Tazelik şeridinin kendisi (`FreshnessStrip`) **elle yazıldı**: NewPipe'ın s�
 `fragment_feed.xml`; bizim şerit tek satır metin + "Yenile", yani kopyalanacak bir gövde yok.
 Yaş etiketi `:gate/UploadedAtText.kt`'ten geliyor (ticket 22), ikinci bir biçim yazılmadı.
 
-**Ticket 17 — Görünüm (karanlık mod, liste/ızgara, thumbnail kalitesi, veri tasarrufu)**
-(başlık + özellik çıkarımı; kaynak commit `1ee128f`). ADR-0005 filtresi: hiçbiri izin
-verilmeyen bir videoya **yeni yol açmıyor** — thumbnail eşlemesi kapıdan gelen URL'nin yol
-parçasını değiştiriyor (URL `videoId`'den **kurulmuyor**), ızgara yalnız aynı kartları ikiye
-bölüyor, veri tasarrufu parça seçimini **daraltıyor** (480p).
+**Ticket 26 — Arama ekranı** (başlık + özellik çıkarımı; kaynak commit `1ee128f`). Yalnız
+**sunumsal** parça kopyalandı: arama alanı. Ekranın kendisi (`ui/screens/search/SearchScreen.kt`,
+`SearchViewModel`, `SearchResults`, `SearchSuggestionsPanel`, `SearchFilterDialog`,
+`SearchHistory*`) **kopyalanmadı** — o ekran YouTube'un tamamını ağdan arıyor (Paging 3 +
+InnerTube `search` + öneri + filtre), bizim arama yolumuz yerel FTS4 indeksi (ADR-0003).
+Kopyalanacak bir gövdeleri yok: bizim sorgumuz `MATCH`, onlarınki HTTP.
 
 | Kaynak (Flow) | Hedef (eytb) | Satır |
 |---|---|---|
-| `data/local/ThumbnailQuality.kt` (enum + `fromName`) | `:gate/ThumbnailTiers.kt` | 154 |
-| `data/images/ThumbnailTierPolicy.kt` (tier adları, kare boyutları, `thumbnailNames` yedek zinciri) | `:gate/ThumbnailTiers.kt` (aynı dosya) | — |
-| `ui/theme/Theme.kt` (246-260 `resolveFlowThemeSlot`, fikir) | `app/…/Appearance.kt` (`AppTheme.isDark`) | 90 |
+| `ui/components/shared/FlowSearchField.kt` | `ui/flow/ui/components/shared/FlowSearchField.kt` | 155 |
 
-Ticket 17'de **kopyalanmayanlar** (gerekçeleri hedef dosyaların başlıklarında):
-`YouTubeThumbnail.kt` + `DrawnSizeImageInterceptor.kt` (URL'yi `videoId`'den kuruyor — kaptan
-geçmeyen ikinci bir adres yüzeyi, ADR-0001); `ThumbnailTierPolicy.pick(...)` (çizilen boyutu
-ölçmek Coil gerektiriyor, bizde görsel yükleyici bağımlılığı yok), `ThumbnailQuality.OFF`,
-`effective(isWifi, …)` (bizde ağ tipi ayrımı yok); `FeedGridLayout.kt` (beş bağımlılık ağacı:
-`WindowSizeClass`, kart stili/yoğunluğu, boyutlar — bizim ihtiyacımız sabit iki sütun);
-Flow'un 26 paletli katalogu, `AMOLED`, `CustomTheme`, `systemLightThemeMode`/`systemDarkThemeMode`
-eksenleri. `VideoCardStacked`/`MediaVideoCard`/`VideoCardThumbnail` kopyalarına yoğun kart dalı
-**eklendi** (aynı dosyalar, yeni satır sayıları yukarıdaki tablolarda güncellenmedi — ayrı iş).
+Ticket 26'da **kopyalanmayanlar** (gerekçeler hedef dosyanın başlığında): `PrivateKeyboard`
+(arama geçmişi tutmuyoruz, klavye öğrenmesinden saklanacak sorgu yok), D-pad/uzaktan kumanda
+dalı (`LocalDpadNavigation` Flow'a ait), `QueryEchoFilter` + `String` aşırı yüklemesi,
+`Icons.Rounded.*` (→ `FlowGlyphs`, `Search` glifi elle eklendi).
 
-Ticket 17'de **elle yazılanlar**: `AppTheme`/`FeedLayout` (Flow'da karşılığı `ThemeMode`
-kataloğu; bizde iki değerli eksen), `ParentStore` anahtarları, `ParentScreen` görünüm kartı ve
-`DebugBridge`'in `appearance` bloğu.
-
-Ticket 17'de **cihazda ölçülen bir düzeltme**: YouTube her video için her thumbnail boyutunu
-üretmiyor (2005 tarihli bir videoda `hq720`, `maxresdefault` ve `sddefault` **404**, `hqdefault`
-ve `mqdefault` 200). Flow'un `thumbnailNames` yedek zinciri bu yüzden kopyalandı
-(`urlCandidates` = `[istenen, hqdefault]`): aksi hâlde varsayılan "yüksek" seviyesi eski
-videoların thumbnail'ini boş bırakırdı.
+Ticket 26'da **elle yazılanlar**: `app/…/SearchScreen.kt` (ekran, 250 ms debounce, boş/boş
+sonuç/"hazırlanıyor" durumları, alan altı tek satır), `index-room/…/VideoSearch.kt` (sorgu
+yolu + beş durum), `IndexDao.searchScoped` (allowlist süzgeci SQL'de), `EytbSearchEntry`
+(`İzle` başlığındaki hap).
 
 ### Lisans sonucu
 

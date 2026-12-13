@@ -23,6 +23,10 @@ Flow pin: 1ee128f  (2026-12-11)
 toplam: 26 dosya · 2.492 satır · upstream'e göre 4.036 satır fark
 ```
 
+Ticket 26 (arama) bu envantere **+1 dosya** ekledi: `ui/components/shared/FlowSearchField.kt`
+→ `ui/flow/ui/components/shared/FlowSearchField.kt` (155 satır). Ekranın kendisi
+kopyalanmadı (gerekçe: `docs/ATTRIBUTION.md`; `ui/screens/search` ağdan arıyor).
+
 `FARK` sütunu, o dosyanın upstream hâliyle aramızdaki satır farkı: büyük sayı = biz onu
 uyarlarken çok değiştirdik (ya da upstream bizden sonra değişti). İkisi karışır — bu yüzden
 sayı bir **uyarı**, bir ölçüm değil.

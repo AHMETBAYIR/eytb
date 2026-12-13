@@ -47,7 +47,10 @@ ksp {
 dependencies {
     api(project(":data-index"))
 
-    implementation(libs.androidx.room.runtime)
+    // `api`, `implementation` değil: `EytbIndexDatabase` **açık** bir tip ve `RoomDatabase`'ten
+    // türüyor. `implementation` ile tutulduğunda `:app` bu üst tipi göremiyor ve
+    // "Cannot access 'RoomDatabase' which is a supertype" hatası veriyor (ölçüldü).
+    api(libs.androidx.room.runtime)
     ksp(libs.androidx.room.compiler)
 
     testImplementation(platform(libs.junit.bom))

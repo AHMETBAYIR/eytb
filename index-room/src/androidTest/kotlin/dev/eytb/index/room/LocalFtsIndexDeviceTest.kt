@@ -12,6 +12,7 @@ import dev.eytb.policy.ChannelId
 import dev.eytb.policy.VideoId
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -215,7 +216,99 @@ class LocalFtsIndexDeviceTest {
         assertEquals(500, count("SELECT indexed_count FROM channel WHERE channel_id = '${channel.value}'"))
     }
 
+    // --- ticket 26: arama ekranının gerçek SQL'i ----------------------------
+
+    /**
+     * **Arama ekranı** cihazda: aynı FTS4, aynı folded sütun, ama kanal süzgeciyle.
+     *
+     * Bu test JVM'de yazılamaz: `channel_id IN (:channelIds)` cümlesi ve `MATCH` birlikte
+     * ancak gerçek SQLite'ta çalışır (`VideoSearchTest` ifadeyi ve kapsamı taklit ediyor).
+     */
+    @Test
+    fun arama_ekrani_profilin_allowlistine_gore_suzer() {
+        val neighbour = ChannelId("UC" + "n".repeat(22))
+        index.track(neighbour, name = "Komşu Kanal")
+        index.upsert(channel, listOf(summary("v1", "Kılıç Ustası"), summary("v2", "Kılıçlar Vadisi")), verified = false)
+        index.upsert(neighbour, listOf(summary("v3", "Kılıç Ustası").copy(channelId = neighbour)), verified = false)
+
+        // Depoda 3 satır var; profil yalnız `channel`'ı izliyor.
+        assertEquals(3, index.status().videoCount)
+        val scoped = searchWith(allowList = setOf(channel))
+
+        assertEquals(listOf("Kılıç Ustası", "Kılıçlar Vadisi"), titlesOf(scoped, "kilic"))
+
+        // Diğer profilin allowlist'i: aynı indeks, yalnız kendi kanalı.
+        val other = searchWith(allowList = setOf(neighbour))
+        assertEquals(listOf("Kılıç Ustası"), titlesOf(other, "kilic"))
+    }
+
+    @Test
+    fun kanal_allowlistten_cikinca_arama_sonucu_ayni_anda_duser() {
+        val neighbour = ChannelId("UC" + "o".repeat(22))
+        index.track(neighbour, name = "Komşu Kanal")
+        index.upsert(channel, listOf(summary("v1", "Kılıç Ustası")), verified = false)
+        index.upsert(neighbour, listOf(summary("v2", "Kılıç Ustası").copy(channelId = neighbour)), verified = false)
+
+        // Tedarikçi **canlı**: veli kanalı çıkardığında bir sonraki sorgu daralmış küme görür
+        // (`AppContainer`'daki `allowList = { store.allowlistIds() }` ile aynı şekil).
+        var allowed: Set<ChannelId> = setOf(channel, neighbour)
+        val search = VideoSearch(
+            store = RoomSearchStore(db.indexDao()),
+            allowList = { allowed },
+            status = { index.status() },
+        )
+        assertEquals(2, titlesOf(search, "kilic").size)
+
+        allowed = setOf(channel)
+        assertEquals(listOf("Kılıç Ustası"), titlesOf(search, "kilic"))
+
+        // Depodan **silinmesi** ikinci katman: satırlar gidince süzgeç kalsa bile sonuç yok.
+        index.removeChannel(neighbour)
+        assertEquals(listOf("Kılıç Ustası"), titlesOf(search, "kilic"))
+        assertEquals(1, index.status().videoCount)
+    }
+
+    @Test
+    fun uc_kelimeli_sorgu_gercek_fts4te_calisir() {
+        index.upsert(
+            channel,
+            listOf(summary("v1", "Kılıç Ustası Bölüm 1"), summary("v2", "Kılıç Ustası")),
+            verified = false,
+        )
+        val search = searchWith(allowList = setOf(channel))
+
+        // Üç terim de zorunlu (örtük AND): yalnız ilk video üçünü birden taşıyor.
+        assertEquals(listOf("Kılıç Ustası Bölüm 1"), titlesOf(search, "kilic ustasi bolum"))
+        // Terimlerden biri yoksa sonuç yok — "AND" yazılsaydı bu platformda **her zaman** 0 olurdu.
+        assertEquals(emptyList<String>(), titlesOf(search, "kilic balik"))
+    }
+
+    @Test
+    fun kismi_indeks_arama_sonucunda_isaretlenir() {
+        index.upsert(channel, listOf(summary("v1", "Kılıç Ustası")), verified = false)
+        val search = searchWith(allowList = setOf(channel))
+
+        // Kanal `pending`: hiçbir geçiş tamamlanmadı, yani indeks **tamam değil**.
+        assertTrue(search.search("kilic").index.partial)
+
+        index.save(index.load(channel)!!.copy(state = BackfillState.READY, lastRefreshAt = now, lastSuccessAt = now))
+        assertFalse(search.search("kilic").index.partial)
+    }
+
     // --- yardımcılar --------------------------------------------------------
+
+    /** Arama ekranının cihazdaki yolu: gerçek DAO + gerçek SQL + sabit allowlist. */
+    private fun searchWith(allowList: Set<ChannelId>): VideoSearch = VideoSearch(
+        store = RoomSearchStore(db.indexDao()),
+        allowList = { allowList },
+        status = { index.status() },
+    )
+
+    private fun titlesOf(search: VideoSearch, query: String): List<String> =
+        when (val state = search.search(query).state) {
+            is SearchState.Results -> state.videos.map { it.title }
+            else -> emptyList()
+        }
 
     private fun summary(videoId: String, title: String) = VideoSummary(
         videoId = VideoId(videoId),

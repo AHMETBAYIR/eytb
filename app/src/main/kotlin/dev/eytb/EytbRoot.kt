@@ -135,6 +135,9 @@ private sealed interface Screen {
      */
     data object Profiles : Screen
 
+    /** **Arama** (ticket 26) — sekme değil: İzle başlığındaki alandan açılan tam ekran. */
+    data object Search : Screen
+
     data object Gate : Screen
 
     data object Parent : Screen
@@ -152,7 +155,8 @@ private val Screen.isChild: Boolean
         this is Screen.Tab ||
             this is Screen.ChannelVideos ||
             this is Screen.Player ||
-            this is Screen.PlaylistDetail
+            this is Screen.PlaylistDetail ||
+            this is Screen.Search
 
 @Composable
 fun EytbRoot(container: AppContainer, onPinScreenVisible: (Boolean) -> Unit) {
@@ -271,6 +275,7 @@ private fun ChildFlow(
                 onOpenVideo = { videoId, title ->
                     setScreen(Screen.Player(videoId, title, back = current))
                 },
+                onOpenSearch = { setScreen(Screen.Search) },
                 onSelectTab = selectTab,
             )
 
@@ -346,6 +351,17 @@ private fun ChildFlow(
                     ),
                 )
             },
+        )
+
+        // **Arama** (ticket 26). Oynatma yolu değişmiyor: satıra dokunmak yine
+        // `Screen.Player` → kapı. Arama sonucu izin **değildir** (ADR-0001).
+        Screen.Search -> EytbSearchScreen(
+            container = container,
+            onBack = { setScreen(Screen.Tab(EytbTab.Watch)) },
+            onOpenVideo = { video ->
+                setScreen(Screen.Player(video.videoId.value, video.title, back = Screen.Search))
+            },
+            onSelectTab = selectTab,
         )
 
         Screen.Gate -> PinGateScreen(
@@ -424,6 +440,7 @@ private fun ChildFlow(
 @Composable
 private fun ChildFeed(
     container: AppContainer,
+    onOpenSearch: () -> Unit,
     onOpen: (VideoSummary) -> Unit,
     onOpenVideo: (videoId: String, title: String) -> Unit,
     onSelectTab: (EytbTab) -> Unit,
@@ -540,6 +557,8 @@ private fun ChildFeed(
         tab = EytbTab.Watch,
         onSelect = onSelectTab,
         actions = {
+            // **Arama girişi** (ticket 26): sekme değil, başlıkta bir alan.
+            EytbSearchEntry(onClick = onOpenSearch)
             // Kalan bütçe rozeti: kalıcı tek bilgi (spec §3).
             EytbBudgetChip(remainingMinutes = container.usageToday().remaining?.value)
         },

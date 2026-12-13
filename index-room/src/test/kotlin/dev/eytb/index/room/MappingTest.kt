@@ -224,10 +224,10 @@ class MappingTest {
     fun `indeks durumu uc hali ayirir`() {
         // Rapor §5.3 tablosu.
         assertAll(
-            { assertEquals(SearchReadiness.PREPARING, IndexStatus(0, 2, 2).readiness) },
-            { assertEquals(SearchReadiness.NO_CHANNELS, IndexStatus(0, 0, 0).readiness) },
-            { assertEquals(SearchReadiness.READY, IndexStatus(412, 2, 0).readiness) },
-            { assertEquals(SearchReadiness.READY, IndexStatus(1, 0, 0).readiness) },
+            { assertEquals(SearchReadiness.PREPARING, IndexStatus(0, 2, 2, 1).readiness) },
+            { assertEquals(SearchReadiness.NO_CHANNELS, IndexStatus(0, 0, 0, 0).readiness) },
+            { assertEquals(SearchReadiness.READY, IndexStatus(412, 2, 0, 0).readiness) },
+            { assertEquals(SearchReadiness.READY, IndexStatus(1, 0, 0, 0).readiness) },
         )
     }
 

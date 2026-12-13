@@ -30,6 +30,14 @@ data class IndexStatus(
     val videoCount: Int,
     val trackedChannels: Int,
     val preparingChannels: Int,
+    /**
+     * İzlendiği hâlde **hedef derinliğine ulaşmamış** kanal sayısı (`index_state != 'ready'`).
+     *
+     * [partial] bunun üzerine kurulu; bilinçli olarak **varsayılan değeri yok**: bu alanı
+     * atlayan bir çağrı "indeks tamam" iddia etmiş olurdu, ki bu ürünün "tamlık uydurma"
+     * kuralının tersidir (ticket 26; `docs/research/indexing-pinchflat.md` §8).
+     */
+    val incompleteChannels: Int,
 ) {
     val readiness: SearchReadiness
         get() = when {
@@ -37,4 +45,19 @@ data class IndexStatus(
             trackedChannels == 0 -> SearchReadiness.NO_CHANNELS
             else -> SearchReadiness.PREPARING
         }
+
+    /**
+     * **İndeks tamam mı?** `false` = her izlenen kanal hedef derinliğinde.
+     *
+     * Arama ekranı bunu alanın altındaki tek satırda yazar (ticket 26): eksik indekste
+     * "hiç sonuç yok" demek, çocuğa aradığı şeyin olmadığını söylemek olurdu. Ölçü:
+     * Pinchflat'ın tamlık tanımı `nextPage == null`'dır — "en son indekslendiği an"
+     * değil (`docs/research/indexing-pinchflat.md` §8).
+     *
+     * Ticket 29'un tarama durumu geldiğinde **tek** okuma noktası burasıdır: `READY`
+     * olmayan her kanal (yani `pending`, `indexing`, `failed`) indeksi kısmi yapar. Bu
+     * yüzden arayüz `index_state` metinlerine doğrudan bakmıyor.
+     */
+    val partial: Boolean
+        get() = incompleteChannels > 0
 }
