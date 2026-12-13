@@ -56,6 +56,17 @@ class NewPipeContentSource(
      * seçer (gereksiz büyük indirmeyi önlemek).
      */
     private val videoHeightCap: () -> Int = { TrackSelector.MAX_VIDEO_HEIGHT },
+    /**
+     * Cihazın çözebildiği video kodek aileleri (`av01`, `vp9`, `avc1`).
+     *
+     * **Oynatma ve indirme aynı seçiciden geçer**, dolayısıyla tercih ikisinde de aynı:
+     * AV1 → VP9 → H.264 (aynı çözünürlükte daha az veri).
+     *
+     * Varsayılan AV1'i **içermez**: bu modül Android'siz derleniyor, yeteneği burada
+     * ölçemeyiz; çözemeyeceğimiz bir akışı seçmek videoyu açılmaz yapardı. `:app`
+     * `MediaCodecList`'ten gerçek listeyi geçirir.
+     */
+    private val supportedVideoCodecs: Set<String> = setOf(TrackSelector.VP9, TrackSelector.H264),
 ) : ContentSource {
 
     init {

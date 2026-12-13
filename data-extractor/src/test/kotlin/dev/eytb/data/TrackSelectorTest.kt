@@ -28,11 +28,56 @@ class TrackSelectorTest {
     }
 
     @Test
-    fun `h264 vp9'a tercih edilir`() {
-        // 1080p'de hem avc1 (137) hem vp9 (248) var; sınır 1080 olsa avc1 seçilmeli.
+    fun `ayni cozunurlukte vp9 h264e tercih edilir`() {
+        // Ürün kararı: aynı kalitede daha az veri. 1080p'de avc1 (137) ve vp9 (248) varsa
+        // vp9 seçilir — ama yalnız cihaz vp9 çözebiliyorsa.
         val index = TrackSelector.pickVideoIndex(video, maxHeight = 1080)
+        assertEquals("vp9", video[index!!].codec)
+    }
 
-        assertEquals("avc1.640028", video[index!!].codec)
+    @Test
+    fun `av1 hepsine tercih edilir`() {
+        val withAv1 = video + Candidate(itag = 399, codec = "av01.0.05M.08", height = 1080, bitrate = 1_800_000)
+        // Varsayılan AV1'i içermez (modül Android'siz); cihaz bildirdiğinde seçilir.
+        val index = TrackSelector.pickVideoIndex(
+            withAv1,
+            maxHeight = 1080,
+            supportedCodecs = setOf(TrackSelector.AV1, TrackSelector.VP9, TrackSelector.H264),
+        )
+        assertEquals("av01.0.05M.08", withAv1[index!!].codec)
+    }
+
+    @Test
+    fun `cihaz av1 cozemiyorsa vp9 secilir`() {
+        val withAv1 = video + Candidate(itag = 399, codec = "av01.0.05M.08", height = 1080, bitrate = 1_800_000)
+        val index = TrackSelector.pickVideoIndex(
+            withAv1,
+            maxHeight = 1080,
+            supportedCodecs = setOf(TrackSelector.VP9, TrackSelector.H264),
+        )
+        assertEquals("vp9", withAv1[index!!].codec)
+    }
+
+    @Test
+    fun `cihaz yalniz h264 cozuyorsa h264e duser`() {
+        val withAv1 = video + Candidate(itag = 399, codec = "av01.0.05M.08", height = 1080, bitrate = 1_800_000)
+        val index = TrackSelector.pickVideoIndex(
+            withAv1,
+            maxHeight = 1080,
+            supportedCodecs = setOf(TrackSelector.H264),
+        )
+        assertEquals("avc1.640028", withAv1[index!!].codec)
+    }
+
+    @Test
+    fun `cozunurluk kodekten once gelir`() {
+        // 720p vp9, 480p av1'e tercih edilir: görüntü kalitesi kodek verimliliğinden önce.
+        val mixed = listOf(
+            Candidate(itag = 1, codec = "av01.0.04M.08", height = 480, bitrate = 500_000),
+            Candidate(itag = 2, codec = "vp9", height = 720, bitrate = 900_000),
+        )
+        val index = TrackSelector.pickVideoIndex(mixed, maxHeight = 1080)
+        assertEquals(720, mixed[index!!].height)
     }
 
     @Test

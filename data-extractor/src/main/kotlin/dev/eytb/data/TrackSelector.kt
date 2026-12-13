@@ -23,9 +23,37 @@ object TrackSelector {
         val bitrate: Int,
     )
 
-    /** Donanım kod çözücülerin pratikte her cihazda desteklediği kodekler. */
+    /** Donanım kod çözücülerin pratikte her cihazda desteklediği kodek. */
     const val H264 = "avc1"
+
+    /**
+     * **Tercih edilen** kodekler: aynı kalitede daha az veri.
+     *
+     * Ürün kararı: H.264'ü yalnız AV1/VP9 **yoksa** kullan. Ama tercih sırası tek başına
+     * yetmez: cihazın o kodeki çözemediği durumda seçmek videoyu **açılmaz** yapar. Bu yüzden
+     * çağıran taraf `supportedCodecs` verir (cihazın `MediaCodecList`'inden) ve sıra yalnız
+     * desteklenenler arasında işler.
+     */
+    const val AV1 = "av01"
+    const val VP9 = "vp9"
+
     const val AAC = "mp4a"
+
+    /** Tercih sırası: AV1 → VP9 → H.264. Küçük rank = daha çok tercih edilir. */
+    private fun codecRank(codec: String): Int = when {
+        codec.contains(AV1, ignoreCase = true) -> 0
+        codec.contains(VP9, ignoreCase = true) -> 1
+        codec.contains(H264, ignoreCase = true) -> 2
+        else -> 3
+    }
+
+    /** Cihazın çözebildiği kodek aileleri; bilinmeyen kodekler eşleşmez. */
+    fun codecFamily(codec: String): String? = when {
+        codec.contains(AV1, ignoreCase = true) -> AV1
+        codec.contains(VP9, ignoreCase = true) -> VP9
+        codec.contains(H264, ignoreCase = true) -> H264
+        else -> null
+    }
 
     /**
      * Çoğu çocuk tabletinde 1080p+ fayda etmiyor ama veri ve batarya yakıyor.
@@ -45,18 +73,35 @@ object TrackSelector {
     fun pickVideoIndex(
         candidates: List<Candidate>,
         maxHeight: Int = MAX_VIDEO_HEIGHT,
+        /**
+         * Cihazın çözebildiği kodek aileleri (`av01`, `vp9`, `avc1`).
+         *
+         * **Varsayılan AV1'i içermez** — bilinçli: bu modül Android'siz (testler ve canary
+         * burada koşuyor), yeteneği yalnız `:app` bilebilir. `:app` `MediaCodecList`'ten
+         * gerçek listeyi geçirir; wiring unutulursa AV1 seçilmez, çözemeyeceğimiz bir akış
+         * yüklenmez. VP9 varsayılanda var: Android 10+ cihazlarda yazılım çözücüsü yaygın.
+         */
+        supportedCodecs: Set<String> = setOf(VP9, H264),
     ): Int? {
         if (candidates.isEmpty()) return null
 
-        val h264 = candidates.withIndex().filter {
-            it.value.codec.contains(H264, ignoreCase = true)
+        val supported = candidates.withIndex().filter { c ->
+            val family = codecFamily(c.value.codec)
+            family != null && family in supportedCodecs
         }
-        val pool = h264.ifEmpty { candidates.withIndex().toList() }
+        // Cihaz hiçbir bilinen kodeki çözemediğini söylüyorsa H.264'e düş: evrensel taban.
+        val pool = supported.ifEmpty {
+            candidates.withIndex().filter { it.value.codec.contains(H264, ignoreCase = true) }
+                .ifEmpty { candidates.withIndex().toList() }
+        }
 
         val withinCap = pool.filter { it.value.height in 1..maxHeight }
         if (withinCap.isNotEmpty()) {
-            return withinCap.maxWithOrNull(
-                compareBy({ it.value.height }, { it.value.bitrate }),
+            // Sıra: çözünürlük (görsel kalite) → **kodek tercihi** (aynı kalitede daha az veri)
+            // → bit hızı. Kodek ikinci sırada, çünkü 480p AV1'i 720p VP9'a tercih etmek
+            // kullanıcıya daha kötü görüntü verirdi.
+            return withinCap.minWithOrNull(
+                compareBy({ -it.value.height }, { codecRank(it.value.codec) }, { -it.value.bitrate }),
             )?.index
         }
 
