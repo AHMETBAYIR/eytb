@@ -50,8 +50,60 @@ _Avoid_: geçmiş listesi, watch history, son izlenenler
 
 **Tekrar izle**:
 Feed'in üstündeki şerit: yarıda bırakılan videoların en son izlenenden geriye sıralanmış hâli (%3–%90 arası). **Otomatik oynatma**'nın yerine geçer: sıradaki videoyu üretmez, yalnız çocuğun kendi bıraktığı yerlere döner. Video bitirilince şeritten düşer, **izleme geçmişi**'nde kalır.
-_Avoid_: autoplay, öneriler, sıradaki video, kaldığın yerden
+_Avoid_: autoplay, sıradaki video
+
+**Not:** "Kaldığın yerden" bu kavramın **UI etiketi**dir (şerit başlığı); kavramın adı
+**yarıda kalan**'dır. "Öneri" ise ayrı bir kavramdır (aşağıda) — buradaki yasak yalnız
+otomatik sıradaki video içindir.
 
 **Denetim kaydı**:
 **İçerik kapısı**'nın reddettiği denemelerin kaydı: zaman, ret gerekçesi, video ve kanal. Kapı kararının **yan etkisidir** — kaydın yazılıp yazılmaması kararı değiştirmez. Yalnız cihazda tutulur, **profil** başına son N satırla sınırlıdır, yalnız **ebeveyn modu**'nda görünür ve veli tek düğmeyle siler. **İzleme geçmişi**'nden ayrı bir dosyadır: biri silinince diğeri değişmez.
 _Avoid_: log, audit trail, olay kaydı, günlük, analytics, telemetri
+
+## Öneri ve listeler (2026-12-13)
+
+**Öneri**:
+İzinli kanallar havuzunun **içinde**, kullanıcının izleme geçmişine göre yeni video çıkarma.
+Kural: **allowlist'in dışına çıkamaz** — öneri, izin verilmeyen bir kanalın videosunu asla öne
+çıkarmaz. "Keşif" (dışarıdan içerik getirme) yüzeyi **yoktur**; olsaydı izin kavramı çökerdi.
+_Avoid_: keşif, discovery, kişiselleştirilmiş akış (bunlar dışarıdan içerik ima eder)
+
+**Kanal listesi**:
+Bir kanalın YouTube'daki **kendi** oynatma listesi (ör. "En çok izlenenler", "Seri: …"). Bir
+**içerik** kaynağıdır ama **izin vermez**: içindeki her video, oynatma anında kanal allowlist'ine
+göre süzülür. Kanal allowlist'te değilse liste de görünmez.
+_Avoid_: playlist (tek başına), YouTube listesi
+
+**Kendi listem**:
+Cihazda duran, ailenin kurduğu liste (ticket 21). **Kullanıcı verisidir**, içerik değil —
+silinmesi içeriği silmez. Çocuk kitaplığına **dışarıdan bir kanal listesi de** ekleyebilir; eklemek
+**izin vermez** (süzme yine kanal bazında).
+_Avoid_: favoriler, kaydedilenler
+
+**Kuyruk**:
+Oynatma sırası: hangi video hangi sırada. **Geçicidir** — uygulama kapanınca biter, diske yazılmaz.
+Her öğe sırası geldiğinde kapıdan **yeniden** geçer; kuyruk "önceden onaylanmış" sayılmaz.
+_Avoid_: çalma listesi, playlist
+
+**Yarıda kalan**:
+İzlenmesi bitmemiş video (konum ≤ sürenin %90'ı). Feed'deki şeridin **UI etiketi** "Kaldığın
+yerden"dir. **İzleme geçmişi**'nin bir görünümüdür, ayrı bir kayıt değil.
+_Avoid_: devam edenler, resume listesi
+
+**Canlı yayın**:
+Gerçek zamanlı akış. Oynatıcıda: seek **yok**, hız **yok**, indirme **yok**, `CANLI` rozeti.
+Geriden izleniyorsa "**canlıya dön**" en güncel ana atlar.
+_Avoid_: stream, yayın (tek başına)
+
+**DVR**:
+Canlı yayının **bittikten sonra** izlenebilen kaydı. **Canlı değildir**: seek ve indirme açılır,
+`CANLI` rozeti kalkar. Ayrım önemli — "yayın bitti" ile "hâlâ canlı" farklı davranış üretir.
+
+**Canlıya dön**:
+Canlı yayını geriden izlerken en güncel ana atlama eylemi.
+
+**Profil**:
+**Bir çocuk.** Sınırların (allowlist, günlük bütçe, program penceresi, kanal tavanları) sahibi.
+Her çocuk için bir profil; birden çok çocuk = birden çok profil. "Varsayılan" adlı profil de bir
+çocuğun profilidir, özel bir "yönetici profili" yoktur — ebeveyn **PIN** ile ayrı bir moddadır.
+_Avoid_: kullanıcı, hesap, child account
