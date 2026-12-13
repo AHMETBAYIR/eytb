@@ -181,3 +181,44 @@ Ama ekran kötü görünüyorsa çocuk için kötü görünüyor — düzeltilec
 tema, tipografi ve kalan-süre rozeti aynı dilde olur. `AndroidView`'un `update`'inde yalnızca
 `player` bağlanır; katman `AnimatedVisibility` + `LaunchedEffect(visible)` ile 3 sn sonra kapanır.
 Tahmini büyüklük: **250–350 satır** — yani 124'ten 3 katı, LibreTube'un 2.300'ünün sekizde biri.
+
+## Seçilen üslup: **D — Flow** (ekranlar + oynatıcı)
+
+Ürün sahibi seçti: sekmeler, sayfalar ve oynatıcı **Flow üslubunda**. Token'lar
+`docs/research/ui-variant-design-languages.md`'den, ölçülmüş hâliyle.
+
+### Feed satırı
+| Token | Değer | Kaynak |
+|---|---|---|
+Thumbnail | **tam genişlik − 2×12 dp**, 16:9 (336×189 dp) | `FW MediaVideoCard.kt:34,41` |
+Köşe yarıçapı | **16 dp** | `FW VideoCardStacked.kt:174-182` |
+Satır yüksekliği | ~270 dp | aynı yer |
+Yatay padding | **12 dp**, görsel ve metin hizalı | `FW MediaRow.kt:31-33` |
+Dikey padding | 8 dp | aynı yer |
+Başlık | **16 sp**, 2 satır (cardTitle) | `FW Type.kt:160-161` |
+Kanal/detay | 12 sp (bodySmall) | `FW Type.kt:96-103` |
+Süre rozeti | **11 sp SemiBold**, %72 scrim, 4 dp köşe | `FW MediaBadges.kt:37,91,111-114` |
+İzleme ilerlemesi | **3 dp**, `primary` | `FW WatchProgressIndicators.kt:14-15` |
+İkon | 24 dp (liste), 20 dp (satır aksiyonu) | `FW MediaRow.kt:35` |
+
+### Chrome (tabler ve sayfalar)
+- App bar **düz**, başlık `titleLarge` bold — `FW FlowTopBarDefaults.kt:16-17,32-41`
+- Alt navigasyon **`surface`**, yüzen değil — `FW FlowNavigationBar.kt:43-45`
+- İçerik `background` üstünde, kart `elevation 0`
+- Renk: sıcak palet ("Cream") varsayılan; **dinamik renk opt-in** (`FW Theme.kt:219-226`)
+
+### Oynatıcı
+- Yüzen hap: oynat **62 dp** (ikon 54), ±10 sn **48/36 dp** — `FW PlayerTransportControls.kt:49-53`
+- Scrub **3 dp**, 2 dp köşe — `FW PlayerSeekbarRow.kt:87-88`
+- Süre **11 sp** `labelSmall`; hapa dokununca **geçen ↔ kalan** döner — `FW PlayerBottomBar.kt:167-178`
+- Alt bar %72 scrim — `FW PlayerMediaNotification.kt` karşılığı
+- Kontrol katmanı **3 sn** sonra kaybolur — `FW PlayerControlsAutoHideEffects.kt:9`
+
+### İki bilinçli sapma (Flow'a uymuyoruz)
+
+1. **Hız gizli jestte değil, görünen `1×` hapında.** Flow basılı tutup kaydırmayı kullanıyor; çocuk bu jesti keşfetmez.
+   Ürün sahibi hızı istedi; ölçüm: görünür hap = **2 dokunuş** (Flow 2 ama yalnız jest açıksa; NewPipe 3, LibreTube 4).
+2. **±10 sn görünür düğme.** Çocuk-HCI: çift dokunma tek yol olamaz.
+3. Ayrıca **kalan bütçe rozeti** (Flow'da yok, bizim ürünümüz) scrub'ın sağında: `11 dk`.
+
+---
