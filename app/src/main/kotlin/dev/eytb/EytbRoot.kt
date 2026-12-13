@@ -45,12 +45,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import dev.eytb.gate.VideoSummary
-import dev.eytb.gate.chronological
+import dev.eytb.gate.feedSections
 import dev.eytb.gate.feedSections
 import dev.eytb.gate.uploadedAtText
 import dev.eytb.playback.ContinueWatchingRule
 import dev.eytb.playback.PlaybackRuntime
 import dev.eytb.playback.WatchRow
+import dev.eytb.policy.ChannelId
 import dev.eytb.policy.DenyReason
 import dev.eytb.ui.flow.ui.components.rememberFeedGridLayout
 import dev.eytb.ui.flow.ui.screens.channel.ChannelScreenTab
@@ -76,14 +77,6 @@ private const val TAG = "EytbUi"
  * pencerede) sığdığı kadar sütun, en fazla üç. Sabit bir `GRID_COLUMNS` **yok**: olsaydı
  * katlanabilir ve çoklu pencere yanlış davranırdı.
  */
-
-/**
- * Feed sayfasının kanal başına istediği video sayısı — tek yerde (ticket 13).
- *
- * Debug köprüsünün `feed` op'u da aynı sayıyı okuyor: ayrı bir sabit, ekrandaki sayı ile
- * köprüdeki sayının ayrışması demek olurdu.
- */
-internal const val FEED_PAGE_SIZE = 25
 
 /**
  * Tek etkinlik, **beş sekme** ve üç kapı durağı. Navigasyon kütüphanesi yok; rotalar
@@ -546,11 +539,27 @@ private fun ChildFlow(
 // ---------------------------------------------------------------------------- feed
 
 /**
- * **Çocuk modu** feed'i — **kanal allowlist**'teki kanalların son videoları.
+ * **Çocuk modu** feed'i — **kanal allowlist**'teki kanalların videoları, sıralanmış.
  *
- * Video listesi kapıdan geçer ([AppContainer.content]); liste boşsa **neden** boş olduğu
- * yazılır. Dört ayrı durum, dört ayrı metin: kanal yok, ret gerekçesi var, ağ hatası,
- * gerçekten video yok. "Boş liste" ile "izin yok" asla aynı görünmez.
+ * ## Kaynak yerel, ağ yok (ticket 35, ADR-0008)
+ *
+ * Liste **yerel indeksten** kuruluyor ([AppContainer.feedLanes] → `buildHomeFeedLanes` →
+ * [dev.eytb.index.feed.OfflineRanker]). Bu bir kazanç, ödün değil: akış çevrimdışı
+ * açılıyor, sıralama "ağdan gelen son 25" yerine cihazdaki havuzun tamamından yapılıyor.
+ * Karşılığında akış **indeksin tazeliği** kadar taze: "Yenile" indeks turunu tetikliyor
+ * (`IndexSweeper` → `GatedContentSource`, yani ağ yine tek kapıdan).
+ *
+ * ## Beş kural — `:data-index`'te, burada yalnız çizim
+ *
+ * Tazelik (1), yarıda kalanların ayrılması (2), kanal çeşitliliği (3), bitirilmişleri
+ * geri çekme (4), taze kanal önyükleme (5): hepsi
+ * [dev.eytb.index.feed.OfflineRanker] içinde, Android'siz ve ölçülebilir. Bu ekran
+ * sıralamanın **ikinci bir kopyasını yazmıyor** — ADR-0001'in "tek yol" kuralının
+ * sıralama tarafındaki karşılığı bu.
+ *
+ * Dört ayrı boş durum, dört ayrı metin: kanal yok, kanallar hazırlanıyor (indeks boş),
+ * ret gerekçesi var (bütçe/pencere), gerçekten video yok. "Boş liste" ile "izin yok"
+ * asla aynı görünmez.
  *
  * Görsel dil üslup D: tam genişlikte 16:9 thumbnail (12 dp yan boşluk, 16 dp köşe),
  * iki satır başlık, `kanal`, süre rozeti ve izleme ilerlemesi — kart bileşeni Flow'dan
@@ -558,12 +567,32 @@ private fun ChildFlow(
  *
  * ## "Yeni videolar" bölümü (ticket 13)
  *
- * Liste **tek zaman eksenine** oturur (`chronological`) ve **son ziyaret** damgasına göre
- * bölünür (`feedSections`): son ziyaretten sonra yayınlananlar "Yeni videolar" başlığının
- * altında, geri kalanı "Önceki videolar" altında. Kural `:gate`'te, çünkü orada emülatörsüz
- * test ediliyor; burada yalnız çizim var. Yaş etiketi de tek yerden (`uploadedAtText`,
- * ticket 22) — "12 dk önce" metninin ikinci bir biçimi **yok**.
+ * Sıralı liste **son ziyaret** damgasına göre bölünür (`feedSections`, `:gate`): son
+ * ziyaretten sonra yayınlananlar "Yeni videolar" başlığının altında, geri kalanı "Önceki
+ * videolar" altında. `feedSections` **sırayı korur**, yani bölümleme sıralamayı ezmiyor —
+ * "bitirilmiş video geri çekilir" kuralı kendi bölümü içinde de geçerli. Yaş etiketi tek
+ * yerden (`uploadedAtText`, ticket 22) — "12 dk önce" metninin ikinci bir biçimi **yok**.
  */
+/** Boş allowlist'te sıralayıcıyı çalıştırmadan kurulan boş bölmeler. */
+private fun emptyLanes(): dev.eytb.index.feed.FeedLanes {
+    val metrics = dev.eytb.index.feed.OfflineRanker()
+        .rank(emptyList(), emptyList(), emptySet(), Instant.EPOCH)
+        .metrics
+    return dev.eytb.index.feed.FeedLanes(
+        ranked = emptyList(),
+        resume = emptyList(),
+        channelNames = emptyMap(),
+        metrics = metrics,
+    )
+}
+
+/** Tek IO turunun fotoğrafı: bölmeler + tarama satırları + indeks sayacı. */
+private class Loaded(
+    val lanes: dev.eytb.index.feed.FeedLanes,
+    val sweeps: List<dev.eytb.index.room.ChannelSweep>,
+    val indexedVideos: Int,
+)
+
 @Composable
 private fun ChildFeed(
     container: AppContainer,
@@ -582,14 +611,25 @@ private fun ChildFeed(
     // **Tekrar izle** satırları: süzme `AppContainer.continueWatching`'te (allowlist taze
     // okunur, tek filtre yolu). Sürüme bağlı `remember`: kanal çıkarılınca şerit aynı
     // karede yeniden çizilir — anahtarsız `remember` "anında görünmez"i bozan tuzaktır.
-    var videos by remember { mutableStateOf<List<VideoSummary>?>(null) }
+    //
+    // Şerit **hâlâ** ticket 12'nin `WatchRow` yolundan geliyor: sıralayıcı (kural 2) o
+    // videoları ana sıradan çıkarır, ama şeridin kendisi ilerleme yüzdesini ve başlığı
+    // satırdan çiziyor. İki yol, iki ayrı soru: "sırada ne var" ve "nerede kaldım".
+    var lanes by remember { mutableStateOf<dev.eytb.index.feed.FeedLanes?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var denyReason by remember { mutableStateOf<DenyReason?>(null) }
     var loading by remember { mutableStateOf(false) }
-    var refreshedAt by remember { mutableStateOf<Instant?>(null) }
-    var offline by remember { mutableStateOf(false) }
     var refresh by remember { mutableIntStateOf(0) }
+    // Tarama satırları + indeksteki video sayısı: "kanallar hazırlanıyor" ile
+    // "gösterilecek video yok" ayrımı (ticket 29'un ayrımı, arama ekranıyla aynı).
+    var sweeps by remember { mutableStateOf<List<dev.eytb.index.room.ChannelSweep>>(emptyList()) }
+    var indexedVideos by remember { mutableIntStateOf(0) }
     val watchShelf = remember(revision, refresh) { container.continueWatching() }
+
+    // **İndeks taraması** (ticket 29 → 35): akışın kaynağı artık yerel indeks, yani
+    // "son güncelleme" ve "tarıyor" bilgisi de oradan. `sweepRevision` bir Compose durumu
+    // (tarama bitince artıyor), dolayısıyla şerit kendiliğinden tazeleniyor.
+    val sweepRevision = container.sweepRevision
 
     // "Listeye ekle" yüzeyi (ticket 21) — kart başına bir düğme, tek sayfa.
     var addToPlaylist by remember { mutableStateOf<VideoSummary?>(null) }
@@ -641,66 +681,97 @@ private fun ChildFeed(
 
     // Tazeleme anahtarı **allowlist değeri**, `revision` değil (ticket 17 risk R1):
     // görünüm yazmaları da `revision`'ı artırıyor, ve `revision` anahtar olsaydı her tema/
-    // thumbnail/veri tasarrufu değişikliği bir **ağ turu** demek olurdu — çevrimdışıyken
-    // liste silinip "Ağ ya da kaynak hatası" yazardı. `channels` `remember(revision)`
-    // içinden geliyor ama eşit listeler `equals` ile aynı sayılıyor: allowlist değişince
-    // tazelenir, yalnız görünüm değişince tazelenmez.
-    LaunchedEffect(channels, refresh) {
+    // thumbnail/veri tasarrufu değişikliği bir **yeniden kurma** demek olurdu — ve anında
+    // düşmesi gereken şey "kanal allowlist'ten çıktı"dır, görünüm değil. `channels`
+    // `remember(revision)` içinden geliyor ama eşit listeler `equals` ile aynı sayılıyor:
+    // allowlist değişince tazelenir, yalnız görünüm değişince tazelenmez.
+    //
+    // **Ağ yok** (ticket 35, ADR-0008): feed yerel indeksten kuruluyor. `refresh == 0`
+    // (ekrana giriş) önbelleği kullanır, "Yenile" önbelleği **atlar** — yoksa düğme
+    // hiçbir şey yapmıyormuş gibi görünürdü.
+    LaunchedEffect(channels, refresh, sweepRevision) {
         error = null
         denyReason = null
 
         if (channels.isEmpty()) {
-            videos = emptyList()
+            lanes = emptyLanes()
+            sweeps = emptyList()
+            indexedVideos = 0
             return@LaunchedEffect
         }
 
         loading = true
-        // Kanal başına ayrı: bir kanalın hatası diğerlerini düşürmesin.
-        val fetched = withContext(Dispatchers.IO) {
-            channels.map { channel ->
-                channel to runCatching { container.content.latestUploads(channel, max = FEED_PAGE_SIZE) }
+        // **Hepsi IO'da**: Room ana thread'de açılmaz (cihazda ölçüldü, `IndexSweepSection`
+        // de bu yüzden `withContext(IO)` kullanıyor). Tek tur: bölmeler + tarama satırları
+        // + indeks sayacı — üçü de aynı anın fotoğrafı.
+        val built = withContext(Dispatchers.IO) {
+            runCatching {
+                Loaded(
+                    lanes = container.feedLanes(useCache = refresh == 0),
+                    sweeps = container.indexSweeps(),
+                    indexedVideos = container.indexStatus().videoCount,
+                )
             }
         }
-        val collected = fetched.flatMap { (_, result) -> result.getOrDefault(emptyList()) }
-        val failures = fetched.mapNotNull { (_, result) -> result.exceptionOrNull() }
+        built.exceptionOrNull()?.let {
+            Log.e(TAG, "feed kurulamadı", it)
+            error = "${it.javaClass.simpleName}: ${it.message}"
+        }
+        val result = built.getOrNull()
+        lanes = result?.lanes
+        sweeps = result?.sweeps.orEmpty()
+        indexedVideos = result?.indexedVideos ?: 0
+        loading = false
 
-        if (collected.isEmpty()) {
-            // Liste boş: gerekçeyi kapıdan sor, tahmin etme.
+        // Liste boş: gerekçeyi **kapıdan** sor, tahmin etme (bütçe/pencere). İndeks
+        // boşluğu ayrı bir durumdur ve "kanallar hazırlanıyor" diye yazılır.
+        if (result != null && result.lanes.ranked.isEmpty()) {
             denyReason = channels
                 .mapNotNull { channel -> container.decisionFor(channel) as? dev.eytb.policy.PolicyDecision.Denied }
                 .firstOrNull()
                 ?.reason
-            failures.firstOrNull()?.let {
-                Log.e(TAG, "feed yüklenemedi", it)
-                error = "${it.javaClass.simpleName}: ${it.message}"
-            }
+            // İndeks hiç dolu değilse taramayı **başlat**: soğuk kurulumda akış ancak
+            // böyle dolar. Zaten süren bir tarama varsa `IndexSweeper` ikincisini açmaz.
+            if (result.indexedVideos == 0) container.startIndexing()
         }
-
-        videos = collected
-        // **Yaş yalnız başarılı turda tazelenir** (ticket 13): kısmi/başarısız turda
-        // "son güncelleme az önce" demek, olmayan bir tazelemenin yaşını yazmak olurdu.
-        // Son bilinen yaş korunur; `ChannelListStrip` ile aynı kural.
-        if (failures.isEmpty()) refreshedAt = container.now()
-        // "İnternet yok" iddiası için **bütün** kanallar ağ sınıfı hatayla düşmeli:
-        // tek kanalın ayrıştırma hatası internetin yokluğu değildir (`looksOffline`).
-        offline = failures.isNotEmpty() && failures.all(::looksOffline)
-        loading = false
     }
 
     // Feed görüldü damgası — liste çizildiği an. Diske yazma IO'da: `commit()` fsync
     // yapar, arayüz thread'inde çağırmak kare düşürür (`ChannelsTab` anlık görüntüsü
     // aynı sebeple IO'da yazılıyor). Yazılan anın okunandan farklı olduğuna dikkat:
     // bölümleme `lastVisit` ile, sonraki ziyaret bu damgayla karşılaştırılır.
-    LaunchedEffect(refresh, videos) {
-        if (videos.isNullOrEmpty()) return@LaunchedEffect
+    LaunchedEffect(refresh, lanes) {
+        if (lanes?.ranked.isNullOrEmpty()) return@LaunchedEffect
         val stamp = container.now()
         withContext(Dispatchers.IO) { container.markFeedVisited(stamp) }
     }
 
-    // Tek zaman ekseni + bölümleme (`:gate`, kural tek yerde). Yaş etiketi de tek yerde:
-    // `uploadedAtText` (ticket 22) — burada ikinci bir "dk önce" biçimi yazılmıyor.
-    val ordered = remember(videos) { chronological(videos.orEmpty()) }
-    val sections = remember(ordered, lastVisit) { feedSections(ordered, lastVisit) }
+    // **Bölümleme** (ticket 13) sıralamanın **üstüne** biniyor, yerine geçmiyor:
+    // `feedSections` sırayı korur, yalnız "son ziyaretten sonra yayınlanan" ile geri
+    // kalanı ayırır. `chronological` burada **kullanılmıyor** — zaman ekseni artık
+    // sıralayıcının kural 1'i; listeyi bir de tarihe göre dizmek sıralamayı yok ederdi.
+    val sections = remember(lanes, lastVisit) {
+        feedSections(lanes?.ranked.orEmpty(), lastVisit)
+    }
+
+    // Kanal adı **tek** yerden: bölmelerin tek turda çözdüğü ad, canlı depoyla yedek.
+    val laneNames = remember(lanes) { lanes?.channelNames.orEmpty() }
+    val channelNameOf: (ChannelId) -> String? = { id -> laneNames[id] ?: container.channelName(id) }
+
+    // **Tazelik şeridi** (ticket 13 → 35): sayılar artık indeks taramasından geliyor,
+    // çünkü akışın kaynağı yerel indeks. Yaş **epoch saniye** (`channel.last_refresh_at`)
+    // — yazma tarafı da saniye (`IndexSweeper.nowSeconds`).
+    val lastUpdated = remember(sweeps) {
+        sweeps.mapNotNull { it.lastSweepAt }.maxOrNull()?.let { Instant.ofEpochSecond(it) }
+    }
+    // "Çevrimdışı" iddiası **yalnız** gösterilecek bir şey yokken ve indeks turu hata
+    // verdiyse yazılıyor: akış yerelden kurulduğu için internetin yokluğu tek başına
+    // akışı durdurmaz, ama ilk kurulumda durdurur. `looksOffline` burada kullanılamıyor:
+    // tarama hatayı **metin** olarak saklıyor (`ChannelSweep.error`).
+    val offline = lanes?.ranked.isNullOrEmpty() && sweeps.any { it.error != null }
+    // İndeks hiç dolu değil ve kanal var: "sonuç yok" değil, "kanallar hazırlanıyor".
+    val preparing = lanes?.ranked.isNullOrEmpty() && channels.isNotEmpty() && error == null &&
+        indexedVideos == 0
 
     // **Hızlı eylemler menüsü** (ticket 31): ekran başına bir tane. İndirme isteği burada
     // isteğe dönüşmüyor — menü kapanıyor, popup'ı kabuk (`QuickActionsHost`) açıyor.
@@ -743,15 +814,21 @@ private fun ChildFeed(
             Column(modifier = Modifier.fillMaxSize()) {
                 FreshnessStrip(
                     channelCount = channels.size,
-                    lastUpdated = refreshedAt,
+                    lastUpdated = lastUpdated,
                     now = now,
                     loading = loading,
                     offline = offline,
-                    onRefresh = { refresh++ },
+                    onRefresh = {
+                        // "Yenile" = **indeks turu** (ağ tek kapıdan, `IndexSweeper` →
+                        // `GatedContentSource`). Akış kendini bu tur bitince tazeler
+                        // (`sweepRevision`).
+                        container.startIndexing(force = true)
+                        refresh++
+                    },
                 )
 
                 when {
-                    loading && videos.isNullOrEmpty() -> Box(
+                    loading && lanes == null -> Box(
                         modifier = Modifier.fillMaxWidth().padding(top = 48.dp),
                         contentAlignment = Alignment.Center,
                     ) { CircularProgressIndicator() }
@@ -764,14 +841,23 @@ private fun ChildFeed(
                         onAction = { onSelectTab(EytbTab.Parent) },
                     )
 
-                    videos.isNullOrEmpty() -> EmptyState(
+                    // İndeks boş ama kanallar var: "gösterilecek video yok" **değil** —
+                    // ilk tarama sürüyor (ticket 29'un ayrımı, arama ekranıyla aynı).
+                    preparing -> EmptyState(
+                        title = "Kanallar hazırlanıyor",
+                        body = "İlk tarama sürüyor. Videolar indekslendikçe akışta görünecek.",
+                        action = "Ebeveyn modu",
+                        onAction = { onSelectTab(EytbTab.Parent) },
+                    )
+
+                    lanes?.ranked.isNullOrEmpty() -> EmptyState(
                         title = denyReason?.let { refusalText(it, container.window()) }
                             ?: "Gösterilecek video yok",
                         body = denyReason?.let {
                             "Kanal listede; izleme şu an kapalı. Pencere ve günlük süre " +
                                 "ebeveyn modundan değiştirilir."
-                        } ?: error?.let { "Ağ ya da kaynak hatası:\n$it" }
-                            ?: "Kanalların son video listesi boş döndü.",
+                        } ?: error?.let { "Akış kurulamadı:\n$it" }
+                            ?: "Bu kanallarda indekslenmiş video yok.",
                         action = "Ebeveyn modu",
                         onAction = { onSelectTab(EytbTab.Parent) },
                     )
@@ -832,6 +918,7 @@ private fun ChildFeed(
                                         onOpen = onOpen,
                                         onAddToPlaylist = { addToPlaylist = it },
                                         onLongClick = { longPress(video) },
+                                        channelName = channelNameOf,
                                         // Hücre Flow'un otomatik alt sınırından darsa yoğun kart.
                                         dense = gridLayout.dense,
                                         modifier = animateMediaListItem(),
@@ -851,6 +938,7 @@ private fun ChildFeed(
                                     onOpen = onOpen,
                                     onAddToPlaylist = { addToPlaylist = it },
                                     onLongClick = { longPress(video) },
+                                    channelName = channelNameOf,
                                     dense = gridLayout.dense,
                                     modifier = animateMediaListItem(),
                                 )
@@ -936,6 +1024,16 @@ private fun FeedVideoCard(
     onOpen: (VideoSummary) -> Unit,
     onAddToPlaylist: (VideoSummary) -> Unit,
     onLongClick: () -> Unit,
+    /**
+     * Kanal adı — **bölmelerden** (ticket 35).
+     *
+     * Flow'un `HomeChannelEnricher`'ı kanal başına bir kez ağdan künye çekiyordu; bizde
+     * aynı fikir tek turda, **yerel**: ad `FeedLanes.channelNames`'te kanal başına bir
+     * kez çözülmüş (`channelNamesOf`). Yedek `container.channelName` canlı kaynaktır:
+     * snapshot'ta olmayan bir kanal (ör. yeni eklenmiş kanalın şerit satırı) yine adını
+     * bulur. Kural tek: adın kaynağı allowlist deposu.
+     */
+    channelName: (ChannelId) -> String?,
     /** Yoğun kart mı? Karar `FeedGridLayout.dense`'ten geliyor; tek sütunda `false`. */
     dense: Boolean = false,
     /** Öğe animasyonu: `LazyGridItemScope.animateMediaListItem()` (ızgara da liste de aynı). */
@@ -943,11 +1041,11 @@ private fun FeedVideoCard(
 ) {
     MediaVideoCard(
         video = video,
-        channelName = container.channelName(video.channelId),
+        channelName = channelName(video.channelId),
         uploadedLabel = video.uploadedAtText(now),
         watchProgress = watchProgressOf(video),
         onClick = { onOpen(video) },
-        contentDescription = accessibilityLabel(video, container),
+        contentDescription = accessibilityLabel(video, channelName(video.channelId)),
         modifier = modifier,
         // **Listeye ekle** (ticket 21): künye satırının sağında, oynatmayı
         // başlatmadan. Tek yazma; oynatma yolu değişmiyor (ADR-0001).
@@ -1036,21 +1134,6 @@ private fun FreshnessStrip(
 }
 
 /**
- * "İnternet yok" iddiasının ön koşulu: hata **ağ sınıfı** mı?
- *
- * `:app` extractor tiplerini görmediği için `IOException` ailesiyle sınırlı bir ayrım
- * yapılıyor: `UnknownHostException`, `ConnectException`, `SocketTimeoutException` hep
- * `IOException`'dır; ayrıştırma hataları değildir (`ParsingException` → `ExtractionException`).
- * Tek kanalın ayrıştırma hatası yüzünden şeridin "çevrimdışı" demesi, ebeveyne olmayan bir
- * sorunu göstermek olurdu.
- */
-private fun looksOffline(error: Throwable): Boolean =
-    error is java.io.IOException ||
-        error is java.net.UnknownHostException ||
-        error is java.net.ConnectException ||
-        error is java.net.SocketTimeoutException
-
-/**
  * İzleme ilerlemesi oynatma katmanının **kalıcı** devam konumundan gelir (ticket 12).
  *
  * Kanal sayfası da aynı yardımcıyı kullanıyor: iki ekranın aynı video için farklı bir
@@ -1102,8 +1185,7 @@ internal fun watchProgressOf(videoId: dev.eytb.policy.VideoId, durationSeconds: 
 }
 
 /** Süre rozeti de `contentDescription`'a dahil (spec §7): "Me at the zoo, 19 saniye". */
-private fun accessibilityLabel(video: VideoSummary, container: AppContainer): String {
-    val channel = container.channelName(video.channelId)
+private fun accessibilityLabel(video: VideoSummary, channel: String?): String {
     return listOfNotNull(
         video.title,
         channel,

@@ -6,11 +6,15 @@ import android.content.Intent
 import android.util.Log
 import dev.eytb.AppContainer
 import dev.eytb.EytbApplication
-import dev.eytb.policy.ChannelId
 import dev.eytb.gate.ChannelSummary
+import dev.eytb.index.feed.isFresh
+import dev.eytb.policy.ChannelId
 import dev.eytb.policy.Minutes
 import dev.eytb.policy.PolicyDecision
 import java.io.File
+
+/** Debug köprüsünün "feed" op'u: sıralamanın ilk kaç satırı JSON'a yazılıyor. */
+private const val FEED_PROOF_ROWS = 30
 
 /**
  * **DEBUG ONLY — release'te yok.**
@@ -227,16 +231,16 @@ class DebugBridge : BroadcastReceiver() {
                         respondDump(context, container, note = "visit=$raw")
                     }
                 }
-                // **Feed tazeliği** (ticket 13). Ekranın gördüğü bölümlemeyi sayı olarak
-                // verir: son ziyaret damgası, "yeni" sayısı ve sıra. Kural **ekranın
-                // kullandığı aynı fonksiyonlar** (`:gate/feedSections` + `chronological`),
-                // kaynak da aynı kapı (`container.content`) — köprü yeni bir içerik yolu
-                // açmıyor, yalnız kimlik ve sayı döndürüyor (ADR-0001).
+                // **Akış sıralaması** (ticket 13 → 35). Ekranın gördüğü bölümlemeyi ve
+                // sıralayıcı kurallarının ölçüsünü sayı olarak verir: son ziyaret damgası,
+                // "yeni" sayısı, sıra + **kanal adları**, kural metrikleri. Kural ekranın
+                // kullandığı **aynı** fonksiyonlardan (`container.feedLanes()` → `:gate/feedSections`)
+                // geliyor; köprü yeni bir içerik yolu açmıyor (ADR-0001).
                 //
-                // Neden `dump`'un içinde değil: ağ okuması gerektiriyor ve `dump`
-                // yan etkisiz/yerel kalmalı. Neden `goAsync()` + thread: `HttpURLConnection`
-                // ana thread'de `NetworkOnMainThreadException` atar, ve broadcast ancak
-                // `finish()` çağrılınca kapanır.
+                // **Ağ okuması yok** (ticket 35): kaynak yerel indeks. `dump`'un içinde
+                // yine değil, çünkü `dump` tek turda tüm durumu yazıyor ve Room
+                // sorgusu orada yanıtı yavaşlatırdı; ayrı `op` tek komutla okunuyor.
+                // `goAsync()` + thread kalıyor: Room ana thread'de açılmaz.
                 "feed" -> {
                     val pending = goAsync()
                     Thread {
@@ -906,47 +910,85 @@ class DebugBridge : BroadcastReceiver() {
     }
 
     /**
-     * **Feed bölümleri** — ekranın gördüğü kuralın aynısı, sayı olarak (ticket 13).
+     * **Akış sıralaması** — ekranın gördüğü boru hattının aynısı, sayı olarak (ticket 35).
      *
-     * `ages` alanı yaş etiketlerinin **gerçekten** ticket 22 merdiveninden geldiğini
-     * gösteriyor ("2 gün önce" gibi): aynı videonun ekrandaki künyesi ile bu satır
-     * karşılaştırılabilir.
+     * Değişen ne: eskiden bu bölüm kanal başına `latestUploads` **ağ** okuması yapıp
+     * kronolojik listeyi yazıyordu. Akış artık yerel indeksten kuruluyor, yani bu çıktı
+     * **çevrimdışıyken de** alınıyor — "ağ yok" iddiasının cihazdaki kanıtı bu.
+     *
+     * Kanıtlanan şeyler tek nesnede:
+     * - `ranked[]`: sıra + **kanal adı** + taze/bitti işaretleri. Kural 3 (bir kanal
+     *   üst üste en fazla 2) ve kural 5 (her izinli kanal ilk ekranda) bu diziden
+     *   okunuyor.
+     * - `metrics`: her kuralın ölçüsü (havuz, süzülen, taze, şerit, geri çekilen,
+     *   en uzun seri, ilk ekran kanalları, öne alınan kanal).
+     * - `resumeIds`: kural 2'nin ana sıradan çıkardığı videolar.
+     * - `ages`: yaş etiketlerinin ticket 22 merdiveninden geldiğinin kanıtı.
      */
     private fun feedJson(container: AppContainer): String {
         val since = container.lastFeedVisit()
-        val channels = container.allowlist()
-        val results = channels.map { channel ->
-            channel to runCatching {
-                container.content.latestUploads(channel, max = dev.eytb.FEED_PAGE_SIZE)
-            }
-        }
-        val fetched = results.flatMap { (_, result) -> result.getOrDefault(emptyList()) }
-        // Hata **gizlenmez**: 0 video "kanalda video yok" ile "istek düştü" arasındaki
-        // farkı göstermeden kanıt sayılmaz.
-        val failures = results.mapNotNull { (_, result) -> result.exceptionOrNull() }
-        val ordered = dev.eytb.gate.chronological(fetched)
+        val lanes = container.feedLanes()
+        val ordered = lanes.ranked
         val sections = dev.eytb.gate.feedSections(ordered, since)
         val now = container.now()
+        val history = container.watchSignals()
+        val inProgress = history.filter { it.state == dev.eytb.index.feed.WatchState.IN_PROGRESS }
+            .mapTo(HashSet()) { it.videoId }
+        val finished = history.filter { it.state == dev.eytb.index.feed.WatchState.FINISHED }
+            .mapTo(HashSet()) { it.videoId }
+        val nameOf = { id: dev.eytb.policy.ChannelId -> lanes.channelNames[id] ?: container.channelName(id) }
+        // Sınır: JSON "son yazılan kazanır" olmasın diye dizi **kesilmiyor**, ama
+        // kanıt için ilk 30 satır yeterli (kural 3/5 ilk ekranda konuşuyor).
+        val proofRows = ordered.take(FEED_PROOF_ROWS)
         return buildString {
             append("{\"app\":\"eytb\",\"debug\":true,\"feed\":{")
             append("\"profile\":\"${esc(container.activeProfile().id.value)}\",")
             append("\"lastVisit\":\"${since ?: "-"}\",")
-            append("\"pageSize\":${dev.eytb.FEED_PAGE_SIZE},")
-            append("\"channels\":${channels.size},")
-            append("\"failures\":${failures.size},")
-            append(
-                "\"failureKinds\":[" +
-                    failures.joinToString(",") { "\"${esc(it.javaClass.simpleName)}\"" } +
-                    "],",
-            )
+            // `source: index` bilinçli: "hangi kaynaktan" sorusunun cevabı da kanıt.
+            append("\"source\":\"index\",")
+            append("\"channels\":${container.allowlist().size},")
+            append("\"indexVideos\":${container.indexStatus().videoCount},")
             append("\"total\":${ordered.size},")
             append("\"new\":${sections.newCount},")
             append("\"older\":${sections.olderVideos.size},")
             append("\"newIds\":[${sections.newVideos.joinToString(",") { "\"${esc(it.videoId.value)}\"" }}],")
             append("\"order\":[${ordered.joinToString(",") { "\"${esc(it.videoId.value)}\"" }}],")
+            append("\"resumeIds\":[${lanes.resume.joinToString(",") { "\"${esc(it.videoId.value)}\"" }}],")
+            // **Kural kanıtı**: sıra + kanal **adı** + durum. Aynı kanaldan üst üste
+            // kaç satır geldiği buradan sayılıyor.
+            append("\"ranked\":[")
+            append(
+                proofRows.mapIndexed { index, video ->
+                    val state =
+                        when {
+                            video.videoId in inProgress -> "devam"
+                            video.videoId in finished -> "bitti"
+                            else -> "yeni"
+                        }
+                    "{\"i\":$index,\"video\":\"${esc(video.videoId.value)}\"," +
+                        "\"channel\":\"${esc(video.channelId.value)}\"," +
+                        "\"name\":\"${esc(nameOf(video.channelId) ?: "-")}\"," +
+                        "\"state\":\"$state\"," +
+                        "\"fresh\":${video.isFresh(now)}}"
+                }.joinToString(","),
+            )
+            append("],")
+            val m = lanes.metrics
+            append("\"metrics\":{")
+            append("\"pool\":${m.pool},\"allowed\":${m.allowed},\"dropped\":${m.droppedByAllowList},")
+            append("\"fresh\":${m.fresh},\"resume\":${m.resume},\"demotedFinished\":${m.demotedFinished},")
+            // İki ölçü: görünen pencere (kural 3'ün tuttuğu yer) ve tüm liste (verinin
+            // sınırı — havuzun çoğu tek kanaldaysa kuyruk ister istemez o kanaldan).
+            append("\"headChannelRun\":${m.headChannelRun},\"maxChannelRun\":${m.maxChannelRun},")
+            append(
+                "\"firstScreenChannels\":[" +
+                    m.firstScreenChannels.joinToString(",") { "\"${esc(nameOf(it) ?: it.value)}\"" } +
+                    "],",
+            )
+            append("\"liftedChannel\":\"${esc(m.liftedChannel?.let { nameOf(it) ?: it.value } ?: "-")}\"},")
             append(
                 "\"ages\":[" +
-                    ordered.joinToString(",") {
+                    proofRows.joinToString(",") {
                         "\"${esc(dev.eytb.gate.uploadedAtText(it.uploadedAt, now) ?: "-")}\""
                     } +
                     "],",
@@ -960,9 +1002,9 @@ class DebugBridge : BroadcastReceiver() {
             append("\"raw\":\"${esc(sample ?: "-")}\",")
             append("\"low\":\"${esc(dev.eytb.gate.ThumbnailTiers.urlFor(sample, dev.eytb.gate.ThumbnailQuality.LOW) ?: "-")}\",")
             append("\"medium\":\"${esc(dev.eytb.gate.ThumbnailTiers.urlFor(sample, dev.eytb.gate.ThumbnailQuality.MEDIUM) ?: "-")}\",")
-            append("\"high\":\"${esc(dev.eytb.gate.ThumbnailTiers.urlFor(sample, dev.eytb.gate.ThumbnailQuality.HIGH) ?: "-")}\"")
-            // Üç kapanış: `thumbnail`, `feed`, kök nesne.
-            append("}}}")
+            append("\"high\":\"${esc(dev.eytb.gate.ThumbnailTiers.urlFor(sample, dev.eytb.gate.ThumbnailQuality.HIGH) ?: "-")}\"}")
+            // İki kapanış: `feed`, kök nesne.
+            append("}}")
         }
     }
 

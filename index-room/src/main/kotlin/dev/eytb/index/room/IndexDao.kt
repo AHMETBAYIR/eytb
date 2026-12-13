@@ -120,6 +120,30 @@ interface IndexDao {
     @Query("SELECT channel_id FROM video WHERE video_id = :videoId AND owner_verified = 1 LIMIT 1")
     fun verifiedChannelOf(videoId: String): String?
 
+    /**
+     * **Akış havuzu** (ticket 35): allowlist'teki kanalların indekslenmiş bütün videoları,
+     * yeniden eskiye. Sıralama kararı burada **verilmiyor**: bu sorgu "aday havuzu"
+     * döndürür, sıra yenilik eksenindedir ([dev.eytb.index.feed.OfflineRanker] bunu
+     * kendi kurallarıyla yeniden sıralar — ölçülebilir olsun diye tek yerde).
+     *
+     * Neden `searchScoped`'un kardeşi: aynı iki güvence — `channel_id IN (:channelIds)`
+     * ve **sınır yok** (sessiz kesme yasağı, ticket 29: cihazdaki izinli havuzun tamamı).
+     * `LIMIT` bilinçli olarak yok: `x IN ()` gibi boş liste çağrılmadan önce elenir.
+     *
+     * `uploaded_at` `NULL` olanlar sonda: tarihli satırlar kendi aralarında yeniden eskiye
+     * sıralanır, tarihsizler sona kalır (uydurma tarih yok — ticket 22).
+     */
+    @Query(
+        """
+        SELECT v.video_id, v.channel_id, v.title, v.duration_s, v.thumbnail_url, v.is_short,
+               v.uploaded_at
+        FROM video AS v
+        WHERE v.channel_id IN (:channelIds)
+        ORDER BY v.uploaded_at IS NULL, v.uploaded_at DESC, v.id DESC
+        """,
+    )
+    fun feedPool(channelIds: List<String>): List<SearchRow>
+
     /** Aynı sayfada daha önce indekslenmiş satırları tek sorguda bulur (durdurma kuralı). */
     @Query("SELECT video_id FROM video WHERE video_id IN (:videoIds)")
     fun knownAmong(videoIds: List<String>): List<String>

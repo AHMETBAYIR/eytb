@@ -385,6 +385,37 @@ Ticket 34'te **elle yazılanlar**: `LazyGridItemScope.animateMediaListItem()` (F
 `app/…/shared/FlowInteractionModifiers.kt`), `ChildFeed`'in tek ızgara gövdesi ve tam genişlik
 `span` öğeleri.
 
+**Ticket 35 — Çevrimdışı sıralama + öneri** (başlık + özellik çıkarımı). Flow'un feed
+**birleştirme** hattı kopyalandı, sıralayıcı **yazıldı**: `HomeFeedAssembly.kt` zaten
+sıralayıcıyı parametre olarak alıyor (*"rank is the engine call, passed in so the whole
+pipeline can be exercised without one"*), yani boru hattı onların, motor bizim. Dört dosya
+`:data-index`'e taşındı — **`:app`'e değil**, çünkü orada Android'siz modül sınırı "ağ yok"
+iddiasını derleme zamanında tutuyor (`OfflineRankerNoNetworkTest`).
+
+| Kaynak (Flow) | Hedef (eytb) | Satır |
+|---|---|---|
+| `ui/screens/home/HomeFeedAssembly.kt` | `data-index/…/feed/FeedAssembly.kt` | 283 → 74 |
+| `ui/screens/home/HomeFeedFilters.kt` | `data-index/…/feed/FeedFilters.kt` | 166 → 68 |
+| `ui/screens/home/HomeFeedCache.kt` | `data-index/…/feed/FeedCache.kt` | 60 → 92 |
+| `ui/screens/home/HomeChannelEnricher.kt` | `data-index/…/feed/ChannelNameRound.kt` | 64 → 40 |
+
+Ticket 35'te **kopyalanmayanlar** (gerekçeler hedef dosyanın başlığında): abonelik çekme
+(bizde **allowlist** var), "fresh subs" RSS ağı isteği, keşif/ilgili-video/komşu/hafıza
+kovaları (`rawDiscovery`, `rawRelated`, `rawNeighbours`, `rawMemory` — ADR-0008: keşif yüzeyi
+yok), kota karıştırıcısı (`HomeFeedMixer`/`blendFeedSources`/`homeFeedQuotas`: tek havuz var,
+kesme yok), `onScreenIds` yenileme karıştırması (sayfalama yok), reklam/sponsor filtreleri
+(`FeedExclusions` — reklam bizde yapısal olarak yok, ticket 25), avatar zenginleştirme
+(`enrichAvatars`, `enrichMissingChannelMetadata` — ağ turu ve avatar alanı yok),
+`insertBelowViewport` (geç gelen sayfa yok), `filterWatched` (bizde **silme** değil
+**geri çekme**: ticket 35 kural 4), `dynamicFreshSubSlots` (abonelik sayısı yok).
+
+Ticket 35'te **elle yazılanlar**: `data-index/…/feed/OfflineRanker.kt` (beş kural, her biri
+kendi fonksiyonunda + `RankMetrics`), `data-index/…/feed/WatchSignal.kt` (geçmişin saf sınıfı:
+`%3–%90` barajı `:playback`'te kalır, burada **sınıf** okunur), `index-room/…/FeedPool.kt` +
+`IndexDao.feedPool` (allowlist süzgeçli havuz sorgusu), `app/…/FeedSignals.kt` (WatchRow →
+sinyal eşlemesi), `ChildFeed`'in indeksten kuran gövdesi ve debug köprüsünün `feed` çıktısı
+(sıra + kanal adı + kural metrikleri).
+
 ### Lisans sonucu
 
 LibreTube ve Flow **GPL-3.0 (yalnız v3)** olduğu için eytb'nin lisansı **`GPL-3.0`**

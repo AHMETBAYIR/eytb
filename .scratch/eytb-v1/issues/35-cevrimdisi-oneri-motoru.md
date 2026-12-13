@@ -6,7 +6,25 @@ engine from flow, copy codes"*.
 
 **Blocked by:** 29 (indeks), 12 (geçmiş), 23 (profil)
 
-**Status:** ready-for-agent
+**Status:** done
+
+**Tamamlandı (ticket 35, cihazda + JVM'de doğrulandı):** Flow'un feed **birleştirme**
+hattı kopyalandı, sıralayıcı **yazıldı** — `HomeFeedAssembly.kt` zaten sıralayıcıyı parametre
+olarak aldığı için (*"rank is the engine call"*) boru hattı onların, motor bizim.
+Kopyalanan 4 dosya `:app`'e değil **`:data-index`'e** gitti (`feed/FeedAssembly.kt` 283→74,
+`feed/FeedFilters.kt` 166→68, `feed/FeedCache.kt` 60→92, `feed/ChannelNameRound.kt` 64→40):
+Android'siz modül sınırı "ağ yok" iddiasını derleme zamanında tutuyor. Motor
+`data-index/…/feed/OfflineRanker.kt` (beş kural, her biri kendi fonksiyonunda + `RankMetrics`);
+geçmiş sınıfı `WatchSignal` — `%3–%90` barajı `:playback`'te kalıyor, burada **sınıf** okunuyor.
+Feed kaynağı artık yerel indeks (`IndexDao.feedPool`, `channel_id IN (:allowlist)`, `LIMIT` yok);
+`ChildFeed` bölmeleri tüketiyor, ızgara/şerit/tazelik şeridi korundu, "Yenile" indeks turunu
+tetikliyor. Çıkarılanlar: abonelik çekme, RSS ağı, keşif/ilgili/komşu kovaları, kota
+karıştırıcısı, reklam/sponsor filtresi, avatar zenginleştirme (`docs/ATTRIBUTION.md`).
+Kanıt: `reports/ticket-35/` (1 ekran görüntüsü + `feed.json` + `dump.json`; sıra, kanal adları,
+`headChannelRun=1`, `resume=3`, `fresh=2`), testler `OfflineRankerTest`,
+`OfflineRankerNoNetworkTest`, `FeedAssemblyTest`, `FeedPoolSqlTest`, `FeedSignalsTest`.
+**Bilinen sınır:** havuzun çoğu tek kanaldaysa listenin kuyruğu o kanaldan olur
+(`maxChannelRun=102`) — kesme yapılmadığı için kaçınılmaz; görünen pencerede kural tutuyor.
 
 ## Neden bu kopyalanabilir — Flow bunu bizim için hazırlamış
 
@@ -60,10 +78,15 @@ da aktif profilin allowlist'ini girdi olarak alır. "Benzer videolar" gibi bir y
 
 ## Kabul
 
-- [ ] Kopyalanan 4 dosya derleniyor, kaynak+lisans başlıklı, `docs/ATTRIBUTION.md` güncel
-- [ ] `OfflineRanker` saf: Android tipi yok, ağ yok, 5 kural için testler
-- [ ] Feed `buildHomeFeedLanes`'ten geçiyor; şerit (devam) + ızgara/liste düzeni bozulmuyor
-- [ ] Çevrimdışıyken feed **çalışıyor** (indeksten kuruluyor) — bu bir kazanç, kayıp değil
-- [ ] Profil değişince öneriler o profilin geçmişine göre yeniden kuruluyor
-- [ ] Ölçüm: cihazda feed'in gerçekten izinli kanallardan ve çeşitlendirilmiş geldiği (`dump`/ekran)
-- [ ] Kural ihlali yok: feed'de allowlist dışı tek satır bile yok (test + cihaz)
+- [x] Kopyalanan 4 dosya derleniyor, kaynak+lisans başlıklı, `docs/ATTRIBUTION.md` güncel
+- [x] `OfflineRanker` saf: Android tipi yok, ağ yok, 5 kural için testler
+      (`OfflineRankerNoNetworkTest` derlenmiş sınıflarda `java/net`/`okhttp`/`ContentSource` arıyor)
+- [x] Feed `buildHomeFeedLanes`'ten geçiyor; şerit (devam) + ızgara/liste düzeni bozulmuyor
+      (`ChildFeed` bölmeleri tüketiyor; ticket 34 ızgarası ve ticket 12 şeridi yerinde)
+- [x] Çevrimdışıyken feed **çalışıyor** (indeksten kuruluyor) — `"source":"index"`, ağ yolu yok
+- [x] Profil değişince öneriler o profilin geçmişine göre yeniden kuruluyor
+      (`FeedCache.keyOf` profil + geçmiş parmak izini anahtara koyuyor)
+- [x] Ölçüm: cihazda feed'in gerçekten izinli kanallardan ve çeşitlendirilmiş geldiği (`dump`/ekran)
+      — `reports/ticket-35/`
+- [x] Kural ihlali yok: feed'de allowlist dışı tek satır bile yok (test + cihaz)
+      — `scopeToAllowList` + SQL `channel_id IN (:allowlist)` + `dropped=0`

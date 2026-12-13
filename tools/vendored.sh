@@ -5,16 +5,32 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 FLOW=references/flow
 PIN=$(git -C "$FLOW" rev-parse --short HEAD 2>/dev/null || echo "?")
-OURS=app/src/main/kotlin/dev/eytb/ui/flow
+# İki kök: UI kopyaları (`:app`) ve akış sıralama hattı (`:data-index`, ticket 35).
+# İkincisi bilinçli olarak `:app` dışında: Android'siz modül sınırı "ağ yok" iddiasını
+# derleme zamanında tutuyor (`OfflineRankerNoNetworkTest`).
+OURS_ROOTS=(
+  app/src/main/kotlin/dev/eytb/ui/flow
+  data-index/src/main/kotlin/dev/eytb/index/feed
+)
 
 echo "Flow pin: $PIN  ($(git -C "$FLOW" log -1 --format=%ad --date=short 2>/dev/null))"
 echo
+
+#: eytb'de dosya adı uyarlanmış olabilir (kopya, çıkarımdan sonra farklı iş yapıyor).
+#: Eşleme açıkça yazılı: upstream dosyası olmadan "yeni" görünmesin.
+declare -A UPSTREAM_OF=(
+  [ChannelNameRound.kt]=HomeChannelEnricher.kt
+  [FeedAssembly.kt]=HomeFeedAssembly.kt
+  [FeedCache.kt]=HomeFeedCache.kt
+  [FeedFilters.kt]=HomeFeedFilters.kt
+)
 
 n=0; total=0; drift=0
 printf "%-46s %6s %6s\n" "DOSYA (bizde)" "SATIR" "FARK"
 while IFS= read -r f; do
   base=$(basename "$f")
-  up=$(find "$FLOW" -name "$base" -path "*flow*" 2>/dev/null | head -1)
+  needle="${UPSTREAM_OF[$base]:-$base}"
+  up=$(find "$FLOW" -name "$needle" -path "*flow*" 2>/dev/null | head -1)
   lines=$(wc -l < "$f")
   total=$((total+lines)); n=$((n+1))
   if [ -n "$up" ]; then
@@ -24,7 +40,7 @@ while IFS= read -r f; do
   else
     printf "%-46s %6s %6s\n" "$base" "$lines" "yeni"
   fi
-done < <(find "$OURS" -name "*.kt" | sort)
+done < <(find "${OURS_ROOTS[@]}" -name "*.kt" | sort)
 
 echo
 echo "toplam: $n dosya · $total satır · upstream'e göre $drift satır fark"
