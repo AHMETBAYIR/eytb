@@ -22,11 +22,17 @@ Kapsam ve kararlar: `.scratch/eytb-v1/spec.md`, `docs/adr/`, `GLOSSARY.md`.
 - **Kanalı allowlist'te olmayan video hiçbir yoldan oynanamaz** (ADR-0001). Karar liste render'ında değil, oynatma anında verilir. Yeni bir içerik yolu eklenirse aynı kapıdan geçmek zorunda; kapıyı atlayan yol bir bug'dır.
 - **`:app` extractor tiplerini görmez.** Extractor `:data-extractor` içinde `implementation` ile tutulur; public API yalnızca `HttpFetcher` ve `ContentSource`.
 - **`:policy`, `:gate`, `:auth`, `:data-index` Android tipi içermez** — bu yüzden kurallar emülatörsüz test edilir.
-- **Lisans GPL-3.0-or-later** (extractor gereği). Kaynak yayınlanır.
+- **Lisans GPL-3.0** (extractor gereği). Kaynak yayınlanır. "or later" **yok**: LibreTube ve Flow yalnız v3 (ADR-0005).
 - **Dağıtım: F-Droid artık zorunlu değil.** Ürün sahibi F-Droid'i kritik saymıyor; imzalı APK'lar doğrudan GitHub Releases'ten de çıkabilir. F-Droid'e girmek *istenirse* yapılır — kodu o kısıtlara göre eğmeyiz. Play Store ise kapalı: YouTube'dan içerik çeken hiçbir istemci orada yayınlanamıyor.
 - **x86 yok**: `abiFilters` yalnızca `arm64-v8a`, `armeabi-v7a`.
 - **`media3-cast` yasak — sebep F-Droid değil, LİSANS:** Google Cast SDK kapalı kaynaktır, GPL-3.0 lisanslı bir uygulamayla birleştirilemez. `media3-decoder-ffmpeg` ise artık **serbest** (LGPL/GPL, GPL-3 ile uyumlu) — gerekiyorsa kullanılır, ama APK boyutu ve derleme yükü yüzünden önce Media3 `Transformer` tercih edilir.
 - **Uygulama sabitleme / kiosk / Device Owner YOK.** `startLockTask`, `setLockTaskPackages`, `LOCK_TASK` modu, ekran sabitleme, `DevicePolicyManager` kullanılmaz — ne üründe ne testte. Ebeveyn kilidi **uygulama içidir**: PIN + `ParentSession` + `RelockPolicy`. Cihaz seviyesinde kilit kullanıcıyı telefonundan kilitleyebilir ve zaten ADR-0001/0002'de reddedildi. `am start --lock-task` ile test etmek de yasak.
+- **Kod kopyalanarak alınır** (ADR-0005). UI ve ek özellikler mevcut istemcilerden kopyalanıp
+  uyarlanır: kaynak+lisans başlığı, kullanılmayan özellikler silinir, veri modeli bizim DTO'ya
+  eşlenir, `docs/ATTRIBUTION.md` güncellenir. **İçerik kapısını atlayan kod kopyalanmaz.**
+- **Cihazda kanıt: tap değil, debug köprüsü.** `adb shell am broadcast -a dev.eytb.DEBUG --es op dump`
+  + `adb shell cat …/files/debug/state.json`. Ekran görüntüsü yalnız "nasıl görünüyor" için;
+  sayısal doğrulama tap'le yapılmaz ve `am start` döngüsü yasak (cihazın sahibi onu kullanıyor).
 - **Tarayıcı taklidi (TLS parmak izi) yok**: HTTP katmanı düz `HttpURLConnection`. YouTube'un bloklaması TLS'ten değil, InnerTube istemci matrisi + PO token'dan geliyor (ADR-0002'deki tetikleyiciye bakınız).
 
 ## Komutlar

@@ -2,13 +2,16 @@
 <!--
   DEBUG ONLY — not in release.
 
-  Bu manifest yalnızca `debug` varyantında birleştirilir. Tek içeriği, indirme hattının
-  cihazdaki kanıt noktası olan [dev.eytb.debug.ProbeActivity]: ticket 09'un arayüzü henüz
-  yokken muxlanmış dosyanın ağsız oynadığını ve kanal kaldırıldığında reddedildiğini
-  gösterebilmek için.
+  Bu manifest yalnızca `debug` varyantında birleştirilir. İçeriği:
 
-  `exported="true"`: `adb shell am start` farklı bir uid'den gelir; `false` olsa etkinlik
-  açılamazdı. Release'te bu bileşen **yok**, dolayısıyla dışa açık bir yüzey de yok.
+  1. [dev.eytb.debug.ProbeActivity] — indirme hattının cihazdaki kanıt noktası: muxlanmış
+     dosyanın ağsız oynadığını ve kanal kaldırıldığında reddedildiğini göstermek için.
+  2. [dev.eytb.debug.DebugBridge] — doğrulamayı tap'ten kurtaran köprü. Kullanımı
+     DebugBridge.kt dosyasının başında yazılı (komut satırında çift tire geçtiği için
+     XML yorumuna yazılamıyor).
+
+  `exported="true"`: `adb shell` farklı bir uid'den gelir. Release'te bu bileşenlerin
+  hiçbiri yok, dolayısıyla dışa açık bir yüzey de yok.
 -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
@@ -18,6 +21,14 @@
             android:exported="true"
             android:label="eytb indirme probe (debug)"
             android:theme="@style/Theme.Eytb" />
+
+        <receiver
+            android:name="dev.eytb.debug.DebugBridge"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="dev.eytb.DEBUG" />
+            </intent-filter>
+        </receiver>
     </application>
 
 </manifest>

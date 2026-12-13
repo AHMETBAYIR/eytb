@@ -1,0 +1,49 @@
+# UI ve özellikler **kopyalanarak** alınır (yeniden yazılmaz)
+
+Ürün sahibi kararı: mevcut açık kaynak istemcilerin **UI kodu** ve **ek özellikleri**, sıfırdan yazılmak yerine **kopyalanıp uyarlanarak** alınır — özellik çıkarılır, veri modeli bizimkine eşlenir, atıf verilir. Gerekçe: elle yazdığımız token taklidi Flow'un *görünümünü* veriyor ama *his*ini vermiyor (aralıklar, scrim yüzdeleri, dokunma geri bildirimi); ayrıca her yeniden yazım bir hata fırsatı.
+
+Bugüne kadar politika tersiydi: *"bir fikir alınacaksa kaynak okunur, kod yazılmaz."* Bu ADR onu değiştiriyor.
+
+## Lisans sonucu — ve neden GPL-3.0 "or later" bırakılıyor
+
+Kopyalanacak projelerin lisansları **aynı değil**:
+
+| Proje | Lisans | Kaynak |
+|---|---|---|
+NewPipe | GPL-3.0 (başlıklarda "or later" geleneği) | `references/newpipe` |
+**LibreTube** | **GPL-3.0 (yalnız v3)** | kaynak başlıklarında "or later" yok |
+**Flow** | **GPL-3.0 (yalnız v3)** | `README.md` "GNU General Public License v3 (GPLv3)" |
+WizeStream | GPL-3.0-or-later | `README.md` "version 3 or later" |
+
+"Yalnız v3" kod birleşik esere girdiğinde, eser **v3 ile** dağıtılabilir; "or later" bildirimi artık doğru olmaz. Flow'un UI'ı bizim asıl almak istediğimiz şey olduğu için:
+
+> **eytb'nin lisansı `GPL-3.0` (tam olarak v3) olarak bildirilir.** "or later" ifadesi kaldırılır.
+
+Bunun pratik maliyeti yok: proje özgür yazılım kalır, kaynak yayınlanır, extractor'ın GPL-3 şartı karşılanır. Tek kayıp, ileride GPL-4 çıkarsa otomatik geçiş hakkı — ki bu bir üstünlük değil, bir tercih.
+
+## Kurallar
+
+1. **Kopyala, sonra çıkar.** Dosya alınır; bizde olmayan özellikler (co-watch, sosyal, oynatma listesi, indirme durumu, görüntüleme/yorum sayıları) **silinir**. Kullanılmayan kod bırakmak, kopyalamanın tek gerçek riski.
+2. **Veri modelini eşle.** Kaynağın modeli (`Flow.Video`, NewPipe `StreamInfoItem`) bizim DTO'muza bağlanır; iki model yan yana yaşamaz.
+3. **Başlık zorunlu.** Her kopyalanan dosyanın başına:
+   ```
+   /*
+    * Kaynak: <proje> (<lisans>), <yol>
+    * eytb'ye uyarlanmıştır: paket, veri modeli, özellik çıkarımı.
+    * eytb GPL-3.0. Ayrıntı: docs/ATTRIBUTION.md
+    */
+   ```
+4. **`docs/ATTRIBUTION.md` güncellenir** — dosya listesi, kaynak yol, hedef yol, satır sayısı.
+5. **Kapıyı atlayan kod kopyalanmaz.** Bir istemcinin oynatma yolu `ContentSource`/`GatedContentSource` dışına çıkıyorsa, o kısım **kopyalanmaz** (ADR-0001). Kopyalarken en sık yapılan hata bu: `PlayerView`'a doğrudan URL vermek.
+6. **`:policy`, `:gate`, `:auth`, `:data-index` kopyalanmaz.** Bu modüller bizim ürünümüzün farkı; onlarda kopyalanacak bir şey yok (hiçbir istemcide karşılığı yok).
+
+## Considered Options
+
+- **Yalnız `-or-later` projelerden kopyala** (NewPipe, WizeStream): lisans bildirimi değişmez, ama Flow'un UI'ı — asıl istediğimiz — dışarıda kalır.
+- **Hiç kopyalamadan token'lardan yeniden yaz** (bugüne kadarki yol): lisans sorunu yok, görsel kalite düşük ve her ekran yeniden hata fırsatı. Reddedildi.
+
+## Consequences
+
+- `AGENTS.md` ve ADR-0002'deki "GPL-3.0-or-later" ibareleri **`GPL-3.0`** olarak düzeltilir.
+- Kopyalama listesi büyüdükçe `docs/ATTRIBUTION.md` bakım yükü olur; her kopyalama commit'inde güncellenmelidir.
+- Bir istemcinin kodu bizim mimarimize uymuyorsa (ör. Hilt enjeksiyonu), **sunumsal parçalar** alınır, ekranın kendisi yazılır. Kopyalama bir dogma değil, varsayılan.

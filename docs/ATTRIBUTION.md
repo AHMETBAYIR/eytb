@@ -43,9 +43,23 @@ Bu projelerin *tasarımı* okundu; hiçbirinden kopyala-yapıştır yapılmadı.
 `:net`, `:app` ve `:canary` — hepsi bu proje için yazıldı. Kararların gerekçeleri
 `docs/adr/` altında.
 
-## Yeniden kullanım politikası
+## Yeniden kullanım politikası — **kopyala, uyarla, atıf ver**
 
-- Bir fikir alınacaksa **kaynağı okunur, kod yazılmaz**.
-- GPL koddan kopyalama yapılırsa: dosyanın başına köken + lisans notu, ve `docs/adr`'ye kayıt.
-- Bugün itibarıyla **hiçbir dosyada üçüncü taraf kod yok**; bu iddia yukarıdaki ölçümle
-  destekleniyor ve yeni kod eklendiğinde tekrar ölçülmelidir.
+ADR-0005: UI kodu ve ek özellikler **kopyalanarak** alınır; sıfırdan yazılmaz.
+
+- Kopyalanan her dosyanın başına kaynak + lisans başlığı konur.
+- Kullanmadığımız özellikler **silinir** (kopyalamanın tek gerçek riski ölü kod).
+- Veri modeli bizim DTO'muza eşlenir; iki model yan yana yaşamaz.
+- **İçerik kapısını atlayan kod kopyalanmaz** (ADR-0001).
+- Her kopyalama `docs/ATTRIBUTION.md`'deki tabloya yazılır.
+
+### Kopyalanan dosyalar
+
+| Kaynak | Hedef | Satır | Not |
+|---|---|---|---|
+_(agent raporu gelince doldurulacak — Flow UI kopyası devam ediyor)_
+
+### Lisans sonucu
+
+LibreTube ve Flow **GPL-3.0 (yalnız v3)** olduğu için eytb'nin lisansı **`GPL-3.0`**
+olarak bildirilir; "or later" ifadesi ADR-0005 ile kaldırıldı.
