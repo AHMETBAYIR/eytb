@@ -4,7 +4,7 @@
 
 **Blocked by:** 03 (kapı), 05 (allowlist'te kanal var)
 
-**Status:** ready-for-agent
+**Status:** done
 
 - [ ] Allowlist kanallarının uploads geçmişi geriye dönük doldurulup yerel olarak indekslenir
 - [ ] Arama yalnızca bu indeksi sorgular; YouTube'un `search` endpoint'ine içerik araması için çağrı yapılmaz (ADR-0003)

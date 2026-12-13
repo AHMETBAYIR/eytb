@@ -4,7 +4,7 @@
 
 **Blocked by:** 01 (extractor zemini), 02 (PolicyEngine)
 
-**Status:** ready-for-agent
+**Status:** done
 
 - [ ] İçerik okuması tek bir arayüzden geçiyor; uygulamanın geri kalanı extractor'a doğrudan erişemiyor
 - [ ] Politika, gerçek içerik kaynağının **üstünde** bir decorator olarak duruyor (ADR-0001)

@@ -6,6 +6,8 @@
 
 **Status:** ready-for-agent
 
+**Kısmen yapıldı:** Kısmen: kalan bütçe rozeti feed'de ve oynatıcıda var ('78 dk'); bütçe dolunca oynatma duruyor (cihazda kanıtlı). Eksik: duruş/kilit ekranının görsel doğrulaması — ekran görüntüsü hiç alınamadı.
+
 - [ ] Feed başlığında ve oynatıcıda kalan süre rozeti ("21 dk kaldı"), saniye saniye yanıp sönmez
 - [ ] Süre dolunca oynatma durur ve kilit ekranı çıkar; geri tuşu kilidi açmaz
 - [ ] Kilit ekranı tek cümle + tek düğme; `DenyReason` → Türkçe metin eşlemesi

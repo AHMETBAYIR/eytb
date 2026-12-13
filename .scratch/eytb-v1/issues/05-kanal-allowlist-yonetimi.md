@@ -4,7 +4,7 @@
 
 **Blocked by:** 03 (kapı), 04 (ebeveyn modu)
 
-**Status:** ready-for-agent
+**Status:** done
 
 - [ ] Kanal, URL veya handle yapıştırılarak eklenir
 - [ ] Kanal adıyla aranarak da eklenir; bu arama yalnızca **ebeveyn modu**'nda çalışır (çocuk modu aramasından ayrı bir yüzey)

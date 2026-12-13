@@ -4,7 +4,7 @@
 
 **Blocked by:** 03 (içerik kapısı)
 
-**Status:** ready-for-agent
+**Status:** done
 
 - [ ] Feed, allowlist'teki kanalların son videolarını gösterir
 - [ ] Video, arka planda devam eden ve bildirimde görünen bir oynatıcıda oynar

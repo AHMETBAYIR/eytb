@@ -4,7 +4,7 @@
 
 **Blocked by:** 01
 
-**Status:** ready-for-agent
+**Status:** done
 
 - [ ] İlk açılış PIN belirlemeyi zorunlu kılar; atlanamaz
 - [ ] PIN, bcrypt (cost ≥ 12) özeti olarak Keystore destekli şifreli saklamada tutulur; düz metin veya tuzsuz özet yok

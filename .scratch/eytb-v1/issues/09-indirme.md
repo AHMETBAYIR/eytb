@@ -4,7 +4,7 @@
 
 **Blocked by:** 07 (oynatma var)
 
-**Status:** ready-for-agent
+**Status:** done
 
 - [ ] Tek dokunuşla indirme başlar; ilerleme görünür
 - [ ] İndirme arka planda sürer ve bildirimde görünür (foreground service, `dataSync`)

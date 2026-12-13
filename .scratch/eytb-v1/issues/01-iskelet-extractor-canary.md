@@ -4,7 +4,7 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** done
 
 - [ ] Uygulama boş bir ekranla da olsa açılıyor; `minSdk 26`, `targetSdk 36`
 - [ ] Extractor, upstream bir **sürüm** olarak tüketiliyor — sürüm numarası tek satırda, kod kopyası yok

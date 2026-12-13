@@ -9,6 +9,28 @@ Bir ebeveyn, çocuğunun tablette video izlemesini istiyor ama YouTube'un kendi 
 
 Bugün bu ihtiyacı karşılayan bir çözüm yok. Genel ebeveyn denetim uygulamaları cihazın tamamını denetlemeye çalışıyor: fazla geniş, ağır izinler, kurulumu zor. YouTube istemcileri ise ya tamamen açık ya da hiç kullanılamaz durumda.
 
+## Kitle: 6–15 yaş
+
+Uygulama **çocuk uygulaması değil**. Bugün hedef kullanıcı 15 yaşındaki bir genç — yani
+uygulamayı küçümsemeden, normal bir istemci gibi kullanacak biri. Kısıtlar **görünümde
+değil, politikada**: allowlist, günlük bütçe, program penceresi. Bu yüzden "çocuk olduğu
+için" hiçbir özellik kısılmaz (hız, altyazı, kalite, geçmiş, listeler, arama tam kapsamdadır);
+yalnızca "politikaya aykırı olduğu için" kısılır.
+
+## Navigasyon — beş sekme (sabit)
+
+| Sekme | İçerik | Ticket |
+|---|---|---|
+**İzle** | Feed: tazelik şeridi, kalan süre rozeti, videolar, "tekrar izle" satırı | 07, 12, 13, 14 |
+**Kanallar** | Allowlist kanalları; kanala dokun → o kanalın videoları | 19 |
+**Geçmiş** | İzlenenler, "devam et", tek öğe/tümünü sil | 20 |
+**Listeler** | Yerel oynatma listeleri; kuyruk kapıyı atlamaz | 21 |
+**Ebeveyn** | PIN, allowlist, bütçe, pencere, "bugün", görünüm | 04, 05, 15, 17, 18 |
+
+Arama bir sekme **değil**: feed'in üstünde bir alan (ticket 06). Allowlist 5–10 kanalken
+arama çoğu zaman gereksiz; her sekme hedef büyüklüğünü küçültür. Beş, YouTube'un kendi
+düzeniyle aynı büyüklükte.
+
 ## Çözüm
 
 Tek bir Android uygulaması: `eytb`. İlk açılışta ebeveyn bir PIN belirler ve **kanal allowlist**'e kanal ekler. Sonrasında uygulama **çocuk modu**'nda normal bir video istemcisi gibi çalışır — ama yalnızca allowlist'teki kanalların videolarını gösterir, yalnızca onların içinde arama yapar, ve **günlük bütçe** ile **program penceresi** sınırlarına uyar.
@@ -83,6 +105,15 @@ Sınır gerçek bir sınırdır: kanalı allowlist'te olmayan bir video **hiçbi
 - **PIN**: **6 hane** (ADR-0004). PBKDF2-HMAC-SHA256, 600.000 iterasyon, 16 bayt rastgele tuz; kayıt biçimi algoritmayı ve iterasyonu taşır ki parametre değişse bile eski kayıt doğrulanabilsin. Düz uygulama-özel tercihlerde saklanır — `EncryptedSharedPreferences` deprecated ve bir *hash* sır değildir. Denemeler kalıcı sayaçla sınırlı (5 ücretsiz, sonra 30s→30dk merdiven); sayaç **doğrulamadan önce** yazılır ki süreç öldürmek ücretsiz deneme kazandırmasın. Kurtarma yolu yok.
 - **Gizlilik duruşu**: hesap yok, giriş yok, analytics yok, çökme raporlama yok, reklam yok. Tüm durum cihazda.
 - **Dağıtım**: GPL-3.0-or-later, APK ve F-Droid. YouTube'dan içerik çeken hiçbir istemci Play Store'da yayınlanamadığı için Play hedef değil.
+
+## Kod kopyalama (ADR-0005)
+
+UI ve ek özellikler **kopyalanarak** alınır; sıfırdan yazmak yalnızca kaynakta karşılığı
+olmayan yerlerde (PIN, bütçe, allowlist, kapı) doğru cevaptır. Kaynak depo
+`references/flow` (klonlu, commit `1ee128f`). Lisans uyumlu: Flow GPL-3, eytb GPL-3.
+
+Tek filtre: **bir özellik, izin verilmeyen bir videoya giden yeni bir yol açıyor mu?**
+Açıyorsa kopyalanmaz, açmıyorsa kopyalanır.
 
 ## Test kararları
 

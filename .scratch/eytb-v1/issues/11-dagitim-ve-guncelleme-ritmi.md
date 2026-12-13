@@ -6,9 +6,11 @@
 
 **Status:** ready-for-agent
 
+**Kısmen yapıldı:** F-Droid metadata'sı, `verification-metadata.xml` (608 bileşen) ve sürüm runbook'u hazır. Eksik: **imzalı APK** — runbook var, imza atılmadı. Lisans ADR-0005 ile GPL-3.0 oldu ("or later" kalktı).
+
 - [ ] İmzalı bir APK üretilebiliyor; sürüm numarası ve imza anahtarı belgeli
-- [ ] F-Droid metadata'sı hazır (açıklama, lisans GPL-3.0-or-later, ekran görüntüleri)
-- [ ] Kaynak, GPL-3.0-or-later uyarınca yayınlanıyor; atıf ve lisans dosyası doğru
+- [ ] F-Droid metadata'sı hazır (açıklama, lisans GPL-3.0, ekran görüntüleri)
+- [ ] Kaynak, GPL-3.0 uyarınca yayınlanıyor; atıf ve lisans dosyası doğru
 - [ ] Extractor yükseltme adımları yazılı: sürümü değiştir, canary'yi çalıştır, duman testini yap
 - [ ] Canary kırmızıyken release yapılmıyor
 - [ ] Uygulama hiç analytics, çökme raporlama veya hesap içermiyor

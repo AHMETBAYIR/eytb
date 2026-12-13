@@ -6,6 +6,8 @@
 
 **Status:** ready-for-agent
 
+**Kısmen yapıldı:** Kısmen: ebeveyn ekranında 'bugün' özeti var (toplam + kanal başına). Eksik: reddedilen denemelerin denetim kaydı (zaman, gerekçe, video).
+
 - [ ] "Bugün" bölümü: toplam süre + kanal başına dağılım (çoktan aza)
 - [ ] Kanalsız geçen süre ayrı satırda ("gezinme")
 - [ ] Son N reddedilen deneme: zaman, gerekçe, video/kanal (varsa)

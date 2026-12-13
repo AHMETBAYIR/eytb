@@ -4,7 +4,7 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** done
 
 - [ ] Kanalı allowlist'te olmayan video reddedilir, gerekçe döner
 - [ ] Program penceresi dışındaki an reddedilir; pencere sınırları (açılış/kapanış anı) doğru

@@ -4,7 +4,7 @@
 
 **Blocked by:** 02 (PolicyEngine), 04 (ebeveyn modu), 07 (oynatma var)
 
-**Status:** ready-for-agent
+**Status:** done
 
 - [ ] Ebeveyn dakika cinsinden **günlük bütçe** belirler
 - [ ] Ebeveyn haftanın günleri için **program penceresi** belirler

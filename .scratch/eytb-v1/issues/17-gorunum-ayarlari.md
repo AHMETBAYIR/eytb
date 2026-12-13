@@ -6,6 +6,8 @@
 
 **Status:** ready-for-agent
 
+**Kısmen yapıldı:** Kısmen: dinamik renk opt-in anahtarı var (ebeveyn → Görünüm, varsayılan kapalı). Eksik: karanlık mod (sistem/açık/koyu), liste/ızgara, thumbnail kalitesi, veri tasarrufu.
+
 - [ ] Karanlık mod: sistem / açık / koyu üç seçenek
 - [ ] Feed liste veya ızgara; varsayılan **liste**, normal istemci yoğunluğu
 - [ ] Thumbnail kalitesi (düşük/orta/yüksek) ve veri tasarrufu anahtarı

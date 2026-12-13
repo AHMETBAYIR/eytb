@@ -4,7 +4,7 @@
 
 **Blocked by:** 08 (bütçe), 09 (indirme)
 
-**Status:** ready-for-agent
+**Status:** done
 
 - [ ] Kanal allowlist'ten çıkarıldığında o kanalın indirilmiş videoları anında oynanamaz olur
 - [ ] İndirilmiş videodan izleme süresi **günlük bütçe**'den düşer

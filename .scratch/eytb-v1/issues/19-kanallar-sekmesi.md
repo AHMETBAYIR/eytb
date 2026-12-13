@@ -2,7 +2,7 @@
 
 **What to build:** Üst düzeyde **Kanallar** sekmesi (zorunlu). Allowlist'teki her kanal bir satır: avatar/baş harf, ad, "son video 2 gün önce", izlenen video sayısı. Kanala dokununca o kanalın video listesi açılır (Flow'un `ui/screens/channel` ekranından uyarlanır). Çocuk "ne izleyeceğim" sorusunu feed'i kaydırmadan, kanal kanal gezerek de cevaplayabilir — video listesi her zaman allowlist'in içindedir.
 
-**Blocked by:** 07 (feed + oynatıcı), 03 (kapı)
+**Blocked by:** 07 (feed + oynatıcı), 03 (kapı), 22 (video tarihi — "son video 2 gün önce" için)
 
 **Status:** ready-for-agent
 
@@ -26,3 +26,36 @@ YouTube'un kendi düzeniyle aynı büyüklükte (Ana Sayfa/Shorts/Abonelikler/Se
 Uygulama **6–15 yaş** aralığına hitap eder (AGENTS.md). Beş sekme, 15 yaşındaki bir gencin
 "normal bir istemci" beklemesinin karşılığıdır; çocuk için fazla sekme değildir çünkü
 her sekmenin içi tek bir soruya cevap verir.
+
+## Uygulama notları (taze oturum için)
+
+### Nereden başlanır
+- `app/src/main/kotlin/dev/eytb/EytbChrome.kt` — `internal enum class EytbTab { Watch, Parent }`
+  beşe çıkarılır; `NavigationBar` öğeleri ve ikonlar.
+- `app/src/main/kotlin/dev/eytb/EytbRoot.kt` — sekme yönlendirmesi.
+- Flow kaynağı: `references/flow/app/src/main/java/io/github/aedev/flow/ui/screens/channel/` ve
+  `…/ui/components/shared/channel/`. Kopyalarken ADR-0005 kuralları: kaynak+lisans başlığı,
+  kullanılmayan özellik silinir (abone sayısı, paylaş, bildirim zili, oynatma listesi çipleri),
+  veri modeli bizim DTO'ya eşlenir, `docs/ATTRIBUTION.md` güncellenir.
+
+### Veri yolu (kapıyı atlamadan)
+- Kanal listesi: `AppContainer.allowlist()` + `store.channelName(id)`
+- Kanal videoları: `container.content.channelFeed(ChannelId)` → zaten `GatedContentSource`'dan geçer.
+  **Yeni bir `ContentSource` metodu eklerken imzayı `:gate`'e ekle, `:app`'te extractor tipi görünmesin.**
+- Oynatma: mevcut `openPlayer(video)` yolu; yeni oynatma yolu açmak yasak (ADR-0001).
+
+### Cihazda doğrulama (tap yok)
+```bash
+export ANDROID_HOME=/data/data/com.termux/files/usr/opt/android-sdk
+adb -s localhost:5555 install -r -t app/build/outputs/apk/debug/app-debug.apk
+adb -s localhost:5555 shell am broadcast -n dev.eytb/.debug.DebugBridge -a dev.eytb.DEBUG --es op dump
+adb -s localhost:5555 shell cat /storage/emulated/0/Android/data/dev.eytb/files/debug/state.json
+```
+`-n` (açık bileşen) **zorunlu** — örtük broadcast bu cihazda teslim edilmiyor.
+Kanala dokunup geri dönmek için en fazla **2** `am start`; iş bitince `am force-stop dev.eytb`.
+Ekran görüntüsü: `adb -s localhost:5555 exec-out screencap -p > "$TMPDIR/kanallar.png"`.
+
+### Bitmiş sayılma kanıtı
+1. `screencap` ile Kanallar sekmesi ve bir kanalın video listesi (2 görüntü)
+2. `dump` çıktısında allowlist ile sekmedeki kanal sayısı **aynı**
+3. Kanal allowlist'ten çıkarıldıktan sonra `dump` + ekranda satırın kaybolması
