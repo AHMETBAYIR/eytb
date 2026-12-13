@@ -82,6 +82,7 @@ Gerekçe metinleri (kullanıcıya gösterilecek):
 | `DenyReason` | Ekranda |
 |---|---|
 `BUDGET_EXHAUSTED` | "Bugünlük izleme süren doldu. Yarın 07:00'de yeniden açılır." |
+`CHANNEL_BUDGET` | "Bu kanal için günlük süren doldu. Yarın 07:00'de yine izleyebilirsin." — **hangi sınır** olduğunu söyler (toplam mı, kanal tavanı mı) |
 `OUTSIDE_SCHEDULE` | "Şu an izleme saati değil. Bugün 07:00–22:00 arasında izleyebilirsin." |
 `CHANNEL_NOT_ALLOWED` | "Bu video artık izinli listede değil." |
 `NO_BUDGET_CONFIGURED` / `NO_SCHEDULE_CONFIGURED` | "Kurulum tamamlanmamış. Bir ebeveynin ayarları açması gerekiyor." |
@@ -103,6 +104,8 @@ görünmez.
 PIN'in arkasında. Sıra, velinin gerçek iş sırasına göre:
 
 1. **Kanallar** — ekle (handle/URL yapıştır **veya** adla ara), avatar + ad, çıkar.
+   Her satırda **tavan** alanı (ticket 24): "bu kanaldan günde en fazla kaç dakika".
+   Boş = tavan yok, `0` = o kanal bugün hiç açılmaz; tavan toplam günlük süreden bağımsızdır.
 2. **Süre** — günlük dakika (kaydırıcı + sayı) ve program penceresi (başlangıç/bitiş).
 3. **Bugün** — kalan bütçe, tüketilen süre. (İleride: haftalık grafik — Flow'un
    `WatchTimeCard`'ı şekil olarak iyi, mekanizması değil.)

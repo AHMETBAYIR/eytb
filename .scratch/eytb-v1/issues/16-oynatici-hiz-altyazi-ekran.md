@@ -7,6 +7,8 @@
 **Ön çalışma:** `docs/briefs/16.md` — uygulamadan önce oku (dosya haritası, kopyalanacak
 kaynak satırlarıyla, riskler, açık sorular).
 
+**Görsel hedef:** `docs/design/flow-player-reference.md` — `Oynatıcı Ayarları` sayfası, turuncu bölüm etiketleri, `#303030` kartlar, kırmızı anahtar.
+
 **Status:** ready-for-agent
 
 **Kısmen yapıldı:** Kısmen: oynatma hızı var — görünür '1×' hapı, 1×→1,25×→1,5×→2×, `setPlaybackSpeed` ile gerçekten uygulanıyor, oturum boyunca korunuyor. Eksik: altyazı aç/kapa + kanal seçimi, 'varsayılan açık' tercihi.

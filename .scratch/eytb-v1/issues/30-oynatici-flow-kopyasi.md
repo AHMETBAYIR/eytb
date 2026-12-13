@@ -8,6 +8,8 @@ sapar.
 
 **Blocked by:** 07 (oynatıcı), 16 (altyazı/hız), 28 (kalite menüsü)
 
+**Görsel hedef:** `docs/design/flow-player-reference.md` + `reference/flow-player-settings.png` — birebir bu. Cast ikonu yok (invariant), uyku zamanlayıcı var, scrub bölüm işaretli (bölüm verisi varsa).
+
 **Status:** ready-for-agent
 
 - [ ] `ui/screens/player/**` + bağlı bileşenler kopyalanır; paket adları `dev.eytb.ui.flow.*`

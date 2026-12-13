@@ -6,6 +6,8 @@ kalite değiştirme** — Flow'un oynatıcı menüsüyle **aynı görsel dilde**
 
 **Blocked by:** 07 (oynatıcı), 17 (görünüm/ayar altyapısı), 23 (profil)
 
+**Görsel hedef:** `docs/design/flow-player-reference.md` — kalite rozeti (`FHD`) ve `Kalite 1080p ›` satırı bu düzende.
+
 **Status:** ready-for-agent
 
 - [ ] Varsayılan kalite: `Otomatik (720p'ye kadar)` / `480p` / `720p` / `1080p` — **profil başına**
