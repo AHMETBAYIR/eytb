@@ -11,6 +11,14 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import dev.eytb.auth.PinHasher
 import dev.eytb.data.NewPipeContentSource
+import dev.eytb.download.AndroidDownloads
+import dev.eytb.download.DownloadRuntime
+import dev.eytb.download.DownloadService
+import dev.eytb.download.DownloadSpec
+import dev.eytb.download.HttpUrlRangeHttp
+import dev.eytb.download.LocalLibrary
+import dev.eytb.download.LocalPlaybackGate
+import dev.eytb.download.TransformerTrackMuxer
 import dev.eytb.gate.ChannelSummary
 import dev.eytb.gate.ContentSource
 import dev.eytb.gate.GatedContentSource
@@ -48,6 +56,7 @@ import dev.eytb.policy.ProfileId
 import dev.eytb.policy.Schedule
 import dev.eytb.policy.TrustedClock
 import dev.eytb.policy.Usage
+import dev.eytb.policy.VideoId
 import dev.eytb.policy.Window
 import java.time.Duration
 import java.time.Instant
@@ -254,6 +263,23 @@ class AppContainer(private val context: Context) {
     val content: ContentSource =
         GatedContentSource(NewPipeContentSource(fetcher) { streamHeightCap() }) { engine() }
 
+    /**
+     * İndirme kütüphanesi — **tek** örnek: defter (`.kitap.tsv`) ve `.part` dosyaları tek
+     * sahipli. Temizlik (yarım dosya süpürmesi) açılışta bir kez buradan yapılır.
+     *
+     * `lazy`: ilk erişim `installDownloads()` (init) ya da indirme durumunu soran arayüz.
+     * İkisi de aynı örneği görür — ikinci bir `LocalLibrary` iki ayrı defter demek olurdu.
+     */
+    val downloads: LocalLibrary by lazy {
+        LocalLibrary(AndroidDownloads.root(context)).also { library ->
+            library.ensure()
+            val swept = library.sweep()
+            if (swept.isNotEmpty()) {
+                android.util.Log.i("EytbApp", "süpürülen yarım indirme: ${swept.map { it.name }}")
+            }
+        }
+    }
+
     init {
         // Geri yükleme: diske yazılmış dakikalar ve dakika kırpıntısı deftere geri oynatılır.
         if (restored.isNotEmpty()) persister.restore(restored)
@@ -289,7 +315,72 @@ class AppContainer(private val context: Context) {
         // yoksa uygulama arka plandayken çalan saat bütçeye hiç işlemezdi.
         PlaybackRuntime.addPlayingListener { supervisor.poke() }
 
+        installDownloads()
+
         supervisor.start()
+    }
+
+    /**
+     * İndirme hattının **ürün** bağı (ticket 31). `DownloadService`ı sistem kurduğu için
+     * bağımlılıkları ona kurucu argümanla geçilemez; `DownloadRuntime` bu yüzden var.
+     *
+     * Kritik olan [DownloadRuntime.Deps.content]'in **kapılı** kaynak olması: indirme,
+     * oynatmayla aynı allowlist kararından geçer (ADR-0001). Burada `content` alanı
+     * veriliyor, yani `GatedContentSource`.
+     *
+     * Uygulamaya özel kök dizin: depolama izni istemez (`:download/AndroidDownloads`),
+     * `sweep()` yarım kalan `.part` dosyalarını açılışta temizler.
+     */
+    private fun installDownloads() {
+        val library = downloads
+        DownloadRuntime.install(
+            DownloadRuntime.Deps(
+                content = content,
+                library = library,
+                gate =
+                    LocalPlaybackGate(
+                        engine = { engine() },
+                        library = library,
+                        log = { message -> android.util.Log.i("EytbApp", message) },
+                    ),
+                http = HttpUrlRangeHttp(),
+                muxer = TransformerTrackMuxer(context),
+                freeBytes = { AndroidDownloads.freeBytes(library.root) },
+            ),
+        )
+    }
+
+    // ------------------------------------------------------------------- indirme
+
+    /**
+     * Diskteki durum. Dosya okur (`.kitap.tsv`), **IO**'da çağrılmalı.
+     *
+     * Aynı video iki kez indirilmez kuralı burada değil `DownloadService.enqueue`'da; burası
+     * yalnızca arayüzün "İndirildi" diyebilmesi için durumu söylüyor.
+     */
+    fun downloadStatus(videoId: VideoId): DownloadStatus = DownloadStatus.of(downloads.get(videoId))
+
+    /**
+     * Bir videonun indirme planı — **kapıdan**: `DownloadRuntime.plan` →
+     * `GatedContentSource.streams`. Kanal allowlist'te değilse `ContentDenied` fırlar ve
+     * indirme hiç başlamaz. Ağ + extraction; **IO**'da çağrılmalı (ölçüldü: 1.6–1.9 s).
+     */
+    fun downloadPlan(videoId: VideoId): DownloadSpec = DownloadRuntime.plan(videoId)
+
+    /**
+     * İndirmeyi başlatır: ön plan servisi (`dataSync`) indirir, muxlar, kaydeder.
+     *
+     * Çözümleme **servis içinde** yeniden ve yine kapıdan yapılır; buradaki plan yalnızca
+     * arayüzün ne göstereceğini bilmesi için. Böylece arayüz ile hat arasında "kimin
+     * çözdüğü" çelişkisi olamaz.
+     */
+    fun startDownload(videoId: VideoId) {
+        runCatching { DownloadService.start(context, videoId) }
+            .onFailure { error ->
+                // Arka plandan başlatma yasağı (API 31+) buraya düşer: kullanıcı dokunuşuyla
+                // çağrıldığı için normalde olmaz, ama sessizce yutulmaz.
+                android.util.Log.w("EytbApp", "indirme servisi başlatılamadı", error)
+            }
     }
 
     // --------------------------------------------------------------- yaşam döngüsü

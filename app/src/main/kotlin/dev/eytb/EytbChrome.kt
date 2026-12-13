@@ -1,5 +1,6 @@
 package dev.eytb
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -302,6 +303,11 @@ internal fun EytbScreenScaffold(
     actions: @Composable RowScope.() -> Unit = {},
     content: @Composable () -> Unit,
 ) {
+    if (onBack != null) {
+        // Sistem geri tuşu ve geri jesti de aynı yoldan çıksın: yoksa bir sekmenin **iç**
+        // sayfası açıkken geri basmak etkinliği kapatır (uygulamadan çıkar).
+        BackHandler(onBack = onBack)
+    }
     Column(
         modifier =
             Modifier

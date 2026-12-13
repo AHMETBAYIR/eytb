@@ -89,10 +89,16 @@ dependencies {
     implementation(libs.androidx.media3.session)
     implementation(libs.androidx.media3.ui)
 
-    // İndirme hattı yalnızca debug APK'sına giriyor: ticket 09'un arayüzü (indirme düğmesi,
-    // ilerleme ekranı) yazılana kadar `:download` ürün yüzeyi değil. Ürün yolu açılınca bu
-    // satır `implementation(project(":download"))` olur ve `download/` release'e de girer.
-    debugImplementation(project(":download"))
+    // İndirme hattı: ticket 31 ile **ürün yüzeyi** oldu (uzun basma menüsü → "İndir" → popup).
+    // `implementation`, çünkü `AppContainer.downloadStatus/downloadPlan/startDownload`
+    // `DownloadSpec`, `DownloadRuntime` ve `DownloadService` tiplerini kullanıyor; `debugImplementation`
+    // kalsaydı release varyantı derlenmezdi. Yan etki doğru yönde: `:download`un kendi manifesti
+    // (`FOREGROUND_SERVICE_DATA_SYNC`, `dataSync` servisi) release'e de birleşiyor — popup'ın
+    // çalışması için gereken tam olarak bu.
+    implementation(project(":download"))
+    // media3-exoplayer yalnızca **debug** variantında kalıyor: indirme kanıt ekranı
+    // (app/src/debug `ProbeActivity`) yerel dosyayı kendi oynatıcısıyla açıyor. Release'te
+    // ExoPlayer'a doğrudan dokunulmaz (ticket-07 modül sınırı).
     debugImplementation(libs.androidx.media3.exoplayer)
 
     debugImplementation(libs.androidx.compose.ui.tooling)
