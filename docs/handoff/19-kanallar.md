@@ -41,7 +41,7 @@ Testler | 270 JVM testi yeşil |
 - **Debug köprüsünde `-n` zorunlu**: `am broadcast -n dev.eytb/.debug.DebugBridge -a dev.eytb.DEBUG --es op dump`.
   Örtük broadcast bu cihazda teslim edilmiyor (ölçüldü).
 - **`PlayerView` Compose'da**: `factory` bir kez (`remember`), `update` yalnız `player` bağlar,
-  `onDispose` oynatmayı **durdurmaz**. İhlali = siyah ekran.
+  `onDispose` oynatmayı **durdurur** (ürün kararı: arka planda ses yok). İhlali = siyah ekran.
 - **`AppContainer.revision` ve `ParentSession.unlocked`**: `private set`. Yazmak için
   `flushBudget()` / `session.lock()` kullan.
 - **`BuildConfig` üretilmiyor** (AGP varsayılanı). `BuildConfig.DEBUG` yazma.

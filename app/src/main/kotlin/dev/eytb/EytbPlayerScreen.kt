@@ -57,6 +57,7 @@ import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import dev.eytb.playback.Playback
 import dev.eytb.playback.PlaybackOutcome
+import dev.eytb.playback.PlaybackRuntime
 import dev.eytb.ui.flow.ui.components.shared.BrightnessOverlay
 import dev.eytb.ui.flow.ui.components.shared.VolumeOverlay
 import dev.eytb.ui.flow.ui.components.shared.playbackSpeedLabel
@@ -83,6 +84,12 @@ private const val SKIP_MS = 10_000L
 
 /** Dokunuşun katmanı kaç ms sonra kapatması: Flow'un `PlayerControlsOverlay` varsayılanı. */
 private const val CONTROLS_AUTO_HIDE_MS = 3_000L
+
+/**
+ * "Atlandı" şeridinin ekranda kalma süresi. Bloklamaz (dokunuşu yemez) ve kart değildir:
+ * oynatma durmaz, kuyruk sıradaki öğeye geçmiştir.
+ */
+private const val SKIP_NOTICE_MS = 4_000L
 
 /**
  * Hız **oturum boyunca** kalır: oynatıcıdan çıkıp başka video açıldığında korunur, süreç
@@ -143,6 +150,13 @@ internal fun EytbPlayerScreen(
     videoId: String,
     title: String,
     onBack: () -> Unit,
+    /**
+     * **Kuyruk** (ticket 21) — yalnız kimlikler + başlangıç indeksi; `null` = tek video.
+     *
+     * Buradan servise giden şey adres değil, kimlik listesi. Her öğe sırası geldiğinde
+     * kapıdan yeniden geçer (ADR-0001).
+     */
+    queue: PlaylistQueue? = null,
 ) {
     val context = LocalContext.current
     val activity = remember(context) { context.findActivity() }
@@ -153,7 +167,8 @@ internal fun EytbPlayerScreen(
     var outcome by remember { mutableStateOf<PlaybackOutcome?>(null) }
     var attempt by remember { mutableIntStateOf(0) }
 
-    // Bağlantı bir kez kurulur, ekran kapanınca bırakılır. **Oynatma durdurulmaz**.
+    // Bağlantı bir kez kurulur. Ekran kapanınca oynatma **durdurulur** (ürün kararı:
+    // oynatıcıdan çıkınca arka planda ses çalmaz), sonra bağlantı bırakılır.
     DisposableEffect(Unit) {
         val connection =
             Playback.connect(
@@ -162,18 +177,29 @@ internal fun EytbPlayerScreen(
                 onError = { connectionError = "${it.javaClass.simpleName}: ${it.message}" },
                 onEnforced = { outcome = it },
             )
-        onDispose { connection.release(context) }
+        onDispose { connection.stopAndRelease(context) }
     }
 
     // Kaynağı **servis** kurar: burada yalnızca video kimliği gidiyor (URL değil).
+    // Kuyruk varsa aynı servis sıradaki öğelere kendi geçer ve her birini yeniden kapıdan
+    // geçirir; atlanan öğe [PlaybackRuntime.lastSkip] + dinleyicilerle buraya düşer.
     LaunchedEffect(controller, videoId, attempt) {
         val ready = controller ?: return@LaunchedEffect
-        Playback.prepare(
-            controller = ready,
-            videoId = videoId,
-            startPositionMs = Playback.START_FROM_RESUME,
-            onOutcome = { outcome = it },
-        )
+        if (queue != null) {
+            Playback.prepareQueue(
+                controller = ready,
+                ids = queue.ids,
+                startIndex = queue.startIndex,
+                onOutcome = { outcome = it },
+            )
+        } else {
+            Playback.prepare(
+                controller = ready,
+                videoId = videoId,
+                startPositionMs = Playback.START_FROM_RESUME,
+                onOutcome = { outcome = it },
+            )
+        }
     }
 
     KeepScreenOnImmersive()
@@ -326,6 +352,28 @@ internal fun EytbPlayerScreen(
         }
     }
 
+    // --------------------------------------------------------------- kuyruk: "atlandı"
+    // Ekran **açılmadan önce** atlanan öğe de görünsün: `consumeSkip` bir kez okur, yoksa
+    // kalıcı bir şerit olmayan bir sorun gibi dururdu (ticket 21 §7.6).
+    var skipped by remember { mutableStateOf(PlaybackRuntime.consumeSkip()) }
+    DisposableEffect(Unit) {
+        val listener: (PlaybackRuntime.SkippedItem) -> Unit = { skipped = it }
+        PlaybackRuntime.addSkipListener(listener)
+        onDispose { PlaybackRuntime.removeSkipListener(listener) }
+    }
+    // Şerit bloklamaz ve ~4 sn sonra kendiliğinden gider: oynatma durmaz, kart değildir.
+    LaunchedEffect(skipped) {
+        if (skipped == null) return@LaunchedEffect
+        delay(SKIP_NOTICE_MS)
+        skipped = null
+    }
+
+    // ------------------------------------------------------------------ listeye ekle
+    // Kanal kimliği bu ekranda **yok** (bilerek: burada adres/kaynak bilgisi tutulmuyor).
+    // Künye oynatma katmanından gelir — `PlaybackRuntime.nowPlaying`, adres taşımaz.
+    var addToPlaylist by remember { mutableStateOf(false) }
+    val nowPlaying = PlaybackRuntime.nowPlaying
+
     val settingsState =
         PlayerSettingsState.from(
             tracks = tracks ?: Tracks.EMPTY,
@@ -369,6 +417,7 @@ internal fun EytbPlayerScreen(
                 showRemaining = !showRemaining
                 interactionTick++
             },
+            onAddToPlaylist = { addToPlaylist = true },
         )
 
     Box(modifier = Modifier.fillMaxSize().background(EytbMetrics.PlayerSurface)) {
@@ -589,6 +638,34 @@ internal fun EytbPlayerScreen(
             )
         }
 
+        // **Atlandı şeridi** — kuyrukta izin verilmeyen öğe sessizce geçilmiyor (ticket 21).
+        // Metin tek kaynaktan: sıra numarası + `refusalText`.
+        skipped?.let { item ->
+            SkippedNotice(
+                item = item,
+                modifier = Modifier.align(Alignment.TopCenter).systemBarsPadding().padding(top = 64.dp),
+            )
+        }
+
+        if (addToPlaylist) {
+            val info = nowPlaying?.takeIf { it.videoId == videoId }
+            if (info != null) {
+                AddToPlaylistSheet(
+                    container = container,
+                    videoId = dev.eytb.policy.VideoId(info.videoId),
+                    channelId = info.channelId,
+                    title = info.title,
+                    durationSeconds = info.durationMs / 1000L,
+                    thumbnailUrl = watchThumbnailUrl(info.videoId),
+                    onDismiss = { addToPlaylist = false },
+                )
+            } else {
+                // Künye henüz gelmedi (kaynak çözülüyor): yüzeyi açmıyoruz, sessizce kapatıyoruz.
+                // Yanlış bir kanal kimliğiyle yazmak, listeyi yanlış yere koymak olurdu.
+                addToPlaylist = false
+            }
+        }
+
         // Sonuç katmanı: iki durum, iki ayrı metin ama **tek** düğme. Ham hata metni ekranda yok.
         val current = outcome
         val refusal = (current as? PlaybackOutcome.Refused)?.reason
@@ -638,6 +715,35 @@ internal fun EytbPlayerScreen(
                 }
             }
         }
+    }
+}
+
+/**
+ * **Atlandı şeridi** — kuyrukta izin verilmeyen öğe sessizce geçilmediğinde.
+ *
+ * Metin **tek kaynaktan**: `"${'$'}{sıra}. video atlandı. "` + [refusalText]. Ayrı bir cümle
+ * yazmak, aynı gerekçeyi iki farklı kelimeyle söylemek olurdu (`DenyTexts.kt` KDoc'u).
+ *
+ * Neden kart değil: kart oynatmayı durdurur ve tek düğme ister. Burada yapılacak bir şey
+ * yok — sıradaki video zaten oynuyor. Bilgi verilir, engellenmez.
+ */
+@Composable
+private fun SkippedNotice(
+    item: PlaybackRuntime.SkippedItem,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        modifier = modifier.padding(horizontal = 16.dp),
+        shape = RoundedCornerShape(12.dp),
+        // Alt bar scrim'iyle aynı dil: oynatıcı yüzeyinde %72 siyah.
+        color = Color(0xB8000000),
+        contentColor = PlayerScrimContent,
+    ) {
+        Text(
+            text = "${item.index + 1}. video atlandı. " + refusalText(item.reason),
+            style = MaterialTheme.typography.bodyMedium,
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+        )
     }
 }
 

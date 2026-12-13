@@ -1,8 +1,10 @@
 package dev.eytb.playback
 
+import dev.eytb.policy.BudgetKey
 import dev.eytb.policy.BudgetLedger
 import dev.eytb.policy.ChannelId
 import dev.eytb.policy.Minutes
+import dev.eytb.policy.ProfileId
 import dev.eytb.policy.TrustedClock
 import java.time.Instant
 
@@ -35,16 +37,22 @@ data class AnchorRecord(
 }
 
 /**
- * Bir **bütçe penceresi** döngüsünün kalıcı hâli.
+ * Bir **profil**in bir **bütçe penceresi** döngüsünün kalıcı hâli.
  *
  * Bugünkü defterin tamamı **tek** satır kümesi: toplam, kanal başına dakika, kanal başına
  * dakika kırpıntısı ve o anki saat çıpası. Eski döngüler yazılmaz: bütçe döngüyle
  * sıfırlandığı için geçmiş bir döngünün dakikaları bir karar girdisi değildir.
  *
+ * `profile` alanı ADR-0006'nın taşıyıcısı: satırlar `profile_id` ile anahtarlanır, iki
+ * çocuk birbirinin süresini görmez. Alan sonradan eklendiği için **göç** gerekir
+ * (`:app/SqliteBudgetJournal`, v1 → v2): mevcut kurulumun dakikaları `default` profiline
+ * devredilir, sessiz sıfırlama yok.
+ *
  * `channelMinutes` **eksik olabilir**: toplam − Σ kanal = kanal bilinmeyen süre (feed'de
  * gezinme). `carryMillis`'te ise `""` anahtarı kanal bilinmeyen kırpıntıyı taşır.
  */
 data class BudgetSnapshot(
+    val profile: ProfileId,
     val cycleStartMs: Long,
     val totalMinutes: Long,
     val channelMinutes: Map<String, Long> = emptyMap(),
@@ -69,11 +77,20 @@ data class BudgetSnapshot(
  */
 interface BudgetJournal {
 
-    /** Diskte ne varsa; hiç yazılmadıysa `null`. */
-    fun read(): BudgetSnapshot?
+    /**
+     * Diskte ne varsa — **profil başına** bir satır kümesi. Hiç yazılmadıysa boş liste.
+     *
+     * Liste, tek satır değil: iki çocuğun dakikaları aynı anda diskte durur ve uygulama
+     * açılırken ikisi de deftere geri oynatılır. Yalnız aktif profili okumak, diğerinin
+     * dakikalarını süreç ömrü boyunca kaybetmek olurdu.
+     */
+    fun read(): List<BudgetSnapshot>
 
-    /** [snapshot]'ın tamamını tek işlemde yazar. */
+    /** [snapshot]'ın tamamını tek işlemde yazar; yalnız o profilin eski döngülerini budar. */
     fun write(snapshot: BudgetSnapshot)
+
+    /** Bir profilin bütün satırlarını siler — **profil silindiğinde** (ADR-0006). */
+    fun delete(profile: ProfileId)
 }
 
 /**
@@ -83,9 +100,16 @@ interface BudgetJournal {
  * ## Neden geri yükleme `BudgetLedger`'a "tekrar oynatma" ile yapılıyor
  *
  * `BudgetLedger`'ın kalıcı API'si yok ve **olmayacak**: defterin işi toplamak, diske
- * yazmak değil (sınıf KDoc'u). Kanallı satırlar `record(cycle, minutes, channel)` ile
- * geri oynatılır; kanal bilinmeyen süre (toplam − Σ kanal) kanalsız `record` ile eklenir.
+ * yazmak değil (sınıf KDoc'u). Kanallı satırlar `record(key, minutes, channel)` ile geri
+ * oynatılır; kanal bilinmeyen süre (toplam − Σ kanal) kanalsız `record` ile eklenir.
  * Böylece geri yükleme sonrası defter **birebir** aynı: toplam da kanal dağılımı da.
+ *
+ * ## Neden flush **bütün** profilleri yazar
+ *
+ * Her profilin kendi **program penceresi** var, yani kendi döngü çıpası. Yalnız aktif
+ * profili yazmak, profil değiştirildiğinde eski profilin son dakikalarını bellekte bırakır
+ * — süreç ölürse o dakikalar kaybolur (bir sınırı sessizce affetmek). Profil sayısı küçük
+ * (bir avuç çocuk), yazma maliyeti 60 s'de bir birkaç `INSERT`.
  *
  * ## Flush
  *
@@ -107,51 +131,69 @@ class BudgetPersister(
     private val ledger: BudgetLedger,
     private val meter: UsageMeter,
     private val anchorOf: () -> TrustedClock.Anchor,
-    /** Güvenilen andan **bütçe penceresi** döngüsünün başlangıcı; pencere yoksa `null`. */
-    private val cycleOf: (Instant) -> Instant?,
+    /** Profilin **bütçe penceresi** döngüsünün başlangıcı; penceresi yoksa `null`. */
+    private val cycleOf: (ProfileId, Instant) -> Instant?,
+    /** Yazılacak profiller (tercihen sıralı). Defterde verisi olanlar ayrıca eklenir. */
+    private val profiles: () -> List<ProfileId>,
 ) {
 
-    /** Açılışta bir kez: defter + kırpıntı kaldığı yerden. */
-    fun restore(snapshot: BudgetSnapshot) {
-        val cycle = Instant.ofEpochMilli(snapshot.cycleStartMs)
+    /** Açılışta bir kez: her profilin defteri + kırpıntısı kaldığı yerden. */
+    fun restore(snapshots: List<BudgetSnapshot>) {
+        for (snapshot in snapshots) {
+            val cycle = BudgetKey(snapshot.profile, Instant.ofEpochMilli(snapshot.cycleStartMs))
 
-        var channelSum = 0L
-        for ((rawId, minutes) in snapshot.channelMinutes) {
-            if (minutes <= 0L || rawId.isBlank()) continue
-            ledger.record(cycle, Minutes(minutes), ChannelId(rawId))
-            channelSum += minutes
+            var channelSum = 0L
+            for ((rawId, minutes) in snapshot.channelMinutes) {
+                if (minutes <= 0L || rawId.isBlank()) continue
+                ledger.record(cycle, Minutes(minutes), ChannelId(rawId))
+                channelSum += minutes
+            }
+
+            // Kanal bilinmeyen süre. Bozuk bir kayıtta (Σ kanal > toplam) negatif çıkar:
+            // dakika **uydurmak** yerine hiçbir şey eklenmez; kanal satırları zaten duruyor.
+            val channelLess = snapshot.totalMinutes - channelSum
+            if (channelLess > 0L) ledger.record(cycle, Minutes(channelLess))
+
+            meter.seedCarry(
+                profile = snapshot.profile,
+                rows = snapshot.carryMillis.mapKeys { (rawId, _) ->
+                    if (rawId.isBlank()) null else runCatching { ChannelId(rawId) }.getOrNull()
+                },
+            )
         }
-
-        // Kanal bilinmeyen süre. Bozuk bir kayıtta (Σ kanal > toplam) negatif çıkar:
-        // dakika **uydurmak** yerine hiçbir şey eklenmez; kanal satırları zaten duruyor.
-        val channelLess = snapshot.totalMinutes - channelSum
-        if (channelLess > 0L) ledger.record(cycle, Minutes(channelLess))
-
-        meter.seedCarry(
-            snapshot.carryMillis.mapKeys { (rawId, _) ->
-                if (rawId.isBlank()) null else runCatching { ChannelId(rawId) }.getOrNull()
-            },
-        )
     }
 
     /**
-     * Defterin o anki hâlini ve saat çıpasını **tek** yazmaya verir.
+     * Her profilin o anki hâlini ve saat çıpasını **tek** yazmaya verir.
      *
-     * `false` = yazılacak döngü yok (pencere yapılandırılmamış): o zaman yazmak, `null`
-     * anahtarlı bir satır uydurmak olurdu.
+     * `false` = yazılacak döngü yok (hiçbir profilin penceresi yapılandırılmamış): o zaman
+     * yazmak, `null` anahtarlı bir satır uydurmak olurdu.
      */
     fun flush(now: Instant): Boolean {
-        val cycle = cycleOf(now) ?: return false
+        var wrote = false
+        for (profile in targets()) {
+            if (flushOne(profile, now)) wrote = true
+        }
+        return wrote
+    }
 
-        val total = ledger.consumedIn(cycle)
-        val perChannel = ledger.perChannel(cycle)
+    /** Defterde verisi olan ama listede olmayan profil (ör. yeni silinmiş) yazılmaz. */
+    private fun targets(): List<ProfileId> = (profiles() + ledger.profiles()).distinct()
+
+    private fun flushOne(profile: ProfileId, now: Instant): Boolean {
+        val cycleStart = cycleOf(profile, now) ?: return false
+        val key = BudgetKey(profile, cycleStart)
+
+        val total = ledger.consumedIn(key)
+        val perChannel = ledger.perChannel(key)
         val channelSum = perChannel.values.fold(0L) { acc, minutes -> acc + minutes.value }
 
         val snapshot = BudgetSnapshot(
-            cycleStartMs = cycle.toEpochMilli(),
+            profile = profile,
+            cycleStartMs = cycleStart.toEpochMilli(),
             totalMinutes = total.value,
             channelMinutes = perChannel.mapKeys { it.key.value }.mapValues { it.value.value },
-            carryMillis = meter.pendingMillis()
+            carryMillis = meter.pendingMillis(profile)
                 .mapKeys { (channel, _) -> channel?.value ?: NO_CHANNEL }
                 .mapValues { it.value },
             anchor = AnchorRecord.from(anchorOf()),

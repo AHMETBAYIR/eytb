@@ -2,38 +2,9 @@ package dev.eytb.playback
 
 import dev.eytb.gate.ContentSource
 import dev.eytb.policy.ChannelId
+import dev.eytb.policy.DenyReason
 import dev.eytb.policy.PolicyEngine
-import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
-
-/**
- * Devam konumu — **şimdilik yalnızca bellekte**.
- *
- * Kalıcılık bilinçli olarak başka bir ticket'ın işi (`ticket-08-budget-accounting.md` §7):
- * konum, izleme geçmişi satırıyla **aynı** Room transaction'ında yazılmalı, çünkü
- * asıl gerekçe devam değil **günlük bütçe** — süreç öldürülünce tüketim kaybolursa
- * uygulamayı öldürmek bütçeyi geri verir (ADR-0001'in yasakladığı sınıf). Bu yüzden
- * burada Room yok, `DataStore` hiç yok; süreç ölünce konum uçar ve bu *bilinen* bir
- * eksiklik, sessiz bir hata değil.
- *
- * URL/manifest **asla** burada tutulmaz: imzalı adreslerin ömrü 6 saat (ölçüldü,
- * ticket-07 §5.3) ve her oynatma zaten kapıdan yeniden çözülür.
- */
-class ResumeStore {
-
-    private val positions = ConcurrentHashMap<String, Long>()
-
-    fun positionOf(videoId: String): Long = positions[videoId] ?: 0L
-
-    fun record(videoId: String, positionMs: Long) {
-        if (positionMs <= 0L) return
-        positions[videoId] = positionMs
-    }
-
-    fun clear(videoId: String) {
-        positions.remove(videoId)
-    }
-}
 
 /**
  * Süreç ömürlü oynatma bağı: servis, içerik kaynağını ve devam konumunu buradan okur.
@@ -60,8 +31,24 @@ object PlaybackRuntime {
     @Volatile
     private var policy: (() -> PolicyEngine)? = null
 
-    /** Devam konumları; uygulama ömrü boyunca yaşar. */
-    val resume: ResumeStore = ResumeStore()
+    /**
+     * Devam konumu + izleme geçmişi (ticket 12). Tek örnek: servis yazar, arayüz okur.
+     *
+     * Eskiden burada `ResumeStore` vardı ve yalnız bellekte yaşıyordu; süreç ölünce konum
+     * uçuyordu. Kalıcılık artık [installWatch] ile bağlanan [WatchJournal]'da.
+     */
+    val watch: WatchStore = WatchStore()
+
+    /**
+     * İzleme geçmişi deposunu bağlar. `:app` açılışta **bir kez** çağırır.
+     *
+     * `nowMs` güvenilir saattir (`AppContainer.now()`): "en son yarida kalan" sırası cihaz
+     * saatiyle oynanarak bozulmamalı. Kurulmamışsa konum yalnız bellekte yaşar — fail-closed
+     * bir çökme değil, kalıcılığın yokluğu.
+     */
+    fun installWatch(journal: WatchJournal, nowMs: () -> Long) {
+        watch.install(journal, nowMs)
+    }
 
     /**
      * Oynatma gerçekten sürüyor mu ve hangi kanaldan?
@@ -79,8 +66,31 @@ object PlaybackRuntime {
     var playingChannel: ChannelId? = null
         private set
 
-    private val playingListeners = CopyOnWriteArrayList<(Boolean) -> Unit>()
+    /**
+     * Şu an oynatıcıya **kurulmuş** videonun künyesi (ticket 21).
+     *
+     * Neden gerekli: "listeye ekle" yüzeyi oynatıcıdan da çalışıyor ve satırın `channelId`
+     * alanı zorunlu (görünürlük + kuyruk ona bakıyor). Oynatıcı ekranı bunu **bilmiyor** —
+     * URL/kaynak bilgisi orada hiç yok (ADR-0001). Burada taşınan şey **künye**: kimlik,
+     * kanal, başlık, süre. Adres yok, yani kapıya yeni bir yol açılmıyor.
+     */
+    data class NowPlaying(
+        val videoId: String,
+        val channelId: ChannelId,
+        val title: String,
+        val durationMs: Long,
+    )
 
+    @Volatile
+    var nowPlaying: NowPlaying? = null
+        private set
+
+    /** `:playback` içi: kaynak kurulduğunda çağrılır. */
+    internal fun publishNowPlaying(item: NowPlaying?) {
+        nowPlaying = item
+    }
+
+    private val playingListeners = CopyOnWriteArrayList<(Boolean) -> Unit>()
     /**
      * Durdurma emri: `:app` "politika reddetti" der, servis uygular.
      *
@@ -100,6 +110,54 @@ object PlaybackRuntime {
         val hook = stopHook ?: return false
         hook(outcome)
         return true
+    }
+
+    /**
+     * **Kuyrukta atlanan öğe** (ticket 21).
+     *
+     * Servis yayınlar, arayüz okur. Neden oturum komutu değil de bu köprü: `publishPlaying`
+     * zaten aynı yönde (servis → uygulama) çalışıyor ve **aynı süreçte**; ikinci bir teslim
+     * yolu açmak aynı gerçeğin iki kaynağı olurdu. `MediaSession.broadcastCustomCommand`
+     * ayrıca bağlı denetleyici ister — ekran kapalıyken kimse duymaz, oysa "atlandı" notu
+     * ekran açılınca da görünmeli (ticket 21 §7.6'nın kabul edilen önerisi).
+     *
+     * [index] **0 tabanlıdır**; metin `index + 1` yazar ("2. video atlandı").
+     */
+    data class SkippedItem(val videoId: String, val index: Int, val reason: DenyReason)
+
+    private val skipListeners = CopyOnWriteArrayList<(SkippedItem) -> Unit>()
+
+    /**
+     * Son atlanan öğe — ekran kapalıyken atlanan bir öğe, ekran açılınca da görünsün.
+     *
+     * [consumeSkip] ile **bir kez** okunur: kalıcı bir "atlandı" şeridi, olmayan bir sorun
+     * gibi görünürdü.
+     */
+    @Volatile
+    var lastSkip: SkippedItem? = null
+        private set
+
+    /** `:playback` içi: servis atlanan öğeyi bildirir. */
+    internal fun publishSkip(item: SkippedItem) {
+        lastSkip = item
+        for (listener in skipListeners) {
+            runCatching { listener(item) }
+        }
+    }
+
+    /** Bir kez okur ve temizler: aynı not iki ekranda iki kez görünmesin. */
+    fun consumeSkip(): SkippedItem? {
+        val item = lastSkip
+        lastSkip = null
+        return item
+    }
+
+    fun addSkipListener(listener: (SkippedItem) -> Unit) {
+        skipListeners.add(listener)
+    }
+
+    fun removeSkipListener(listener: (SkippedItem) -> Unit) {
+        skipListeners.remove(listener)
     }
 
     fun addPlayingListener(listener: (Boolean) -> Unit) {

@@ -143,6 +143,12 @@ Autoplay/kuyruk · yorumlar/canlı sohbet · trending · çocuk modunda kanal ar
 yeni video bildirimi · SponsorBlock · DeArrow · Google hesabı · uygulama sabitleme/kiosk ·
 tarayıcı taklidi. Her biri bir değişmezi bozuyor; gerekçeler `AGENTS.md` ve ADR'lerde.
 
+**Düzeltme (ticket 21, `docs/briefs/21.md` §7.1):** "kuyruk" bu listeden **çıktı** — ama
+yalnız *elle başlatılan liste kuyruğu* için. `spec.md:35` ve ADR-0005:65 listelerde kuyruğu
+istiyor; yukarıdaki yasak **otomatik zincir** içindi (feed, ilgili videolar, liste sonu
+kendiliğinden devam etmez). Kuyruk yalnız "Tümünü oynat" / liste öğesine dokunma ile başlar ve
+kapıdan geçer (ADR-0001).
+
 ## Açık karar
 
 **İlgili videolar:** kapı zaten yalnızca allowlist kanallarını geçiriyor
@@ -176,7 +182,7 @@ Ama ekran kötü görünüyorsa çocuk için kötü görünüyor — düzeltilec
 **Hata** | Ortada kart: tek cümle + tek düğme ("Tekrar dene"). Ham hata metni yok |
 **Ret** | Aynı kart ama düğme "Tamam"; gerekçe `DenyReason` → Türkçe cümle (§4 tablosu) |
 **Kaldırılacak** | `"kaynak: DASH …"` tanı metni. Serbest duran "Geri"/"Yenile" düğmeleri. Varsayılan ExoPlayer kontrolü |
-**Yapılmayacak** | Kalite/altyazı menüsü (v1'de yok), jest katmanı (parlaklık/ses kaydırma), PiP, kuyruk. **Hız var** — tek dokunuş, alt bar üstünde |
+**Yapılmayacak** | Kalite/altyazı menüsü (v1'de yok), jest katmanı (parlaklık/ses kaydırma), PiP, **otomatik** kuyruk (feed/ilgili video zinciri). **Hız var** — tek dokunuş, alt bar üstünde. **Liste kuyruğu var** (ticket 21): yalnız elle başlatılır, üst barda "listeye ekle" düğmesi, atlanan öğe için bloklamayan "atlandı" şeridi |
 
 ### Nasıl
 

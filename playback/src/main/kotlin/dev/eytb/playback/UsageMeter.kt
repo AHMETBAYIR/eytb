@@ -2,10 +2,12 @@ package dev.eytb.playback
 
 import dev.eytb.policy.ChannelId
 import dev.eytb.policy.Minutes
+import dev.eytb.policy.ProfileId
 
 /**
- * Milisaniye → **dakika** çevirisi, **kanal başına** birikimli. Eski `BudgetRecorder`'ın
- * yerine geçer; tek farkı kırpıntının kanal başına tutulması.
+ * Milisaniye → **dakika** çevirisi, **profil ve kanal başına** birikimli. Eski
+ * `BudgetRecorder`'ın yerine geçer; farkları: kırpıntı kanal başına tutulur ve profil
+ * değiştiğinde eski profilin yarım dakikası ona kalır (ADR-0006).
  *
  * ## Neden birikimli
  *
@@ -21,8 +23,12 @@ import dev.eytb.policy.Minutes
  *
  * Tek bir ortak kırpıntı, dakikayı **flush anında** hangi kanal açıksa ona yazardı: 30 s
  * X + 30 s Y = 1 dk, kime? Kanal başına ayırınca her kanal kendi dakikasını doldurur ve
- * toplam yine toplamı verir. Bunun bedeli, toplamın `Σ taban(kanal)` olması — yani birkaç
- * saniye "yarım dakika" olarak kalabilir; yön çocuğun **lehine** ve büyüklüğü < 1 dk.
+ * toplam yine toplamı verir.
+ *
+ * ## Neden profil başına da ayrı
+ *
+ * Aynı gerekçe: 30 s Ayşe + 30 s Deniz = 1 dk, kime? Kırpıntı profile ait değilse
+ * kardeşler birbirinin dakikasını finanse eder — bir sınırın sessizce kayması.
  *
  * ## Kalıcılık
  *
@@ -31,49 +37,72 @@ import dev.eytb.policy.Minutes
  *
  * **İş parçacığı**: yazan taraf süpervizör thread'i, okuyan taraf flush. `@Synchronized`.
  */
-class UsageMeter(private val record: (Minutes, ChannelId?) -> Unit) {
+class UsageMeter(
+    /** **O anki** profil. Süre, kaydedildiği anda hangi profil açıksa ona yazılır. */
+    private val profileOf: () -> ProfileId,
+    /** Deftere yazan bağ: `(profil, dakika, kanal)`. Gerçek uygulamada `engineFor(profil)`. */
+    private val record: (ProfileId, Minutes, ChannelId?) -> Unit,
+) {
 
-    /** Kanal → henüz dakikaya tamamlanmamış milisaniye. `null` anahtar = kanal bilinmiyor. */
-    private val carry: MutableMap<ChannelId?, Long> = mutableMapOf()
+    /** (profil, kanal) → henüz dakikaya tamamlanmamış milisaniye. `null` kanal = bilinmiyor. */
+    private val carry: MutableMap<CarryKey, Long> = mutableMapOf()
 
     private var recordedMinutes: Long = 0L
 
+    private data class CarryKey(val profile: ProfileId, val channel: ChannelId?)
+
     /**
-     * [watchedMillis] milisaniyeyi [channel] adına biriktirir; tam dakika oluştuysa deftere
-     * yazar. Kanal `null` ise süre yalnızca toplama gider (**kanal başına kullanım**'a girmez).
+     * [watchedMillis] milisaniyeyi **aktif profilin** [channel] hanesine biriktirir; tam
+     * dakika oluştuysa deftere yazar. Kanal `null` ise süre yalnızca toplama gider
+     * (**kanal başına kullanım**'a girmez).
      */
     @Synchronized
     fun recordMillis(watchedMillis: Long, channel: ChannelId?) {
         if (watchedMillis <= 0L) return
 
-        val pending = (carry[channel] ?: 0L) + watchedMillis
+        val profile = profileOf()
+        val key = CarryKey(profile, channel)
+        val pending = (carry[key] ?: 0L) + watchedMillis
         val whole = pending / MS_PER_MINUTE
 
-        carry[channel] = pending - whole * MS_PER_MINUTE
+        carry[key] = pending - whole * MS_PER_MINUTE
         if (whole <= 0L) return
 
         recordedMinutes += whole
-        record(Minutes(whole), channel)
+        record(profile, Minutes(whole), channel)
     }
 
-    /** Deftere yazılmış toplam (dakika). Teşhis ve testler için. */
+    /** Deftere yazılmış toplam (dakika, bütün profiller). Teşhis ve testler için. */
     @Synchronized
     fun recordedMinutes(): Long = recordedMinutes
 
-    /** Dakikaya tamamlanmayı bekleyen milisaniye, kanal başına. Kalıcılığa bu girer. */
+    /**
+     * [profile] için dakikaya tamamlanmayı bekleyen milisaniye, kanal başına. Kalıcılığa
+     * bu girer; her profil **kendi** kırpıntısıyla yazılır.
+     */
     @Synchronized
-    fun pendingMillis(): Map<ChannelId?, Long> = carry.filterValues { it > 0L }
+    fun pendingMillis(profile: ProfileId): Map<ChannelId?, Long> =
+        carry.entries
+            .filter { (key, millis) -> key.profile == profile && millis > 0L }
+            .associate { (key, millis) -> key.channel to millis }
 
     /**
      * Açılışta kırpıntıyı geri koyar: dünkü (bu döngüdeki) yarım dakika, yeniden
      * başlatmada sıfırdan başlamasın — aksi hâlde her açılış 59 s'yi affederdi.
      */
     @Synchronized
-    fun seedCarry(rows: Map<ChannelId?, Long>) {
+    fun seedCarry(profile: ProfileId, rows: Map<ChannelId?, Long>) {
         for ((channel, millis) in rows) {
             if (millis <= 0L) continue
-            carry[channel] = (carry[channel] ?: 0L) + millis
+            val key = CarryKey(profile, channel)
+            carry[key] = (carry[key] ?: 0L) + millis
         }
+    }
+
+    /** Bir profilin kırpıntısını unutur — profil silindiğinde. */
+    @Synchronized
+    fun forget(profile: ProfileId) {
+        carry.keys.removeAll { it.profile == profile }
     }
 
     companion object {

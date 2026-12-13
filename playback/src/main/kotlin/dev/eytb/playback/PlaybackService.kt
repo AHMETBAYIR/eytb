@@ -27,6 +27,8 @@ import com.google.common.util.concurrent.ListenableFuture
 import com.google.common.util.concurrent.SettableFuture
 import dev.eytb.gate.VideoStreams
 import dev.eytb.policy.ChannelId
+import dev.eytb.policy.DenyReason
+import dev.eytb.policy.ProfileId
 import dev.eytb.policy.VideoId
 import java.util.concurrent.Executors
 
@@ -92,6 +94,22 @@ class PlaybackService : MediaSessionService() {
     private var currentVideoId: String? = null
 
     /**
+     * Videonun künyesi — geçmiş satırı bunlarla yazılır (`title`, `durationMs`).
+     * Hazırlama anında akıştan alınır: geçmiş tablosu içerik **künyesi** taşıyor.
+     */
+    private var currentTitle: String = ""
+    private var currentDurationMs: Long = 0L
+
+    /**
+     * **Hazırlama anında yakalanan** profil (ticket 12 §3).
+     *
+     * Oynatma sürerken profil değişebilir (`AppContainer.switchProfile` — şifresiz) ve o
+     * anda yazılsa satır yanlış çocuğa giderdi. Kanal için yazılmış gerekçenin aynısı:
+     * bir kez öğrenilir, oynatma boyunca sabittir.
+     */
+    private var currentProfile: ProfileId? = null
+
+    /**
      * Şu an oynayan videonun kanalı. Yeniden karar bu kanal için sorulur; bir kez
      * çözümlemede öğrenilir ve oynatma boyunca sabittir (video kanal değiştirmez).
      *
@@ -104,6 +122,24 @@ class PlaybackService : MediaSessionService() {
     /** Oynatıcı thread'inden güncellenir, süpervizör `PlaybackRuntime`'dan okur. */
     @Volatile
     private var isPlayingNow = false
+
+    /**
+     * Etkin **kuyruk** (ticket 21) — yalnız kimlikler + imleç.
+     *
+     * `null` = tek video. Dolu olduğunda `STATE_ENDED` sıradaki kimliğe geçer ve o kimlik
+     * **yeniden** kapıdan geçer ([PlaybackQueue.step] → [resolveStreams]). Kuyruk adres
+     * taşımadığı için önceden onaylanmış sayılmaz (ADR-0001).
+     */
+    private var queue: PlaybackQueue? = null
+
+    /**
+     * `STATE_ENDED` ilerlemesi için mandal (brief §6 risk 2).
+     *
+     * Olmadan: geri çağrı iki kez gelirse iki öğe birden atlanır; ya da çözümleme
+     * başarısız olduğunda oynatıcı bitmiş öğede `playWhenReady = true` ile kalıp **ilk
+     * videoyu kendiliğinden yeniden başlatır**.
+     */
+    private var advancing = false
 
     /**
      * Aynı gerekçeyle ikinci kez durdurma *yayınlanmasın*: süpervizör saniyede bir
@@ -190,7 +226,13 @@ class PlaybackService : MediaSessionService() {
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session
 
     override fun onDestroy() {
+        stopWatchWrites()
         recordResume()
+
+        // Kuyruk süreçle birlikte ölür: yeniden başlatılan bir servis, kullanıcının
+        // istemediği bir listeyi kendiliğinden sürdürmemeli.
+        queue = null
+        advancing = false
 
         PlaybackRuntime.installStopHook(null)
         // Süreç buradan sonra ölürse muhasebe kaybı süpervizörün flush aralığıyla sınırlı
@@ -221,12 +263,24 @@ class PlaybackService : MediaSessionService() {
             val source: MediaSource,
             val startMs: Long,
             val channelId: ChannelId,
+            val profileId: ProfileId,
+            val title: String,
+            val durationMs: Long,
         ) : Resolution
 
         class Failed(val outcome: PlaybackOutcome) : Resolution
     }
 
+    private fun Resolution.toOutcome(): PlaybackOutcome = when (this) {
+        is Resolution.Ready -> outcome
+        is Resolution.Failed -> outcome
+    }
+
     private fun resolveStreams(videoId: String, requestedStartMs: Long): Resolution {
+        // Profil **burada**, yani hazırlama anında yakalanır: oynatma sürerken yapılan
+        // geçiş, sürmekte olan oynatmanın geçmiş satırını başka çocuğa yazmaz.
+        val profile = PlaybackRuntime.watch.activeProfile()
+
         val source = PlaybackRuntime.contentSourceOrNull()
             ?: return Resolution.Failed(
                 PlaybackOutcome.Unavailable(
@@ -274,12 +328,13 @@ class PlaybackService : MediaSessionService() {
                 "res=${streams.video.width}x${streams.video.height} codec=${streams.video.codecs}",
         )
 
-        // `START_FROM_RESUME` (negatif) = bellekteki konumdan devam. Açık bir konum
-        // verilmişse o kazanır (ör. ileride "baştan başlat").
+        // `START_FROM_RESUME` (negatif) = bellekten/diskten bilinen konumdan devam. Açık bir
+        // konum verilmişse o kazanır (ör. ileride "baştan başlat"). Bitmiş satır 0 döner:
+        // aynı video yeniden açılınca baştan başlar, son karede anında bitmez.
         val startMs = if (requestedStartMs >= 0L) {
             requestedStartMs
         } else {
-            PlaybackRuntime.resume.positionOf(videoId)
+            PlaybackRuntime.watch.positionOf(profile, VideoId(videoId))
         }
 
         return Resolution.Ready(
@@ -288,6 +343,10 @@ class PlaybackService : MediaSessionService() {
             startMs = startMs,
             // Kanal, yeniden kararın tek girdisi: oynatma boyunca saklanır.
             channelId = streams.channelId,
+            profileId = profile,
+            // Geçmiş satırının künyesi: başlık ve süre akıştan gelir, uydurulmaz.
+            title = streams.title,
+            durationMs = streams.durationSeconds * 1000L,
         )
     }
 
@@ -297,21 +356,37 @@ class PlaybackService : MediaSessionService() {
             is Resolution.Failed -> return PlaybackOutcomes.encode(resolution.outcome)
 
             is Resolution.Ready -> {
-                val exoPlayer = player
-                    ?: return PlaybackOutcomes.encode(PlaybackOutcome.Unavailable("oynatıcı yok"))
-
-                exoPlayer.setMediaSource(resolution.source, resolution.startMs)
-                exoPlayer.prepare()
-                exoPlayer.playWhenReady = true
-                currentVideoId = videoId
-                currentChannel = resolution.channelId
-                // Yeni bir hazırlama = yeni bir umut: durdurma mandalı sıfırlanır.
-                haltedFor = null
-                PlaybackRuntime.publishPlaying(isPlayingNow, resolution.channelId)
-
+                applyResolution(videoId, resolution)
                 return PlaybackOutcomes.encode(resolution.outcome)
             }
         }
+    }
+
+    /** Oynatıcıya uygula; dönüş `false` = oynatıcı yok (teknik). */
+    private fun applyResolution(videoId: String, resolution: Resolution.Ready): Boolean {
+        val exoPlayer = player ?: return false
+
+        exoPlayer.setMediaSource(resolution.source, resolution.startMs)
+        exoPlayer.prepare()
+        exoPlayer.playWhenReady = true
+        currentVideoId = videoId
+        currentChannel = resolution.channelId
+        currentProfile = resolution.profileId
+        currentTitle = resolution.title
+        currentDurationMs = resolution.durationMs
+        // "Listeye ekle" yüzeyi için künye: kanal kimliği burada, oynatıcı ekranında değil.
+        PlaybackRuntime.publishNowPlaying(
+            PlaybackRuntime.NowPlaying(
+                videoId = videoId,
+                channelId = resolution.channelId,
+                title = resolution.title,
+                durationMs = resolution.durationMs,
+            ),
+        )
+        // Yeni bir hazırlama = yeni bir umut: durdurma mandalı sıfırlanır.
+        haltedFor = null
+        PlaybackRuntime.publishPlaying(isPlayingNow, resolution.channelId)
+        return true
     }
 
     // ------------------------------------------------------------------ oturum
@@ -334,6 +409,12 @@ class PlaybackService : MediaSessionService() {
                         MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS
                             .buildUpon()
                             .add(SessionCommand(Playback.ACTION_PREPARE, Bundle.EMPTY))
+                            .add(SessionCommand(Playback.ACTION_PREPARE_QUEUE, Bundle.EMPTY))
+                            // Durdurma komutu da **açıkça ilan edilmeli**: Media3, ilan
+                            // edilmemiş özel komutları sessizce düşürüyor — cihazda ölçüldü
+                            // (2026-12-13): oynatma durdu ama bildirim kaldı, çünkü
+                            // `sendCustomCommand(ACTION_STOP)` sunucuda hiç çalışmadı.
+                            .add(SessionCommand(Playback.ACTION_STOP, Bundle.EMPTY))
                             .add(
                                 SessionCommand(
                                     Playback.ACTION_ENFORCEMENT_STOPPED,
@@ -373,72 +454,267 @@ class PlaybackService : MediaSessionService() {
             customCommand: SessionCommand,
             args: Bundle,
             progressReporter: MediaSession.ProgressReporter?,
-        ): ListenableFuture<SessionResult> {
-            if (customCommand.customAction != Playback.ACTION_PREPARE) {
-                return Futures.immediateFuture(
-                    SessionResult(SessionResult.RESULT_ERROR_NOT_SUPPORTED),
-                )
+        ): ListenableFuture<SessionResult> = when (customCommand.customAction) {
+            Playback.ACTION_PREPARE -> prepareSingle(args)
+            Playback.ACTION_PREPARE_QUEUE -> prepareQueue(args)
+            // Oynatıcı ekranından çıkıldı: oynatma durur, servis kapanır, bildirim gider.
+            Playback.ACTION_STOP -> {
+                stopWatchWrites()
+                player?.stop()
+                player?.clearMediaItems()
+                // Bildirim de gitsin: `STATE_NONE` ile oturum susar ama bildirim
+                // foreground servisin malıdır, `stopForeground` olmadan kalır.
+                stopForeground(STOP_FOREGROUND_REMOVE)
+                stopSelf()
+                Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
             }
-
-            val videoId = args.getString(Playback.EXTRA_VIDEO_ID)
-                ?: return Futures.immediateFuture(
-                    PlaybackOutcomes.encode(
-                        PlaybackOutcome.Unavailable("istek video kimliği taşımıyor"),
-                    ),
-                )
-
-            // IO'da çözümle, sonucu ana thread'de oynatıcıya uygula, sonra tamamla.
-            val startMs = args.getLong(Playback.EXTRA_START_POSITION_MS, Playback.START_FROM_RESUME)
-            val settled = SettableFuture.create<SessionResult>()
-            ioExecutor.execute {
-                val resolution = try {
-                    resolveStreams(videoId, startMs)
-                } catch (e: Exception) {
-                    Resolution.Failed(PlaybackErrorClassifier.classifyThrowable(e))
-                }
-
-                mainHandler.post {
-                    // Başlangıç kararı `streams()` içinde, kapıda verildi: kapı kanal
-                    // allowlist, bütçe ve program penceresine birlikte bakar. Oynatma
-                    // *sürerken* yeniden soran taraf [enforcementTick]: tek fark zamanlama,
-                    // aynı motor, aynı gerekçeler.
-                    settled.set(install(videoId, resolution))
-                }
-            }
-            return settled
+            else -> Futures.immediateFuture(
+                SessionResult(SessionResult.RESULT_ERROR_NOT_SUPPORTED),
+            )
         }
     }
 
+    /** Tek video: kuyruk varsa **bırakılır** (yoksa `STATE_ENDED` eski listeyi sürdürürdü). */
+    private fun prepareSingle(args: Bundle): ListenableFuture<SessionResult> {
+        val videoId = args.getString(Playback.EXTRA_VIDEO_ID)
+            ?: return Futures.immediateFuture(
+                PlaybackOutcomes.encode(
+                    PlaybackOutcome.Unavailable("istek video kimliği taşımıyor"),
+                ),
+            )
+
+        queue = null
+        advancing = false
+
+        // IO'da çözümle, sonucu ana thread'de oynatıcıya uygula, sonra tamamla.
+        val startMs = args.getLong(Playback.EXTRA_START_POSITION_MS, Playback.START_FROM_RESUME)
+        val settled = SettableFuture.create<SessionResult>()
+        ioExecutor.execute {
+            val resolution = try {
+                resolveStreams(videoId, startMs)
+            } catch (e: Exception) {
+                Resolution.Failed(PlaybackErrorClassifier.classifyThrowable(e))
+            }
+
+            mainHandler.post {
+                // Başlangıç kararı `streams()` içinde, kapıda verildi: kapı kanal
+                // allowlist, bütçe ve program penceresine birlikte bakar.
+                settled.set(install(videoId, resolution))
+            }
+        }
+        return settled
+    }
+
+    /**
+     * **Kuyruk** (ticket 21): yalnız kimlikler + başlangıç indeksi.
+     *
+     * Buradan sonra her öğe sırası geldiğinde [resolveStreams] ile **yeniden** çözülür,
+     * yani kanal bu arada allowlist'ten çıkarıldıysa o öğe oynatılamaz ve atlanır.
+     * Kuyruk "önceden onaylanmış" değil (ADR-0001).
+     */
+    private fun prepareQueue(args: Bundle): ListenableFuture<SessionResult> {
+        val ids = args.getStringArrayList(Playback.EXTRA_QUEUE_IDS)
+        val startIndex = args.getInt(Playback.EXTRA_QUEUE_START_INDEX, 0)
+        if (ids.isNullOrEmpty() || startIndex !in ids.indices) {
+            return Futures.immediateFuture(
+                PlaybackOutcomes.encode(PlaybackOutcome.Unavailable("kuyruk boş")),
+            )
+        }
+
+        val started = try {
+            PlaybackQueue(ids.toList(), startIndex)
+        } catch (e: IllegalArgumentException) {
+            return Futures.immediateFuture(
+                PlaybackOutcomes.encode(PlaybackOutcome.Unavailable("kuyruk geçersiz")),
+            )
+        }
+
+        queue = started
+        advancing = true
+        val settled = SettableFuture.create<SessionResult>()
+        playQueueStep(settled)
+        return settled
+    }
+
+    /**
+     * Kuyruktaki imleçten itibaren oynatılabilir ilk öğeyi bul ve oynat.
+     *
+     * Karar [PlaybackQueue.step] içinde: yalnız `CHANNEL_NOT_ALLOWED` atlanır, teknik arıza
+     * ve bütçe/pencere **durdurur** (brief §4 tablosu). Atlanan her öğe
+     * [PlaybackRuntime.publishSkip] ile arayüze düşer — sessiz atlama yok.
+     *
+     * [settled] `null` = `STATE_ENDED` sonrası ilerleme (bekleyen istek yok, gerekçe
+     * denetleyicilere `halt` ile yayınlanır).
+     */
+    private fun playQueueStep(settled: SettableFuture<SessionResult>?) {
+        val cursor = queue
+        if (cursor == null) {
+            advancing = false
+            settled?.set(PlaybackOutcomes.encode(PlaybackOutcome.Unavailable("kuyruk yok")))
+            return
+        }
+
+        ioExecutor.execute {
+            // `resolve` bir turda en fazla bir kez çağrılır; PLAY kararı hemen ardından
+            // geldiği için tek yuvalı tutmak yeterli (çözümlemeyi iki kez yapmıyoruz).
+            var last: Resolution? = null
+            var lastSkip: DenyReason? = null
+            val step = try {
+                cursor.step(
+                    resolve = { id ->
+                        val resolution = resolveStreams(id, Playback.START_FROM_RESUME)
+                        last = resolution
+                        resolution.toOutcome()
+                    },
+                    onSkip = { index, videoId, reason ->
+                        lastSkip = reason
+                        // Gerekçe de taşınıyor: "atlandı" cümlesi tek metin kaynağından
+                        // (`refusalText`) yazılsın, ikinci bir cümle uydurulmasın.
+                        PlaybackRuntime.publishSkip(
+                            PlaybackRuntime.SkippedItem(videoId = videoId, index = index, reason = reason),
+                        )
+                    },
+                )
+            } catch (e: Exception) {
+                QueueStep.Stop(PlaybackErrorClassifier.classifyThrowable(e))
+            }
+
+            mainHandler.post {
+                advancing = false
+                when (step) {
+                    is QueueStep.Play -> {
+                        val resolution = last
+                        val encoded =
+                            if (resolution is Resolution.Ready && applyResolution(step.videoId, resolution)) {
+                                PlaybackOutcomes.encode(resolution.outcome)
+                            } else {
+                                PlaybackOutcomes.encode(PlaybackOutcome.Unavailable("oynatıcı yok"))
+                            }
+                        settled?.set(encoded)
+                    }
+
+                    is QueueStep.Stop -> {
+                        val outcome = step.outcome
+                        when {
+                            // Liste bitti: hata değil. Son karede kalınır, yeniden
+                            // başlatılmaz (`playWhenReady = false`).
+                            outcome == null -> {
+                                finishQueue()
+                                settled?.set(
+                                    PlaybackOutcomes.encode(
+                                        PlaybackOutcome.Refused(
+                                            lastSkip ?: DenyReason.CHANNEL_NOT_ALLOWED,
+                                        ),
+                                    ),
+                                )
+                            }
+                            // İlk hazırlama: gerekçe yanıtla döner, kart ekranda çıkar.
+                            settled != null -> {
+                                pausePlayer()
+                                settled.set(PlaybackOutcomes.encode(outcome))
+                            }
+                            // Biten videodan sonra: denetleyicilere yayınla (`halt`).
+                            else -> halt(outcome)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /** Liste bitti: oynatıcı son karede kalır, kendiliğinden yeniden başlamaz. */
+    private fun finishQueue() {
+        queue = null
+        pausePlayer()
+    }
+
+    /** Bir sonraki öğeye geç — `STATE_ENDED`'dan, main thread'den çağrılır. */
+    private fun advanceQueue() {
+        val cursor = queue ?: return
+        if (advancing) return
+        if (!cursor.advance()) {
+            finishQueue()
+            return
+        }
+        advancing = true
+        playQueueStep(settled = null)
+    }
+
     // ------------------------------------------------------------------ oynatıcı olayları
+
+    /**
+     * Medya yoksa **bildirim de yok**.
+     *
+     * Ürün kararı: oynatıcı ekranından çıkılınca oynatma durur (arka planda ses yok). Ama
+     * Media3 bildirimi `FOREGROUND_SERVICE|NO_CLEAR` ile yayınlıyor ve oynatıcı `IDLE`'a
+     * düşünce yeniden gönderiyordu — cihazda ölçüldü (2026-12-13): çıkıştan sonra bildirim
+     * kalıyordu. Medya öğesi kalmadıysa süper çağrılmaz; bildirim yayınlanmaz.
+     */
+    override fun onUpdateNotification(session: MediaSession, startInForegroundRequired: Boolean) {
+        val p = player
+        if (p == null || p.mediaItemCount == 0 || p.currentMediaItem == null) return
+        super.onUpdateNotification(session, startInForegroundRequired)
+    }
 
     private inner class PlayerListener : Player.Listener {
 
         override fun onPlaybackStateChanged(playbackState: Int) {
             if (playbackState == Player.STATE_ENDED) {
-                // Bitti: bu video için devam konumu anlamsız.
+                // Bitti: satır **silinmez**, konumu süreye çekilir.
+                //
+                // "Tekrar izle" kuralı `≤ %90` olduğu için satır şeritten kendiliğinden
+                // düşer ama **geçmişte kalır** (ticket 12). Eskiden burada `clear` vardı:
+                // bitti diye konumu silmek geçmişi de silmek olurdu.
                 //
                 // `mediaId` karşılaştırması savunmacı: Media3 geri çağrıları looper üzerinden
                 // sıraya girer, dolayısıyla **eski** videonun ENDED'i yeni bir hazırlamadan
-                // sonra gelebilir. O durumda yeni videonun kanalını silmek, onu denetimsiz
-                // bırakırdı (fail-open).
+                // sonra gelebilir.
                 val ended = player?.currentMediaItem?.mediaId
                 // Aynı video **yeniden** hazırlandığında eski oynatmanın ENDED'i yeni
-                // oynatmanın üstüne düşebilir (medya kimliği aynı!). O durumda kanalı
-                // silmek, yeni oynatmayı denetimsiz ve **kanalsız** bırakırdı: süre
-                // toplama yazılır, kanal dağılımı boş kalır (cihazda tam bu oldu).
-                val actuallyEnded = player?.playbackState == Player.STATE_ENDED && !isPlayingNow
+                // oynatmanın üstüne düşebilir (medya kimliği aynı!). O durumda satırı
+                // bitirmek, yeni oynatmayı anında bitmiş göstermek olurdu.
+                //
+                // Koruma **oynatıcının o anki** hâline bakar, `isPlayingNow` kopyasına
+                // değil: cihazda ölçüldü (2026-12-13) — gerçek bitişte ENDED geri çağrısı
+                // `onIsPlayingChanged(false)`'dan **önce** geliyor, yani kopya hâlâ `true`
+                // idi ve bitirme hiç çalışmıyordu (video şeritte kalıyordu).
+                val exoPlayer = player
+                val actuallyEnded =
+                    exoPlayer != null &&
+                        exoPlayer.playbackState == Player.STATE_ENDED &&
+                        !exoPlayer.isPlaying
                 if (actuallyEnded && (ended == null || ended == currentVideoId)) {
-                    currentVideoId?.let { PlaybackRuntime.resume.clear(it) }
+                    // Oynatma başlarken satır zaten yazıldı (aşağıda, `onIsPlayingChanged`),
+                    // yani `markFinished` satırı bulur; bulamazsa hiçbir şey uydurmaz.
+                    val profile = currentProfile
+                    val video = currentVideoId
+                    if (profile != null && video != null) {
+                        PlaybackRuntime.watch.markFinished(profile, VideoId(video))
+                    }
                     currentChannel = null
+                    currentProfile = null
                     PlaybackRuntime.publishPlaying(isPlaying = false, channel = null)
+                    PlaybackRuntime.publishNowPlaying(null)
+                    // **Kuyruk** (ticket 21): liste varsa sıradaki öğeye geç. Atlanacaksa
+                    // kararı `PlaybackQueue.step` verir ve gerekçeyi yayınlar. `advancing`
+                    // mandalı, aynı ENDED'in iki kez ilerletmesini engeller (brief §6 risk 2).
+                    advanceQueue()
                 }
             }
             Log.i(TAG, "state=$playbackState position=${player?.currentPosition ?: -1}")
         }
 
         override fun onIsPlayingChanged(isPlaying: Boolean) {
-            // Duraklamada konumu yaz.
-            if (!isPlaying) recordResume()
+            if (isPlaying) {
+                // Başlarken **hemen** yaz: bir satır ancak varsa bitirilebilir, ve süreç
+                // 10 saniyeden önce ölürse konum hiç kaybolmasın.
+                recordResume()
+                startWatchWrites()
+            } else {
+                stopWatchWrites()
+                // Duraklamada konumu yaz.
+                recordResume()
+            }
 
             isPlayingNow = isPlaying
 
@@ -546,12 +822,48 @@ class PlaybackService : MediaSessionService() {
         val videoId = currentVideoId ?: return
         val exoPlayer = player ?: return
 
+        // Künye olmadan satır yazılmaz: kanal ve profil, satırın kimliği.
+        val channel = currentChannel ?: return
+        val profile = currentProfile ?: return
+
         // `STATE_ENDED`'da konum yazılmaz: video bitti, "kaldığı yer" diye son kareyi
         // kaydetmek bir sonraki açılışta videoyu sıfır saniyede bitirir (ilk denemede
         // tam bu oldu: kayıt 18954 ms'te kaldı ve tekrar oynatma anında bitti).
         if (exoPlayer.playbackState == Player.STATE_ENDED) return
 
-        PlaybackRuntime.resume.record(videoId, exoPlayer.currentPosition)
+        PlaybackRuntime.watch.record(
+            profile = profile,
+            video = VideoId(videoId),
+            channel = channel,
+            title = currentTitle,
+            durationMs = currentDurationMs,
+            positionMs = exoPlayer.currentPosition,
+        )
+    }
+
+    /**
+     * **10 saniyelik yazma döngüsü** (ticket 12: "10 sn'de bir tek transaction").
+     *
+     * Fikir Flow'un `WatchProgressSaveEffect`'inden (10 s'de bir, oynatma sürdükçe); kod
+     * değil, çünkü orada bir Compose effect, burada tek `ExoPlayer`'ın sahibi olan servis.
+     * Yalnız oynatma sürerken döner: duraklamada konum zaten yazılıyor, arka planda boş
+     * yere yazmak diski yorardı. Her tur **tek** satır yazar.
+     */
+    private fun startWatchWrites() {
+        mainHandler.removeCallbacks(watchWriteTask)
+        mainHandler.postDelayed(watchWriteTask, WATCH_WRITE_INTERVAL_MS)
+    }
+
+    private fun stopWatchWrites() {
+        mainHandler.removeCallbacks(watchWriteTask)
+    }
+
+    private val watchWriteTask = object : Runnable {
+        override fun run() {
+            if (!isPlayingNow) return
+            recordResume()
+            mainHandler.postDelayed(this, WATCH_WRITE_INTERVAL_MS)
+        }
     }
 
     /** Bildirime dokununca açılacak ekran: uygulamanın başlatıcı etkinliği. */
@@ -573,6 +885,9 @@ class PlaybackService : MediaSessionService() {
         const val NOTIFICATION_ID = 1001
         const val CONNECT_TIMEOUT_MS = 15_000
         const val READ_TIMEOUT_MS = 20_000
+
+        /** İzleme konumu yazma aralığı (ticket 12: "10 sn'de bir"). */
+        const val WATCH_WRITE_INTERVAL_MS = 10_000L
 
         /** googlevideo agresif bir UA'ya ihtiyaç duymuyor ama masaüstü UA'sı en güvenli ortak payda. */
         const val USER_AGENT =

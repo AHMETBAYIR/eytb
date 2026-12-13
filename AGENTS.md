@@ -12,6 +12,7 @@ Kapsam ve kararlar: `.scratch/eytb-v1/spec.md`, `docs/adr/`, `GLOSSARY.md`.
 `:gate` | `ContentSource` arayüzü + `GatedContentSource` decorator (tek içerik yolu) | ✅ |
 `:data-extractor` | Extractor'a dayanan `ContentSource`; DASH manifest üretimi; parça seçimi | ✅ (birim) |
 `:data-index` | Yerel arama indeksi arayüzü + Türkçe katlama | ✅ |
+`:lists` | Yerel oynatma listeleri: model + dedupe/sıra kuralları + allowlist görünürlüğü + kuyruk planı | ✅ |
 `:auth` | PIN doğrulama, deneme merdiveni, yeniden kilitlenme | ✅ (`javax.crypto`) |
 `:canary` | Günlük entegrasyon canary'si; CI'da kırmızı olursa release durur | JVM |
 `:playback` | Media3 oynatma, oturum, bildirim (yapım aşamasında) | — |
@@ -19,7 +20,7 @@ Kapsam ve kararlar: `.scratch/eytb-v1/spec.md`, `docs/adr/`, `GLOSSARY.md`.
 
 ## Değişmezler
 
-- **Kanalı allowlist'te olmayan video hiçbir yoldan oynanamaz** (ADR-0001). Karar liste render'ında değil, oynatma anında verilir. Yeni bir içerik yolu eklenirse aynı kapıdan geçmek zorunda; kapıyı atlayan yol bir bug'dır.
+- **Kanalı allowlist'te olmayan video hiçbir yoldan oynanamaz** (ADR-0001). Karar liste render'ında değil, oynatma anında verilir. Yeni bir içerik yolu eklenirse aynı kapıdan geçmek zorunda; kapıyı atlayan yol bir bug'dır. **Oynatma listeleri de bir içerik yoludur**: kuyruk servise yalnız *video kimliği* taşır, her öğe sırası geldiğinde `GatedContentSource.streams()`'ten yeniden geçer (`:playback/PlaybackQueue.kt`). Listedeki satırda adres yok; liste "önceden onaylanmış" değildir.
 - **`:app` extractor tiplerini görmez.** Extractor `:data-extractor` içinde `implementation` ile tutulur; public API yalnızca `HttpFetcher` ve `ContentSource`.
 - **`:policy`, `:gate`, `:auth`, `:data-index` Android tipi içermez** — bu yüzden kurallar emülatörsüz test edilir.
 - **Hedef kitle 6–15 yaş** — "çocuk uygulaması" değil. 15 yaşındaki bir genç uygulamayı
@@ -34,6 +35,11 @@ Kapsam ve kararlar: `.scratch/eytb-v1/spec.md`, `docs/adr/`, `GLOSSARY.md`.
 - **x86 yok**: `abiFilters` yalnızca `arm64-v8a`, `armeabi-v7a`.
 - **`media3-cast` yasak — sebep F-Droid değil, LİSANS:** Google Cast SDK kapalı kaynaktır, GPL-3.0 lisanslı bir uygulamayla birleştirilemez. `media3-decoder-ffmpeg` ise artık **serbest** (LGPL/GPL, GPL-3 ile uyumlu) — gerekiyorsa kullanılır, ama APK boyutu ve derleme yükü yüzünden önce Media3 `Transformer` tercih edilir.
 - **Uygulama sabitleme / kiosk / Device Owner YOK.** `startLockTask`, `setLockTaskPackages`, `LOCK_TASK` modu, ekran sabitleme, `DevicePolicyManager` kullanılmaz — ne üründe ne testte. Ebeveyn kilidi **uygulama içidir**: PIN + `ParentSession` + `RelockPolicy`. Cihaz seviyesinde kilit kullanıcıyı telefonundan kilitleyebilir ve zaten ADR-0001/0002'de reddedildi. `am start --lock-task` ile test etmek de yasak.
+- **Arka planda ses yok.** Oynatıcı ekranından çıkılınca oynatma **durur** ve bildirim kalkar
+  (`Connection.stopAndRelease` → serviste `ACTION_STOP`). Bu, Media3'te iki tuzağı var ve ikisi de
+  bu projede ısırdı: (1) komut gönderildikten **sonra** denetleyici bırakılmalı, yoksa komut
+  servise ulaşmaz; (2) özel komut `onConnect`'te **ilan edilmeli**, yoksa Media3 onu sessizce
+  düşürür. Bütçe muhasebesi artık pratikte yalnız önplan süresini sayar.
 - **Reklam yok — yapısal, tesadüf değil.** YouTube reklamı **oynatıcıya** enjekte edilir; biz
   YouTube'un oynatıcısını kullanmıyoruz. `YoutubeProgressiveDashManifestCreator` ham ses/video
   akışlarını veriyor ve MPD'yi **biz** üretiyoruz (tek `Representation`, yalnız `googlevideo.com`).
@@ -57,6 +63,7 @@ Kapsam ve kararlar: `.scratch/eytb-v1/spec.md`, `docs/adr/`, `GLOSSARY.md`.
 export ANDROID_HOME=/data/data/com.termux/files/usr/opt/android-sdk
 ./gradlew :app:assembleDebug
 ./gradlew :policy:test :gate:test :auth:test :data-index:test :data-extractor:test
+./gradlew :lists:test :playback:test          # listeler (ticket 21) + kuyruk karar tablosu
 ./gradlew :canary:run          # gerçek YouTube'a karşı entegrasyon kanıtı
 adb install -r -t app/build/outputs/apk/debug/app-debug.apk
 ```

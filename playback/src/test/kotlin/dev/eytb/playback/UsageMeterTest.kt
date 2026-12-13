@@ -2,6 +2,7 @@ package dev.eytb.playback
 
 import dev.eytb.policy.ChannelId
 import dev.eytb.policy.Minutes
+import dev.eytb.policy.ProfileId
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -15,8 +16,12 @@ class UsageMeterTest {
     private val jawed = ChannelId("UCjawed0000000000000000")
     private val diger = ChannelId("UCdiger00000000000000000")
 
+    /** O anki profil — testte elle değiştirilir (gerçekte `active_profile` yazar). */
+    private var profile = ProfileId.DEFAULT
     private val recorded = mutableListOf<Pair<Minutes, ChannelId?>>()
-    private val meter = UsageMeter { minutes, channel -> recorded += minutes to channel }
+    private val meter = UsageMeter({ profile }) { _, minutes, channel ->
+        recorded += minutes to channel
+    }
 
     private fun expected(vararg pairs: Pair<Minutes, ChannelId?>): List<Pair<Minutes, ChannelId?>> =
         pairs.toList()
@@ -26,7 +31,7 @@ class UsageMeterTest {
         meter.recordMillis(59_000L, jawed)
 
         assertTrue(recorded.isEmpty())
-        assertEquals(59_000L, meter.pendingMillis()[jawed])
+        assertEquals(59_000L, meter.pendingMillis(profile)[jawed])
     }
 
     @Test
@@ -34,7 +39,7 @@ class UsageMeterTest {
         repeat(4) { meter.recordMillis(15_000L, jawed) }
 
         assertEquals(expected(Minutes(1) to jawed), recorded)
-        assertEquals(0L, meter.pendingMillis()[jawed] ?: 0L)
+        assertEquals(0L, meter.pendingMillis(profile)[jawed] ?: 0L)
     }
 
     @Test
@@ -44,8 +49,8 @@ class UsageMeterTest {
         meter.recordMillis(30_000L, diger)
 
         assertTrue(recorded.isEmpty(), "yarım dakikalar birleştirilip bir kanala yazılmamalı")
-        assertEquals(30_000L, meter.pendingMillis()[jawed])
-        assertEquals(30_000L, meter.pendingMillis()[diger])
+        assertEquals(30_000L, meter.pendingMillis(profile)[jawed])
+        assertEquals(30_000L, meter.pendingMillis(profile)[diger])
     }
 
     @Test
@@ -57,7 +62,7 @@ class UsageMeterTest {
 
     @Test
     fun `geri yuklenen kirpinti sifirdan baslatmaz`() {
-        meter.seedCarry(mapOf(jawed to 45_000L))
+        meter.seedCarry(profile, mapOf(jawed to 45_000L))
 
         meter.recordMillis(15_000L, jawed)
 
@@ -76,7 +81,7 @@ class UsageMeterTest {
             recorded,
         )
         assertEquals(3L, meter.recordedMinutes())
-        assertTrue(meter.pendingMillis().isEmpty())
+        assertTrue(meter.pendingMillis(profile).isEmpty())
     }
 
     @Test
@@ -85,6 +90,31 @@ class UsageMeterTest {
         meter.recordMillis(-5_000L, jawed)
 
         assertTrue(recorded.isEmpty())
-        assertTrue(meter.pendingMillis().isEmpty())
+        assertTrue(meter.pendingMillis(profile).isEmpty())
+    }
+
+    @Test
+    fun `kirpinti profiller arasinda karismaz`() {
+        // 30 s Ayşe + 30 s Deniz = 1 dk ederdi. Edmemez: yarım dakika profilin kendi
+        // hanesinde kalır, yoksa bir çocuğun süresi kardeşinin bütçesinden düşerdi.
+        val ayse = ProfileId("p-ayse")
+        val deniz = ProfileId("p-deniz")
+
+        profile = ayse
+        meter.recordMillis(30_000L, jawed)
+        profile = deniz
+        meter.recordMillis(30_000L, jawed)
+
+        assertTrue(recorded.isEmpty(), "iki profilin yarım dakikası birleştirilmemeli")
+        assertEquals(30_000L, meter.pendingMillis(ayse)[jawed])
+        assertEquals(30_000L, meter.pendingMillis(deniz)[jawed])
+
+        // Ayşe'nin hanesine 30 s daha: dakika Ayşe'ye yazılır, Deniz'inki durur.
+        profile = ayse
+        meter.recordMillis(30_000L, jawed)
+
+        assertEquals(expected(Minutes(1) to jawed), recorded)
+        assertTrue(meter.pendingMillis(ayse).isEmpty())
+        assertEquals(30_000L, meter.pendingMillis(deniz)[jawed])
     }
 }

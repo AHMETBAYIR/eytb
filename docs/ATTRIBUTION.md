@@ -152,6 +152,48 @@ Ticket 30 notu: `PlayerControlsAutoHideEffects.kt`, `FlowSectionHeader.kt`, `Flo
 kopyalanmadı: ikisi de Flow'un `EnhancedPlayerManager` singleton'ına, PiP/ambient/360 yüzeyine
 ve mini-player navigasyonuna bağlı (bkz. `docs/handoff/30-wiring.md`).
 
+**Ticket 21 — Listeler sekmesi** (aynı politikayla kopyalandı: başlık + özellik çıkarımı +
+veri modeli eşlemesi). Kaynak commit `1ee128f`.
+
+| Kaynak (Flow) | Hedef (eytb) | Satır |
+|---|---|---|
+| `ui/components/shared/MediaRow.kt` (30-155) | `ui/flow/ui/components/shared/MediaRow.kt` | 127 |
+| `ui/components/shared/FlowReorderButtons.kt` (1-35) | `…/shared/FlowReorderButtons.kt` | 53 |
+| `ui/screens/playlists/PlaylistCompactRow.kt` (31-80) | `…/screens/playlists/PlaylistCompactRow.kt` | 104 |
+| `ui/components/library/PlaylistDetailHeader.kt` (129-230, 276-290) | `…/screens/playlists/PlaylistDetailHeader.kt` | 121 |
+| `ui/screens/playlists/PlaylistsReorderList.kt` (44-100) | `app/…/PlaylistsTab.kt` | 296 |
+| `ui/screens/playlists/PlaylistDetailDialogs.kt` (1-174) | `app/…/PlaylistsTab.kt` + `app/…/AddToPlaylistSheet.kt` | 296 + 229 |
+| `ui/screens/playlists/PlaylistDetailList.kt` + `PlaylistDetailScreen.kt` | `app/…/PlaylistDetailRoute.kt` | 284 |
+| `data/local/entity/PlaylistVideoCrossRef.kt` (1-25) + `data/local/dao/PlaylistDao.kt` (130-200, 227-280) | `:lists` (`Playlist.kt`, `PlaylistRules.kt`) + `app/…/SqlitePlaylistStore.kt` | 89 + 133 + 358 |
+| **toplam (8 hedef dosya)** | | **1601** |
+
+Ticket 21'de **kopyalanmayanlar** (gerekçeleri dosya başlıklarında): `PlaylistsScreen.kt` /
+`PlaylistsGrid.kt` / `PlaylistsViewModel.kt` (müzik türü, Hilt, içe/dışa aktarma, ızgara);
+`PlaylistDetailViewModel.kt` + `onPlayPlaylist(videos, …)` + `QueuePageSource` (**kapıyı
+atlayan doğrudan oynatma yolu** — ADR-0001/ADR-0005); `PlaylistTransfer/File/Archive`,
+`PlaylistDownload*`, `widget/playlist/*` (v1 dışı, ayrıca izinsiz kanaldan öğe getirebilir);
+`PlaylistLikes`, `RemotePlaylist*`, `SavedPlaylistRefresh*` (sosyal/hesap senkronu);
+`sh.calvin.reorderable` sürükleme (yeni bağımlılık, lisans doğrulanmadı — yerine yukarı/aşağı).
+
+Ticket 21'de **elle yazılanlar**: `:lists` modülü (bizim ürünümüzün kuralları, hiçbir istemcide
+karşılığı yok), `PlaybackQueue` (`:playback` — karar tablosu bizim), `AddToPlaylistSheet`
+(Flow'da `AddAll` ayrı sayfa + uzak liste; bizde tek sayfa), `SqlitePlaylistStore` (Room yok).
+
+**Ticket 13 — Tazelik şeridi ve "yeni videolar"** (başlık + özellik çıkarımı; kaynak commit
+`1ee128f`). Düğmenin kendisi Flow'dan, **hangi videonun yeni olduğu** kuralı bizden
+(`:gate/FeedSections.kt`; hiçbir istemcide karşılığı yok — NewPipe'ın eşiği "en eski abonelik
+güncellemesi", bizimki son ziyaret damgası, ADR-0006 profiline bağlı).
+
+| Kaynak (Flow) | Hedef (eytb) | Satır |
+|---|---|---|
+| `ui/components/shared/FlowNewItemsButton.kt` | `ui/flow/ui/components/shared/FlowNewItemsButton.kt` | 80 |
+
+Ticket 13'te **kopyalanmayanlar**: yana kaydırıp kapatma (`SwipeToDismissBox`),
+M3 Expressive küçük ölçüler ve `motionScheme` — gerekçeleri hedef dosyanın başlığında.
+Tazelik şeridinin kendisi (`FreshnessStrip`) **elle yazıldı**: NewPipe'ın sürümü bir View +
+`fragment_feed.xml`; bizim şerit tek satır metin + "Yenile", yani kopyalanacak bir gövde yok.
+Yaş etiketi `:gate/UploadedAtText.kt`'ten geliyor (ticket 22), ikinci bir biçim yazılmadı.
+
 ### Lisans sonucu
 
 LibreTube ve Flow **GPL-3.0 (yalnız v3)** olduğu için eytb'nin lisansı **`GPL-3.0`**

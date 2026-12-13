@@ -26,6 +26,9 @@ object Playback {
      * değil: böylece "hangi video" sorusu taşınabilir ve yanıt ([PlaybackOutcome])
      * `SessionResult` gövdesinde geri dönebilir.
      */
+    /** Servisi durdurup kapatır (oynatıcı ekranından çıkış). */
+    const val ACTION_STOP: String = "dev.eytb.STOP"
+
     const val ACTION_PREPARE = "dev.eytb.playback.action.PREPARE_VIDEO"
 
     /**
@@ -40,12 +43,27 @@ object Playback {
 
     /** `String` — hazırlanacak videonun kimliği. URL **değil**. */
     const val EXTRA_VIDEO_ID = "dev.eytb.playback.extra.VIDEO_ID"
-
-    /** `Long` — başlangıç konumu (ms); negatifse servis [ResumeStore]'dan okur. */
+    /** `Long` — başlangıç konumu (ms); negatifse servis [WatchStore]'dan okur. */
     const val EXTRA_START_POSITION_MS = "dev.eytb.playback.extra.START_POSITION_MS"
 
     /** Bu değer "bellekteki devam konumunu kullan" demektir. */
     const val START_FROM_RESUME: Long = -1L
+
+    /**
+     * **Kuyruk** hazırlama komutu (ticket 21).
+     *
+     * Gövdede **yalnız video kimlikleri** var (`ArrayList<String>`), başlangıç indeksiyle
+     * birlikte. URL, `MediaItem` ya da izin listesi **geçmez**: her kimlik sırası geldiğinde
+     * servis onu yeniden `ContentSource.streams()` ile çözer, yani kapıdan geçirir
+     * (ADR-0001). Bu yüzden kuyruk "önceden onaylanmış" sayılmaz.
+     */
+    const val ACTION_PREPARE_QUEUE = "dev.eytb.playback.action.PREPARE_QUEUE"
+
+    /** `ArrayList<String>` — sıralı video kimlikleri. */
+    const val EXTRA_QUEUE_IDS = "dev.eytb.playback.extra.QUEUE_IDS"
+
+    /** `Int` — kuyrukta hangi öğeden başlanacak. */
+    const val EXTRA_QUEUE_START_INDEX = "dev.eytb.playback.extra.QUEUE_START_INDEX"
 
     /**
      * Servise bağlanır. Media3'ün `ListenableFuture`'ı burada biter: `:app` yalnızca
@@ -105,6 +123,33 @@ object Playback {
          * `MediaController.release()` çağırmak arka plan oynatmasını öldürmemeli —
          * Media3'te öldürmez, servis oynatmayı sürdürür (ticket-07 §2.1).
          */
+        /**
+         * Oynatmayı **durdurur** ve servisi kapatır.
+         *
+         * Ürün kararı: oynatıcı ekranından çıkılınca ses devam etmez — arka planda çalan ses
+         * yok. Bu yüzden `onDispose` artık `release` değil, bu metot.
+         */
+        fun stopAndRelease(context: Context) {
+            val c = runCatching { controller.get() }.getOrNull()
+            if (c == null) {
+                release(context)
+                return
+            }
+            runCatching { c.stop() }
+            // Komut **asynchronous**: denetleyiciyi hemen bırakırsak komut servise hiç
+            // ulaşmaz (cihazda ölçüldü 2026-12-13: ses durdu ama bildirim kaldı).
+            // Bu yüzden bırakma, komutun future'ı tamamlanınca yapılır.
+            val sent = runCatching {
+                c.sendCustomCommand(SessionCommand(ACTION_STOP, Bundle.EMPTY), Bundle.EMPTY)
+            }.getOrNull()
+            if (sent == null) {
+                release(context)
+                return
+            }
+            val main = java.util.concurrent.Executor { r -> android.os.Handler(android.os.Looper.getMainLooper()).post(r) }
+            sent.addListener({ MediaController.releaseFuture(controller) }, main)
+        }
+
         fun release(context: Context) {
             MediaController.releaseFuture(controller)
         }
@@ -141,6 +186,37 @@ object Playback {
                 }
                 onOutcome(outcome)
             },
+            MoreExecutors.directExecutor(),
+        )
+    }
+
+    /**
+     * "Bu listeyi kuyruk olarak başlat" der — **yalnız kimliklerle**.
+     *
+     * Tek video hazırlamaktan tek farkı: servis biten öğeden sonra sıradakine kendi geçer
+     * ve geçerken onu **yeniden** kapıdan geçirir. Atlanan öğe varsa not
+     * [PlaybackRuntime.lastSkip] ve dinleyicileri üzerinden arayüze düşer.
+     */
+    fun prepareQueue(
+        controller: MediaController,
+        ids: List<String>,
+        startIndex: Int,
+        onOutcome: (PlaybackOutcome) -> Unit,
+    ) {
+        val args = Bundle().apply {
+            putStringArrayList(EXTRA_QUEUE_IDS, ArrayList(ids))
+            putInt(EXTRA_QUEUE_START_INDEX, startIndex)
+        }
+
+        val future = controller.sendCustomCommand(
+            SessionCommand(ACTION_PREPARE_QUEUE, Bundle.EMPTY),
+            args,
+        )
+
+        future.addListener(
+            { onOutcome(runCatching { PlaybackOutcomes.decode(future.get()) }.getOrElse {
+                PlaybackErrorClassifier.classifyThrowable(it)
+            }) },
             MoreExecutors.directExecutor(),
         )
     }
