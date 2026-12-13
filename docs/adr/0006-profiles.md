@@ -47,3 +47,15 @@ geçmiş kullanım **kaybedilmez** (ölçülmüş bir sayı, sessizce sıfırlam
   sağlayıcının içinde çözülür, `GatedContentSource` imzası **değişmez** (ADR-0001 korunur).
 - Kaçış yolu olarak kalan şey: çocuk kardeşinin profilini seçebilir. Ürün sahibi "çocuk
   heklemeyecek" varsayımını kabul etti (Q1); bu bir güvenlik iddiası değil, bir düzen.
+
+## Basit görünüm reddedildi
+
+4 yaşındaki için "büyük thumbnail, yazısız satır" seçeneği düşünüldü ve **ürün sahibi reddetti**:
+tek arayüz kalır. Sonuç: 15 yaşındaki küçümsenmez, 4 yaşındaki yetişkin yoğunluğunda bir ekran
+kullanır. Bu bir tasarım ödünü değil, bilinçli bir seçim — ikinci bir görünüm, her liste ekranının
+iki kez doğru olmasını gerektirir ve bakım yükü ikiye katlanır.
+
+## Profil silme (onaylı)
+
+Silme, ne kaybedileceğini **sayıyla** söyler ve onay ister: "`Ayşe` silinsin mi? 34 sa 12 dk
+kullanım, 118 geçmiş kaydı, 3 liste silinecek." Sessiz veri kaybı yok.

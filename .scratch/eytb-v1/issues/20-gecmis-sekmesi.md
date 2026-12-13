@@ -2,7 +2,7 @@
 
 **What to build:** Üst düzey **Geçmiş** sekmesi. İzlenen videoların listesi (en yeni üstte), her satırda ilerleme çubuğu ve "kaldığın yer" işareti; üstte "Devam et" bölümü (yarıda kalanlar). Veri tarafı ticket 12'de (kalıcı konum + geçmiş kaydı) kurulur; bu ticket **ekranı** yapar ve feed satırı yerine tam bir hedef verir.
 
-**Blocked by:** 12 (izleme geçmişi + kalıcı konum), 03 (kapı)
+**Blocked by:** 23 (profil — veri modeli), 12 (izleme geçmişi + kalıcı konum), 03 (kapı)
 
 **Status:** ready-for-agent
 

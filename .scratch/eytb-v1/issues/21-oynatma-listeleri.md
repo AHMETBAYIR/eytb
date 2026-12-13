@@ -2,7 +2,7 @@
 
 **What to build:** Üst düzey **Listeler** sekmesi. Kullanıcı kendi oynatma listelerini kurar: "İzleyeceklerim", "Favoriler", ya da kendi adını verdiği listeler. Bir video oynatıcıdan veya feed'den listeye eklenir. Liste **tamamen cihazda**; YouTube hesabı yok, senkron yok.
 
-**Blocked by:** 03 (kapı), 07 (oynatıcı)
+**Blocked by:** 23 (profil — veri modeli), 03 (kapı), 07 (oynatıcı)
 
 **Status:** ready-for-agent
 

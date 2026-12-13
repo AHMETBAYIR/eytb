@@ -2,7 +2,7 @@
 
 **What to build:** Üst düzeyde **Kanallar** sekmesi (zorunlu). Allowlist'teki her kanal bir satır: avatar/baş harf, ad, "son video 2 gün önce", izlenen video sayısı. Kanala dokununca o kanalın video listesi açılır (Flow'un `ui/screens/channel` ekranından uyarlanır). Çocuk "ne izleyeceğim" sorusunu feed'i kaydırmadan, kanal kanal gezerek de cevaplayabilir — video listesi her zaman allowlist'in içindedir.
 
-**Blocked by:** 07 (feed + oynatıcı), 03 (kapı), 22 (video tarihi — "son video 2 gün önce" için)
+**Blocked by:** 23 (profil — veri modeli), 07 (feed + oynatıcı), 03 (kapı), 22 (video tarihi — "son video 2 gün önce" için)
 
 **Status:** ready-for-agent
 

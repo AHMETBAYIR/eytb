@@ -2,7 +2,7 @@
 
 **What to build:** Çocuk bir videoyu yarıda bırakıp geri döndüğünde kaldığı yerden devam eder; feed'de "Tekrar izle" satırı, izlediklerini tekrar bulmasını sağlar. Bu satır **autoplay'in yerine** geçer: kaydırmaya devam edecek bir şey verir, ama allowlist dışına çıkmaz.
 
-**Blocked by:** 07 (feed + oynatıcı), 03 (kapı)
+**Blocked by:** 23 (profil — veri modeli), 07 (feed + oynatıcı), 03 (kapı)
 
 **Status:** ready-for-agent
 
