@@ -5,6 +5,8 @@
  */
 package dev.eytb.ui.flow.ui.components.videoplayer.controls
 
+import androidx.compose.foundation.indication
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,9 +20,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
@@ -62,29 +67,40 @@ private fun PlayerLabelPill(
     height: Dp,
 ) {
     val haptics = LocalHapticFeedback.current
-    Surface(
+    val source = remember { MutableInteractionSource() }
+    // Yerleşim görsel hap kadar (32 dp), dokunma hedefi 48 dp: metin yerinde kalır, hedef büyür.
+    PlayerTouchTarget(
+        modifier = Modifier.height(height),
+        interactionSource = source,
         onClick = {
             haptics.performHapticFeedback(HapticFeedbackType.ContextClick)
             onClick()
         },
-        color = PlayerScrimAffordance,
-        shape = CircleShape,
-        modifier =
-            Modifier
-                .height(height)
-                .widthIn(min = height),
     ) {
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier = Modifier.padding(horizontal = 12.dp),
+        Surface(
+            color = PlayerScrimAffordance,
+            shape = CircleShape,
+            modifier =
+                Modifier
+                    .height(height)
+                    .widthIn(min = height),
         ) {
-            Text(
-                text = label,
-                color = PlayerScrimContent,
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1,
-            )
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier =
+                    Modifier
+                        .clip(CircleShape)
+                        .indication(source, ripple(color = PlayerScrimContent))
+                        .padding(horizontal = 12.dp),
+            ) {
+                Text(
+                    text = label,
+                    color = PlayerScrimContent,
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                )
+            }
         }
     }
 }
@@ -149,7 +165,10 @@ internal fun PlayerBottomBar(
                 Modifier
                     .fillMaxWidth()
                     .heightIn(min = metrics.pillsRowMinHeight)
-                    .zIndex(1f)
+                    // Şeritten **yukarı** (`zIndex(2f)`): şeridin 48 dp'lik jest alanı satıra
+                    // taşıyor; çizim sırasını değil yalnız dokunma önceliğini belirliyor —
+                    // satırın kendi çizdiği hiçbir şey şeritle çakışmıyor.
+                    .zIndex(3f)
                     .insetPadding(metrics.horizontalPadding)
                     .padding(top = if (isFullscreen) 4.dp else 0.dp),
             horizontalArrangement = Arrangement.Start,

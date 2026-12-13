@@ -57,6 +57,7 @@ import dev.eytb.policy.Minutes
 import dev.eytb.policy.PolicyDecision
 import dev.eytb.policy.PolicyEngine
 import dev.eytb.policy.Profile
+import dev.eytb.policy.ProfileDeletion
 import dev.eytb.policy.ProfileId
 import dev.eytb.policy.Schedule
 import dev.eytb.policy.TrustedClock
@@ -1154,6 +1155,9 @@ class AppContainer(private val context: Context) {
     /** Bütün profiller, sıralı. Açılış seçimi ve ebeveyn ekranı okur. */
     fun profiles(): List<Profile> = store.profiles()
 
+    /** Silme **kararı** (yazmadan): düğme durumu ve gerekçe tek kuraldan gelir (ticket 44). */
+    fun profileDeletion(id: ProfileId): ProfileDeletion = store.profileDeletion(id)
+
     fun activeProfile(): Profile = store.activeProfile()
 
     /**
@@ -1202,10 +1206,15 @@ class AppContainer(private val context: Context) {
      * Profili **ve** verisini siler: ayarlar, kullanım dakikaları, dakika kırpıntısı.
      * Onay ekranı ne kaybedileceğini sayıyla söyler (ADR-0006).
      *
-     * Son profil silinemez (`false`): kuralların yorumlanması için bir profil şart.
+     * Desteklenmeyen silme **istisna değil**, dönüş değeri: son profil
+     * ([ProfileDeletion.RefusedLastProfile]) ya da olmayan kimlik
+     * ([ProfileDeletion.NotFound]) hiçbir depoya dokunmadan geri döner. Karar `:policy`'de
+     * ([dev.eytb.policy.ProfileDeletion.decide]) — bu metot yalnız uygular, yani ikinci bir
+     * giriş yolu (debug köprüsü) kuralı atlayamaz.
      */
-    fun deleteProfile(id: ProfileId): Boolean {
-        if (!store.removeProfile(id)) return false
+    fun deleteProfile(id: ProfileId): ProfileDeletion {
+        val decision = store.removeProfile(id)
+        if (decision !is ProfileDeletion.Allowed) return decision
         // Dört depo tek yerden: biri kalırsa silme "sildim ama dakikalar duruyor" (ya da
         // "sildim ama geçmişi duruyor") olur.
         ledger.clear(id)
@@ -1241,7 +1250,7 @@ class AppContainer(private val context: Context) {
         installDownloads()
         bump()
         supervisor.poke()
-        return true
+        return decision
     }
 
     // ------------------------------------------------------------------ kurulum

@@ -5,6 +5,9 @@
  */
 package dev.eytb.ui.flow.ui.components.videoplayer.controls
 
+import androidx.compose.foundation.indication
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.wrapContentWidth
@@ -12,12 +15,14 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -118,12 +123,26 @@ fun PlayerTimePill(
     }
 
     if (onClick != null) {
-        Surface(
+        // Dokunma hedefi 48 dp (ticket 39), görsel hap 32 dp: hapın yeri değişmez.
+        val source = remember { MutableInteractionSource() }
+        PlayerTouchTarget(
+            modifier = Modifier,
+            interactionSource = source,
             onClick = onClick,
-            color = containerColor,
-            shape = CircleShape,
-            modifier = modifier,
-        ) { content() }
+        ) {
+            Surface(
+                color = containerColor,
+                shape = CircleShape,
+                modifier = modifier,
+            ) {
+                Box(
+                    modifier =
+                        Modifier
+                            .clip(CircleShape)
+                            .indication(source, ripple(color = PlayerScrimContent)),
+                ) { content() }
+            }
+        }
     } else {
         Surface(
             color = containerColor,

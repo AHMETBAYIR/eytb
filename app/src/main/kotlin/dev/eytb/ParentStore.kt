@@ -10,6 +10,7 @@ import dev.eytb.policy.AllowList
 import dev.eytb.policy.ChannelId
 import dev.eytb.policy.Minutes
 import dev.eytb.policy.Profile
+import dev.eytb.policy.ProfileDeletion
 import dev.eytb.policy.ProfileId
 import dev.eytb.policy.TimeOfDay
 import dev.eytb.policy.Window
@@ -140,15 +141,28 @@ class ParentStore(context: Context) : AttemptStore {
     }
 
     /**
+     * Silme **kararı**, yazmadan: ebeveyn ekranının düğmesi ve debug köprüsü aynı kuralı
+     * okur (ticket 44). Ayrı bir "son profil mi" kontrolü yok — tek kaynak `:policy`.
+     */
+    fun profileDeletion(id: ProfileId): ProfileDeletion = ProfileDeletion.decide(profileIds(), id)
+
+    /**
      * Profili **ve** bütün ayarlarını siler. Son profil silinmez: her çocuk bir profile
      * sahip olmak zorunda, "profil yok" durumu hiçbir kuralın ifade edemediği bir hâl.
+     *
+     * Karar (ticket 44) `:policy`'de veriliyor; bu metot onu **uygular**, kendi kuralını
+     * kurmaz. Reddedilen silme `false` değil [ProfileDeletion.RefusedLastProfile] döner:
+     * "sildim mi?" sorusunun cevabı sessiz bir boolean olmamalı, gerekçesi okunabilmeli.
      *
      * Kullanım dakikaları burada silinmez — `SqliteBudgetJournal` ve defter ayrı
      * temizlenir (`AppContainer.deleteProfile`): iki depo tek yerden sırayla boşaltılır.
      */
-    fun removeProfile(id: ProfileId): Boolean {
+    fun removeProfile(id: ProfileId): ProfileDeletion {
+        val decision = ProfileDeletion.decide(profileIds(), id)
+        if (decision !is ProfileDeletion.Allowed) return decision
+
         val order = profileOrder().toMutableList()
-        if (order.size <= 1 || !order.remove(id.value)) return false
+        if (!order.remove(id.value)) return ProfileDeletion.NotFound(id)
 
         val editor = prefs.edit()
         for (suffix in PROFILE_KEYS) editor.remove(key(id, suffix))
@@ -164,7 +178,7 @@ class ParentStore(context: Context) : AttemptStore {
             editor.putString(KEY_ACTIVE, order.first())
         }
         editor.commit()
-        return true
+        return decision
     }
 
     // ------------------------------------------------------------------ PIN kaydı

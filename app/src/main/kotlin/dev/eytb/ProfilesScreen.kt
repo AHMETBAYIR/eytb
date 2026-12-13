@@ -198,6 +198,9 @@ internal fun ProfileRow(
  *
  * "Silinsin mi?" tek başına yetersiz bir sorudur: ebeveyn 34 saatlik kullanımın ve 118
  * geçmiş kaydının gideceğini ancak bu satırda görür. Sessiz veri kaybı yok.
+ *
+ * Diyalog **yalnız silinebilir** profiller için açılır: son profilde düğme kapalı ve
+ * gerekçe yazıyor (`ParentScreen`), karar da `:policy`'de ([dev.eytb.policy.ProfileDeletion]).
  */
 @Composable
 internal fun DeleteProfileDialog(
@@ -215,9 +218,12 @@ internal fun DeleteProfileDialog(
         title = { Text("\"${profile.name}\" silinsin mi?") },
         text = {
             Text(
-                "$spentLabel kullanım, $historyCount geçmiş kaydı, " +
-                    "$playlistCount liste, $downloadCount indirme silinecek. " +
-                    "Bu işlem geri alınamaz.",
+                ProfileDeleteTexts.confirmation(
+                    spentLabel = spentLabel,
+                    historyCount = historyCount,
+                    playlistCount = playlistCount,
+                    downloadCount = downloadCount,
+                ),
             )
         },
         confirmButton = {

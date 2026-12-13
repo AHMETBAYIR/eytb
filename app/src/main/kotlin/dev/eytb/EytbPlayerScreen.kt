@@ -69,6 +69,7 @@ import dev.eytb.ui.flow.ui.components.shared.playbackSpeedLabel
 import dev.eytb.ui.flow.ui.components.videoplayer.controls.PlayerBottomBar
 import dev.eytb.ui.flow.ui.components.videoplayer.controls.PlayerBottomBarMetrics
 import dev.eytb.ui.flow.ui.components.videoplayer.controls.PlayerControlActions
+import dev.eytb.ui.flow.ui.components.videoplayer.controls.PlayerTouchTargetSize
 import dev.eytb.ui.flow.ui.components.videoplayer.controls.PlayerTransportControls
 import dev.eytb.ui.flow.ui.components.videoplayer.controls.VideoPlayerTopBar
 import dev.eytb.ui.flow.ui.components.videoplayer.controls.compactPlayerQualityBadge
@@ -976,8 +977,10 @@ internal fun EytbPlayerScreen(
                             .takeIf { settingsState.showsSpeedControls && it != 1f }
                             ?.let { PlayerSessionSpeed.label() },
                     metrics = PlayerBottomBarMetrics(
+                        // Görsel hap 32 dp kalır; **satır** en az dokunma hedefi kadar (48 dp)
+                        // yüksek ki 48 dp'lik hedefler şeride taşıp jesti çalmasın (ticket 39).
                         pillHeight = 32.dp,
-                        pillsRowMinHeight = 40.dp,
+                        pillsRowMinHeight = PlayerTouchTargetSize,
                         actionSpacing = 8.dp,
                         horizontalPadding = { 12.dp },
                         seekbarHorizontalPadding = { 12.dp },

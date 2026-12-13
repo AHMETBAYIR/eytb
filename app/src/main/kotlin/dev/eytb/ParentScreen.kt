@@ -49,6 +49,7 @@ import dev.eytb.gate.ChannelSummary
 import dev.eytb.gate.ThumbnailQuality
 import dev.eytb.policy.ChannelId
 import dev.eytb.policy.Minutes
+import dev.eytb.policy.ProfileDeletion
 import java.net.HttpURLConnection
 import java.net.URL
 import kotlinx.coroutines.Dispatchers
@@ -134,6 +135,9 @@ internal fun ParentScreen(container: AppContainer, onLock: () -> Unit, onSelectT
     var renameTarget by remember { mutableStateOf<dev.eytb.policy.Profile?>(null) }
     var renameText by remember { mutableStateOf("") }
     var deleteTarget by remember { mutableStateOf<dev.eytb.policy.Profile?>(null) }
+    // Silme reddi **görünür kalsın**: diyalog açıkken (ör. köprüden silinmiş) son profil
+    // kalırsa onay sessizce yutulmaz; aynı cümle yazılır (`ProfileDeleteTexts`).
+    var deleteStatus by remember { mutableStateOf<String?>(null) }
 
     fun add(summary: ChannelSummary) {
         val added = container.addChannel(summary)
@@ -219,13 +223,25 @@ internal fun ParentScreen(container: AppContainer, onLock: () -> Unit, onSelectT
                                 contentPadding = PaddingValues(horizontal = 6.dp),
                             ) { Text("Ad") }
                             TextButton(
-                                // Son profil silinemez: her çocuk bir profile sahip olmalı.
-                                enabled = profiles.size > 1,
+                                // Son profil silinemez: kural `:policy`'de, burada yalnız
+                                // **gösteriliyor**. Düğme karar izin vermiyorsa kapalı.
+                                enabled = container.profileDeletion(profile.id) is ProfileDeletion.Allowed,
                                 onClick = { deleteTarget = profile },
                                 contentPadding = PaddingValues(horizontal = 6.dp),
                             ) { Text("Sil") }
                         }
                     }
+
+                    // Son profilde **tek satır gerekçe**: kapalı düğme tek başına "bozuk"
+                    // görünür, gerekçesiz kısıt ise öğretici değil.
+                    (deleteStatus ?: if (profiles.size == 1) ProfileDeleteTexts.LAST_PROFILE_REASON else null)
+                        ?.let { reason ->
+                            Text(
+                                text = reason,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
 
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -286,7 +302,11 @@ internal fun ParentScreen(container: AppContainer, onLock: () -> Unit, onSelectT
                     playlistCount = container.playlistCount(profile.id),
                     downloadCount = container.downloadCount(profile.id),
                     onConfirm = {
-                        container.deleteProfile(profile.id)
+                        // Karar **yazma çağrısının sonucundan** okunuyor: reddedilen silme
+                        // "silindi" gibi görünmez (fail-closed).
+                        val outcome = container.deleteProfile(profile.id)
+                        deleteStatus =
+                            if (outcome is ProfileDeletion.Allowed) null else ProfileDeleteTexts.LAST_PROFILE_REASON
                         deleteTarget = null
                     },
                     onDismiss = { deleteTarget = null },

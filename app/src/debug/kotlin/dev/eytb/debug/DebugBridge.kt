@@ -11,6 +11,8 @@ import dev.eytb.index.feed.isFresh
 import dev.eytb.policy.ChannelId
 import dev.eytb.policy.Minutes
 import dev.eytb.policy.PolicyDecision
+import dev.eytb.policy.ProfileDeletion
+import dev.eytb.policy.ProfileId
 import java.io.File
 
 /** Debug köprüsünün "feed" op'u: sıralamanın ilk kaç satırı JSON'a yazılıyor. */
@@ -448,6 +450,24 @@ class DebugBridge : BroadcastReceiver() {
                         respondDump(context, container, note = "profil: değişiklik yok")
                     }
                 }
+                // **Profil silme** (ticket 44). `--es op profile-delete --es value <id>`
+                //
+                // Kural `:policy`'de ve köprü **aynı** kuralı kendisi de okuyor: son profilde
+                // silme fonksiyonu hiç **çağrılmıyor**, dönen JSON `"deleted":false` +
+                // `"outcome":"reddedildi-son-profil"` + gerekçe taşıyor. Fail-closed: yanıt
+                // "belki silindi" diye okunabilecek bir biçimde değil.
+                //
+                // Neden köprüde: cihazda "iki profilden biri silindi, tek profil kaldığında
+                // düğme kapalı" iddiasının kanıtı tap'le alınmıyor (AGENTS.md).
+                "profile-delete" -> respond(
+                    context,
+                    container,
+                    profileDeleteCommand(
+                        raw = intent.getStringExtra("value"),
+                        profileIds = { container.profiles().map { it.id } },
+                        delete = { container.deleteProfile(it) },
+                    ),
+                )
                 // **Denetim kaydı** (ticket 18). İki biçim:
                 //   --es op denial-probe --es video <id>  -> o videoyu **gerçek kapıdan** dener
                 //   --es op denial-clear                  -> aktif profilin kaydını siler
@@ -752,7 +772,7 @@ class DebugBridge : BroadcastReceiver() {
                     container,
                     "{\"error\":\"bilinmeyen op\",\"ops\":[" +
                         "\"dump\",\"budget\",\"cap\",\"lock\",\"unallow\",\"allow\",\"pin\"," +
-                        "\"window\",\"profile\",\"flush\",\"feed\",\"visit\",\"history-clear\",\"history-delete\"," +
+                        "\"window\",\"profile\",\"profile-delete\",\"flush\",\"feed\",\"visit\",\"history-clear\",\"history-delete\"," +
                         "\"playlists\",\"playlist-create\",\"playlist-rename\",\"playlist-delete\"," +
                         "\"playlist-move\",\"playlist-add\",\"playlist-remove\",\"playlist-queue\"," +
                         "\"channel-playlists\",\"saved-playlists\",\"saved-playlist-remove\"," +
@@ -1302,5 +1322,59 @@ class DebugBridge : BroadcastReceiver() {
     private companion object {
         const val ACTION = "dev.eytb.DEBUG"
         const val TAG = "EytbDebug"
+    }
+}
+
+/**
+ * `op profile-delete` gövdesi — **saf komut**, Android tipi almıyor.
+ *
+ * Ayrı duruyor çünkü iddiası test edilebilir olmalı ("köprü de son profili silmez"):
+ * `BroadcastReceiver.onReceive` bir `Context` istiyor, bu fonksiyon istemiyor. Parametreler
+ * bilinçli olarak **dışarıdan**: `profileIds` depoyu okur, `delete` yazar. Test ikisini de
+ * kendi kurabildiği için "reddedildiğinde silme **çağrılmadı**" iddiası doğrulanabiliyor.
+ *
+ * Sıra: eksik/geçersiz kimlik → **kararı uygula** → ancak izin varsa sil. Karar
+ * ([ProfileDeletion.decide]) köprünün kendi kontrolüdür; `delete` da aynı kuralı uyguluyor
+ * (iki kat, çünkü köprü ikinci bir giriş yolu ve kuralı atlamamalı).
+ */
+internal fun profileDeleteCommand(
+    raw: String?,
+    profileIds: () -> List<ProfileId>,
+    delete: (ProfileId) -> ProfileDeletion,
+): String {
+    fun q(s: String): String = s.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", " ")
+
+    if (raw.isNullOrBlank()) {
+        return "{\"op\":\"profile-delete\",\"deleted\":false,\"error\":\"profil kimliği eksik\"}"
+    }
+    val target = runCatching { ProfileId(raw.trim()) }.getOrNull()
+        ?: return "{\"op\":\"profile-delete\",\"deleted\":false,\"error\":\"geçersiz profil kimliği\"}"
+
+    val ids = profileIds()
+    val decision = ProfileDeletion.decide(ids, target)
+    val outcome =
+        if (decision is ProfileDeletion.Allowed) {
+            // Karar izin verdi: silme **şimdi** çağrılır ve onun sonucu yazılır.
+            delete(target)
+        } else {
+            decision
+        }
+
+    val deleted = outcome is ProfileDeletion.Allowed
+    val remaining = if (deleted) (ids.size - 1).coerceAtLeast(0) else ids.size
+    val reason = when (outcome) {
+        is ProfileDeletion.Allowed -> null
+        is ProfileDeletion.RefusedLastProfile -> dev.eytb.ProfileDeleteTexts.LAST_PROFILE_REASON
+        is ProfileDeletion.NotFound -> "profil yok"
+    }
+
+    return buildString {
+        append("{\"op\":\"profile-delete\",")
+        append("\"target\":\"${q(target.value)}\",")
+        append("\"deleted\":$deleted,")
+        append("\"outcome\":\"${outcome.outcome}\",")
+        append("\"remaining\":$remaining")
+        if (reason != null) append(",\"reason\":\"${q(reason)}\"")
+        append("}")
     }
 }
