@@ -231,7 +231,7 @@ class PlaybackService : MediaSessionService() {
 
         // Kuyruk süreçle birlikte ölür: yeniden başlatılan bir servis, kullanıcının
         // istemediği bir listeyi kendiliğinden sürdürmemeli.
-        queue = null
+            queue = null
         advancing = false
 
         PlaybackRuntime.installStopHook(null)
@@ -459,6 +459,8 @@ class PlaybackService : MediaSessionService() {
             Playback.ACTION_PREPARE_QUEUE -> prepareQueue(args)
             // Oynatıcı ekranından çıkıldı: oynatma durur, servis kapanır, bildirim gider.
             Playback.ACTION_STOP -> {
+                // Süren hazırlık varsa sonucu artık yüklenmez.
+                prepareGeneration++
                 stopWatchWrites()
                 player?.stop()
                 player?.clearMediaItems()
@@ -475,7 +477,18 @@ class PlaybackService : MediaSessionService() {
     }
 
     /** Tek video: kuyruk varsa **bırakılır** (yoksa `STATE_ENDED` eski listeyi sürdürürdü). */
+    /**
+     * Hazırlama **nesli**. Kullanıcı hazırlık sürerken oynatıcıdan çıkarsa (`ACTION_STOP`)
+     * nesil artar; IO'dan dönen eski sonuç **yüklenmez**.
+     *
+     * Cihazda ölçülen hata (2026-12-13): hazırlık sırasında geri basılınca ses hemen duruyordu
+     * ama 10 sn sonra **arka planda çalmaya başlıyordu** — `prepare` asenkron olduğu için
+     * STOP onu iptal etmiyordu. Kullanıcının şikayeti tam olarak buydu.
+     */
+    private var prepareGeneration = 0
+
     private fun prepareSingle(args: Bundle): ListenableFuture<SessionResult> {
+        val generation = ++prepareGeneration
         val videoId = args.getString(Playback.EXTRA_VIDEO_ID)
             ?: return Futures.immediateFuture(
                 PlaybackOutcomes.encode(
@@ -483,7 +496,7 @@ class PlaybackService : MediaSessionService() {
                 ),
             )
 
-        queue = null
+            queue = null
         advancing = false
 
         // IO'da çözümle, sonucu ana thread'de oynatıcıya uygula, sonra tamamla.
@@ -497,6 +510,13 @@ class PlaybackService : MediaSessionService() {
             }
 
             mainHandler.post {
+                // Nesil değiştiyse kullanıcı çıktı: sonucu **yükleme**, oynatıcıyı boşalt.
+                if (generation != prepareGeneration) {
+                    player?.stop()
+                    player?.clearMediaItems()
+                    settled.set(SessionResult(SessionResult.RESULT_SUCCESS))
+                    return@post
+                }
                 // Başlangıç kararı `streams()` içinde, kapıda verildi: kapı kanal
                 // allowlist, bütçe ve program penceresine birlikte bakar.
                 settled.set(install(videoId, resolution))
