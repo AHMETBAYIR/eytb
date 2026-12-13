@@ -23,19 +23,45 @@ Flow'da kanal arayüzü **3.385 satır** (`ui/screens/channel/**` + `ui/componen
 **Kopyalanmayacak:** `ChannelViewModel.kt` (Flow'un Hilt/veri katmanı), `ChannelCommunityController`
 (topluluk gönderileri — bizde yok), `ChannelRequestDiagnostics` (Flow'a özgü tanı).
 
-## Sekmeler
+## Sekmeler (ürün sahibi: "oynatma listeleri ve hakkında olmalı")
 
-Flow'da: Videolar · Shorts · Canlı · Oynatma listeleri · Topluluk · Hakkında.
-Bizde: **Videolar · Canlı · Hakkında** (+ Shorts yok — ürün kararı; topluluk yok).
+| Sekme | İçerik | Kaynak |
+|---|---|---|
+**Videolar** | kanalın yüklemeleri (ızgara/liste) | `channelUploads` (var) |
+**Canlı** | varsa canlı yayın, `CANLI` rozetiyle | ticket 37 |
+**Oynatma listeleri** | kanalın **kendi** listeleri ("En çok izlenenler", "Seri: …") | **yeni**: `channelPlaylists` (kapıdan) |
+**Hakkında** | kanal açıklaması, bağlantılar (tıklanamaz), video sayısı | `ChannelInfo` (var) |
 
-**Canlı sekmesi artık var** (ticket 37): kanalın canlı yayını varsa burada görünür ve kırmızı
-`CANLI` rozetiyle işaretlenir.
+Flow'da ayrıca Shorts ve Topluluk var — bizde **yok** (ürün kararı).
+
+### Oynatma listeleri — dikkat: iki ayrı kavram
+
+| | Ne | Nerede |
+|---|---|---|
+**Kanalın listeleri** | YouTube'daki **içerik**: kanalın kendi oluşturduğu listeler | kanal sayfası, bu ticket |
+**Kendi listelerim** | çocuğun/ailenin yerel listeleri (ticket 21) | `Listeler` sekmesi |
+
+İkincisi karıştırılmamalı: kanal listesi bir **içerik** kaynağıdır, dolayısıyla kapıdan geçer —
+liste açıldığında her video **oynatma anında** yeniden `GatedContentSource`'dan çözülür
+(kuyruk "önceden onaylanmış" sayılmaz, ADR-0001). Kanal allowlist'ten çıkınca liste de gider.
+
+### Gereken yeni kapı yüzeyi (ekleme)
+
+```kotlin
+data class ChannelPlaylist(val id: String, val name: String, val videoCount: Int?)
+fun ContentSource.channelPlaylists(channel: ChannelId): List<ChannelPlaylist>
+```
+
+`GatedContentSource` aynı politika denetiminden geçirir. Playlist'e girildiğinde videolar
+`playlistItems(playlistId)` ile gelir; o yol da kapıdan geçmeli. Kimlik taşınır, URL taşınmaz.
 
 ## Kabul
 
 - [ ] Kanal başlığı: banner/avatar yerine **baş harf**, kanal adı, "N video · son video X" — abone
       sayısı ve görüntüleme **yok** (tasarım kararı)
-- [ ] Sekmeler: Videolar · Canlı · Hakkında; sekme değişimi kaydırma konumunu sıfırlıyor
+- [ ] Sekmeler: **Videolar · Canlı · Oynatma listeleri · Hakkında**; sekme değişimi kaydırma konumunu sıfırlıyor
+- [ ] Kanalın listeleri açılıyor, liste içi videolar oynuyor ve **her oynatma kapıdan geçiyor**
+- [ ] `channelPlaylists` + `playlistItems` kapıya eklendi (kimlik taşır, URL taşımaz)
 - [ ] Video listesi **ızgara** (ticket 34 ile aynı sütun kuralı) ve dikeyde liste
 - [ ] Çevrimdışı: son bilinen liste + tek satır uyarı; çökme yok
 - [ ] Kanal allowlist'ten çıkınca sayfa **anında** kapanır/boşalır (ADR-0001)
