@@ -63,4 +63,23 @@ data class ChannelEntity(
     val lastRefreshAt: Long?,
     @ColumnInfo(name = "last_success_at")
     val lastSuccessAt: Long?,
+    /**
+     * **Konumsal duvar** (ticket 29): şu ana kadar görülen **en eski** video kimliği.
+     *
+     * "En son ne zaman taradım" değil "hangi videoya kadar gördüm": tamlık
+     * `nextPage == null`'dır, `lastSweepAt` değil (`docs/research/indexing-pinchflat.md` §8).
+     * Duvar derinleşmeyi (bir sonraki geçişin nereden devam edeceğini) anlatır; `ready`
+     * damgasını **vermez**.
+     */
+    @ColumnInfo(name = "index_last_seen_id")
+    val indexLastSeenId: String? = null,
+    /** Son geçişte görülen en yeni video kimliği — RSS tazelik karşılaştırması. */
+    @ColumnInfo(name = "index_newest_id")
+    val indexNewestId: String? = null,
+    /** Duvara kadar okunmuş sayfa sayısı (yeniden yürüme ölçüsü). */
+    @ColumnInfo(name = "index_swept_pages")
+    val indexSweptPages: Int = 0,
+    /** Son geçiş bozuk bir sayfa gördü: kanal **kısmi**, `ready` iddia edilmez. */
+    @ColumnInfo(name = "index_degraded")
+    val indexDegraded: Boolean = false,
 )

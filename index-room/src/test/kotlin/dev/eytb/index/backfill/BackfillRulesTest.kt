@@ -362,4 +362,109 @@ class BackfillRulesTest {
         assertTrue(BackfillRules.isFresh(lastRefreshAt = now + 10_000, now = now))
         assertFalse(BackfillRules.isFresh(lastRefreshAt = null, now = now))
     }
+
+    // --- tazelik penceresi ve bozuk sayfa (ticket 29) ---------------------
+
+    @Test
+    fun `pencere duvari ilerletmez`() {
+        val before = progress(indexed = 90).copy(lastSeenVideoId = "derin-9")
+        val outcome = BackfillRules.applyWindow(
+            progress = before,
+            batch = batch("yeni-1", "yeni-2", next = cursor(token = 2)),
+            known = emptySet(),
+            now = now,
+        )
+
+        assertAll(
+            { assertEquals(listOf("yeni-1", "yeni-2"), outcome.accept) },
+            { assertEquals("derin-9", outcome.progress.lastSeenVideoId) },
+            { assertEquals("yeni-1", outcome.progress.newestVideoId) },
+            { assertEquals(BackfillState.INDEXING, outcome.progress.state) },
+            { assertEquals(StopReason.CONTINUE, outcome.stop) },
+            { assertEquals(92, outcome.progress.indexedCount) },
+        )
+    }
+
+    @Test
+    fun `pencere liste bittiyse hazir yazar`() {
+        val outcome = BackfillRules.applyWindow(
+            progress = progress(),
+            batch = batch("tek", next = null),
+            known = emptySet(),
+            now = now,
+        )
+
+        assertAll(
+            { assertEquals(BackfillState.READY, outcome.progress.state) },
+            { assertEquals(StopReason.LIST_EXHAUSTED, outcome.stop) },
+            { assertNull(outcome.progress.cursor) },
+        )
+    }
+
+    @Test
+    fun `bozuk pencere hazir yazmaz ve imleci atmaz`() {
+        val outcome = BackfillRules.applyWindow(
+            progress = progress(indexed = 30),
+            batch = UploadsBatch(listOf("a", "b"), next = null, degraded = true),
+            known = emptySet(),
+            now = now,
+        )
+
+        assertAll(
+            { assertEquals(StopReason.DEGRADED, outcome.stop) },
+            { assertEquals(BackfillState.INDEXING, outcome.progress.state) },
+            { assertTrue(outcome.progress.degraded) },
+            { assertNull(outcome.progress.cursor) },
+            // Duvar bozuk sayfanın ötesine ilerlemez.
+            { assertNull(outcome.progress.lastSeenVideoId) },
+        )
+    }
+
+    @Test
+    fun `hazir kanal pencerede hazir kalir`() {
+        val outcome = BackfillRules.applyWindow(
+            progress = progress(state = BackfillState.READY, indexed = 500),
+            batch = batch("yeni", next = cursor(token = 2)),
+            known = emptySet(),
+            now = now,
+        )
+
+        assertAll(
+            { assertEquals(BackfillState.READY, outcome.progress.state) },
+            { assertEquals(StopReason.CONTINUE, outcome.stop) },
+        )
+    }
+
+    @Test
+    fun `doldurmada bozuk sayfa kismi kalir ve imleci atar`() {
+        val p = progress(state = BackfillState.INDEXING, indexed = 20)
+            .copy(cursor = ResumeCursor(cursor(token = 3), storedAt = now), lastSeenVideoId = "a-9")
+
+        val outcome = BackfillRules.applyPage(
+            progress = p,
+            mode = BackfillMode.FILL,
+            batch = UploadsBatch(listOf("b-0", "b-1"), next = cursor(token = 4), degraded = true),
+            known = emptySet(),
+            now = now,
+            pagesThisRun = 1,
+        )
+
+        assertAll(
+            { assertEquals(StopReason.DEGRADED, outcome.stop) },
+            { assertEquals(BackfillState.INDEXING, outcome.progress.state) },
+            { assertNull(outcome.progress.cursor) },
+            { assertEquals("a-9", outcome.progress.lastSeenVideoId, "duvar bozuk sayfanın ötesine gitmez") },
+            { assertEquals(22, outcome.progress.indexedCount) },
+            { assertTrue(outcome.progress.degraded) },
+        )
+    }
+
+    @Test
+    fun `sinir uygulandiginda bounded dogru`() {
+        assertAll(
+            { assertFalse(progress(state = BackfillState.READY, indexed = 499).bounded) },
+            { assertTrue(progress(state = BackfillState.READY, indexed = 500).bounded) },
+            { assertFalse(progress(state = BackfillState.INDEXING, indexed = 900).bounded) },
+        )
+    }
 }

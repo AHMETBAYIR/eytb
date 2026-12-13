@@ -37,6 +37,11 @@ class EytbApplication : Application() {
         super.onCreate()
         container = AppContainer(this)
 
+        // **Tam indeks taraması** (ticket 29): açılışta arka planda bir geçiş ister.
+        // Grafik kurulduktan sonra çağrılıyor: `init` içinden çağırmak `sweeper` alanının
+        // `by lazy` temsilcisi henüz atanmamışken NPE veriyordu (cihazda ölçüldü).
+        container.startIndexOnLaunch()
+
         ProcessLifecycleOwner.get().lifecycle.addObserver(
             object : DefaultLifecycleObserver {
                 override fun onStart(owner: LifecycleOwner) {

@@ -6,6 +6,11 @@ import dev.eytb.gate.UploadsCursor
 data class UploadsBatch(
     val videoIds: List<String>,
     val next: UploadsCursor?,
+    /**
+     * Sayfa **kısmen** ayrıştırıldı ([dev.eytb.gate.UploadsPage.degraded]): öğeler geldi ama
+     * kaynak hata da bildirdi. Böyle bir sayfa **tamamlık kanıtı olamaz** (ticket 29).
+     */
+    val degraded: Boolean = false,
 )
 
 /** Bir sayfa işlendikten sonra neden duruldu? */
@@ -24,6 +29,14 @@ enum class StopReason {
 
     /** Tazeleme sayfa bütçesi bitti: hazır kalır, sonraki tazelemede devam (sınırsız yürüyüş yok). */
     REFRESH_PAGE_LIMIT,
+
+    /**
+     * Sayfa **bozuk** geldi: kısmi sonuç yazıldı ama tarama tamam **sayılmaz**.
+     *
+     * Durdurur, çünkü devam token'ı bozuk yanıttan sonra güvenilmez: bir sonraki geçiş
+     * en yeni pencereden yeniden yürür ve bilinen satırları atlar (idempotent).
+     */
+    DEGRADED,
 }
 
 /** Doldurma/teazeleme başlangıç kararı. */
@@ -63,6 +76,12 @@ data class PageOutcome(
  *    satırlar `INSERT OR IGNORE` ile atlanır, yani yeniden yürüme idempotent.
  * 5. **Idempotens**: aynı sayfa iki kez işlense satır sayısı değişmez; `accept` sayfa
  *    içi tekrarları da ayıklar.
+ * 6. **Pencere** ([applyWindow]): her geçişte en yeni **bir sayfa** (~30 video) `cursor = null`
+ *    ile yeniden okunur — Pinchflat'ın `limit(50) offset(20)` fikrinin bizdeki karşılığı
+ *    (`docs/research/indexing-pinchflat.md` §8). Yeni yükleme en üste düştüğü için, yarıda
+ *    kesilmiş bir taramanın imleciyle devam etmek onu kaçırırdı.
+ * 7. **Bozuk sayfa tamam değildir**: `degraded` sayfa `ready` yazmaz, duvarı ilerletmez,
+ *    imleci atar (ticket 29).
  */
 object BackfillRules {
 
@@ -117,6 +136,88 @@ object BackfillRules {
     }
 
     /**
+     * **Tazelik penceresi** — her geçişin ilk adımı.
+     *
+     * İlk sayfa (yeniden eskiye, ~30 video) her zaman `cursor = null` ile istenir: yeni
+     * yüklemeler en üste düştüğü için, yarıda kesilmiş bir taramanın imleciyle devam etmek
+     * onları kaçırırdı. Pencere **duvarı ilerletmez**; duvar derinleşmeyi [applyPage]'te,
+     * yani aşağı doğru yürüyüşte kazanır.
+     *
+     * Tamlık kuralı burada da aynı: `ready` **yalnız** "liste bitti (`next == null`, bozuk
+     * değil)" ise veya kanal zaten hazırsa. Bozuk sayfa `ready` **yazmaz**, durumu
+     * `indexing`e indirir ve akışı durdurur (ticket 29: `degraded` sayfa tamam sayılmaz).
+     */
+    fun applyWindow(
+        progress: BackfillProgress,
+        batch: UploadsBatch,
+        known: Set<String>,
+        now: Long,
+    ): PageOutcome {
+        if (progress.state == BackfillState.REMOVED) {
+            return PageOutcome(emptyList(), StopReason.LIST_EXHAUSTED, progress)
+        }
+
+        val accepted = ArrayList<String>(batch.videoIds.size)
+        for (id in batch.videoIds) {
+            if (id.isBlank() || id in known || id in accepted) continue
+            accepted += id
+        }
+
+        val listEnded = batch.next == null
+        val stop = when {
+            batch.degraded -> StopReason.DEGRADED
+            listEnded -> StopReason.LIST_EXHAUSTED
+            else -> StopReason.CONTINUE
+        }
+
+        val nextState = when {
+            batch.degraded -> BackfillState.INDEXING
+            progress.state == BackfillState.READY -> BackfillState.READY
+            listEnded -> BackfillState.READY
+            else -> BackfillState.INDEXING
+        }
+
+        // "Hazır" yalnız liste bitti ya da kanal zaten hazırdı ile yazılabilir. Pencere
+        // duvarın derinliğini bilmediği için başka hiçbir sebep `ready` üretemez.
+        require(nextState != BackfillState.READY || listEnded || progress.state == BackfillState.READY) {
+            "pencere yanlış sebeple hazır işaretlendi: ${progress.channel.value}"
+        }
+
+        // İmleç: derindeki imleç korunur, bayatsa atılır ve pencerenin `next`'i yazılır —
+        // böylece pencere okunduktan hemen sonra süreç ölürse bile tarama 2. sayfadan sürer
+        // (1 sayfa yeniden okunur, satır kaybolmaz).
+        val nextCursor: ResumeCursor? = when {
+            nextState == BackfillState.READY || batch.degraded -> null
+            // Derindeki imleç hâlâ kullanılabilir: olduğu gibi korunur (yazıldığı an dahil).
+            usableCursor(progress.cursor, now) != null -> progress.cursor
+            else -> batch.next?.let { ResumeCursor(it, now) }
+        }
+
+        return PageOutcome(
+            accept = accepted,
+            stop = stop,
+            progress = progress.copy(
+                state = nextState,
+                indexedCount = progress.indexedCount + accepted.size,
+                cursor = nextCursor,
+                // Duvarı pencere ilerletmez; yalnız ilk geçişte (duvar henüz yokken) tohumlanır.
+                lastSeenVideoId = when {
+                    batch.degraded -> progress.lastSeenVideoId
+                    progress.lastSeenVideoId != null -> progress.lastSeenVideoId
+                    else -> batch.videoIds.lastOrNull()
+                },
+                newestVideoId = batch.videoIds.firstOrNull() ?: progress.newestVideoId,
+                startedAt = progress.startedAt ?: now,
+                lastRefreshAt = now,
+                lastSuccessAt = if (nextState == BackfillState.READY) now else progress.lastSuccessAt,
+                failedAttempts = 0,
+                error = null,
+                degraded = batch.degraded,
+            ),
+        )
+    }
+
+    /**
      * Bir sayfayı uygular.
      *
      * @param known bu sayfadaki `videoId`'lerden indekste **zaten olanlar** (tek sorgu).
@@ -139,6 +240,31 @@ object BackfillRules {
         val accepted = ArrayList<String>(batch.videoIds.size)
         var counted = progress.indexedCount
         var stop = StopReason.CONTINUE
+
+        if (batch.degraded) {
+            // Bozuk sayfa **tamam sayılmaz**: öğeler yazılır (gerçek videolar), ama duvar
+            // ilerlemez ve akış durur. İmleç atılır — devam token'ı bozuk yanıttan sonra
+            // güvenilmez; sonraki geçiş en yeni pencereden yeniden yürür, bilineni atlar.
+            for (id in batch.videoIds) {
+                if (id.isBlank() || id in known || id in accepted) continue
+                accepted += id
+                counted += 1
+            }
+            return PageOutcome(
+                accept = accepted,
+                stop = StopReason.DEGRADED,
+                progress = progress.copy(
+                    state = BackfillState.INDEXING,
+                    indexedCount = counted,
+                    cursor = null,
+                    startedAt = progress.startedAt ?: now,
+                    failedAttempts = 0,
+                    error = null,
+                    degraded = true,
+                    sweptPages = progress.sweptPages + 1,
+                ),
+            )
+        }
 
         for (id in batch.videoIds) {
             if (id in known) {
@@ -174,7 +300,7 @@ object BackfillRules {
 
         val complete = when (stop) {
             StopReason.TARGET_REACHED, StopReason.LIST_EXHAUSTED, StopReason.KNOWN_VIDEO -> true
-            StopReason.CONTINUE, StopReason.REFRESH_PAGE_LIMIT -> false
+            StopReason.CONTINUE, StopReason.REFRESH_PAGE_LIMIT, StopReason.DEGRADED -> false
         }
 
         // Kural: "hazır" yalnızca hedefe ulaşınca veya liste tükenince.
@@ -206,6 +332,11 @@ object BackfillRules {
             lastSuccessAt = if (complete) now else progress.lastSuccessAt,
             failedAttempts = 0,
             error = null,
+            // **Konumsal duvar** yalnız aşağı yürüyüşte ilerler: bu sayfanın en eski öğesi
+            // şu ana kadar gördüğümüz en derin nokta.
+            lastSeenVideoId = batch.videoIds.lastOrNull() ?: progress.lastSeenVideoId,
+            sweptPages = progress.sweptPages + 1,
+            degraded = false,
         )
 
         return PageOutcome(accept = accepted, stop = stop, progress = next)
@@ -216,8 +347,17 @@ object BackfillRules {
      *
      * 3 denemeden sonra `error`; hazır bir kanal ise **hazır kalır** (elindeki indeks
      * geçerli, yalnızca tazelenemedi). Sayaç başarılı bir sayfada sıfırlanır.
+     *
+     * @param dropCursor imleç bir önceki turdan geliyorsa atılır: süresi dolmuş bir devam
+     *   token'ı ile tekrar denemek aynı hatayı üretir. İndeks satırları **korunur** — sonraki
+     *   geçiş ilk sayfadan yürür, bilinen satırları atlar (idempotent), ilerleme çöpe gitmez.
      */
-    fun failure(progress: BackfillProgress, message: String, now: Long): BackfillProgress {
+    fun failure(
+        progress: BackfillProgress,
+        message: String,
+        now: Long,
+        dropCursor: Boolean = false,
+    ): BackfillProgress {
         if (progress.state == BackfillState.REMOVED) return progress
 
         val attempts = progress.failedAttempts + 1
@@ -232,7 +372,7 @@ object BackfillRules {
             failedAttempts = attempts,
             error = message,
             // Kalıcı hatada imleci bırakmıyoruz: sonraki deneme baştan yürür (idempotent).
-            cursor = if (nextState == BackfillState.FAILED) null else progress.cursor,
+            cursor = if (nextState == BackfillState.FAILED || dropCursor) null else progress.cursor,
             startedAt = progress.startedAt ?: now,
         )
     }

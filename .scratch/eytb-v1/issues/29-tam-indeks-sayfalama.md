@@ -7,7 +7,7 @@ Sayfalama onarımı **yapıldı**; bu ticket kalanı kapatır: yöntem, kalıcı
 
 **Blocks:** 26 (arama)
 
-**Status:** ready-for-agent
+**Status:** done — 2026-12-13, cihazda ölçüldü (aşağıdaki kanıt)
 
 ## ✅ Sayfalama onarımı (yapıldı, ölçüldü)
 
@@ -41,16 +41,52 @@ Yani "en son ne zaman taradım" değil, **"hangi videoya kadar gördüm"** sakla
 
 ## Yapılacaklar
 
-- [ ] Kanal başına durum kalıcı: `{cursor{token,ids}, sonGörülenVideoId, taramaSırası, sonTaramaZamanı, durum}`
-- [ ] İmleç **her sayfadan sonra** diske yazılır (300. videoda kesilirse 300 kaybolmaz)
-- [ ] `degraded` sayfa **tamam sayılmaz**: durum `kısmi` olur ve arayüzde yazılır
-- [ ] Pencere: her geçişte en yeni 30 video yeniden okunur (Pinchflat modeli)
-- [ ] **Sınır açık**: kanal başına en fazla `N` video (öneri 500); sınır varsa arayüzde **yazılır** — sessiz kesme yok
-- [ ] İlerleme görünür ve iptal edilebilir ("Ayşe: 120/500 video")
-- [ ] **RSS tazelik yolu** (yeni, ucuz): `feeds/videos.xml?channel_id=UC…` — tek istek, extractor yok,
-      "son videolar" şeridi ve tazelik (ticket 13) için kullanılır; tam taramayı beklemez
-- [ ] Kayıtlı yanıtla ağsız testler: 2. sayfa ayrıştırma, imleç kalıcılığı, konumsal duvar, sınır
-- [ ] Canary'ye kalıcı prob: 30+ video döndüren bir kanalda **2 sayfa** çekilir (onarım geri gelmesin)
+- [x] Kanal başına durum kalıcı: `{cursor{token,ids}, sonGörülenVideoId, taramaSırası, sonTaramaZamanı, durum}`
+      → `channel` tablosu: `index_cursor` (token+url+ids, `CursorCodec`), `index_last_seen_id`,
+      `index_newest_id`, `index_swept_pages`, `index_degraded`, `index_state`, `last_refresh_at`
+- [x] İmleç **her sayfadan sonra** diske yazılır (300. videoda kesilirse 300 kaybolmaz)
+      → `BackfillRunner` her `applyPage`'ten sonra `journal.save`; test:
+      `uc yuzuncu videoda kesilme 300 satiri kaybetmez ve imlecten surer` (300 satır + imleç,
+      yeni sürücü yalnız defterden devam eder, 500'de durur, hiç satır iki kez yazılmaz)
+- [x] `degraded` sayfa **tamam sayılmaz**: durum `kısmi` olur ve arayüzde yazılır
+      → `StopReason.DEGRADED`; `applyWindow`/`applyPage` bozuk sayfada `ready` **yazmaz**,
+      duvarı ilerletmez, imleci atar. Ekranda "· kısmi (bozuk sayfa)"
+- [x] Pencere: her geçişte en yeni 30 video yeniden okunur (Pinchflat modeli)
+      → `applyWindow` her geçişte `cursor = null` ile ilk sayfa; test `pencere her geciste ...`
+- [x] **Sınır açık**: kanal başına en fazla `N` video (500); sınır varsa arayüzde **yazılır**
+      → `IndexSweeper.BOUND_PER_CHANNEL = 500`; açıklama satırı + `bounded` satırı
+      ("sınır doldu (500) — daha eski videolar aranmaz")
+- [x] İlerleme görünür ve iptal edilebilir ("Ayşe: 120/500 video")
+      → `IndexSweepSection` (ebeveyn ekranı, `FlowSectionHeader` + `FlowNavRow`, `#1D1D1D`),
+      satır başına "Durdur"; iptal hata değil, imleç korunur
+- [x] **RSS tazelik yolu**: `feeds/videos.xml?channel_id=UC…` — tek istek, extractor yok
+      → `:gate/ChannelFeed.kt` (ayrıştırıcı + `ChannelFeedSource`), `:data-extractor/RssChannelFeed.kt`
+      (`HttpFetcher` ile tek GET); tüketim: `IndexSweeper.skipByFreshness` — kanal hazırsa ve
+      akışta indekste olmayan kimlik yoksa **sayfa istenmez**
+- [x] Kayıtlı yanıtla ağsız testler: 2. sayfa ayrıştırma, imleç kalıcılığı, konumsal duvar, sınır
+      → `RecordedSweepTest` (gerçek `:canary:run` çıktısından 2×30 kimlik),
+      `ChannelFeedTest`/`RssChannelFeedTest` (kaydedilmiş XML), `BackfillRulesTest`, `BackfillRunnerTest`
+- [x] Canary'ye kalıcı prob: 30+ video döndüren bir kanalda **2 sayfa** çekilir
+      → `CanaryCheck` §5 (`@kurzgesagt`): `page1=30 page2=30 overlap=0`; ayrıca §6 RSS probu
+
+## Kanıt (cihaz, 2026-12-13)
+
+`--es op index-reset` → `dump`: **videoCount 0**, `partial: true`.
+`--es op index --es force on` (bloklayan, **3,0 s**) → `dump`: **videoCount 258**,
+`partial: false`, `bound: 500`; satırlar: `Kurzgesagt ready 257/500 pages=8 wall=hOfRN0KihOU`,
+`jawed ready 1/500`, `Baklava ready 0/500`.
+Logcat (`EytbIndex`): `pending 0/500` → `indexing 30 · 60 · …` → `ready 257/500`.
+Arama (ekran): "neptune" → *Something Is Very Wrong Inside Neptune* (Kurzgesagt, 14:00) — ağ yok.
+Ekran görüntüleri: `proof/29-indeks-1.png` (60/500 indeksleniyor), `proof/29-indeks-2.png` (180/500),
+`proof/29-arama.png` (yerel arama isabeti).
+
+## Kalan açık uçlar (bu ticket dışında)
+
+- RSS akışı **yalnız tazelik kapısı**; "son videolar" şeridinin (ticket 13) veri kaynağı
+  değişmedi — şerit hâlâ `latestUploads` ile geliyor. RSS'ten şerit üretmek ayrı bir iş.
+- Bilinen satırların künyesi tazelenmiyor (`INSERT OR IGNORE`): başlık değişirse indekste eski
+  başlık kalır. Pinchflat bunu metadata refresh ile çözüyor; bizde ölçülmüş bir ihtiyaç değil.
+- Aynı kanal için tek seferde 500'den fazla video isteyen bir arayüz yok (`MAX_DEPTH = 2000` var).
 
 ## Kaynak
 

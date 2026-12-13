@@ -1,6 +1,7 @@
 package dev.eytb.canary
 
 import dev.eytb.data.NewPipeContentSource
+import dev.eytb.data.RssChannelFeed
 import dev.eytb.gate.ContentDenied
 import dev.eytb.gate.GatedContentSource
 import dev.eytb.gate.SubtitleTrack
@@ -51,6 +52,15 @@ internal object CanaryCheck {
 
     /** Başka bir kanalın videosu: kapının **ret** vereceğini kanıtlamak için. */
     const val OTHER_CHANNEL_VIDEO_ID = "aqz-KE-bpKQ"
+
+    /**
+     * **Sayfalama probu** (ticket 29): 30'dan fazla video döndüren bir kanal.
+     *
+     * `jawed` tek videoludur, yani ikinci sayfa diye bir şey yok — sayfalama onarımının
+     * geri gelip gelmediğini yalnız bu kanal gösterebilir. Ölçüm (ticket 29): 4 sayfa,
+     * her sayfa 30 öğe.
+     */
+    private const val PAGED_CHANNEL_HANDLE = "@kurzgesagt"
 
     private const val PROBE_BYTES = 2048
 
@@ -117,6 +127,66 @@ internal object CanaryCheck {
         val page = gated.channelUploads(jawed.channelId)
         check(page.items.isNotEmpty()) { "kanal akışı boş" }
 
+        // 5) **Sayfalama probu** (ticket 29): 2. sayfa gerçekten çekilebiliyor mu?
+        // Onarımın geri gelmemesi için kalıcı: ikinci sayfa `ParsingException: URL not accepted`
+        // ile düşerse canary kırmızı olur, release durur.
+        val paged = source.resolveChannel(PAGED_CHANNEL_HANDLE)
+            ?: throw IllegalStateException("$PAGED_CHANNEL_HANDLE çözülemedi")
+        val pagedAllow = AllowList(setOf(paged.channelId))
+        val pagedGated = GatedContentSource(
+            source,
+            PolicyEngine(
+                profile = Profile(
+                    id = ProfileId.DEFAULT,
+                    name = "Canary",
+                    position = 0,
+                    allowList = pagedAllow,
+                    budget = Minutes(600),
+                    window = Window(TimeOfDay(0, 0), TimeOfDay(23, 59)),
+                ),
+                ledger = BudgetLedger(),
+                clock = TrustedClock.fresh(
+                    zone = java.time.ZoneId.of("UTC"),
+                    wallNow = { java.time.Instant.now() },
+                    elapsedNow = { Duration.ofNanos(System.nanoTime()) },
+                ),
+            ),
+        )
+        val page1 = pagedGated.channelUploads(paged.channelId, cursor = null)
+        check(page1.items.size >= 30) {
+            "sayfalama probu için kanal çok küçük: ${page1.items.size} öğe (${paged.channelId.value})"
+        }
+        val firstCursor = page1.next
+            ?: throw IllegalStateException("ilk sayfa `next = null` dedi: tek sayfada bitti sanılıyor")
+        val page2 = pagedGated.channelUploads(paged.channelId, cursor = firstCursor)
+        check(page2.items.isNotEmpty()) { "ikinci sayfa boş" }
+        val overlap = page1.items.map { it.videoId.value }.intersect(
+            page2.items.map { it.videoId.value }.toSet(),
+        )
+        check(overlap.isEmpty()) { "sayfalar çakışıyor (imleç ilerlemiyor): $overlap" }
+
+        // 6) **RSS tazelik yolu** (ticket 29): tek istek, extractor yok.
+        val feed = RssChannelFeed(fetcher).feed(jawed.channelId)
+            ?: throw IllegalStateException("RSS akışı okunamadı: ${jawed.channelId.value}")
+        check(feed.videos.any { it.videoId == SUBJECT_VIDEO_ID }) {
+            "RSS akışında ${SUBJECT_VIDEO_ID} yok: ${feed.videos.map { it.videoId }}"
+        }
+
+        // Kayıtlı fixture üretimi için (yalnız bu ortam değişkeni verilirse).
+        System.getenv("EYTB_CANARY_RECORD")?.let { path ->
+            java.io.File(path).writeText(
+                buildString {
+                    appendLine("# recorded by :canary:run from ${paged.channelId.value} on " +
+                        java.time.Instant.now())
+                    appendLine("# \"page\" lines separate recorded channelUploads pages, ids only")
+                    listOf(page1, page2).forEachIndexed { index, recordedPage ->
+                        appendLine("page ${index + 1}")
+                        recordedPage.items.forEach { appendLine(it.videoId.value) }
+                    }
+                },
+            )
+        }
+
         return buildString {
             append("channel=${jawed.channelId.value} name=\"${jawed.name}\" ")
             append("video=${streams.videoId.value} title=\"${streams.title}\" ")
@@ -124,6 +194,9 @@ internal object CanaryCheck {
             append("$audioManifest $videoManifest ")
             append("$subtitleReport ")
             append("feedItems=${page.items.size} hasNext=${page.next != null} ")
+            append("paged=${paged.channelId.value} page1=${page1.items.size} ")
+            append("page2=${page2.items.size} overlap=0 ")
+            append("rss=${feed.videos.size} newest=${feed.newest?.videoId ?: "-"} ")
             append("denied=${(denied.exceptionOrNull() as ContentDenied).reason} ")
             append("requests=${fetcher.requests.get()} pot=false")
         }

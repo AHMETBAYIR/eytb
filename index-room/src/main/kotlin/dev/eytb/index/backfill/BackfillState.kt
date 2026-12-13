@@ -73,8 +73,38 @@ data class BackfillProgress(
     /** Üst üste başarısız deneme sayısı. */
     val failedAttempts: Int = 0,
     val error: String? = null,
+    /**
+     * **Konumsal duvar**: şu ana kadar görülen **en eski** video kimliği.
+     *
+     * "En son ne zaman taradım" değil, "hangi videoya kadar gördüm" (ticket 29,
+     * `docs/research/indexing-pinchflat.md` §7.4). Tarihe değil **sıraya** dayanıyor,
+     * çünkü kanal sekmesi yeniden eskiye geliyor ve `uploadedAt` yaklaşık ("3 gün önce").
+     * Duvar **kanıt değil konum**dur: `ready` damgası yalnız `nextPage == null` ile vurulur.
+     */
+    val lastSeenVideoId: String? = null,
+    /** Son geçişte görülen **en yeni** video kimliği — RSS tazelik karşılaştırması için. */
+    val newestVideoId: String? = null,
+    /** Duvara kadar okunmuş sayfa sayısı; yeniden yürümede "nerede kaldım" ölçüsü. */
+    val sweptPages: Int = 0,
+    /**
+     * Son geçiş **bozuk** bir sayfa gördü ([dev.eytb.gate.UploadsPage.degraded]).
+     *
+     * Bozuk sayfa **tamam sayılmaz**: `state` `ready` olamaz, duvar ilerlemez, imleç
+     * atılır (devam token'ı bozuk yanıttan sonra güvenilmez). Bir sonraki geçiş en yeni
+     * pencereden yeniden yürür — indeksteki satırlar korunur, tarama birikir.
+     */
+    val degraded: Boolean = false,
 ) {
     /** Kayıtlı durumdan türeyen mod. Sürdürme kararı için kullanılır. */
     val mode: BackfillMode
         get() = if (state == BackfillState.READY) BackfillMode.REFRESH else BackfillMode.FILL
+
+    /**
+     * **Sınır uygulandı mı?** `true` = hedefe ulaşıldı, kanalda daha eski video olabilir.
+     *
+     * Arayüz bunu **yazmak zorunda**: sessiz kesme, "tüm videolar indekslendi" iddiası
+     * olurdu (ticket 29 maddesi).
+     */
+    val bounded: Boolean
+        get() = state == BackfillState.READY && indexedCount >= target
 }

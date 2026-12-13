@@ -1,0 +1,218 @@
+package dev.eytb
+
+import android.util.Log
+import dev.eytb.gate.ChannelFeedSource
+import dev.eytb.gate.ContentSource
+import dev.eytb.index.backfill.BackfillProgress
+import dev.eytb.index.backfill.BackfillRules
+import dev.eytb.index.backfill.BackfillRunner
+import dev.eytb.index.backfill.BackfillState
+import dev.eytb.index.room.ChannelSweep
+import dev.eytb.index.room.ContentSourcePages
+import dev.eytb.index.room.RoomVideoSearchIndex
+import dev.eytb.policy.ChannelId
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.locks.ReentrantLock
+
+/**
+ * **Tam indeks taramasının sürücüsü** (ticket 29) — ince bir kabuk.
+ *
+ * Kurallar `:index-room`'da ([BackfillRules], [BackfillRunner]) ve JVM'de test edilir;
+ * burada yalnızca *ne zaman* ve *hangi kanal için* çalıştığı, iptal, ve arayüz için
+ * ilerleme anlık görüntüsü var. Ağ yolu **tek**: sayfalar [ContentSource]'dan, yani
+ * `GatedContentSource`'tan geliyor (ADR-0001). Bu sınıf extractor görmez.
+ *
+ * ## Neden WorkManager yok
+ *
+ * Zamanlanmış içerik tazeleme bilinçli olarak yok ([rapor §4.2]): tarama uygulama
+ * açılışında ve ebeveyn kanal eklediğinde çalışır. Bir iş kuyruğu, pil tasarrufu
+ * kısıtları ve "iş neden çalışmadı" hata sınıfı getirirdi; kazanç yok — indeks
+ * bir önbellek ve uygulama açılışta zaten çalışıyor.
+ *
+ * ## İki katman (Pinchflat modeli)
+ *
+ * 1. **RSS tazelik** ([ChannelFeedSource]): tek istek, extractor yok. Kanal hazırsa ve
+ *    akışta indekste olmayan kimlik yoksa **hiç sayfa istenmez**. Bu, günde birkaç kez
+ *    açılan uygulamada kanal başına 0 içerik isteği demek.
+ * 2. **Tam tarama** ([BackfillRunner]): en yeni pencere + konumsal duvarın arkası.
+ *
+ * ## Profil sınırı (ADR-0006)
+ *
+ * Tarama **bütün profillerin allowlist birleşimi** için yapılır: indeks cihaz başına tek
+ * bir önbellek, ama arama aktif profilin allowlist'iyle süzülüyor ([dev.eytb.index.room.VideoSearch]).
+ * Bu yüzden bir profilin kanalını indekslemek diğerinin aramasında görünmez; buna karşılık
+ * **iki profilden birinde** kalan bir kanalın satırları silinmez — silme yalnız kanal
+ * hiçbir profilde kalmadığında olur.
+ */
+class IndexSweeper(
+    private val index: RoomVideoSearchIndex,
+    private val content: ContentSource,
+    private val feed: ChannelFeedSource,
+    /** **Bütün** profillerin allowlist birleşimi — her geçişte taze okunur. */
+    private val allowListed: () -> Set<ChannelId>,
+    private val nameOf: (ChannelId) -> String?,
+    /** Arayüz tazelemesi; ana thread'e post etmek çağıranın işi. */
+    private val onChanged: () -> Unit,
+) {
+
+    private val lock = ReentrantLock()
+    private val scheduled = AtomicBoolean(false)
+
+    @Volatile
+    private var cancelled = false
+
+    @Volatile
+    private var current: Set<ChannelId> = emptySet()
+
+    /** Şu anda taranan kanallar — arayüz "tarıyor" rozetini buradan alır. */
+    fun running(): Set<ChannelId> = current
+
+    /** Arayüzün okuduğu satırlar: kanal başına durum, ilerleme, sınır. */
+    fun sweeps(): List<ChannelSweep> = index.sweeps(running())
+
+    /**
+     * Arka planda bir geçiş ister. Zaten süren bir geçiş varsa **yenisini başlatmaz**
+     * (aynı kanal için iki tarama = iki kez indirilen sayfalar).
+     */
+    fun request(force: Boolean = false) {
+        if (!scheduled.compareAndSet(false, true)) return
+        Thread({
+            try {
+                sweep(force)
+            } catch (t: Throwable) {
+                Log.e(TAG, "indeks taraması düştü", t)
+            } finally {
+                scheduled.set(false)
+                onChanged()
+            }
+        }, "eytb-index-sweeper").start()
+    }
+
+    /**
+     * Geçişi **çağıran thread'de** koşar — debug köprüsü sayısal kanıtı beklemek zorunda
+     * kalmadan alsın diye. Süren bir geçiş varsa onu bekler (kilit).
+     */
+    fun sweepBlocking(force: Boolean) {
+        lock.lock()
+        try {
+            sweep(force)
+        } finally {
+            lock.unlock()
+        }
+    }
+
+    /** Veli "Durdur": bir sonraki sayfa sınırında durur, satırlar ve imleç kalır. */
+    fun cancel() {
+        cancelled = true
+        onChanged()
+    }
+
+    private fun sweep(force: Boolean) {
+        if (!lock.tryLock()) return // başka bir geçiş sürüyor
+        try {
+            cancelled = false
+            sweepLocked(force)
+        } finally {
+            current = emptySet()
+            lock.unlock()
+            onChanged()
+        }
+    }
+
+    private fun sweepLocked(force: Boolean) {
+        val wanted = allowListed()
+
+        // Allowlist'ten (hiçbir profilde kalmamış) çıkan kanalların **satırları silinir**.
+        // Filtre unutulabilir, silinmiş satır unutulamaz (ADR-0001). Tombstone kanal satırı
+        // kalır: allowlist değil, türetilmiş veri.
+        for (sweep in index.sweeps()) {
+            if (sweep.channel !in wanted) {
+                runCatching { index.removeChannel(sweep.channel) }
+                    .onFailure { Log.e(TAG, "kanal indeksten çıkarılamadı: ${sweep.channel.value}", it) }
+            }
+        }
+
+        if (wanted.isEmpty()) {
+            onChanged()
+            return
+        }
+
+        val runner = BackfillRunner(
+            journal = index,
+            pages = ContentSourcePages(content, index),
+            // Runner `clock()` saniye bekliyor; `System.currentTimeMillis()` duvar saati.
+            clock = { System.currentTimeMillis() / 1000 },
+            isCancelled = { cancelled },
+            onProgress = { progress -> publish(progress) },
+        )
+
+        for (channel in wanted) {
+            if (cancelled) break
+            current = current + channel
+            onChanged()
+
+            try {
+                // Kanalı izlemeye al: allowlist'te yeni bir kanal varsa satır burada doğar.
+                val progress = index.track(
+                    channel = channel,
+                    name = nameOf(channel) ?: channel.value,
+                    target = BOUND_PER_CHANNEL,
+                )
+
+                if (!force && skipByFreshness(channel, progress)) {
+                    Log.i(TAG, "rss: ${channel.value} yeni video yok, tarama atlandı")
+                    continue
+                }
+                runner.run(channel)
+            } catch (t: Throwable) {
+                // Tek kanalın hatası turu bitirmez: diğer kanallar indekslenmeye devam eder.
+                Log.e(TAG, "kanal taranamadı: ${channel.value}", t)
+            }
+        }
+    }
+
+    /**
+     * **RSS tazelik kararı** — tam tarama başlatmaya değer mi?
+     *
+     * Üç koşul birlikte: kanal hazır, son tarama **12 saatten eski** (yani tazeleme zamanı
+     * gelmiş) ve RSS'in gösterdiği kimliklerin hepsi indekste. O zaman tam tarama hiçbir şey
+     * eklemez — harcanan tek istek RSS olur.
+     *
+     * `false` dönerse tarama **yine** yapılır: RSS bilinmiyor/bozuksa temkinli taraf
+     * taramaktır (tazelik bir iyileştirme, doğruluk şartı değil).
+     */
+    private fun skipByFreshness(channel: ChannelId, progress: BackfillProgress): Boolean {
+        if (progress.state != BackfillState.READY) return false
+        if (BackfillRules.isFresh(progress.lastRefreshAt, nowSeconds())) return false
+
+        val recorded = feed.feed(channel) ?: return false
+        if (recorded.videos.isEmpty()) return false
+        val known = index.knownAmong(recorded.videos.map { it.videoId })
+        return recorded.unseenAmong(known).isEmpty()
+    }
+
+    private fun publish(progress: BackfillProgress) {
+        Log.i(
+            TAG,
+            "indeks ${progress.channel.value}: ${progress.state.stored} " +
+                "${progress.indexedCount}/${progress.target} duvar=${progress.lastSeenVideoId ?: "-"} " +
+                "sayfa=${progress.sweptPages} bozuk=${progress.degraded}",
+        )
+        onChanged()
+    }
+
+    private fun nowSeconds(): Long = System.currentTimeMillis() / 1000
+
+    companion object {
+        /**
+         * **Açık sınır**: kanal başına en fazla bu kadar video (ticket 29 önerisi: 500).
+         *
+         * Sınır sessiz değil: ebeveyn ekranı "hazır · 500/500 (sınır)" yazar ve arama
+         * ekranı indeksin kısmi olabileceğini söyler. 500 ≈ 17 sayfa; 2 000'e çıkarmak
+         * isteyen bir ebeveyn için arayüz yok — bu bilinçli (v1 kapsamı).
+         */
+        const val BOUND_PER_CHANNEL: Int = BackfillRules.DEFAULT_DEPTH
+
+        private const val TAG = "EytbIndex"
+    }
+}

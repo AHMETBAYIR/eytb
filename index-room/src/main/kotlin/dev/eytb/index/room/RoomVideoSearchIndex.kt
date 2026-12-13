@@ -167,6 +167,10 @@ class RoomVideoSearchIndex(
                     indexAttempts = 0,
                     lastRefreshAt = null,
                     lastSuccessAt = null,
+                    indexLastSeenId = null,
+                    indexNewestId = null,
+                    indexSweptPages = 0,
+                    indexDegraded = false,
                 ),
             )
             return load(channel) ?: error("kanal yazılamadı: ${channel.value}")
@@ -184,6 +188,12 @@ class RoomVideoSearchIndex(
                 indexError = null,
                 indexAttempts = 0,
                 lastRefreshAt = null,
+                // Videoları silinmişti: duvar ve sayfa sayacı da sıfırlanır. Yoksa "300
+                // videoya kadar gördüm" iddiası, elinde tek satır yokken dururdu.
+                indexLastSeenId = null,
+                indexNewestId = null,
+                indexSweptPages = 0,
+                indexDegraded = false,
             )
         }
 
@@ -213,9 +223,35 @@ class RoomVideoSearchIndex(
         incompleteChannels = dao.incompleteChannelCount(),
     )
 
+    /**
+     * Ebeveyn ekranının **tarama satırları** (ticket 29) — kanal başına ilerleme.
+     *
+     * `running` **depodan değil bellekten** gelir: "şu anda tarıyor" bilgisi süreçle
+     * birlikte doğar ve ölür, doğru olan da bu (ölü süreçten kalan bir "tarıyor" bayrağı
+     * yalan olurdu).
+     */
+    fun sweeps(running: Set<ChannelId> = emptySet()): List<ChannelSweep> {
+        val runningIds = running.mapTo(HashSet()) { it.value }
+        return dao.sweepRows().map { it.toSweep(it.channelId in runningIds) }
+    }
+
     /** Bu `videoId`'lerden indekste zaten olanlar — sayfa başına tek sorgu. */
     fun knownAmong(videoIds: List<String>): Set<String> =
         if (videoIds.isEmpty()) emptySet() else dao.knownAmong(videoIds).toSet()
+
+    /**
+     * **Tüm indeksi boşaltır** — kanal satırları ve videolar; tek işlemde.
+     *
+     * Sildiği şey **türetilmiş veri**: kanal allowlist'i burada değil (`:policy`).
+     * Yeniden doldurmak için sürücünün bir geçiş yapması yeterli. Debug köprüsü
+     * "indeks 0 → N" kanıtını tekrar edilebilir kılmak için çağırıyor; üründe çağıran yok.
+     */
+    fun forgetAll() {
+        db.runInTransaction {
+            dao.deleteAllVideos() // FTS trigger'ları arama indeksini de boşaltır
+            dao.deleteAllChannels()
+        }
+    }
 
     /**
      * Doldurmanın yazma yolu: **idempotent**, `owner_verified` daima `false`.

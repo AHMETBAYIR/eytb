@@ -31,6 +31,10 @@ internal fun ChannelEntity.toProgress(currentVideoCount: Int): BackfillProgress 
     lastSuccessAt = lastSuccessAt,
     failedAttempts = indexAttempts,
     error = indexError,
+    lastSeenVideoId = indexLastSeenId,
+    newestVideoId = indexNewestId,
+    sweptPages = indexSweptPages,
+    degraded = indexDegraded,
 )
 
 /** Saf ilerleme → `channel` satırı (kimlik ve allowlist alanları korunur). */
@@ -45,6 +49,29 @@ internal fun BackfillProgress.applyTo(row: ChannelEntity): ChannelEntity = row.c
     indexAttempts = failedAttempts,
     lastRefreshAt = lastRefreshAt,
     lastSuccessAt = lastSuccessAt,
+    indexLastSeenId = lastSeenVideoId,
+    indexNewestId = newestVideoId,
+    indexSweptPages = sweptPages,
+    indexDegraded = degraded,
+)
+
+/**
+ * Tarama satırı → arayüz tipi. Bilinmeyen durum metni [BackfillState.PENDING] sayılır:
+ * tanınmayan bir değer asla "hazır" görünmemeli.
+ */
+internal fun ChannelSweepRow.toSweep(running: Boolean): ChannelSweep = ChannelSweep(
+    channel = ChannelId(channelId),
+    name = name,
+    state = BackfillState.fromStored(indexState) ?: BackfillState.PENDING,
+    indexedCount = indexedCount,
+    target = indexTarget,
+    lastSeenVideoId = lastSeenVideoId,
+    newestVideoId = newestVideoId,
+    sweptPages = sweptPages,
+    degraded = degraded,
+    lastSweepAt = lastSweepAt,
+    error = error,
+    running = running,
 )
 
 /**

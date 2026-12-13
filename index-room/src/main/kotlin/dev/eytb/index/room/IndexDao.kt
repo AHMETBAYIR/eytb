@@ -7,8 +7,7 @@ import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Update
 
-/** Arama sonucu satırı — FTS isabetinden gelen, gösterim için gereken en az alan. */
-data class SearchRow(
+/** Arama sonucu satırı — FTS isabetinden gelen, gösterim için gereken en az alan. */data class SearchRow(
     @ColumnInfo(name = "video_id")
     val videoId: String,
     @ColumnInfo(name = "channel_id")
@@ -23,6 +22,26 @@ data class SearchRow(
     /** Epoch saniye; `NULL` = kaynak tarih vermedi. */
     @ColumnInfo(name = "uploaded_at")
     val uploadedAt: Long? = null,
+)
+
+/**
+ * Bir kanalın tarama durumu — ebeveyn ekranının "120/500 indeksleniyor" satırı.
+ *
+ * Yalnız **izlenen** (tombstone olmayan) kanallar döner. Sayılar depodan, metinlerden
+ * (`index_state`) bağımsız okunur; arayüz durum metnine hiç bakmaz.
+ */
+data class ChannelSweepRow(
+    @ColumnInfo(name = "channel_id") val channelId: String,
+    val name: String,
+    @ColumnInfo(name = "index_state") val indexState: String,
+    @ColumnInfo(name = "indexed_count") val indexedCount: Int,
+    @ColumnInfo(name = "index_target") val indexTarget: Int,
+    @ColumnInfo(name = "index_last_seen_id") val lastSeenVideoId: String?,
+    @ColumnInfo(name = "index_newest_id") val newestVideoId: String?,
+    @ColumnInfo(name = "index_swept_pages") val sweptPages: Int,
+    @ColumnInfo(name = "index_degraded") val degraded: Boolean,
+    @ColumnInfo(name = "last_refresh_at") val lastSweepAt: Long?,
+    @ColumnInfo(name = "index_error") val error: String?,
 )
 
 /**
@@ -134,8 +153,39 @@ interface IndexDao {
     @Query("SELECT index_state FROM channel WHERE channel_id = :channelId")
     fun indexStateName(channelId: String): String?
 
+    /**
+     * Ebeveyn ekranının tarama satırları (ticket 29): izlenen kanallar, eklenme sırasıyla.
+     *
+     * Tombstone'lar (`removed_at IS NOT NULL`) **sayılmaz**: allowlist'ten çıkmış bir kanal
+     * için "indeksleniyor" demek, olmayan bir işi varmış gibi göstermek olurdu.
+     */
+    @Query(
+        """
+        SELECT channel_id, name, index_state, indexed_count, index_target,
+               index_last_seen_id, index_newest_id, index_swept_pages, index_degraded,
+               last_refresh_at, index_error
+        FROM channel
+        WHERE removed_at IS NULL
+        ORDER BY added_at ASC, channel_id ASC
+        """,
+    )
+    fun sweepRows(): List<ChannelSweepRow>
+
     @Query("DELETE FROM video WHERE channel_id = :channelId")
     fun deleteVideosOf(channelId: String): Int
+
+    /**
+     * **İndeksi tamamen boşalt** (ticket 29 doğrulaması) — yalnız türetilmiş veri.
+     *
+     * Kanal allowlist'i `:policy`/SharedPreferences'ta yaşıyor; buradaki satırlar
+     * yeniden üretilebilir bir önbellek. Köprü bu op'u "0'dan N'e" kanıtını tekrar
+     * edilebilir kılmak için kullanıyor; üründe çağıran yok.
+     */
+    @Query("DELETE FROM video")
+    fun deleteAllVideos(): Int
+
+    @Query("DELETE FROM channel")
+    fun deleteAllChannels(): Int
 
     @Query(
         """

@@ -13,6 +13,11 @@ import androidx.room.RoomDatabase
  * `DROP` + yeniden kur + `rebuild`'dir (50 000 satırda 0,04 s, ölçüldü), LibreTube'un
  * 25 sürümlük migration yükünü tekrarlamak değil (rapor §1.4, §8).
  *
+ * Sürüm 2 (ticket 29): `channel` tablosu **konumsal duvar**, yeni video kimliği, okunmuş
+ * sayfa sayısı ve `degraded` bayrağını kazandı. `fallbackToDestructiveMigration` aynen
+ * geçerli: indeks bir önbellek, kanal allowlist `:policy`/SharedPreferences tarafında
+ * yaşıyor, yani kaybolan tek şey yeniden üretilebilir satırlar.
+ *
  * Tek istisna `channel` tablosundaki indeksleme durumu: o da yeniden inşa edilebilir
  * (kanal allowlist `:policy`/SharedPreferences tarafında yaşıyor), dolayısıyla yine
  * türetilmiş sayılır.
@@ -22,7 +27,7 @@ import androidx.room.RoomDatabase
  */
 @Database(
     entities = [ChannelEntity::class, VideoEntity::class, VideoFtsEntity::class],
-    version = 1,
+    version = 2,
     exportSchema = true,
 )
 abstract class EytbIndexDatabase : RoomDatabase() {

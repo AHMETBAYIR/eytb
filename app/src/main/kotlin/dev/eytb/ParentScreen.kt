@@ -62,8 +62,9 @@ import kotlinx.coroutines.withContext
  *
  * Kanal eklemenin iki yolu var, ikisi de `ContentSource`'un ebeveyn modu metotları:
  * yapıştırılan handle/URL ([dev.eytb.gate.ContentSource.resolveChannel]) ve adla arama
- * ([dev.eytb.gate.ContentSource.searchChannels]). "indeksleniyor/hazır" durumu **yok**:
- * yerel indeks henüz bağlanmadı, olmayan bir durumu göstermek yanlış güven olurdu.
+ * ([dev.eytb.gate.ContentSource.searchChannels]). **İndeks durumu artık gösteriliyor**
+ * (ticket 29): kanal başına "120/500 video indeksleniyor", sınır ve "Durdur" —
+ * [IndexSweepSection].
  *
  * Tüm yazmalar [AppContainer] üzerinden gider; o da [AppContainer.revision]'ı artırır.
  *
@@ -411,6 +412,12 @@ internal fun ParentScreen(container: AppContainer, onLock: () -> Unit, onSelectT
                     }
                 }
             }
+
+            // ------------------------------------------------------- yerel indeks (29)
+            //
+            // Tam indeks taramasının ilerlemesi: "120/500 video indeksleniyor", sınır ve
+            // "Durdur". Kanal listesinin **hemen altında**, çünkü aynı kanallar hakkında.
+            IndexSweepSection(container)
 
             // ---------------------------------------------------------- kanal ekle
             EytbCard {

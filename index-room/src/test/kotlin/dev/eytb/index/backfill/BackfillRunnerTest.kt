@@ -37,6 +37,9 @@ class BackfillRunnerTest {
         var fetches = 0
         var failWith: Exception? = null
 
+        /** Bu sayfa indeksleri **bozuk** döner: öğeler var, `degraded = true` (ticket 29). */
+        val degradedPages = mutableSetOf<Int>()
+
         override fun fetch(channel: ChannelId, cursor: UploadsCursor?): UploadsPage {
             failWith?.let { throw it }
             cursors += cursor
@@ -62,7 +65,7 @@ class BackfillRunnerTest {
             } else {
                 null
             }
-            return UploadsPage(items = items, next = next)
+            return UploadsPage(items = items, next = next, degraded = page in degradedPages)
         }
 
         override fun knownAmong(videoIds: List<String>): Set<String> = videoIds.filter { it in known }.toSet()
@@ -152,8 +155,10 @@ class BackfillRunnerTest {
             { assertEquals(BackfillState.READY, second.state) },
             { assertEquals(50, second.indexedCount) },
             // İkinci çalıştırma ilk sayfadan değil, imlecin gösterdiği sayfadan başladı.
-            { assertEquals(2, pages.cursors[2]?.token?.first()?.toInt()) },
-            { assertEquals(5, pages.fetches) },
+            { assertEquals(2, pages.cursors[3]?.token?.first()?.toInt()) },
+            // 2 (ilk tur) + 4 (ikinci tur: pencere + 3 sayfa) — pencere her geçişte yeniden
+            // okunur, yani sürdürme "bedava" değil ama kayıp da yok (ticket 29).
+            { assertEquals(6, pages.fetches) },
         )
     }
 
@@ -276,6 +281,184 @@ class BackfillRunnerTest {
             { assertEquals(5, pages.fetches) },
             { assertEquals(50, result.indexedCount) },
             { assertEquals(BackfillState.INDEXING, result.state) },
+        )
+    }
+
+    // ---------------------------------------------------------------- ticket 29
+
+    /**
+     * **"300. videoda kesilirse 300 kaybolmaz"** — ticket 29'un çekirdek iddiası.
+     *
+     * Kesme, süreç ölümüyle aynı şey: yeni bir sürücü örneği yalnız **defterden** okur
+     * ([FakeJournal]); bellekte hiçbir şey taşınmaz. Bu yüzden ikinci çalıştırma sıfırdan
+     * başlasaydı satırlar geri gelmezdi — test tam bunu arıyor.
+     */
+    @Test
+    fun `uc yuzuncu videoda kesilme 300 satiri kaybetmez ve imlecten surer`() {
+        // 20 sayfa x 30 video = 600 video; hedef 500.
+        val pages = FakePages(channel, pageCount = 20, perPage = 30)
+        val journal = FakeJournal(progress(target = 500))
+
+        // Pencere + 9 doldurma sayfası = 10 x 30 = **300**. Sonra "süreç öldü".
+        val killed = runner(pages, journal, maxPages = 10).run(channel)!!
+
+        assertAll(
+            { assertEquals(BackfillState.INDEXING, killed.state) },
+            { assertEquals(300, killed.indexedCount) },
+            { assertEquals(300, pages.stored.size) },
+            { assertNotNull(killed.cursor, "kesilmeden sonra imleç diske yazılmış olmalı") },
+            // **Her sayfadan sonra** yazıldı: 1 açılış kaydı + 10 sayfa = 11.
+            { assertEquals(11, journal.saves.size) },
+            // Pencere ayrı sayılmaz: duvar 9 doldurma sayfasında ilerledi.
+            { assertEquals(9, killed.sweptPages) },
+        )
+
+        val resumed = runner(pages, journal).run(channel)!!
+
+        assertAll(
+            { assertEquals(BackfillState.READY, resumed.state) },
+            { assertEquals(500, resumed.indexedCount) },
+            // Hiçbir satır iki kez yazılmadı: sürdürme idempotent.
+            { assertEquals(500, pages.stored.distinct().size) },
+            // Hedef sınırı **açık**: 600 video vardı, 500 indekslendi. Arayüz bunu yazar.
+            { assertTrue(resumed.bounded, "sınıra ulaşıldığı görünmüyor") },
+        )
+    }
+
+    /** Bozuk sayfa **tamam sayılmaz**; sonraki temiz geçiş kaldığı yerden sürer. */
+    @Test
+    fun `degraded sayfa hazir yazmaz`() {
+        val pages = FakePages(channel, pageCount = 3, perPage = 10)
+        pages.degradedPages += 1 // ikinci sayfa bozuk
+        val journal = FakeJournal(progress())
+
+        val broken = runner(pages, journal).run(channel)!!
+
+        assertAll(
+            { assertEquals(BackfillState.INDEXING, broken.state) },
+            { assertTrue(broken.degraded) },
+            // Bozuk sayfanın öğeleri yine de yazıldı: onlar gerçek videolar.
+            { assertEquals(20, broken.indexedCount) },
+            // Duvar bozuk sayfanın ötesine ilerlemedi ve imleç atıldı.
+            { assertEquals("p0-9", broken.lastSeenVideoId) },
+            { assertNull(broken.cursor, "bozuk yanıttan sonra devam token'ı güvenilmez") },
+        )
+
+        pages.degradedPages.clear()
+        val healed = runner(pages, journal).run(channel)!!
+
+        assertAll(
+            { assertEquals(BackfillState.READY, healed.state) },
+            { assertTrue(!healed.degraded) },
+            { assertEquals(30, healed.indexedCount) },
+            { assertEquals("p2-9", healed.lastSeenVideoId) },
+        )
+    }
+
+    /** Liste tek sayfada bitiyor ve sayfa bozuksa: `ready` **yazılmaz**. */
+    @Test
+    fun `tek sayfalik bozuk liste hazir olmaz`() {
+        val pages = FakePages(channel, pageCount = 1, perPage = 10)
+        pages.degradedPages += 0
+        val journal = FakeJournal(progress())
+
+        val result = runner(pages, journal).run(channel)!!
+
+        assertAll(
+            { assertEquals(BackfillState.INDEXING, result.state) },
+            { assertTrue(result.degraded) },
+            { assertEquals(10, result.indexedCount) },
+        )
+    }
+
+    /** Pencere: yeni yükleme her geçişte okunur, tarama 12 saat beklemez. */
+    @Test
+    fun `pencere her geciste en yeni sayfayi yeniden okur`() {
+        val pages = FakePages(channel, pageCount = 4, perPage = 10)
+        pages.known += (0 until 2).flatMap { page -> (0 until 10).map { id(page, it) } }
+
+        fun withNewest(id: String): BackfillPages = object : BackfillPages by pages {
+            override fun fetch(channel: ChannelId, cursor: UploadsCursor?): UploadsPage {
+                val page = pages.fetch(channel, cursor)
+                if (cursor != null) return page
+                val fresh = VideoSummary(VideoId(id), channel, "Yeni", 60, null, null)
+                return page.copy(items = listOf(fresh) + page.items)
+            }
+        }
+
+        val journal = FakeJournal(
+            progress(state = BackfillState.READY, indexed = 20, lastRefreshAt = now - 100_000),
+        )
+        val first = BackfillRunner(journal, withNewest("yeni-a"), clock = { now }).run(channel)!!
+        assertAll(
+            { assertEquals(21, first.indexedCount) },
+            { assertEquals("yeni-a", first.newestVideoId) },
+            { assertEquals(1, pages.fetches, "hazır kanalda pencere dışında istek atılmaz") },
+        )
+
+        // 12 saat dolmadan ikinci geçiş: istek yok.
+        val before = pages.fetches
+        BackfillRunner(journal, withNewest("yeni-b"), clock = { now }).run(channel)
+        assertEquals(before, pages.fetches)
+
+        // 12 saat sonra: **aynı** pencere yeniden okunur, yeni yükleme kaçmaz.
+        journal.progress = journal.progress!!.copy(lastRefreshAt = now - 100_000)
+        val third = BackfillRunner(journal, withNewest("yeni-b"), clock = { now }).run(channel)!!
+        assertAll(
+            { assertEquals(22, third.indexedCount) },
+            { assertEquals("yeni-b", third.newestVideoId) },
+            { assertTrue(pages.cursors.count { it == null } >= 2, "pencere cursor=null ile istenmeli") },
+        )
+    }
+
+    /** Konumsal duvar: yarım kalan tarama **birikir**, baştan başlamaz. */
+    @Test
+    fun `konumsal duvar gecisler arasinda birikir`() {
+        val pages = FakePages(channel, pageCount = 6, perPage = 10)
+        val journal = FakeJournal(progress())
+
+        val first = runner(pages, journal, maxPages = 3).run(channel)!!
+        val second = runner(pages, journal, maxPages = 3).run(channel)!!
+        val third = runner(pages, journal, maxPages = 3).run(channel)!!
+
+        assertAll(
+            { assertEquals("p2-9", first.lastSeenVideoId) },
+            { assertEquals("p4-9", second.lastSeenVideoId) },
+            // Üç geçiş 60 videonun tamamını topladı, hiçbiri yeniden yazılmadı.
+            { assertEquals(BackfillState.READY, third.state) },
+            { assertEquals(60, third.indexedCount) },
+            { assertEquals(60, pages.stored.distinct().size) },
+            { assertEquals(60, pages.stored.size) },
+            { assertEquals(5, third.sweptPages) },
+        )
+    }
+
+    /** Veli "Durdur"a bastı: hata değil, durum `indexing` kalır ve imleç korunur. */
+    @Test
+    fun `iptal ilerlemeyi ve imleci korur`() {
+        val pages = FakePages(channel, pageCount = 10, perPage = 10)
+        val journal = FakeJournal(progress())
+
+        var checks = 0
+        val cancelled = BackfillRunner(
+            journal = journal,
+            pages = pages,
+            clock = { now },
+            isCancelled = { checks++ > 0 }, // ilk kontrol geçer, sonra iptal
+        ).run(channel)!!
+
+        assertAll(
+            { assertEquals(BackfillState.INDEXING, cancelled.state) },
+            { assertEquals(10, cancelled.indexedCount) },
+            { assertNull(cancelled.error, "iptal bir hata gibi görünmemeli") },
+            { assertNotNull(cancelled.cursor, "iptal edilen tarama 2. sayfadan sürmeli") },
+            { assertTrue(pages.fetches <= 2) },
+        )
+
+        val resumed = runner(pages, journal).run(channel)!!
+        assertAll(
+            { assertEquals(BackfillState.READY, resumed.state) },
+            { assertEquals(100, resumed.indexedCount) },
         )
     }
 }

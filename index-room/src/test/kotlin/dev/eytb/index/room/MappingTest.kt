@@ -73,6 +73,10 @@ class MappingTest {
             lastSuccessAt = 2_000,
             failedAttempts = 1,
             error = "429",
+            lastSeenVideoId = "deep-11",
+            newestVideoId = "fresh-99",
+            sweptPages = 7,
+            degraded = true,
         )
 
         val row = progress.applyTo(channelRow())
@@ -88,6 +92,12 @@ class MappingTest {
             { assertTrue(cursor.token.contentEquals(back.cursor?.cursor?.token ?: ByteArray(0))) },
             { assertEquals(progress.failedAttempts, back.failedAttempts) },
             { assertEquals(progress.error, back.error) },
+            // Ticket 29: konumsal duvar, yeni kimlik, sayfa sayacı ve bozukluk bayrağı da
+            // satırdan gidip geliyor — biri düşerse süreç ölümünde tarama baştan başlar.
+            { assertEquals("deep-11", back.lastSeenVideoId) },
+            { assertEquals("fresh-99", back.newestVideoId) },
+            { assertEquals(7, back.sweptPages) },
+            { assertTrue(back.degraded) },
         )
     }
 

@@ -54,12 +54,12 @@ class DebugBridge : BroadcastReceiver() {
 
         try {
             when (intent.getStringExtra("op")?.lowercase()) {
-                "dump" -> respond(context, container, dump(container))
+                "dump" -> respondDump(context, container)
                 "budget" -> {
                     val raw = intent.getStringExtra("value")
                     val minutes = raw?.toLongOrNull()
                     container.store.saveBudget(minutes?.let(::Minutes))
-                    respond(context, container, dump(container, note = "budget=$raw"))
+                    respondDump(context, container, note = "budget=$raw")
                 }
                 // **Kanal tavanı** (ticket 24). `--es channel <id> --es value <dk>`;
                 // value boş ya da `-` ise tavan **kaldırılır** (aynı gün yeniden açılır).
@@ -95,7 +95,7 @@ class DebugBridge : BroadcastReceiver() {
                 "lock" -> {
                     // Arayüzün tek yolunu kullan: `unlocked` setter'ı private.
                     container.session.lock()
-                    respond(context, container, dump(container, note = "locked"))
+                    respondDump(context, container, note = "locked")
                 }
                 // "unlock" YOK: kilit yalnız PIN ile açılır. Test köprüsünün
                 // güvenlik sınırını delmesi, köprünün kendisini riske atardı.
@@ -111,7 +111,7 @@ class DebugBridge : BroadcastReceiver() {
                         respond(context, container, "{\"error\":\"channel eksik\"}")
                     } else {
                         container.removeChannel(ChannelId(raw))
-                        respond(context, container, dump(container, note = "unallow=$raw"))
+                        respondDump(context, container, note = "unallow=$raw")
                     }
                 }
                 "allow" -> {
@@ -120,14 +120,14 @@ class DebugBridge : BroadcastReceiver() {
                         ?: return respond(context, container, "{\"error\":\"channel yok\"}")
                     val name = intent.getStringExtra("name") ?: id
                     val added = container.addChannel(ChannelSummary(ChannelId(id), name, null))
-                    respond(context, container, dump(container, note = "allow:$id ekledi=$added"))
+                    respondDump(context, container, note = "allow:$id ekledi=$added")
                 }
                 "pin" -> {
                     // Kurulum/sıfırlama sonrası test durumu: PIN'i doğrudan kurar.
                     val value = intent.getStringExtra("value")
                         ?: return respond(context, container, "{\"error\":\"value yok\"}")
                     container.completeSetup(value)
-                    respond(context, container, dump(container, note = "pin kuruldu ($value)"))
+                    respondDump(context, container, note = "pin kuruldu ($value)")
                 }
                 "window" -> {
                     // start=0700 end=2200 biçimi.
@@ -137,7 +137,7 @@ class DebugBridge : BroadcastReceiver() {
                         respond(context, container, "{\"error\":\"start/end yok (HHMM)\"}")
                     } else {
                         val ok = container.saveWindow(st / 100, st % 100, en / 100, en % 100)
-                        respond(context, container, dump(container, note = "window=$st-$en ok=$ok"))
+                        respondDump(context, container, note = "window=$st-$en ok=$ok")
                     }
                 }
                 // **Görünüm** (ticket 17). `--es theme system|light|dark`,
@@ -184,7 +184,7 @@ class DebugBridge : BroadcastReceiver() {
                 }
                 "flush" -> {
                     container.flushBudget("debug")
-                    respond(context, container, dump(container, note = "flushed"))
+                    respondDump(context, container, note = "flushed")
                 }
                 // **Altyazı varsayılanı** (ticket 16). `--es value on|off`.
                 //
@@ -203,7 +203,7 @@ class DebugBridge : BroadcastReceiver() {
                         respond(context, container, "{\"error\":\"value on|off olmalı\"}")
                     } else {
                         container.saveSubtitleDefaultOn(on)
-                        respond(context, container, dump(container, note = "subtitles.defaultOn=$on"))
+                        respondDump(context, container, note = "subtitles.defaultOn=$on")
                     }
                 }
                 // **Feed ziyareti damgası** (ticket 13). `--es value <ISO-8601>` ya da `-`.
@@ -224,7 +224,7 @@ class DebugBridge : BroadcastReceiver() {
                         respond(context, container, "{\"error\":\"value ISO-8601 değil\"}")
                     } else {
                         container.setLastFeedVisit(stamp)
-                        respond(context, container, dump(container, note = "visit=$raw"))
+                        respondDump(context, container, note = "visit=$raw")
                     }
                 }
                 // **Feed tazeliği** (ticket 13). Ekranın gördüğü bölümlemeyi sayı olarak
@@ -332,7 +332,56 @@ class DebugBridge : BroadcastReceiver() {
                             " start=${plan.startIndex} canStart=${plan.canStart}",
                     )
                 }
-                "playlists" -> respond(context, container, dump(container, note = "playlists"))
+                // **Yerel indeks taraması** (ticket 29). `--es force on` tazelik bütçesini
+                // (12 saat) ve RSS kısayolunu yok sayar.
+                //
+                // Neden köprüde: tarama arka planda çalışıyor ve bitişini beklemek bir
+                // gecikme/anket döngüsü gerektirirdi. Bu op **çağıran thread'de** koşuyor
+                // ([AppContainer.sweepBlocking]) ve yanıtta son sayıları veriyor — yani
+                // "0'dan N'e" kanıtı tek komutla alınıyor. Yön bilinçli: bu op **içerik
+                // izni vermiyor**, yalnız indeksi dolduruyor; sayfalar yine kapıdan geçiyor
+                // (ADR-0001) ve oynatma kararı değişmiyor.
+                // **İndeksi sıfırla** (ticket 29 doğrulaması): yalnız türetilmiş veri.
+                // Allowlist/PIN/bütçe/geçmiş/listeler etkilenmez — onlar başka dosyalarda.
+                // Dönen `dump` **0 videoyu** gösterir: "önce" ölçümü buradan alınıyor.
+                "index-reset" -> {
+                    // Room ana thread'de açılmaz ("Cannot access database on the main
+                    // thread" — cihazda ölçüldü). Broadcast main thread'de geliyor.
+                    val pending = goAsync()
+                    Thread {
+                        try {
+                            container.resetIndex()
+                            respond(context, container, dump(container, note = "index-reset"))
+                        } catch (t: Throwable) {
+                            respond(
+                                context,
+                                container,
+                                "{\"error\":\"${esc(t.message ?: t.javaClass.simpleName) }\"}",
+                            )
+                        } finally {
+                            pending.finish()
+                        }
+                    }.start()
+                }
+                "index" -> {
+                    val force = intent.getStringExtra("force")?.lowercase() in setOf("on", "true", "1")
+                    val pending = goAsync()
+                    Thread {
+                        try {
+                            container.sweepBlocking(force)
+                            respond(context, container, dump(container, note = "index force=$force"))
+                        } catch (t: Throwable) {
+                            respond(
+                                context,
+                                container,
+                                "{\"error\":\"${esc(t.message ?: t.javaClass.simpleName) }\"}",
+                            )
+                        } finally {
+                            pending.finish()
+                        }
+                    }.start()
+                }
+                "playlists" -> respondDump(context, container, note = "playlists")
                 // **Geçmiş** (ticket 20). İki biçim:
                 //   --es op history-clear                  → aktif profilin geçmişini siler
                 //   --es op history-delete --es video <id> → tek satırı siler
@@ -382,17 +431,17 @@ class DebugBridge : BroadcastReceiver() {
                     if (!add.isNullOrBlank()) {
                         val created = container.addProfile(add.trim())
                         container.switchProfile(created.id)
-                        respond(context, container, dump(container, note = "profil eklendi: ${created.id.value}"))
+                        respondDump(context, container, note = "profil eklendi: ${created.id.value}")
                     } else if (!id.isNullOrBlank()) {
                         val target = runCatching { dev.eytb.policy.ProfileId(id) }.getOrNull()
                         if (target == null) {
                             respond(context, container, "{\"error\":\"geçersiz profil kimliği\"}")
                         } else {
                             container.switchProfile(target)
-                            respond(context, container, dump(container, note = "profil=${target.value}"))
+                            respondDump(context, container, note = "profil=${target.value}")
                         }
                     } else {
-                        respond(context, container, dump(container, note = "profil: değişiklik yok"))
+                        respondDump(context, container, note = "profil: değişiklik yok")
                     }
                 }
                 // **Denetim kaydı** (ticket 18). İki biçim:
@@ -439,7 +488,7 @@ class DebugBridge : BroadcastReceiver() {
                 }
                 "denial-clear" -> {
                     val removed = container.clearDenials()
-                    respond(context, container, dump(container, note = "denial-clear=$removed"))
+                    respondDump(context, container, note = "denial-clear=$removed")
                 }
                 else -> respond(
                     context,
@@ -449,7 +498,7 @@ class DebugBridge : BroadcastReceiver() {
                         "\"window\",\"profile\",\"flush\",\"feed\",\"visit\",\"history-clear\",\"history-delete\"," +
                         "\"playlists\",\"playlist-create\",\"playlist-rename\",\"playlist-delete\"," +
                         "\"playlist-move\",\"playlist-add\",\"playlist-remove\",\"playlist-queue\"," +
-                        "\"denial-probe\",\"denial-clear\"]}",
+                        "\"denial-probe\",\"denial-clear\",\"index\",\"index-reset\"]}",
                 )
             }
         } catch (e: Throwable) {
@@ -481,7 +530,18 @@ class DebugBridge : BroadcastReceiver() {
             respond(context, container, "{\"error\":\"liste bulunamadı\":\"${esc(raw)}\"}")
             return
         }
-        respond(context, container, block(target))
+        // `block` bir `dump` üretiyor ve `dump` Room okuyor (indeks satırları): ana thread'de
+        // çalışamaz ("Cannot access database on the main thread" — cihazda ölçüldü).
+        val pending = goAsync()
+        Thread {
+            try {
+                respond(context, container, block(target))
+            } catch (t: Throwable) {
+                respond(context, container, "{\"error\":\"${esc(t.message ?: t.javaClass.simpleName) }\"}")
+            } finally {
+                pending.finish()
+            }
+        }.start()
     }
 
     /**
@@ -491,6 +551,42 @@ class DebugBridge : BroadcastReceiver() {
      * çıkarılınca `total` **aynı kalırken** `visible` düşer: "gizlenir, silinmez" kuralının
      * sayısal kanıtı (ticket 21).
      */
+    /**
+     * **Yerel indeks** bölümü — arama ekranının ve ebeveyn ekranının dayandığı sayılar.
+     *
+     * `partial` **türetilmiş**: `ready` olmayan tek kanal varsa `true`. Bozuk sayfa görmüş
+     * (`degraded`) bir kanal da `ready` değildir, yani kısmi sayılır — tamlık iddiası
+     * yalnız `nextPage == null` ve hatasız son sayfa ile kurulur (ticket 29).
+     */
+    private fun indexJson(container: AppContainer): String {
+        val status = container.indexStatus()
+        val sweeps = container.indexSweeps()
+        val rows = sweeps.joinToString(",") { sweep ->
+            "{\"channel\":\"${esc(sweep.channel.value)}\"," +
+                "\"name\":\"${esc(sweep.name)}\"," +
+                "\"state\":\"${sweep.state.stored}\"," +
+                "\"indexed\":${sweep.indexedCount}," +
+                "\"target\":${sweep.target}," +
+                "\"bounded\":${sweep.bounded}," +
+                "\"running\":${sweep.running}," +
+                "\"degraded\":${sweep.degraded}," +
+                "\"sweptPages\":${sweep.sweptPages}," +
+                "\"lastSeen\":\"${esc(sweep.lastSeenVideoId ?: "-")}\"," +
+                "\"newest\":\"${esc(sweep.newestVideoId ?: "-")}\"," +
+                "\"lastSweepAt\":${sweep.lastSweepAt ?: 0}," +
+                "\"error\":\"${esc(sweep.error ?: "-")}\"}"
+        }
+        return buildString {
+            append("\"videoCount\":${status.videoCount},")
+            append("\"tracked\":${status.trackedChannels},")
+            append("\"preparing\":${status.preparingChannels},")
+            append("\"incomplete\":${status.incompleteChannels},")
+            append("\"partial\":${status.partial},")
+            append("\"bound\":${dev.eytb.IndexSweeper.BOUND_PER_CHANNEL},")
+            append("\"rows\":[$rows]")
+        }
+    }
+
     private fun playlistJson(container: AppContainer): String {
         val playlists = container.playlists()
         val rows = playlists.joinToString(",") { playlist ->
@@ -564,6 +660,24 @@ class DebugBridge : BroadcastReceiver() {
             // Üç kapanış: `thumbnail`, `feed`, kök nesne.
             append("}}}")
         }
+    }
+
+    /**
+     * `dump` **ana thread'de çalışamaz**: indeks satırlarını da okuyor ve Room yazar kilidi
+     * yüzünden ana thread'de erişimi reddediyor ("Cannot access database on the main thread"
+     * — cihazda ölçüldü). Bu yüzden `dump` üreten her yol `goAsync()` + thread kullanıyor.
+     */
+    private fun respondDump(context: Context, container: AppContainer, note: String? = null) {
+        val pending = goAsync()
+        Thread {
+            try {
+                respond(context, container, dump(container, note))
+            } catch (t: Throwable) {
+                respond(context, container, "{\"error\":\"${esc(t.message ?: t.javaClass.simpleName) }\"}")
+            } finally {
+                pending.finish()
+            }
+        }.start()
     }
 
     /** JSON'u hem logcat'e hem dosyaya yazar; dosya `adb shell cat` ile tek komutta okunur. */
@@ -757,6 +871,11 @@ class DebugBridge : BroadcastReceiver() {
             // geçmiş, `total` ham satır sayısı — "gizlenir, silinmez" farkı burada.
             append(",\"playlists\":{")
             append(playlistJson(container))
+            append("}")
+            // **Yerel indeks** (ticket 29): "0 -> N video" kanıtının sayıları. `rows`
+            // ebeveyn ekranındaki satırların birebir aynısı (aktif profilin kanalları).
+            append(",\"index\":{")
+            append(indexJson(container))
             append("}")
             if (note != null) append(",\"note\":\"${esc(note)}\"")
             append("}")
