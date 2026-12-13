@@ -32,7 +32,7 @@ import dev.eytb.ui.flow.ui.components.shared.playbackSpeedLabel
  */
 
 private const val VIDEO_ROWS = 1
-private const val PLAYBACK_ROWS = 2
+private const val PLAYBACK_ROWS = 3
 private const val AUDIO_ROWS = 1
 private const val CAPTION_ROWS = 1
 
@@ -42,6 +42,7 @@ internal fun PlayerSettingsMainPage(
     subtitlesEnabled: Boolean,
     onNavigateToPage: (PlayerSettingsPage) -> Unit,
     onLoopToggle: (Boolean) -> Unit,
+    onSkipSilenceToggle: (Boolean) -> Unit,
 ) {
     val qualityResolution =
         qualitySummaryResolution(
@@ -76,6 +77,15 @@ internal fun PlayerSettingsMainPage(
             checked = playerState.isLooping,
             shape = flowRowGroupShape(1, PLAYBACK_ROWS),
             onCheckedChange = onLoopToggle,
+        )
+
+        FlowSwitchRow(
+            title = "Sessiz kısımları atla",
+            supportingText = "Konuşma aralarındaki sessizliği atlar",
+            leadingIcon = FlowGlyphs.VolumeUp,
+            checked = playerState.isSkipSilenceEnabled,
+            shape = flowRowGroupShape(2, PLAYBACK_ROWS),
+            onCheckedChange = onSkipSilenceToggle,
         )
     }
 

@@ -61,6 +61,8 @@ data class PlayerSettingsState(
     val selectedSubtitleIndex: Int? = null,
     val playbackSpeed: Float = 1f,
     val isLooping: Boolean = false,
+    /** Sessiz kısımları atla — ExoPlayer'ın `skipSilenceEnabled` özelliği (Flow `AudioFeaturesManager`). */
+    val isSkipSilenceEnabled: Boolean = false,
 ) {
     companion object {
         /**
@@ -71,6 +73,7 @@ data class PlayerSettingsState(
             tracks: Tracks,
             playbackSpeed: Float,
             isLooping: Boolean,
+            isSkipSilenceEnabled: Boolean = false,
         ): PlayerSettingsState {
             val videoFormats = tracks.formatsOf(C_TRACK_TYPE_VIDEO)
             val selectedVideo = videoFormats.firstOrNull { it.second }
@@ -121,6 +124,7 @@ data class PlayerSettingsState(
                 selectedSubtitleIndex = textFormats.indexOfFirst { it.second }.takeIf { it >= 0 },
                 playbackSpeed = playbackSpeed,
                 isLooping = isLooping,
+            isSkipSilenceEnabled = isSkipSilenceEnabled,
             )
         }
 

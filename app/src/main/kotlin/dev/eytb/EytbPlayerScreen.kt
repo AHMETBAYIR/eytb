@@ -51,6 +51,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.C
 import androidx.media3.common.Player
+import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import androidx.media3.session.MediaController
 import androidx.media3.ui.AspectRatioFrameLayout
@@ -118,6 +119,44 @@ internal object PlayerSessionSpeed {
             is SpeedDecision.Override -> decision.speed
             SpeedDecision.Keep -> 1f
         }
+}
+
+/**
+ * Altyazı **oturum** belleği: bu oturumda verilen karar video değişince korunur, süreç
+ * ölünce sıfırlanır — `PlayerSessionSpeed` ile aynı desen (ticket 16 §3.3).
+ *
+ * Neden `Tracks.Group` referansı saklanmıyor: yeniden hazırlamada grup **nesneleri** değişir
+ * ve bayat referans sessizce hiçbir şey yapmaz (seçim tutmuş gibi görünür, tutmaz).
+ * Saklanan tek şey **dil etiketi**; grup oynatma anında `currentTracks`'ten bulunur.
+ */
+internal object PlayerSessionSubtitles {
+
+    /** Bu oturumda karar verildi mi? `false` = ebeveyn tercihi (`subtitle_default_on`). */
+    var decided: Boolean = false
+        private set
+
+    /** Karar verildiyse: açık mı? */
+    var enabled: Boolean = false
+        private set
+
+    /** Seçilen dil etiketi; `null` = cihaz dili / tercih geçerli. */
+    var languageTag: String? = null
+        private set
+
+    fun rememberOn(languageTag: String?) {
+        decided = true
+        enabled = true
+        this.languageTag = languageTag
+    }
+
+    fun rememberOff() {
+        decided = true
+        enabled = false
+        languageTag = null
+    }
+
+    /** Altyazı açık mı: oturum kararı varsa o, yoksa ebeveyn tercihi. */
+    fun isEnabled(defaultOn: Boolean): Boolean = if (decided) enabled else defaultOn
 }
 
 /**
@@ -202,7 +241,6 @@ internal fun EytbPlayerScreen(
         }
     }
 
-    KeepScreenOnImmersive()
     BackHandler { onBack() }
 
     // ---------------------------------------------------------------- oynatıcı durumu
@@ -211,7 +249,18 @@ internal fun EytbPlayerScreen(
     var durationMs by remember { mutableLongStateOf(0L) }
     var positionMs by remember { mutableLongStateOf(0L) }
     var tracks by remember { mutableStateOf<Tracks?>(null) }
+    // Metin izleri düz liste: seçicideki satır (`SubtitleOption.index`) ile aynı sırada.
+    val subtitleTracks = remember(tracks) { textTracksOf(tracks) }
+    // Varsayılan karar bu video için uygulandı mı? `null` = henüz. Değer **medya öğesi
+    // kimliği**: kuyrukta sıradaki video açıldığında ekran aynı kalır (`videoId` değişmez),
+    // yani "hangi video için uygulandı" bilgisi videoId ile tutulamaz.
+    var subtitlesResolvedFor by remember(videoId) { mutableStateOf<String?>(null) }
+
+    /** Şu an oynayan **medya öğesi** kimliği (kuyrukta videoId'den farklı olabilir). */
+    fun currentMediaId(): String = controller?.currentMediaItem?.mediaId ?: videoId
     var isLooping by remember { mutableStateOf(false) }
+    // Sessiz kısımları atla — oturum boyunca korunur, cihaz tercihine yazılır.
+    var skipSilence by remember { mutableStateOf(container.store.skipSilence()) }
     var speed by remember { mutableFloatStateOf(PlayerSessionSpeed.value) }
     var scrubbing by remember { mutableStateOf(false) }
 
@@ -239,6 +288,8 @@ internal fun EytbPlayerScreen(
         ready.addListener(listener)
         tracks = ready.currentTracks
         isLooping = ready.repeatMode == Player.REPEAT_MODE_ONE
+        // Tercih açıksa oynatma başlamadan uygula.
+        Playback.setSkipSilence(ready, skipSilence)
         onDispose { ready.removeListener(listener) }
     }
 
@@ -253,6 +304,10 @@ internal fun EytbPlayerScreen(
             delay(250L)
         }
     }
+
+    // **Ekran açık tutma yalnızca oynarken** (ticket 16): duraklatınca sistemin uyku süresi
+    // işler. Tampon da sayılır — yükleme sırasında ekranın kapanması aynı hatanın ikizi.
+    KeepScreenOnImmersive(keepScreenOn = isPlaying || buffering)
 
     // ----------------------------------------------------------------------- katmanlar
     var controlsVisible by remember { mutableStateOf(true) }
@@ -334,13 +389,116 @@ internal fun EytbPlayerScreen(
         isLooping = next
     }
 
-    fun setSubtitlesEnabled(enabled: Boolean) {
+    fun setTrackTypeDisabled(disabled: Boolean) {
         val player = controller ?: return
         player.trackSelectionParameters =
             player.trackSelectionParameters
                 .buildUpon()
-                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, !enabled)
+                .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, disabled)
                 .build()
+    }
+
+    fun applyTextOverride(track: TextTrackRef) {
+        val player = controller ?: return
+        player.trackSelectionParameters =
+            player.trackSelectionParameters
+                .buildUpon()
+                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+                // Grup **nesne** olarak verilir: kimlikle seçim `MergingMediaPeriod`'ın
+                // `i:" + id` öneki yüzünden denetleyicide başka bir kimliğe bakar
+                // (ticket 16 §3.4) ve yeniden hazırlamada bayatlar.
+                .setOverrideForType(
+                    TrackSelectionOverride(track.group.mediaTrackGroup, track.trackIndex),
+                )
+                .build()
+    }
+
+    /** Tek parça seç (ya da `null` = kapat) ve kararı **oturum belleğine** yaz. */
+    fun chooseSubtitle(track: TextTrackRef?) {
+        if (track == null) {
+            PlayerSessionSubtitles.rememberOff()
+            setTrackTypeDisabled(true)
+        } else {
+            PlayerSessionSubtitles.rememberOn(track.languageTag)
+            applyTextOverride(track)
+        }
+        subtitlesResolvedFor = currentMediaId()
+        interactionTick++
+    }
+
+    fun setSubtitlesEnabled(enabled: Boolean) {
+        if (!enabled) {
+            chooseSubtitle(null)
+            return
+        }
+        // **Açık istek** (CC hapı / ayar satırı): önce oturumun/cihazın dili, uyan yoksa ilk
+        // parça. Burada "hiçbir şey yapmamak", düğmenin çalışmadığı hissini verirdi. Bu yol
+        // yalnız kullanıcı dokunuşunda çalışır — **varsayılan açık** tercihi bu yolu
+        // kullanmaz (aşağıdaki tek seferlik efekt), yoksa rastgele dil açardı (ticket 16).
+        val wanted = PlayerSessionSubtitles.languageTag ?: PlayerSubtitleChoice.deviceLanguageTag()
+        val chosen =
+            PlayerSubtitleChoice.bestMatch(
+                candidates = subtitleTracks,
+                preferredLanguageTag = wanted,
+                tagOf = { it.languageTag },
+                isAutoGenerated = { it.isAutoGenerated },
+            ) ?: subtitleTracks.firstOrNull()
+        chooseSubtitle(chosen)
+    }
+
+    // **Varsayılan** altyazı kararı her video için **bir kez** uygulanır: her `tracks`
+    // değişiminde uygulansaydı kullanıcının seçimini geri alırdı (iz seçimi `currentTracks`'i
+    // değiştirir, o da bu efekti yeniden tetikler).
+    LaunchedEffect(controller, videoId, tracks) {
+        val player = controller ?: return@LaunchedEffect
+        val mediaId = player.currentMediaItem?.mediaId ?: videoId
+        if (subtitlesResolvedFor == mediaId) return@LaunchedEffect
+
+        val wanted = PlayerSessionSubtitles.isEnabled(container.subtitleDefaultOn())
+
+        // Önceki videonun kararı yeni videoya taşınmaz: grup nesneleri başka, override
+        // sessizce hiçbir şey yapmazdı.
+        player.trackSelectionParameters =
+            player.trackSelectionParameters
+                .buildUpon()
+                .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, !wanted)
+                .build()
+
+        if (!wanted) {
+            subtitlesResolvedFor = mediaId
+            return@LaunchedEffect
+        }
+
+        if (subtitleTracks.isEmpty()) {
+            // `tracks` boş = kaynak henüz hazırlanıyor, metin izleri sonra bildirilebilir:
+            // bekle. Gruplar var ama metin yok = videoda altyazı yok: tercih açık olsa da
+            // açılmaz (`availableSubtitles.isEmpty()` → CC hapı zaten görünmez).
+            if (tracks?.groups?.isNotEmpty() == true) {
+                setTrackTypeDisabled(true)
+                subtitlesResolvedFor = mediaId
+            }
+            return@LaunchedEffect
+        }
+
+        val chosen =
+            PlayerSubtitleChoice.bestMatch(
+                candidates = subtitleTracks,
+                preferredLanguageTag =
+                    PlayerSessionSubtitles.languageTag ?: PlayerSubtitleChoice.deviceLanguageTag(),
+                tagOf = { it.languageTag },
+                isAutoGenerated = { it.isAutoGenerated },
+            )
+        if (chosen == null) {
+            // Cihaz diline uyan parça yok: **rastgele dil açılmaz**. Anlamadığı dilde altyazı,
+            // altyazısızlıktan kötüdür.
+            setTrackTypeDisabled(true)
+        } else {
+            applyTextOverride(chosen)
+        }
+        subtitlesResolvedFor = mediaId
     }
 
     // --------------------------------------------------------------------- bütçe rozeti
@@ -379,6 +537,7 @@ internal fun EytbPlayerScreen(
             tracks = tracks ?: Tracks.EMPTY,
             playbackSpeed = speed,
             isLooping = isLooping,
+            isSkipSilenceEnabled = skipSilence,
         )
     val subtitlesEnabled = settingsState.selectedSubtitleIndex != null
 
@@ -634,7 +793,13 @@ internal fun EytbPlayerScreen(
                 onDismiss = { settingsOpen = false },
                 onSpeedSelected = { applySpeed(it) },
                 onLoopToggle = { toggleLoop(it) },
-                onDisableSubtitles = { setSubtitlesEnabled(false) },
+                onSkipSilenceToggle = { enabled ->
+                    skipSilence = enabled
+                    container.store.saveSkipSilence(enabled)
+                    controller?.let { Playback.setSkipSilence(it, enabled) }
+                },
+                onSubtitleSelected = { index -> chooseSubtitle(subtitleTracks.getOrNull(index)) },
+                onDisableSubtitles = { chooseSubtitle(null) },
             )
         }
 
@@ -748,18 +913,54 @@ private fun SkippedNotice(
 }
 
 /**
- * Immersive: sistem çubuklarını gizler, ekranın kapanmasını engeller, çıkarken geri alır.
+ * Oynatıcının bildirdiği **metin izi**. Düz liste sırası `PlayerSettingsState`'in
+ * `SubtitleOption.index`'i ile aynıdır: ikisi de `Tracks.groups`'u aynı şekilde düzleştirir,
+ * yoksa seçicideki satıra dokunmak başka bir parçayı seçerdi.
+ *
+ * `isAutoGenerated` neden rol bayrağından: Media3'ün `Format`'ında "otomatik" alanı yok;
+ * parçayı `:playback` kurarken `ROLE_FLAG_TRANSCRIBES_DIALOG` ile işaretliyoruz.
+ */
+private data class TextTrackRef(
+    val group: Tracks.Group,
+    val trackIndex: Int,
+    val languageTag: String?,
+    val isAutoGenerated: Boolean,
+)
+
+private fun textTracksOf(tracks: Tracks?): List<TextTrackRef> =
+    tracks?.groups
+        ?.filter { it.type == C.TRACK_TYPE_TEXT && it.isSupported }
+        ?.flatMap { group ->
+            (0 until group.length).map { index ->
+                val format = group.getTrackFormat(index)
+                TextTrackRef(
+                    group = group,
+                    trackIndex = index,
+                    languageTag = format.language,
+                    isAutoGenerated = (format.roleFlags and C.ROLE_FLAG_TRANSCRIBES_DIALOG) != 0,
+                )
+            }
+        }
+        .orEmpty()
+
+/**
+ * Immersive: sistem çubuklarını gizler, **oynarken** ekranın kapanmasını engeller, çıkarken
+ * geri alır.
+ *
+ * Ekran açık tutma bilinçli olarak **koşullu** (`keepScreenOn`): ticket 16 "yalnızca oynatırken".
+ * Koşulsuz bayrak, duraklatılmış bir oynatıcıda ekranı süresiz açık tutar — bütçeyi harcayan
+ * çocuk için "cihazı bıraktım, açık kaldı" demek. Çağıran `isPlaying || buffering` veriyor.
  *
  * `androidx.core` `WindowCompat` yerine düz platform API'leri: proje yalnızca Compose
  * bağımlılıkları taşıyor, o yardımcı için yeni bir bağımlılık eklemek gereksiz.
  */
 @Composable
-private fun KeepScreenOnImmersive() {
+private fun KeepScreenOnImmersive(keepScreenOn: Boolean) {
     val context = LocalContext.current
     val activity = remember(context) { context.findActivity() } ?: return
+    val window = activity.window
 
-    DisposableEffect(activity) {
-        val window = activity.window
+    DisposableEffect(window) {
         val decor = window.decorView
         val previousVisibility = decor.systemUiVisibility
 
@@ -779,10 +980,8 @@ private fun KeepScreenOnImmersive() {
                 View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
                 View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
         }
-        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
         onDispose {
-            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
                 window.insetsController?.show(android.view.WindowInsets.Type.systemBars())
             } else {
@@ -790,6 +989,17 @@ private fun KeepScreenOnImmersive() {
                 decor.systemUiVisibility = previousVisibility
             }
         }
+    }
+
+    // Bayrak **ayrı** efektte: immersive ayarı ekran ömrü boyunca sabit, ekran açık tutma
+    // oynatma durumuna bağlı. Birleştirmek, duraklatınca çubukların geri gelmesi demekti.
+    DisposableEffect(window, keepScreenOn) {
+        if (keepScreenOn) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        } else {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+        onDispose { window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
     }
 }
 

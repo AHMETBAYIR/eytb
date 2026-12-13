@@ -297,6 +297,13 @@ class ParentStore(context: Context) : AttemptStore {
     // ------------------------------------------------------------------- bütçe
 
     /** `null` = yapılandırılmamış. `PolicyEngine` bu durumda **hiçbir şeye** izin vermez. */
+    /** Sessiz kısımları atla — **cihaz tercihi** (altyazı tercihi gibi global, D9 mantığı). */
+    fun skipSilence(): Boolean = prefs.getBoolean(KEY_SKIP_SILENCE, false)
+
+    fun saveSkipSilence(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_SKIP_SILENCE, enabled).commit()
+    }
+
     fun budget(): Minutes? = budget(activeProfileId())
 
     fun budget(profile: ProfileId): Minutes? {
@@ -348,6 +355,23 @@ class ParentStore(context: Context) : AttemptStore {
 
     fun saveDynamicColor(enabled: Boolean) {
         prefs.edit().putBoolean(KEY_DYNAMIC_COLOR, enabled).commit()
+    }
+
+    /**
+     * **Altyazı varsayılan açık** — oynatıcı yeni bir videoyu açtığında altyazı açılsın mı?
+     *
+     * Neden **profil başına değil** (ticket 16, D9): altyazı tercihi dil tercihidir ve dil
+     * çocuğa özgü değil, cihazın/evin ayarıdır. `dynamic_color` ile aynı kapta duruyor ama
+     * gerekçesi "görünüm" değil "dil"; ikisi de cihaz ayarı olduğu için global anahtar.
+     *
+     * Varsayılan **kapalı**: altyazı, açıkça istenmedikçe videonun üstüne yazı koymaz.
+     * Açıkken bile yalnız **cihaz diline uyan** parça seçilir (`EytbPlayerScreen`); rastgele
+     * bir dil açmak, çocuğa anlamadığı bir metni göstermek olurdu.
+     */
+    fun subtitleDefaultOn(): Boolean = prefs.getBoolean(KEY_SUBTITLE_DEFAULT_ON, false)
+
+    fun saveSubtitleDefaultOn(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_SUBTITLE_DEFAULT_ON, enabled).commit()
     }
 
     private fun timeOfDay(key: String): TimeOfDay? {
@@ -471,12 +495,20 @@ class ParentStore(context: Context) : AttemptStore {
          */
         const val PREFS_FILE = "eytb_parent"
         const val KEY_PIN_RECORD = "pin_record"
+
+        const val KEY_SKIP_SILENCE = "skip_silence"
         const val KEY_SETUP_DONE = "setup_done"
         const val KEY_FAILED_COUNT = "failed_count"
         const val KEY_LOCKED_UNTIL = "locked_until"
 
         /** Görünüm: sistem renkleri (varsayılan kapalı, sıcak palet). */
         const val KEY_DYNAMIC_COLOR = "dynamic_color"
+
+        /**
+         * Oynatıcı: altyazı varsayılan açık mı (ticket 16). **Global** — D9: dil tercihi
+         * cihaz ayarıdır, profilin kısıtı değil. Bu yüzden `PROFILE_KEYS`'e girmez.
+         */
+        const val KEY_SUBTITLE_DEFAULT_ON = "subtitle_default_on"
 
         // ---------------------------------------------------------------- profiller
 

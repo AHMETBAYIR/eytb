@@ -57,6 +57,14 @@ object Playback {
      * servis onu yeniden `ContentSource.streams()` ile çözer, yani kapıdan geçirir
      * (ADR-0001). Bu yüzden kuyruk "önceden onaylanmış" sayılmaz.
      */
+    /**
+     * Sessiz kısımları atla. ExoPlayer'ın yerleşik `skipSilenceEnabled` özelliği kullanılır
+     * (Flow `player/audio/AudioFeaturesManager.kt:23,114` — kendi ses işleme hattını yazmıyoruz).
+     */
+    const val ACTION_SET_SKIP_SILENCE = "dev.eytb.playback.action.SET_SKIP_SILENCE"
+
+    const val EXTRA_SKIP_SILENCE = "dev.eytb.playback.extra.SKIP_SILENCE"
+
     const val ACTION_PREPARE_QUEUE = "dev.eytb.playback.action.PREPARE_QUEUE"
 
     /** `ArrayList<String>` — sıralı video kimlikleri. */
@@ -64,6 +72,14 @@ object Playback {
 
     /** `Int` — kuyrukta hangi öğeden başlanacak. */
     const val EXTRA_QUEUE_START_INDEX = "dev.eytb.playback.extra.QUEUE_START_INDEX"
+
+    /** Sessiz atlama (bkz. [ACTION_SET_SKIP_SILENCE]). Denetleyici elde varsa buradan çağrılır. */
+    fun setSkipSilence(controller: MediaController, enabled: Boolean) {
+        runCatching {
+            val args = Bundle().apply { putBoolean(EXTRA_SKIP_SILENCE, enabled) }
+            controller.sendCustomCommand(SessionCommand(ACTION_SET_SKIP_SILENCE, Bundle.EMPTY), args)
+        }
+    }
 
     /**
      * Servise bağlanır. Media3'ün `ListenableFuture`'ı burada biter: `:app` yalnızca
@@ -148,6 +164,15 @@ object Playback {
             }
             val main = java.util.concurrent.Executor { r -> android.os.Handler(android.os.Looper.getMainLooper()).post(r) }
             sent.addListener({ MediaController.releaseFuture(controller) }, main)
+        }
+
+        /** Sessiz atlamayı açar/kapatır (oynatma kesilmez). */
+        fun setSkipSilence(enabled: Boolean) {
+            val c = runCatching { controller.get() }.getOrNull() ?: return
+            runCatching {
+                val args = Bundle().apply { putBoolean(EXTRA_SKIP_SILENCE, enabled) }
+                c.sendCustomCommand(SessionCommand(ACTION_SET_SKIP_SILENCE, Bundle.EMPTY), args)
+            }
         }
 
         fun release(context: Context) {

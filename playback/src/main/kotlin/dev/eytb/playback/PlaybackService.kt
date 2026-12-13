@@ -325,7 +325,10 @@ class PlaybackService : MediaSessionService() {
             TAG,
             "kaynak hazır: video=$videoId path=${built.path} " +
                 "itag video=${streams.video.itag} ses=${streams.audio.itag} " +
-                "res=${streams.video.width}x${streams.video.height} codec=${streams.video.codecs}",
+                "res=${streams.video.width}x${streams.video.height} codec=${streams.video.codecs} " +
+                // Altyazı sayısı sonuç türünü değiştirmez (`PlaybackOutcome.SourcePath` tel
+                // formatı sabit); teşhis için yalnız logda görünür: "altyazı neden yok".
+                "subtitles=${streams.subtitles.size}",
         )
 
         // `START_FROM_RESUME` (negatif) = bellekten/diskten bilinen konumdan devam. Açık bir
@@ -415,6 +418,7 @@ class PlaybackService : MediaSessionService() {
                             // (2026-12-13): oynatma durdu ama bildirim kaldı, çünkü
                             // `sendCustomCommand(ACTION_STOP)` sunucuda hiç çalışmadı.
                             .add(SessionCommand(Playback.ACTION_STOP, Bundle.EMPTY))
+                            .add(SessionCommand(Playback.ACTION_SET_SKIP_SILENCE, Bundle.EMPTY))
                             .add(
                                 SessionCommand(
                                     Playback.ACTION_ENFORCEMENT_STOPPED,
@@ -455,6 +459,11 @@ class PlaybackService : MediaSessionService() {
             args: Bundle,
             progressReporter: MediaSession.ProgressReporter?,
         ): ListenableFuture<SessionResult> = when (customCommand.customAction) {
+            Playback.ACTION_SET_SKIP_SILENCE -> {
+                // Yerleşik özellik: kendi ses işlememizi yazmıyoruz (Flow da böyle yapıyor).
+                player?.skipSilenceEnabled = args.getBoolean(Playback.EXTRA_SKIP_SILENCE, false)
+                Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+            }
             Playback.ACTION_PREPARE -> prepareSingle(args)
             Playback.ACTION_PREPARE_QUEUE -> prepareQueue(args)
             // Oynatıcı ekranından çıkıldı: oynatma durur, servis kapanır, bildirim gider.

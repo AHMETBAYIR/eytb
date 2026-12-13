@@ -52,6 +52,7 @@ fun SettingsMenuDialog(
     onSubtitleSelected: (Int) -> Unit = {},
     onDisableSubtitles: () -> Unit = {},
     onLoopToggle: (Boolean) -> Unit,
+    onSkipSilenceToggle: (Boolean) -> Unit = {},
     expandedHeight: Dp? = null,
     collapsedHeight: Dp = 0.dp,
     enableVerticalDismiss: Boolean = true,
@@ -112,6 +113,7 @@ fun SettingsMenuDialog(
                         subtitlesEnabled = subtitlesEnabled,
                         onNavigateToPage = { currentPage = it },
                         onLoopToggle = onLoopToggle,
+                onSkipSilenceToggle = onSkipSilenceToggle,
                     )
                 }
 

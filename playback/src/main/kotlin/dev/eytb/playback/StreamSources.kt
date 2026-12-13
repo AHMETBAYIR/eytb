@@ -65,15 +65,21 @@ internal class StreamSources(private val dataSourceFactory: DataSource.Factory) 
     class Built(val source: MediaSource, val path: SourcePath)
 
     /** Önce DASH, olmazsa progressive. Asla `null`, asla yarım kaynak. */
-    fun build(streams: VideoStreams, mediaItem: MediaItem): Built =
-        try {
-            Built(dash(streams, mediaItem), SourcePath.DASH_MERGED)
+    fun build(streams: VideoStreams, mediaItem: MediaItem): Built {
+        // Altyazı **her iki** yolda da aynı şekilde eklenir: video/ses birleşiminin üstüne
+        // bir çocuk daha (`SubtitleSources`). Kurulamazsa altyazısız devam eder — bir metin
+        // izi yüzünden video açılmamalı.
+        val (base, path) = try {
+            dash(streams, mediaItem) to SourcePath.DASH_MERGED
         } catch (e: Exception) {
             // Sessiz düşüş yok: hangi yolun kullanıldığı ve DASH'in neden kurulamadığı
             // hem logda hem sonuçta görünür (SourcePath).
             android.util.Log.w(TAG, "DASH kaynağı kurulamadı, progressive'e düşülüyor", e)
-            Built(progressive(streams, mediaItem), SourcePath.PROGRESSIVE_MERGED)
+            progressive(streams, mediaItem) to SourcePath.PROGRESSIVE_MERGED
         }
+
+        return Built(SubtitleSources.merge(base, streams.subtitles, dataSourceFactory), path)
+    }
 
     private fun dash(streams: VideoStreams, mediaItem: MediaItem): MediaSource {
         val parser = DashManifestParser()
