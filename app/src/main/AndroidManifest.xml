@@ -14,8 +14,22 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.Eytb">
 
+        <!--
+          `configChanges`: **döndürme oynatıcıyı kapatmasın.**
+
+          Canlıda görülen hata: videoyu yataya çevirince uygulama feed'e dönüyordu.
+          Sebep: ekran durağı `remember` ile bellekte tutuluyor; döndürme aktiviteyi
+          yeniden kurunca `Screen` başlangıç değerine (İzle sekmesi) sıfırlanıyordu.
+
+          İki savunma birden:
+          1) `configChanges` — döndürmede aktivite **yeniden kurulmaz**, Compose yalnız
+             yeniden ölçer. Bu ayrıca `PlayerView` yüzeyini korur: yeniden kurulumda
+             oynatıcı bağlantısı kopup geri gelir, ekranda siyah kırpışma olurdu.
+          2) `uiMode` — karanlık/aydınlık geçişi de yeniden kurulum tetiklemesin.
+        -->
         <activity
             android:name=".MainActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode"
             android:exported="true"
             android:theme="@style/Theme.Eytb">
             <intent-filter>

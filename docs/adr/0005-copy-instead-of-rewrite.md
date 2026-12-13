@@ -94,3 +94,27 @@ Fork olsaydı upstream commit'lerini birleştirirdik ve onların mimarisini/veri
 sürüm takibi, güvenlik yamaları ve geri katkı zorunlu hâle gelir.
 
 Süreç, pin ve upgrade politikası: `docs/VENDORED.md` · envanter: `tools/vendored.sh`.
+
+## Kuralın keskin hâli: "dosyayı al, içini sil"
+
+Ürün sahibi haklı bir soru sordu: *"neden her şeyi kopyalayıp yalnız kullanım senaryomuzu bozan
+özellikleri silmiyorsun?"* Cevap, kuralın **hangi tanelikte** uygulandığında saklı:
+
+| Tane | Davranış |
+|---|---|
+**Dosya** | **Kopyala.** Flow'un dosyası alınır, içindeki kullanmadığımız satırlar silinir |
+**Veri katmanı** | **Kopyalama.** Flow'un ViewModel/Hilt/Room/API'sine bağlı dosya, kendi başına derlenmez; onun yerine **saf UI parçası** alınır, dikiş yeniden yazılır |
+
+Ölçüm: oynatıcı ağacı Flow'da **241 dosya / ~37.000 satır**. Biz **~4.000 satır** kopyaladık ve bu,
+istediğimiz *tüm* sunumsal kısım. Kalan ~33.000 satır: canlı sohbet tekrarı, canlı sayılar, notlar,
+beğenmeme, ambient, uyandırma, engagement, audio card, ekolayzır, mini oynatıcı, cast, DeArrow,
+SponsorBlock, küresel video. Yani "hepsini kopyala" fiilen **o 33.000 satırın bağımlılıklarını da
+ithal etmek** demek — Flow'un mimarisini, yani sonunda fork olmayı.
+
+Somut kanıt (dosya taneliği gerçekten uygulandı): `MediaDownloadSheet` **440 → 166 satır**
+(kalite kataloğu, kodek, ses parçası, altyazı, klasör seçici, WiFi kuralı silindi), `PlayerSettings`
+5 dosya olduğu gibi alındı, `VideoQuickActionsSheet` 415 → 197.
+
+**Tek istisna ile dürüstlük:** `MediaDownloadSheetCompact` (344 satır) **tamamen** atıldı, çünkü
+alanlarının *hiçbiri* bizim modelimizde yoktu; kopyalansaydı boş bir form olurdu. Kural "her dosyayı
+kopyala" değil, "kopyalanabilir her dosyayı kopyala".
