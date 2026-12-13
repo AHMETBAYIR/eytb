@@ -45,6 +45,17 @@ Flow'da ayrıca Shorts ve Topluluk var — bizde **yok** (ürün kararı).
 liste açıldığında her video **oynatma anında** yeniden `GatedContentSource`'dan çözülür
 (kuyruk "önceden onaylanmış" sayılmaz, ADR-0001). Kanal allowlist'ten çıkınca liste de gider.
 
+### Kitaplığa kaydetme (ürün sahibi: "playlists must be saveable to my own library")
+
+Her liste satırında **kitaplığa kaydet** eylemi olur (çocuk yapabilir, PIN yok — ADR-0007 Q2=b).
+
+- Kaydedilen liste `Listeler` sekmesinde (ticket 21) **kaynak kanalıyla** görünür: `"Seri: …" · Kurzgesagt`.
+- İkon durumu söyler: kayıtlı değilse yer imi, kayıtlıysa **dolu** yer imi; dokunmak kaydı kaldırır.
+- Kaydetmek **izin vermez**: liste açıldığında her video yine kanal allowlist'ine göre süzülür (ADR-0007).
+- **Kayıt kullanıcı verisidir**: kanal allowlist'ten çıkarsa satır **silinmez** (geçmiş kuralının aynısı),
+  ama liste boşalır ve tek satır der: *"Bu listede izinli video yok."* — sessiz boş ekran bırakılmaz.
+- Kanal geri eklenirse liste kendiliğinden geri dolar (silmediğimiz için).
+
 ### Gereken yeni kapı yüzeyi (ekleme)
 
 ```kotlin
@@ -63,6 +74,10 @@ fun ContentSource.channelPlaylists(channel: ChannelId): List<ChannelPlaylist>
 - [ ] Kanalın listeleri açılıyor, liste içi videolar oynuyor ve **her oynatma kapıdan geçiyor**
 - [ ] Listede **allowlist dışı kanala ait videolar görünmüyor** (sessizce gizlenir; "kullanılamıyor" satırı yok — ADR-0007)
 - [ ] `channelPlaylists` + `playlistItems` kapıya eklendi (kimlik taşır, URL taşımaz)
+- [ ] Her liste satırında **kitaplığa kaydet/kaldır** eylemi; durum ikondan okunuyor
+- [ ] Kaydedilen liste `Listeler` sekmesinde kaynak kanalıyla görünüyor (ticket 21 deposu kullanılır)
+- [ ] Kanal allowlist'ten çıkınca satır kalıyor, liste boşalıyor, tek satır açıklama görünüyor
+- [ ] Kaydetmek izin vermiyor: kaydedilmiş listeyi açınca yine kanal bazında süzülüyor
 - [ ] Video listesi **ızgara** (ticket 34 ile aynı sütun kuralı) ve dikeyde liste
 - [ ] Çevrimdışı: son bilinen liste + tek satır uyarı; çökme yok
 - [ ] Kanal allowlist'ten çıkınca sayfa **anında** kapanır/boşalır (ADR-0001)
