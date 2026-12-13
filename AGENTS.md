@@ -35,6 +35,9 @@ Kapsam ve kararlar: `.scratch/eytb-v1/spec.md`, `docs/adr/`, `GLOSSARY.md`.
 - **x86 yok**: `abiFilters` yalnızca `arm64-v8a`, `armeabi-v7a`.
 - **`media3-cast` yasak — sebep F-Droid değil, LİSANS:** Google Cast SDK kapalı kaynaktır, GPL-3.0 lisanslı bir uygulamayla birleştirilemez. `media3-decoder-ffmpeg` ise artık **serbest** (LGPL/GPL, GPL-3 ile uyumlu) — gerekiyorsa kullanılır, ama APK boyutu ve derleme yükü yüzünden önce Media3 `Transformer` tercih edilir.
 - **Uygulama sabitleme / kiosk / Device Owner YOK.** `startLockTask`, `setLockTaskPackages`, `LOCK_TASK` modu, ekran sabitleme, `DevicePolicyManager` kullanılmaz — ne üründe ne testte. Ebeveyn kilidi **uygulama içidir**: PIN + `ParentSession` + `RelockPolicy`. Cihaz seviyesinde kilit kullanıcıyı telefonundan kilitleyebilir ve zaten ADR-0001/0002'de reddedildi. `am start --lock-task` ile test etmek de yasak.
+- **Geçmiş silme ebeveynin işidir.** Çocuk geçmişini **görebilir**, silemez: ne tek öğe,
+  ne tümü. Silme yalnız veli ekranında (PIN arkasında) ve onay diyaloğuyla. Uzun basma
+  menüsünde "geçmişten kaldır" eylemi **yoktur**. Gerekçe: geçmiş, veliye ait bir kayıt.
 - **Arka planda ses yok.** İki yoldan durur: (1) oynatıcı ekranından çıkış — `Connection.stopAndRelease`
   → özel komut `ACTION_STOP`; (2) **uygulamanın tamamı** arka plana düşmesi — `ProcessLifecycleOwner.onStop`
   → `AppContainer.stopPlaybackIfBackgroundDisallowed()` → niyet `ACTION_STOP`. İkisinde de oynatma durur

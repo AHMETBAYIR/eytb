@@ -24,7 +24,8 @@ toplam dizin | **1.758** | |
 **Çıkarılacaklar** (bizde yok / policy dışı): oynatma listesine ekle (21 gelene kadar), beğenmeme,
 paylaş (dış uygulama — paketten çıkış yolu), "YouTube'da aç" (**kapıyı atlar, ADR-0001**), indir (B'ye bağlanır),
 kanalı engelle (bizde allowlist var), uyku zamanlayıcı.
-**Kalacaklar:** indir, kuyruğa ekle (21 sonrası), kanala git, geçmişten kaldır, kopyala bağlantı (yalnız panoya, açmaz).
+**Kalacaklar:** indir, kuyruğa ekle (21 sonrası), kanala git, kopyala bağlantı (yalnız panoya, açmaz).
+**Geçmişten kaldır YOK** — geçmiş silme yalnız ebeveynin (ticket 20).
 
 ## B. İndirme popup'ları
 
@@ -44,7 +45,8 @@ Flow'un kalite kataloğu, WiFi/hücresel kısıtı, playlist toplu indirme, arka
 ## Kabul
 
 - [ ] Kopyalanan dosyalar kaynak+lisans başlıklı, `ATTRIBUTION.md` güncel
-- [ ] Uzun basma: feed kartı + "Kaldığın yerden" + geçmiş satırı, **haptik geri bildirim** (Flow'da var)
+- [ ] Uzun basma: feed kartı + "Kaldığın yerden", **haptik geri bildirim** (Flow'da var)
+- [ ] Geçmiş satırında uzun basma **yok** (silme eylemi olmayacağı için)
 - [ ] İndirme popup'ı: kalite seçimi + tahmini boyut + indir/iptal; indirilmişse "İndirildi"
 - [ ] **Kapı korunur:** menüdeki hiçbir eylem, izin verilmeyen bir videoyu oynatmaz/açmaz
 - [ ] Cihazda kanıt: iki popup'ın ekran görüntüsü, Flow referansıyla yan yana
