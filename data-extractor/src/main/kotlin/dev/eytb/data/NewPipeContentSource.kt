@@ -29,8 +29,10 @@ import org.schabi.newpipe.extractor.playlist.PlaylistInfoItem
 import org.schabi.newpipe.extractor.search.SearchInfo
 import org.schabi.newpipe.extractor.services.youtube.linkHandler.YoutubeSearchQueryHandlerFactory
 import org.schabi.newpipe.extractor.stream.AudioStream
+import org.schabi.newpipe.extractor.stream.DeliveryMethod
 import org.schabi.newpipe.extractor.stream.StreamInfo
 import org.schabi.newpipe.extractor.stream.StreamInfoItem
+import org.schabi.newpipe.extractor.stream.StreamType
 import org.schabi.newpipe.extractor.stream.VideoStream
 import java.util.Locale
 
@@ -181,6 +183,18 @@ class NewPipeContentSource(
     override fun streams(video: VideoId, option: String?): VideoStreams {
         val info = StreamInfo.getInfo(watchUrl(video))
 
+        // **Canlı / DVR / normal** ayrımı (ticket 37) tek yerde, saf kuralla yapılıyor:
+        // `StreamRouting`. Burada yalnız extractor'ın cevabı o kurala çevriliyor.
+        val nature = natureOf(info.streamType)
+        val hlsUrl = info.hlsUrl?.takeIf { it.isNotBlank() }
+        if (StreamRouting.hlsRequiredButMissing(nature, hlsUrl)) {
+            // Canlı yayında HLS yoksa oynatılacak bir yol **yoktur**: DASH üreticileri
+            // `sq=0` ister ve canlı yayında o parça sunulmuyor (bkz. StreamRouting KDoc'u).
+            throw IllegalStateException(
+                "${video.value}: canlı yayın HLS manifesti sunmuyor — oynatılamıyor",
+            )
+        }
+
         // DASH-only: muxed akış yok. Ses ve video ayrı ayrı gelir (extractor-spike.md).
         // Her iki parça da bayt aralığıyla sunuluyor ve extractor'ın DASH manifest üreticisi
         // tarafından tek `Representation`'lı bir MPD'ye çevrilebiliyor (DashManifests.kt).
@@ -194,7 +208,15 @@ class NewPipeContentSource(
         if (audioIndex != null) audioStream = info.audioStreams[audioIndex]
 
         val candidates = info.videoOnlyStreams.map { it.toCandidate() }
-        val options = TrackSelector.videoOptions(candidates, videoHeightCap(), supportedVideoCodecs)
+
+        // Kalite **menüsü** yalnız kayıtlarda var: canlı yayında tek manifest HLS'in kendi
+        // varyant listesi, yani seçilecek ayrı bir temsil sunmuyoruz (uydurma satır olurdu).
+        val options =
+            if (nature == StreamNature.LIVE) {
+                emptyList()
+            } else {
+                TrackSelector.videoOptions(candidates, videoHeightCap(), supportedVideoCodecs)
+            }
 
         // Seçenek kimliği bir **tercih**tir, izin değil: tanınmayan/boş kimlik seçicinin
         // kendi cevabına düşer. Menüdeki kimlik itag'dan türüyor ve itag temsil başına
@@ -213,19 +235,43 @@ class NewPipeContentSource(
 
         val audio = audioStream ?: throw IllegalStateException("${video.value}: ses akışı yok")
 
-        val audioTrack = DashManifests.of(audio, isVideoOnly = false, info.duration)
-        // `isVideoOnly` alanı v0.27.1'de deprecated; getter'ı kullan.
-        val videoTrack = DashManifests.of(
-            videoTrackSource,
-            videoTrackSource.isVideoOnly(),
-            info.duration,
-        )
+        val creator = StreamRouting.creatorFor(nature, deliveryOf(videoTrackSource))
+
+        // Yönlendirme: her dal **aynı** DTO'yu dolduruyor, farkı hangi üreticinin çalıştığı.
+        // Canlıda DASH manifesti yok (HLS tek manifest); DVR/OTF'de tek parça aralığı yok.
+        val audioTrack: PlayableTrack
+        val videoTrack: PlayableTrack
+        when (creator) {
+            Creator.HLS -> {
+                audioTrack = PlayableTrack(DashManifests.liveTrack(audio, isVideoOnly = false), "")
+                videoTrack = PlayableTrack(
+                    DashManifests.liveTrack(videoTrackSource, isVideoOnly = true),
+                    "",
+                )
+            }
+
+            Creator.POST_LIVE_DVR -> {
+                audioTrack = DashManifests.postLiveDvr(audio, false, info.duration)
+                videoTrack = DashManifests.postLiveDvr(videoTrackSource, true, info.duration)
+            }
+
+            Creator.OTF -> {
+                audioTrack = DashManifests.otf(audio, false, info.duration)
+                videoTrack = DashManifests.otf(videoTrackSource, true, info.duration)
+            }
+
+            Creator.PROGRESSIVE -> {
+                audioTrack = DashManifests.of(audio, isVideoOnly = false, info.duration)
+                // `isVideoOnly` alanı v0.27.1'de deprecated; getter'ı kullan.
+                videoTrack = DashManifests.of(videoTrackSource, videoTrackSource.isVideoOnly(), info.duration)
+            }
+        }
 
         return VideoStreams(
             videoId = video,
             channelId = ChannelId(channelIdFromUploaderUrl(info.uploaderUrl)),
             title = info.name,
-            durationSeconds = info.duration,
+            durationSeconds = info.duration.coerceAtLeast(0),
             audio = audioTrack.track,
             video = videoTrack.track,
             audioDashManifest = audioTrack.dashManifest,
@@ -240,8 +286,36 @@ class NewPipeContentSource(
             selectedVideoOption = options
                 .firstOrNull { it.id == VideoOption.idOf(videoTrackSource.itagItem?.id ?: 0) }
                 ?.id,
+            isLive = nature == StreamNature.LIVE,
+            liveHlsUrl = hlsUrl.takeIf { nature == StreamNature.LIVE },
         )
     }
+
+    /**
+     * Kanalın **şu an canlı** yayınları (ticket 37, "Canlı" sekmesi).
+     *
+     * Yol: kanal yanıtının sekmelerinden `livestreams` filtresini taşıyanı bul (sekme listesi
+     * kanalın kendi yanıtından geliyor — [channelUploads] ile aynı gerekçe), o sekmeyi aç ve
+     * **yalnız gerçekten canlı** öğeleri al.
+     *
+     * `streamType == LIVE_STREAM` süzgeci bilinçli: YouTube'un canlı sekmesi "yayın
+     * planlandı" (upcoming) satırlarını da döndürüyor. Onlar açıldığında oynatılabilir bir akış
+     * yoktur, yani listede göstermek "yayın var" demek olurdu. Komşu kural: geçmiş yayınlar da
+     * bu sekmeye düşüyor ve açıldıklarında normal video gibi oynuyorlar — onlar da burada
+     * görünmüyor, çünkü başlık "Canlı".
+     */
+    override fun channelLive(channel: ChannelId): List<VideoSummary> {
+        val info = ChannelInfo.getInfo(channelUrl(channel))
+        val tab = info.tabs.firstOrNull { it.contentFilters.contains(LIVE_TAB) }
+            ?: return emptyList()
+
+        val tabInfo = ChannelTabInfo.getInfo(service, tab)
+        return tabInfo.relatedItems
+            .filterIsInstance<StreamInfoItem>()
+            .filter { it.streamType == StreamType.LIVE_STREAM }
+            .map { it.toSummary() }
+    }
+
 
     /**
      * Kalite listesi — **hafif** yol: MPD üretmez, yalnız extractor'ın akış listesini eler.
@@ -321,12 +395,20 @@ class NewPipeContentSource(
             isShort = if (short) true else null,
             // Tarih ayrıştırılamazsa `null` kalır — uydurma tarih yazılmaz (`UploadDates.kt`).
             uploadedAt = uploadedAtOf(this),
+            // **Canlı** rozeti (ticket 37): YouTube listelerde canlı öğeyi `LIVE NOW`
+            // rozeti/`LIVE` kaplamasıyla işaretliyor; extractor bunu `streamType`'a çeviriyor.
+            // Yalnız `LIVE_STREAM` sayılır — `duration = -1` "canlı" demek **değildir**
+            // (upcoming ve bilinmeyen süreli kayıtlar da -1 döndürüyor).
+            isLive = streamType == StreamType.LIVE_STREAM,
         )
     }
 
     private companion object {
         const val VIDEOS_TAB = "videos"
         const val PLAYLISTS_TAB = "playlists"
+
+        /** `ChannelTabs.LIVESTREAMS` ("livestreams") — canlı sekmesinin içerik filtresi. */
+        const val LIVE_TAB = "livestreams"
         const val UC_PREFIX = "UC"
         const val YOUTUBE = "https://www.youtube.com"
 
@@ -346,6 +428,23 @@ class NewPipeContentSource(
             height = 0,
             bitrate = averageBitrate,
         )
+
+        /** Extractor'ın `StreamType`'ı → ürünün üç türü. Tek çeviri noktası (ticket 37). */
+        fun natureOf(streamType: StreamType): StreamNature = when (streamType) {
+            StreamType.LIVE_STREAM, StreamType.AUDIO_LIVE_STREAM -> StreamNature.LIVE
+            StreamType.POST_LIVE_STREAM, StreamType.POST_LIVE_AUDIO_STREAM ->
+                StreamNature.POST_LIVE_DVR
+            else -> StreamNature.ON_DEMAND
+        }
+
+        /**
+         * Video parçasının teslim biçimi.
+         *
+         * `DASH` = numaralı parçalar (OTF/DVR): bayt aralığı yok, manifest üretilmeli.
+         * `PROGRESSIVE_HTTP` (ve bilinmeyen) = tek parça dosya: bugünkü birincil yol.
+         */
+        fun deliveryOf(stream: VideoStream): Delivery =
+            if (stream.deliveryMethod == DeliveryMethod.DASH) Delivery.DASH else Delivery.PROGRESSIVE
 
         fun watchUrl(video: VideoId): String = "$YOUTUBE/watch?v=${video.value}"
 
@@ -378,8 +477,23 @@ class NewPipeContentSource(
             return fromQuery.ifBlank { url.substringAfterLast('/') }
         }
 
-        fun channelIdFromUploaderUrl(uploaderUrl: String): String =
-            uploaderUrl.substringAfterLast('/')
+        /**
+         * Liste satırının kanal kimliği — **sekme adı kimlik sanılmaz**.
+         *
+         * ÖLÇÜLEN TUZAK (ticket 37, cihazda ve kayıtlı yanıtta): canlı sekmede
+         * `navigationEndpoint.canonicalBaseUrl` `…/channel/UC…/streams` biçiminde geliyor,
+         * yani URL'in **son** parçası kanal kimliği değil sekme adı. Eski
+         * `substringAfterLast('/')` bu satırlar için `streams` döndürüyordu; kapı da
+         * (`isAllowed("streams")`) hepsini allowlist dışı sayıp süzüyordu — yani canlı
+         * satırlar hiç görünmezdi. `/channel/UC…` varsa kimlik oradan okunuyor.
+         */
+        fun channelIdFromUploaderUrl(uploaderUrl: String): String {
+            val afterChannel = uploaderUrl.substringAfter("/channel/", missingDelimiterValue = "")
+            if (afterChannel.isNotEmpty()) return afterChannel.substringBefore('/')
+            // Kanal URL'i `/channel/…` biçiminde değilse (handle yolu) eski davranış korunuyor:
+            // bu yol bugüne kadar `UC…` kimliği üretmiyordu ve kanal kimliği zorunlu.
+            return uploaderUrl.substringAfterLast('/')
+        }
 
         /** Ebeveynin yapıştırabileceği her şeyi tek bir kanal URL'ine indirger. */
         fun normalizeChannelInput(input: String): String? {

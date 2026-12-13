@@ -178,14 +178,15 @@ internal fun ChannelContent(
                     accessibilityLabel = accessibilityLabel,
                 )
 
-                // Canlı: ticket 37. O gelene kadar **dürüst** boş durum — uydurma bir yayın
-                // satırı yok, çökme yok.
-                ChannelScreenTab.Live -> PaddedPane(contentPadding) {
-                    FlowEmptyState(
-                        title = "Bu kanalda canlı yayın yok",
-                        subtitle = "Canlı yayınlar bu sürümde gösterilmiyor.",
-                    )
-                }
+                // **Canlı** (ticket 37): canlı yayınlar `CANLI` rozetiyle listeleniyor.
+                // Boş liste dürüst: "şu an yayın yok" — "gösterilmiyor" değil.
+                ChannelScreenTab.Live -> ChannelLivePane(
+                    state = controller.stateOf(ChannelScreenTab.Live),
+                    contentPadding = contentPadding,
+                    onRetry = { onRetry(ChannelScreenTab.Live) },
+                    onOpenVideo = onOpenVideo,
+                    accessibilityLabel = accessibilityLabel,
+                )
 
                 ChannelScreenTab.Playlists -> ChannelPlaylistsPane(
                     state = controller.stateOf(ChannelScreenTab.Playlists),
@@ -227,6 +228,72 @@ internal fun ChannelContent(
                 onTabSelected = { index -> scope.launch { pagerState.animateScrollToPage(index) } },
             )
         }
+    }
+}
+
+/**
+ * **Canlı** sekmesi gövdesi (ticket 37).
+ *
+ * Neden ayrı bir gövde: canlı yayının sayfalanması yok (canlı sekmesi tek sayfa) ve satırın
+ * künyesi farklı — süre/tarih yerine `CANLI` rozeti. Ortak bir ızgara bileşenine üç
+ * parametre eklemek yerine on beş satırlık bir gövde yazıldı; kopyalanan yüzey küçük kalsın.
+ */
+@Composable
+private fun ChannelLivePane(
+    state: ChannelTabState,
+    contentPadding: PaddingValues,
+    onRetry: () -> Unit,
+    onOpenVideo: (VideoSummary) -> Unit,
+    accessibilityLabel: (VideoSummary) -> String,
+) {
+    when {
+        !state.loaded && state.isLoading -> PaddedPane(contentPadding) { FlowLoadingIndicator() }
+
+        !state.loaded && state.error != null ->
+            PaddedPane(contentPadding) {
+                ChannelRequestErrorState(message = state.error, onRetry = onRetry)
+            }
+
+        !state.loaded -> PaddedPane(contentPadding) { FlowLoadingIndicator() }
+
+        state.live.isEmpty() -> PaddedPane(contentPadding) {
+            FlowEmptyState(
+                title = "Bu kanalda canlı yayın yok",
+                // Tek satır uyarı **elde veri varken** oluşan bir hatayı anlatır (çevrimdışı
+                // kuralı); hata yoksa alt satır boş kalır.
+                subtitle = state.error,
+                action = { TextButton(onClick = onRetry) { Text("Yeniden dene") } },
+            )
+        }
+
+        else ->
+            LazyColumn(
+                state = rememberLazyListState(),
+                modifier = Modifier.fillMaxSize(),
+                contentPadding =
+                    PaddingValues(
+                        top = contentPadding.calculateTopPadding(),
+                        bottom = contentPadding.calculateBottomPadding(),
+                    ),
+            ) {
+                state.error?.let { message ->
+                    item(key = "error") { ChannelInlineWarning(message = message, onRetry = onRetry) }
+                }
+
+                items(state.live, key = { it.videoId.value }) { video ->
+                    MediaVideoCard(
+                        video = video,
+                        // Kanal adı başlıkta; canlıda tarih de yok (YouTube tarih vermiyor).
+                        channelName = null,
+                        uploadedLabel = null,
+                        watchProgress = null,
+                        onClick = { onOpenVideo(video) },
+                        contentDescription = accessibilityLabel(video),
+                        dense = false,
+                        modifier = animateMediaListItem(),
+                    )
+                }
+            }
     }
 }
 

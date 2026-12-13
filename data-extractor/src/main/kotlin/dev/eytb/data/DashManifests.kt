@@ -4,6 +4,8 @@ import dev.eytb.gate.ByteRange
 import dev.eytb.gate.StreamTrack
 import org.schabi.newpipe.extractor.services.youtube.ItagItem
 import org.schabi.newpipe.extractor.services.youtube.dashmanifestcreators.CreationException
+import org.schabi.newpipe.extractor.services.youtube.dashmanifestcreators.YoutubeOtfDashManifestCreator
+import org.schabi.newpipe.extractor.services.youtube.dashmanifestcreators.YoutubePostLiveStreamDvrDashManifestCreator
 import org.schabi.newpipe.extractor.services.youtube.dashmanifestcreators.YoutubeProgressiveDashManifestCreator
 import org.schabi.newpipe.extractor.stream.Stream
 
@@ -107,6 +109,110 @@ internal object DashManifests {
         }
         return ByteRange(start.toLong(), end.toLong())
     }
+
+    // ---------------------------------------------------------------- segment tabanlı yollar
+
+    /**
+     * **OTF biçimli video** (`YoutubeOtfDashManifestCreator`).
+     *
+     * OTF videolarda bayt aralığı yoktur (akış numaralı parçalardan oluşur) ve üretici
+     * `SegmentTemplate` + `SegmentTimeline` yazar. Üretici, akışın ilk parçasını gerçekten
+     * HTTP ile istiyor (`&sq=0`): **ağsız test edilemez**, bu yüzden karar [StreamRouting]'de
+     * saf tutuluyor.
+     *
+     * Canlı yayında kullanılmıyor — orada `sq=0` sunulmuyor (bkz. [StreamRouting]).
+     */
+    fun otf(stream: Stream, isVideoOnly: Boolean, durationSecondsFallback: Long): PlayableTrack {
+        val itag = requireItag(stream)
+        val track = trackOf(stream, itag, isVideoOnly)
+        val manifest = try {
+            YoutubeOtfDashManifestCreator.fromOtfStreamingUrl(
+                stream.content,
+                itag,
+                durationSecondsFallback,
+            )
+        } catch (e: CreationException) {
+            throw IllegalStateException(
+                "itag ${itag.id}: OTF manifesti üretilemedi — ${e.message}",
+                e,
+            )
+        }
+        return PlayableTrack(track, manifest)
+    }
+
+    /**
+     * **Yayın bittikten sonraki DVR kaydı** (`YoutubePostLiveStreamDvrDashManifestCreator`).
+     *
+     * Üretici zaman çizelgesini canlı ucun başlıklarından kuruyor (`X-Head-Seqnum`,
+     * `X-Head-Time-Millis`); parça süresi `ItagItem.getTargetDurationSec()`'ten geliyor ve
+     * o değer **0 ise üretici anlamlı bir hata veriyor** — biz önce söylüyoruz.
+     *
+     * DVR **canlı değildir** (GLOSSARY): seek ve `CANLI` rozeti kuralları normal kayda döner.
+     */
+    fun postLiveDvr(
+        stream: Stream,
+        isVideoOnly: Boolean,
+        durationSecondsFallback: Long,
+    ): PlayableTrack {
+        val itag = requireItag(stream)
+        val track = trackOf(stream, itag, isVideoOnly)
+        check(itag.targetDurationSec > 0) {
+            "itag ${itag.id}: targetDurationSec=${itag.targetDurationSec} — DVR manifesti üretilemez"
+        }
+        val manifest = try {
+            YoutubePostLiveStreamDvrDashManifestCreator.fromPostLiveStreamDvrStreamingUrl(
+                stream.content,
+                itag,
+                itag.targetDurationSec,
+                durationSecondsFallback,
+            )
+        } catch (e: CreationException) {
+            throw IllegalStateException(
+                "itag ${itag.id}: DVR manifesti üretilemedi — ${e.message}",
+                e,
+            )
+        }
+        return PlayableTrack(track, manifest)
+    }
+
+    /**
+     * **Canlı yayında kullanılan parça** — manifest üretmez.
+     *
+     * Canlı yol HLS ([Creator.HLS]): tek manifest, Media3'ün kendi canlı yayın motoru.
+     * Bu yüzden burada DASH manifesti **yoktur** ve alan boş bırakılmaz — çağıran
+     * ([dev.eytb.data.NewPipeContentSource.streams]) canlı için `audioDashManifest`/
+     * `videoDashManifest` alanlarına boş metin koyar, `:playback` ise canlıda o alanları
+     * **hiç okumaz** (`StreamSources` dalı).
+     */
+    fun liveTrack(stream: Stream, isVideoOnly: Boolean): StreamTrack =
+        trackOf(stream, requireItag(stream), isVideoOnly)
+
+    private fun requireItag(stream: Stream): ItagItem = checkNotNull(stream.itagItem) {
+        "itag künyesi olmayan akış: ${stream.id} — manifest üretilemez"
+    }
+
+    /**
+     * Bayt aralığı **olmayan** parça künyesi (segment tabanlı akışlar).
+     *
+     * Aralıklar `null`: uydurma bir `0-0` yazmak, indirme hattına "indirilebilir" yalanı
+     * söylerdi ([dev.eytb.gate.StreamTrack.hasByteRanges]).
+     */
+    private fun trackOf(stream: Stream, itag: ItagItem, isVideoOnly: Boolean): StreamTrack = StreamTrack(
+        url = stream.content,
+        itag = itag.id,
+        mimeType = required(itag.mimeType(), "mimeType", itag.id),
+        codecs = required(itag.codec, "codecs", itag.id),
+        bitrate = itag.bitrate,
+        durationMs = itag.approxDurationMs.takeIf { it >= 0 },
+        initRange = null,
+        indexRange = null,
+        isVideoOnly = isVideoOnly,
+        width = itag.width,
+        height = itag.height,
+        fps = itag.getFps(),
+        sampleRate = itag.sampleRate,
+        channels = itag.audioChannels,
+    )
 
     private fun required(value: String?, what: String, itag: Int): String =
         if (value.isNullOrBlank()) throw IllegalStateException("itag $itag: $what boş") else value

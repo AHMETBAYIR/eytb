@@ -27,6 +27,8 @@ NewPipeExtractor v0.27.1                                  GPL-3.0-or-later
 
 Media3 / ExoPlayer 1.11.1                                 Apache-2.0
   https://github.com/androidx/media
+  Artifacts: exoplayer, exoplayer-dash, exoplayer-hls (ticket 37: live streams are played
+  from the HLS manifest the extractor provides), session, transformer, datasource, ui.
 
 Jetpack Compose, Material3, AndroidX (activity, lifecycle, room)   Apache-2.0
   https://developer.android.com/jetpack

@@ -40,7 +40,10 @@ import dev.eytb.ui.flow.ui.theme.PlayerScrimContent
  * Çıkarılanlar:
  * - **Yorum düğmesi** (`showCommentsButton`, `onCommentsClick`) ve yorum paneli durumu.
  * - **Bölüm çipi** (`VideoChapter`, `onChapterClick`): extractor bölüm bilgisi vermiyor.
- * - **Canlı yayın** (`isLive`, `PlayerLiveIndicator`, `ScrollAwayStatusBarStrip`).
+ * - Flow'un **canlı yayın göstergesi** (`PlayerLiveIndicator`, `ScrollAwayStatusBarStrip`):
+ *   ticket 37 canlıyı **açtı** ama Flow'un animasyonlu göstergesi kopyalanmadı; sürenin
+ *   yerine `CANLI` rozeti ve gerekirse **"Canlıya dön"** düğmesi var (aynı işi yapan daha
+ *   sade yüzey).
  * - **`PlayerSeekbarRow`/`SeekPreview*`/`ScrubOverlay`/ısı haritası/storyboard/SponsorBlock
  *   katmanları**: hepsi extractor'ın vermediği verilere dayanıyor. Yerine Flow'un kendi
  *   `MediaSeekBar`'ı (zaten kopyalandı) konuyor; scrub sırasında **zaman baloncuğu** bizde
@@ -107,6 +110,11 @@ internal fun PlayerBottomBar(
     isFullscreen: Boolean,
     showRemainingTime: Boolean,
     compactQualityLabel: String?,
+    /**
+     * Hız hapı. **Canlı yayında her zaman `null`**: hız kontrolü canlıda yok (GLOSSARY),
+     * yani "1×" yazan bir hap bile sunulmaz — basınca açılacak bir hız sayfası olmadığı
+     * hâlde düğme göstermek, çalışmayan bir yüzey olurdu.
+     */
     speedIndicatorLabel: String?,
     metrics: PlayerBottomBarMetrics,
     actions: PlayerControlActions,
@@ -114,6 +122,20 @@ internal fun PlayerBottomBar(
     onScrubFinished: () -> Unit,
     modifier: Modifier = Modifier,
     trailingContent: (@Composable () -> Unit)? = null,
+    /**
+     * **Canlı yayın** (ticket 37): süre yerine `CANLI` rozeti, şerit **hiç çizilmez**.
+     *
+     * Şeridi "görünür ama ölü" bırakmak bu projede yasak desen: çalışmayan bir kontrol,
+     * bozuk bir kontrol gibi okunur (`player-ui.md` #1'in ruhu). Canlıda kaydırma diye bir
+     * şey olmadığı için ray da, başparmak da yok.
+     */
+    isLive: Boolean = false,
+    /**
+     * **"Canlıya dön"** — yalnızca canlı **ve** canlı uçtan belirgin şekilde gerideyken
+     * `true` (`PlayerSeekPolicy.showsReturnToLive`). Karar politikanın, çizim burada.
+     */
+    showReturnToLive: Boolean = false,
+    onReturnToLive: () -> Unit = {},
 ) {
     Column(
         modifier =
@@ -142,10 +164,24 @@ internal fun PlayerBottomBar(
                     positionProvider = positionProvider,
                     duration = duration,
                     showRemainingTime = showRemainingTime,
-                    onClick = actions.onToggleRemainingTime,
+                    isLive = isLive,
+                    // Canlıda hap **düğme değil**: "geçen ↔ kalan" arasında çevrilecek bir
+                    // süre yok, dokunuşun hiçbir görünür etkisi olmazdı.
+                    onClick = if (isLive) null else actions.onToggleRemainingTime,
                     modifier = Modifier.height(metrics.pillHeight),
                     containerColor = PlayerScrimAffordance,
                 )
+
+                // **Canlıya dön** — geride kalan çocuğun tek dokunuşla canlı uca atlaması.
+                // Kaydırma yok (canlıda seek yok), o yüzden bu düğme geri dönüşün **tek**
+                // görünür yolu; jestin arkasına saklanmış bir özellik olmamalı.
+                if (showReturnToLive) {
+                    PlayerLabelPill(
+                        label = "Canlıya dön",
+                        onClick = onReturnToLive,
+                        height = metrics.pillHeight,
+                    )
+                }
             }
 
             Row(
@@ -179,6 +215,10 @@ internal fun PlayerBottomBar(
                 )
             }
         }
+
+        // Canlı yayında **şerit yok** (ticket 37): konum bir sahne değil, canlı ucun
+        // gerisindeki gecikme. Kaydırılabilir bir ray, olmayan bir seçim sunardı.
+        if (isLive) return@Column
 
         // Süre bilinmiyorken şerit **belirsiz**: ray çizilir, başparmak ve dolgu yok, jest
         // yutulur. `0f` göstermek "video başında" iddiası olurdu (`PlayerSeekPolicy`).

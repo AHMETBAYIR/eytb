@@ -564,6 +564,78 @@ class DebugBridge : BroadcastReceiver() {
                         }.start()
                     }
                 }
+                // **Canlı yayın** (ticket 37): oynatma yolunun cihazdaki kanıtı.
+                //
+                // Neden köprüde: kanıt için oynatıcı ekranını açmak, feed'de bir kanalı ve
+                // canlı satırı **dokunarak** bulmak demek — ve cihazın sahibi onu kullanıyor
+                // (AGENTS.md: "tap değil, debug köprüsü"). Bu op **ekran açmıyor**: kapıdan
+                // geçen DTO'yu ve o DTO'nun canlı manifestini soruyor. Dönen alanlar:
+                //   isLive  → `VideoStreams.isLive` (canlı mı)
+                //   hls     → extractor'ın HLS manifesti var mı
+                //   hlsCode / hlsFirst → o manifest gerçekten sunuluyor mu (HTTP + `#EXTM3U`)
+                //   ranges  → bayt aralığı var mı (canlıda **yok**; indirme sunulmaz)
+                "live" -> {
+                    val raw = intent.getStringExtra("video")
+                    if (raw.isNullOrBlank()) {
+                        respond(context, container, "{\"error\":\"video eksik\"}")
+                    } else {
+                        val pending = goAsync()
+                        Thread {
+                            try {
+                                val result = runCatching {
+                                    container.content.streams(dev.eytb.policy.VideoId(raw))
+                                }
+                                val streams = result.getOrNull()
+                                val json = if (streams == null) {
+                                    val denial = result.exceptionOrNull() as? dev.eytb.gate.ContentDenied
+                                    "{\"video\":\"${esc(raw)}\",\"refused\":${
+                                        denial?.reason?.name?.let { "\"${esc(it)}\"" } ?: "null"
+                                    },\"error\":\"${
+                                        esc(result.exceptionOrNull()?.javaClass?.simpleName ?: "?")
+                                    }\"}"
+                                } else {
+                                    // Manifest gerçekten sunuluyor mu? Aynı imzalı adres,
+                                    // oynatıcının kullanacağı adres.
+                                    val hlsProbe = streams.liveHlsUrl?.let { url ->
+                                        runCatching {
+                                            val c = java.net.URL(url).openConnection() as java.net.HttpURLConnection
+                                            c.connectTimeout = 10_000
+                                            c.readTimeout = 10_000
+                                            val code = c.responseCode
+                                            val first = c.inputStream.use { input ->
+                                                ByteArray(16).also { input.read(it) }.toString(Charsets.UTF_8)
+                                            }
+                                            code to first.trim()
+                                        }.getOrElse { 0 to (it.javaClass.simpleName ?: "?") }
+                                    }
+                                    buildString {
+                                        append("{\"video\":\"${esc(raw)}\",")
+                                        append("\"channel\":\"${esc(streams.channelId.value)}\",")
+                                        append("\"isLive\":${streams.isLive},")
+                                        append("\"hls\":${streams.liveHlsUrl != null},")
+                                        append("\"hlsCode\":${hlsProbe?.first ?: -1},")
+                                        append("\"hlsFirst\":\"${esc(hlsProbe?.second ?: "-")}\",")
+                                        append("\"ranges\":${streams.video.hasByteRanges},")
+                                        append("\"downloadable\":${streams.downloadable},")
+                                        append("\"duration\":${streams.durationSeconds},")
+                                        append("\"videoItag\":${streams.video.itag},")
+                                        append("\"audioItag\":${streams.audio.itag},")
+                                        append("\"options\":${streams.videoOptions.size}}")
+                                    }
+                                }
+                                respond(context, container, json)
+                            } catch (t: Throwable) {
+                                respond(
+                                    context,
+                                    container,
+                                    "{\"error\":\"${esc(t.message ?: t.javaClass.simpleName ?: "bilinmeyen")}\"}",
+                                )
+                            } finally {
+                                pending.finish()
+                            }
+                        }.start()
+                    }
+                }
                 "denial-clear" -> {
                     val removed = container.clearDenials()
                     respondDump(context, container, note = "denial-clear=$removed")

@@ -129,6 +129,16 @@ class GatedContentSource private constructor(
         delegate.related(video).filter { isAllowed(it.channelId) }
 
     /**
+     * Kanalın **canlı** yayınları (ticket 37).
+     *
+     * Allowlist dışı kanal için kaynağa hiç gitmiyoruz (aynı kural [channelUploads] ile) ve
+     * dönen satırlar kanal bazında süzülüyor: canlı sekmesi de bir **liste**dir, izin değil
+     * (ADR-0007). Oynatma yine [streams] üzerinden kapıdan geçer.
+     */
+    override fun channelLive(channel: ChannelId): List<VideoSummary> =
+        if (!isAllowed(channel)) emptyList() else delegate.channelLive(channel).filter { isAllowed(it.channelId) }
+
+    /**
      * Kanalın **kendi listeleri**. Allowlist dışı kanal için kaynağa hiç gitmiyoruz (aynı
      * kural [channelUploads] ile): kanal listeden çıkınca listeleri de anında düşer.
      */

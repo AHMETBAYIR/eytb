@@ -32,7 +32,6 @@ import dev.eytb.ui.flow.ui.components.shared.playbackSpeedLabel
  */
 
 private const val VIDEO_ROWS = 1
-private const val PLAYBACK_ROWS = 3
 private const val AUDIO_ROWS = 1
 private const val CAPTION_ROWS = 1
 
@@ -62,20 +61,26 @@ internal fun PlayerSettingsMainPage(
         )
     }
 
+    // Canlı yayında (ticket 37) hız satırı **yok**: canlıda hız kontrolü yok (GLOSSARY).
+    // Satır sayısı da buna göre değişiyor — olmayan satır için yer ayırmak, grubun köşe
+    // yuvarlamasını bozardı (`flowRowGroupShape(index, count)`).
+    val playbackRows = if (playerState.showsSpeedControls) 3 else 2
     FlowSectionHeader("Oynatma")
     FlowRowGroup {
-        FlowNavRow(
-            title = "Oynatma Hızı",
-            leadingIcon = FlowGlyphs.Speed,
-            trailingText = playbackSpeedLabel(playerState.playbackSpeed),
-            shape = flowRowGroupShape(0, PLAYBACK_ROWS),
-            onClick = { onNavigateToPage(PlayerSettingsPage.Speed) },
-        )
+        if (playerState.showsSpeedControls) {
+            FlowNavRow(
+                title = "Oynatma Hızı",
+                leadingIcon = FlowGlyphs.Speed,
+                trailingText = playbackSpeedLabel(playerState.playbackSpeed),
+                shape = flowRowGroupShape(0, playbackRows),
+                onClick = { onNavigateToPage(PlayerSettingsPage.Speed) },
+            )
+        }
         FlowSwitchRow(
             title = "Videoyu döngüye al",
             leadingIcon = FlowGlyphs.Repeat,
             checked = playerState.isLooping,
-            shape = flowRowGroupShape(1, PLAYBACK_ROWS),
+            shape = flowRowGroupShape(if (playerState.showsSpeedControls) 1 else 0, playbackRows),
             onCheckedChange = onLoopToggle,
         )
 
@@ -84,7 +89,7 @@ internal fun PlayerSettingsMainPage(
             supportingText = "Konuşma aralarındaki sessizliği atlar",
             leadingIcon = FlowGlyphs.VolumeUp,
             checked = playerState.isSkipSilenceEnabled,
-            shape = flowRowGroupShape(2, PLAYBACK_ROWS),
+            shape = flowRowGroupShape(if (playerState.showsSpeedControls) 2 else 1, playbackRows),
             onCheckedChange = onSkipSilenceToggle,
         )
     }

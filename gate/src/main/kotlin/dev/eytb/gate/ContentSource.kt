@@ -34,9 +34,16 @@ data class ByteRange(val start: Long, val endInclusive: Long) {
  * `itag`, `mimeType`, `codecs`, `bitrate` ve bayt aralıkları manifest üretmek için şarttır;
  * `width/height/fps` video, `sampleRate/channels` ses için doldurulur.
  *
- * `initRange` ve `indexRange` **zorunludur**: bir `VideoStreams` nesnesi varsa oynatılabilir
- * demektir. Aralıkları olmayan bir akış DASH manifestine çevrilemez, yani sessizce
- * "oynatılamaz bir DTO" üretmek yerine kaynak hata fırlatır.
+ * **Bayt aralıkları canlı yayında `null`'dır** (ticket 37): segment tabanlı (OTF/DVR/HLS)
+ * akışlarda dosya tek parça değil, numaralı parçalardan oluşur; `init`/`index` diye bir şey
+ * yoktur. Aralıkların varlığı bu yüzden DTO'da **açıkça** taşınır ([hasByteRanges]) ve
+ * indirme hattı onu sorar. Aralığı olmayan bir akışı `SegmentBase`'li DASH manifestine
+ * çevirmek sessizce bozuk bir oynatma üretirdi, o yüzden `:data-extractor` bu durumda
+ * `SegmentTemplate` üreticisine (ya da HLS'e) gider.
+ *
+ * Tek parça (progressive) akışlarda aralıklar **zorunludur**: bir `VideoStreams` nesnesi
+ * varsa oynatılabilir demektir; aralıkları olmayan tek parça akış DASH manifestine
+ * çevrilemez, yani kaynak hata fırlatır (`DashManifests`).
  */
 data class StreamTrack(
     val url: String,
@@ -47,10 +54,18 @@ data class StreamTrack(
     val bitrate: Int,
     /** Extractordan gelen yaklaşık süre; `null` = bilinmiyor (manifest üreticisi videonun süresine düşer). */
     val durationMs: Long?,
-    /** `Initialization@range`: `moov`/`ftyp` başlatma segmenti. */
-    val initRange: ByteRange,
-    /** `SegmentBase@indexRange`: `sidx` kutusu. Segment sınırları buradan okunur. */
-    val indexRange: ByteRange,
+    /**
+     * `Initialization@range`: `moov`/`ftyp` başlatma segmenti.
+     *
+     * `null` = **tek parça değil** (canlı yayın / DVR / OTF): segment tabanlı akış.
+     */
+    val initRange: ByteRange?,
+    /**
+     * `SegmentBase@indexRange`: `sidx` kutusu. Segment sınırları buradan okunur.
+     *
+     * `null` = tek parça değil; bkz. [initRange].
+     */
+    val indexRange: ByteRange?,
     /** Ses akışları için `false`, video akışları için `true` (YouTube'da muxed akış yok). */
     val isVideoOnly: Boolean,
     val width: Int = 0,
@@ -58,7 +73,17 @@ data class StreamTrack(
     val fps: Int = 0,
     val sampleRate: Int = 0,
     val channels: Int = 0,
-)
+) {
+    /**
+     * Bu parça tek parça (bayt aralıklı) bir dosya mı?
+     *
+     * `false` = segment tabanlı akış (canlı yayın, DVR, OTF): **indirilemez** — indirme hattı
+     * `Range` istekleriyle çalışıyor (`:download/RangeDownloader`) ve numaralı parçaları tek
+     * dosyaya çevirmek bu ticket'ın işi değil. Oynatma yolu bunu sormaz: manifest/HLS zaten
+     * parça listesini taşıyor.
+     */
+    val hasByteRanges: Boolean get() = initRange != null && indexRange != null
+}
 
 /**
  * Bir **altyazı parçası** — oynatıcının videonun yanına eklediği metin izi.
@@ -198,7 +223,38 @@ data class VideoStreams(
     val videoOptions: List<VideoOption> = emptyList(),
     /** [videoOptions] içinden **seçilmiş** olanın kimliği; `null` = bilinmiyor. */
     val selectedVideoOption: String? = null,
+    /**
+     * **Canlı yayın mı** (ticket 37)? `false` = kayıt (VOD), DVR ya da bitmiş yayın.
+     *
+     * Ayrım ürün davranışını belirliyor ve GLOSSARY'deki tanıma birebir uyar:
+     * **canlı** → seek yok, hız yok, indirme yok, `CANLI` rozeti; **DVR** (yayın bittikten
+     * sonraki kayıt) → canlı değildir, seek ve indirme normal kurallara döner.
+     *
+     * Yalnız bir **kimlik** taşır; adres değil. Adres gibi davranmaması bilinçli: bu bayrak
+     * kapıdan geçmiş bir [VideoStreams] içinde doğuyor, dolayısıyla kararı vermiyor,
+     * kararın sonucunu anlatıyor.
+     */
+    val isLive: Boolean = false,
+    /**
+     * Canlı yayının **HLS** manifesti (`StreamInfo.getHlsUrl()`), varsa.
+     *
+     * Neden DASH değil: ölçüldü (ticket 37, 2026-12-13) — extractor'ın iki DASH üreticisi de
+     * yayının **ilk** parçasını (`sq=0`) istiyor; saatlerdir açık bir canlı yayında o parça
+     * artık sunulmuyor (HTTP 404) ve üretici manifest üretemiyor. HLS manifestini ise
+     * YouTube doğrudan veriyor ve Media3 onu **canlı** olarak (kayan pencere, canlı uçtan
+     * devam) oynatıyor. Yani canlı yayında kullanılan yol, extractor'ın verdiği manifesttir —
+     * elle canlı altyapı yok.
+     *
+     * `null` = kaynak HLS sunmadı (canlı olmayan her şey, ve HLS'siz canlı).
+     */
+    val liveHlsUrl: String? = null,
 ) {
+    /**
+     * İndirme sunulabilir mi? Canlı yayın **hayır** (ticket 37): numaralı parça akışıdır ve
+     * düğme sunulup hata vermek yasak. DVR/OTF gibi segment tabanlı kayıtlar da hayır —
+     * indirme hattı `Range` ile tek dosya indiriyor.
+     */
+    val downloadable: Boolean get() = !isLive && audio.hasByteRanges && video.hasByteRanges
     /**
      * Eski düz alanlar korunur: `:gate`'in dışındaki kod ve testler adresleri böyle okuyor.
      * Türetilmiş özellik oldukları için `audio`/`video` ile asla çelişemezler.
@@ -238,6 +294,16 @@ data class VideoSummary(
      * Alan sona `null` varsayılanıyla eklendi: mevcut çağrı yerleri kırılmaz.
      */
     val uploadedAt: Instant? = null,
+    /**
+     * **Canlı yayın mı** (ticket 37)? Yalnızca satırda `CANLI` rozeti çizmek ve canlı bir
+     * satıra **indirme eylemi sunmamak** için. Oynatma kararı bu bayrağa dayanmaz: o karar
+     * oynatma anında [VideoStreams.isLive]'a ve kapıya bakar (ADR-0001).
+     *
+     * Varsayılanı `false` bilinçli: bayrağı taşımayan kaynaklar (yerel indeks satırları,
+     * testler) "canlı değil"e düşer, yani dar bir varsayılan. Ters varsayılan, canlı olmayan
+     * her videoyu rozetli gösterirdi.
+     */
+    val isLive: Boolean = false,
 )
 
 /** Kanal künyesi; **ebeveyn modu**'nda kanal eklerken kullanılır. */
@@ -312,6 +378,18 @@ interface ContentSource {
 
     /** Bir videoyla ilgili videolar. */
     fun related(video: VideoId): List<VideoSummary>
+
+    /**
+     * Kanalın **şu an canlı** yayınları (ticket 37, "Canlı" sekmesi).
+     *
+     * Yalnız gerçekten canlı olanlar döner: "yayın planlandı" (upcoming) satırları buraya
+     * **girmez** — açıldığında oynatılabilir bir akış yok ve listede göstermek "yayın var"
+     * demek olurdu. Allowlist dışı kanal için kaynak **hiç çağrılmaz** ([GatedContentSource]).
+     *
+     * Varsayılan boş liste: kaynak canlı sekmesini desteklemiyorsa yüzey "canlı yayın yok"
+     * der; uydurma satır üretmez.
+     */
+    fun channelLive(channel: ChannelId): List<VideoSummary> = emptyList()
 
     /**
      * Kanalın **kendi** oynatma listeleri (ticket 36, "Oynatma listeleri" sekmesi).

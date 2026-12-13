@@ -147,4 +147,63 @@ class PlayerSeekPolicyTest {
         assertFalse(PlayerSeekPolicy.seekable(C.TIME_UNSET))
         assertTrue(PlayerSeekPolicy.seekable(1))
     }
+
+    // ------------------------------------------------------------ canlı yayın (ticket 37)
+
+    @Test
+    fun `canli yayinda seek yutulur`() {
+        // GLOSSARY: canlı yayında seek **yok**. Yutulmak yetmiyor: şerit de çizilmiyor
+        // (`seekable` = false) — çalışmayan bir kontrol "bozuk" okunur.
+        assertEquals(
+            SeekTarget.Ignore,
+            PlayerSeekPolicy.seekTarget(requestedMs = 60_000, durationMs = duration, isLive = true),
+        )
+        // "-10 sn" ve "0" da yutulur: canlıda hiçbir mutlak konum istenemez.
+        assertEquals(
+            SeekTarget.Ignore,
+            PlayerSeekPolicy.seekTarget(requestedMs = 0, durationMs = duration, isLive = true),
+        )
+        assertEquals(
+            SeekTarget.Ignore,
+            PlayerSeekPolicy.seekTarget(
+                requestedMs = duration / 2,
+                durationMs = duration,
+                isLive = true,
+            ),
+        )
+    }
+
+    @Test
+    fun `canli yayinda serit cizilmez`() {
+        // Pencerenin süresi bilinse bile (HLS 1 saatlik DVR penceresi verir) şerit yok.
+        assertFalse(PlayerSeekPolicy.seekable(duration, isLive = true))
+        assertFalse(PlayerSeekPolicy.seekable(0, isLive = true))
+    }
+
+    @Test
+    fun `canli ucun toleransi disinda gerideyim`() {
+        // 15 sn'nin altı normal yayın gecikmesi: düğme çizilmez.
+        assertFalse(PlayerSeekPolicy.isBehindLiveEdge(C.TIME_UNSET))
+        assertFalse(PlayerSeekPolicy.isBehindLiveEdge(0))
+        assertFalse(PlayerSeekPolicy.isBehindLiveEdge(PlayerSeekPolicy.LIVE_EDGE_TOLERANCE_MS))
+        assertTrue(PlayerSeekPolicy.isBehindLiveEdge(PlayerSeekPolicy.LIVE_EDGE_TOLERANCE_MS + 1))
+        assertTrue(PlayerSeekPolicy.isBehindLiveEdge(120_000))
+    }
+
+    @Test
+    fun `canliya don dugmesi yalnizca canli ve gerideyken cizilir`() {
+        // Canlı değilken gecikme anlamsız: düğme yok.
+        assertFalse(PlayerSeekPolicy.showsReturnToLive(isLive = false, liveOffsetMs = 120_000))
+        // Canlı ama uçta: düğme yok (her zaman görünen düğme, bozuk bir şey varmış gibi durur).
+        assertFalse(PlayerSeekPolicy.showsReturnToLive(isLive = true, liveOffsetMs = 2_000))
+        // Canlı ve geride: düğme var.
+        assertTrue(PlayerSeekPolicy.showsReturnToLive(isLive = true, liveOffsetMs = 60_000))
+    }
+
+    @Test
+    fun `kayitli videoda seek kurallari degismez`() {
+        // Regresyon kilidi: canlı bayrağının varsayılanı `false`, yani eski davranış.
+        assertEquals(SeekTarget.Position(60_000), PlayerSeekPolicy.seekTarget(60_000, duration))
+        assertTrue(PlayerSeekPolicy.seekable(duration))
+    }
 }

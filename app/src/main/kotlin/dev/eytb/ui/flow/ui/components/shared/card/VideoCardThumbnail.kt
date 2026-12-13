@@ -49,6 +49,13 @@ private val BadgePadding = 8.dp
 private const val THUMBNAIL_ASPECT = 16f / 9f
 
 /**
+ * Canlı yayın rozeti — **tek metin**, tek yerde. Kart, oynatıcı ve kanal sekmesi aynı
+ * kelimeyi yazıyor; üç ayrı yazım ("CANLI", "Canlı", "LIVE") aynı durumu üç farklı şey
+ * gibi gösterirdi.
+ */
+internal const val LIVE_BADGE_TEXT = "CANLI"
+
+/**
  * A card's thumbnail: the 16:9 still, the duration badge and the watch-progress bar.
  *
  * The image is decorative because the card's title already names the video.
@@ -72,6 +79,14 @@ internal fun VideoCardThumbnail(
     modifier: Modifier = Modifier,
     width: Dp? = null,
     cornerRadius: Dp = 16.dp,
+    /**
+     * **Canlı yayın** (ticket 37): süre rozetinin yerine `CANLI` yazılır.
+     *
+     * Neden süre yazılmıyor: canlı yayında süre diye bir şey yok — extractor `-1` ya da `0`
+     * döndürüyor, ikisini de "0:00" diye çizmek yalan olurdu (GLOSSARY: canlı yayında
+     * süre yerine `CANLI` rozeti).
+     */
+    isLive: Boolean = false,
 ) {
     val shape = RoundedCornerShape(cornerRadius)
     // Kalite **burada** uygulanıyor: kart thumbnail'ı çizen tek yer burası (`MediaRow`,
@@ -101,7 +116,7 @@ internal fun VideoCardThumbnail(
         )
 
         MediaTextBadge(
-            text = formatDuration(durationSeconds),
+            text = if (isLive) LIVE_BADGE_TEXT else formatDuration(durationSeconds),
             modifier = Modifier.padding(BadgePadding).align(Alignment.BottomEnd),
         )
 

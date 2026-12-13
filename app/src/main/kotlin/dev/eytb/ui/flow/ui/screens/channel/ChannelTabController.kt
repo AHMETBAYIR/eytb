@@ -55,6 +55,8 @@ internal data class ChannelTabState(
     /** Sonraki sayfa imleci; `null` = listenin sonu ya da henüz yüklenmedi. */
     val cursor: UploadsCursor? = null,
     val playlists: List<ChannelPlaylist> = emptyList(),
+    /** **Canlı** sekmesi (ticket 37): yalnız şu an yayında olanlar. */
+    val live: List<VideoSummary> = emptyList(),
     val about: ChannelDetails? = null,
     val isLoading: Boolean = false,
     val isLoadingMore: Boolean = false,
@@ -156,9 +158,10 @@ internal class ChannelTabController(
                 ChannelTabState(videos = page.items, cursor = page.next, loaded = true)
             }
 
-            // **Canlı** (ticket 37). O gelene kadar dürüst boş durum: uydurma "yayın yok"
-            // demiyoruz, "gösterilmiyor" diyoruz — sekme kabuğu burada hazır.
-            ChannelScreenTab.Live -> ChannelTabState(loaded = true)
+            // **Canlı** (ticket 37): yalnız gerçekten canlı olanlar. Boş liste "şu an yayın
+            // yok" demek — uydurma satır yok; "gösterilmiyor" gibi bir yalan da yok.
+            ChannelScreenTab.Live ->
+                ChannelTabState(live = content.channelLive(channel), loaded = true)
 
             ChannelScreenTab.Playlists ->
                 ChannelTabState(playlists = content.channelPlaylists(channel), loaded = true)

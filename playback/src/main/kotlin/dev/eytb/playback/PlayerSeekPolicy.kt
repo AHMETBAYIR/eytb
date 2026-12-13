@@ -1,5 +1,6 @@
 package dev.eytb.playback
 
+import androidx.media3.common.C
 import androidx.media3.common.Player
 
 /** Oynat/duraklat düğmesinin kararı. */
@@ -27,9 +28,9 @@ sealed interface PlayAction {
 sealed interface SeekTarget {
 
     /**
-     * **Yutuldu.** Süre bilinmiyor (canlı/tampon/`C.TIME_UNSET`): isteği uygulamak,
-     * `coerceIn(0, 0)` yüzünden videoyu **başa sarardı** — kullanıcının istediği şeyin
-     * tersi. Jest yok sayılır; şerit belirsiz (indeterminate) çizilir.
+     * **Yutuldu.** Süre bilinmiyor (canlı/tampon/`C.TIME_UNSET`) ya da içerik **canlı**:
+     * isteği uygulamak, `coerceIn(0, 0)` yüzünden videoyu **başa sarardı** — kullanıcının
+     * istediği şeyin tersi. Jest yok sayılır; şerit belirsiz (indeterminate) çizilir.
      */
     data object Ignore : SeekTarget
 
@@ -53,6 +54,18 @@ sealed interface SeekTarget {
  * - `targetMs.coerceIn(0L, durationMs)` süre bilinmiyorken (`0`) hedefi **0**'a çekiyor:
  *   şeride dokunmak videoyu başa sarıyordu.
  *
+ * ## Canlı yayın (ticket 37)
+ *
+ * GLOSSARY: canlı yayında **seek yok**, hız yok, indirme yok, `CANLI` rozeti; geriden
+ * izleniyorsa "**canlıya dön**" en güncel ana atlar. Politika burada, çünkü karar tek
+ * yerde olmalı: hem şerit (görünürlük), hem ±10 sn düğmeleri, hem sürükleme jesti, hem
+ * çift dokunma aynı soruyu soruyor.
+ *
+ * **Canlıda seek neden yasak:** canlı bir pencerede konum "kaydedilmiş bir nokta" değil,
+ * canlı ucun gerisindeki bir gecikmedir. Kaydırma, çocuğun gördüğü şeyi (yayının şu anki
+ * anını) habersizce değiştirir; ürün kararı bunun yerine tek ve açık bir eylem veriyor:
+ * "Canlıya dön". `Ignore` dönmek, "yut ve hiçbir şey yapma" demek — sessiz sıçrama yok.
+ *
  * ## Upstream
  *
  * - bitiş: Flow `EnhancedPlayerManager.kt:1064` (`playbackState == STATE_ENDED`),
@@ -63,6 +76,14 @@ sealed interface SeekTarget {
  * çalışıyor, oran da süre olmadan tanımsız; üstelik süre bilinmiyorken oynatıcı tamponda).
  */
 object PlayerSeekPolicy {
+
+    /**
+     * Canlı yayında "gerideyim" sayılan gecikme. Altında kalan gecikme normal yayın
+     * gecikmesidir (HLS parça süresi + tampon) ve "Canlıya dön" düğmesi **görünmez** —
+     * her zaman görünen bir düğme, 2 saniye geride olan çocuğa bozuk bir şey varmış gibi
+     * görünürdü.
+     */
+    const val LIVE_EDGE_TOLERANCE_MS: Long = 15_000L
 
     /**
      * Video **bitti** mi?
@@ -102,15 +123,45 @@ object PlayerSeekPolicy {
      *
      * @param requestedMs istenen konum (negatif olabilir: "-10 sn" başlangıca yakın).
      * @param durationMs `Player.duration`; `<= 0` (ya da `C.TIME_UNSET`) = **bilinmiyor**.
+     * @param isLive içerik **canlı yayın** mı? `true` ise istek her zaman yutulur — canlıda
+     *   kaydırma yok, tek eylem "Canlıya dön" ([liveEdgeTarget] / `seekToDefaultPosition`).
      */
-    fun seekTarget(requestedMs: Long, durationMs: Long): SeekTarget {
+    fun seekTarget(requestedMs: Long, durationMs: Long, isLive: Boolean = false): SeekTarget {
+        if (isLive) return SeekTarget.Ignore
         if (durationMs <= 0L) return SeekTarget.Ignore
         if (requestedMs <= 0L) return SeekTarget.Position(0L)
         return SeekTarget.Position(requestedMs.coerceAtMost(durationMs))
     }
 
-    /** Şerit sürüklenebilir mi? `false` → belirsiz (indeterminate) çizilir. */
-    fun seekable(durationMs: Long): Boolean = durationMs > 0L
+    /**
+     * Şerit **çizilir mi**? `false` → canlı yayında şerit **hiç gösterilmez** (görünür ama
+     * ölü bir şerit, "çalışmıyor" diye okunur; ticket 37: "scrubber gizli").
+     *
+     * Kayıtta süre bilinmiyorsa şerit belirsiz (indeterminate) çizilir — orada gizlemek
+     * değil, "ölçemedim" demek doğru; hazırlanma bitince şerit gerçek olur.
+     */
+    fun seekable(durationMs: Long, isLive: Boolean = false): Boolean = !isLive && durationMs > 0L
+
+    /**
+     * **Geride miyim?** — "Canlıya dön" düğmesinin tek koşulu.
+     *
+     * @param liveOffsetMs `Player.getCurrentLiveOffset()`: canlı uç ile oynatılan konum
+     *   arasındaki gecikme. `C.TIME_UNSET` = canlı değil (düğme çizilmez).
+     */
+    fun isBehindLiveEdge(liveOffsetMs: Long): Boolean =
+        liveOffsetMs != C.TIME_UNSET && liveOffsetMs > LIVE_EDGE_TOLERANCE_MS
+
+    /**
+     * **"Canlıya dön" düğmesi çizilir mi?** Tek karar noktası: canlı **ve** canlı uçtan
+     * [LIVE_EDGE_TOLERANCE_MS]'den fazla geride.
+     *
+     * Düğmenin **eylemi** Media3'ün kendi canlı motoruna bırakılıyor
+     * (`Player.seekToDefaultPosition()` → canlı uç). Bizim hesapladığımız bir milisaniye
+     * iki saniye sonra bayat olurdu; pencere kayıyor, hedefi oynatıcı biliyor. Burada
+     * yalnız "yapılacak iş var mı" sorusu var, o yüzden JVM'de test edilebiliyor.
+     */
+    fun showsReturnToLive(isLive: Boolean, liveOffsetMs: Long): Boolean =
+        isLive && isBehindLiveEdge(liveOffsetMs)
 
     /**
      * Şerit oranı; süre bilinmiyorsa `null` = **belirsiz**.

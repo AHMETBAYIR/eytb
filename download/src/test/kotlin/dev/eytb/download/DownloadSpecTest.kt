@@ -6,6 +6,7 @@ import dev.eytb.gate.VideoStreams
 import dev.eytb.policy.ChannelId
 import dev.eytb.policy.VideoId
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -40,7 +41,11 @@ class DownloadSpecTest {
         height = if (isVideo) height else 0,
     )
 
-    private fun streams(video: StreamTrack = track(), audio: StreamTrack = track(isVideo = false, mime = DownloadSpec.MP4_AUDIO)) =
+    private fun streams(
+        video: StreamTrack = track(),
+        audio: StreamTrack = track(isVideo = false, mime = DownloadSpec.MP4_AUDIO),
+        isLive: Boolean = false,
+    ) =
         VideoStreams(
             videoId = VideoId("vid1"),
             channelId = ChannelId("kanal-1"),
@@ -50,6 +55,7 @@ class DownloadSpecTest {
             video = video,
             audioDashManifest = "<MPD/>",
             videoDashManifest = "<MPD/>",
+            isLive = isLive,
         )
 
     @Test
@@ -113,5 +119,36 @@ class DownloadSpecTest {
         assertEquals(ByteRange(0, 738), video.initRange)
         assertEquals("https://media.example/a", audio.url)
         assertEquals(TrackKind.AUDIO, audio.kind)
+    }
+
+    // ------------------------------------------------- canlı yayın (ticket 37)
+
+    @Test
+    fun `canli yayin indirilemez`() {
+        // Arayüzde düğme **hiç** sunulmuyor; bu ikinci savunma. Canlı akış numaralı
+        // parçalardan oluşuyor, indirme hattı `Range` ile tek dosya indiriyor.
+        val error = assertThrows(IllegalArgumentException::class.java) {
+            DownloadSpec.from(streams(isLive = true))
+        }
+
+        assertTrue(error.message!!.contains("canlı yayın indirilemez"), error.message!!)
+    }
+
+    @Test
+    fun `segment tabanli kayit indirilemez`() {
+        // DVR/OTF: canlı değil ama bayt aralığı yok (`initRange`/`indexRange` null).
+        val segmentTrack = track().copy(initRange = null, indexRange = null)
+        val error = assertThrows(IllegalArgumentException::class.java) {
+            DownloadSpec.from(streams(video = segmentTrack))
+        }
+
+        assertTrue(error.message!!.contains("segment tabanlı akış"), error.message!!)
+    }
+
+    @Test
+    fun `canli yayin indirilebilir gorunmez`() {
+        // Tek karar noktası: `downloadable` — arayüz düğmeyi buna bakarak çiziyor.
+        assertFalse(streams(isLive = true).downloadable)
+        assertTrue(streams().downloadable)
     }
 }

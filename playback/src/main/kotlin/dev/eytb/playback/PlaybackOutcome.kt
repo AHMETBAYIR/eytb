@@ -43,6 +43,14 @@ enum class SourcePath {
 
     /** İki `ProgressiveMediaSource` + `MergingMediaSource` (DASH kurulamazsa yedek). */
     PROGRESSIVE_MERGED,
+
+    /**
+     * **Canlı yayın**: extractor'ın HLS manifesti → `HlsMediaSource` (ticket 37).
+     *
+     * Ayrı bir değer olması kanıt için: cihaz logunda hangi yolun kurulduğu görünüyor ve
+     * "canlı gerçekten HLS'ten mi oynadı" sorusu tahminle değil logla cevaplanıyor.
+     */
+    HLS_LIVE,
 }
 
 /**

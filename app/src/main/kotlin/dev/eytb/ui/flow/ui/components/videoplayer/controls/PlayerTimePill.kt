@@ -27,10 +27,14 @@ import dev.eytb.ui.flow.ui.theme.PlayerScrimContent
 import dev.eytb.ui.flow.ui.theme.PlayerScrimContentSecondary
 
 /*
- * Özellik çıkarımı: canlı yayın (nabız atan LIVE noktası, `LiveEdgePolicy`, "yayının gerisinde"
- * metni) çıkarıldı — v1'de canlı yok. Kalan, Flow'un **dokununca geçen ↔ kalan döner** hapı
+ * Özellik çıkarımı: Flow'un **dokununca geçen ↔ kalan döner** hapı
  * (`PlayerBottomBar.kt:167-178`): geçen süre vurgulu beyaz, toplam süre %70 beyaz, ayraç `" / "`.
  * Tasarım token'ı gereği yazı `labelSmall` (**11 sp**), Flow'un `labelMedium`'ı değil.
+ *
+ * Ticket 37 (canlı yayın): sürenin yerine **`CANLI` rozeti**. Flow'un nabız atan noktası
+ * (`LiveEdgePolicy`, "yayının gerisinde" metni) kopyalanmadı: animasyonlu nokta her karede
+ * çizim demek ve 6–15 yaş kitlesi için ek bilgi taşımıyor. Geride olma bilgisi ayrı ve
+ * **eylemli** bir düğmeyle veriliyor ("Canlıya dön", `PlayerBottomBar`).
  */
 
 /**
@@ -45,6 +49,14 @@ fun PlayerTimePill(
     positionProvider: () -> Long,
     duration: Long,
     showRemainingTime: Boolean,
+    /**
+     * **Canlı yayın** (ticket 37). `true` ise hap süre yerine tek kelime yazar: `CANLI`.
+     *
+     * Neden süre de gösterilmiyor: canlıda "12:31 / 1:00:00" yazmak, pencerenin kalanını
+     * *içeriğin* süresi gibi gösterir; oysa o sayı kaydırılabilir pencere uzunluğu, video
+     * süresi değil. Çocuğa anlatılacak tek şey "bu bir canlı yayın" — rozet o.
+     */
+    isLive: Boolean = false,
     onClick: (() -> Unit)?,
     modifier: Modifier = Modifier,
     containerColor: Color = PlayerScrimAffordance,
@@ -56,7 +68,24 @@ fun PlayerTimePill(
         derivedStateOf { (duration - positionProvider()).coerceAtLeast(0L) / 1000L }
     }
 
-    val content: @Composable () -> Unit = {
+    val content: @Composable () -> Unit = content@{
+        if (isLive) {
+            Row(
+                modifier =
+                    Modifier
+                        .wrapContentWidth()
+                        .padding(horizontal = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "CANLI",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = PlayerScrimContent,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+            return@content
+        }
         Row(
             modifier =
                 Modifier

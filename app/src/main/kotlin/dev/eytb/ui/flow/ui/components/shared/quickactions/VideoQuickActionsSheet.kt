@@ -87,12 +87,21 @@ fun VideoQuickActionsBottomSheet(
 
         VideoPrimaryActions(
             isDownloaded = isDownloaded,
-            onDownload = {
-                if (!isDownloaded) {
-                    state.requestDownload(video)
-                    close()
-                }
-            },
+            // **Canlı yayında indirme eylemi yok** (ticket 37). Düğmeyi sunup hata vermek
+            // yasak: canlı yayın numaralı parçalardan oluşuyor, indirme hattı `Range` ile tek
+            // dosya indiriyor ve `DownloadSpec.from` bunu reddediyor. Satırı **hiç**
+            // çizmiyoruz — `null` = olmayan düğmenin eylemi de yok.
+            onDownload =
+                if (video.isLive) {
+                    null
+                } else {
+                    {
+                        if (!isDownloaded) {
+                            state.requestDownload(video)
+                            close()
+                        }
+                    }
+                },
             onOpenChannel =
                 onOpenChannel?.let {
                     {
@@ -135,18 +144,24 @@ fun VideoQuickActionsBottomSheet(
 @Composable
 private fun VideoPrimaryActions(
     isDownloaded: Boolean,
-    onDownload: () -> Unit,
+    /**
+     * `null` = **indirme sunulmuyor** (canlı yayın, ticket 37). Düğme çizilmiyor; "sunup
+     * hata vermek" yasak olduğu için pasif/devre dışı bir düğme de doğru cevap değil.
+     */
+    onDownload: (() -> Unit)?,
     onOpenChannel: (() -> Unit)?,
 ) {
     QuickActionsPrimaryGroup(
         listOfNotNull(
-            QuickPrimaryAction(
-                icon = FlowGlyphs.Download,
-                checkedIcon = FlowGlyphs.DownloadDone,
-                label = if (isDownloaded) "İndirildi" else "İndir",
-                checked = isDownloaded,
-                onClick = onDownload,
-            ),
+            onDownload?.let { download ->
+                QuickPrimaryAction(
+                    icon = FlowGlyphs.Download,
+                    checkedIcon = FlowGlyphs.DownloadDone,
+                    label = if (isDownloaded) "İndirildi" else "İndir",
+                    checked = isDownloaded,
+                    onClick = download,
+                )
+            },
             onOpenChannel?.let { open ->
                 QuickPrimaryAction(
                     icon = FlowGlyphs.Person,

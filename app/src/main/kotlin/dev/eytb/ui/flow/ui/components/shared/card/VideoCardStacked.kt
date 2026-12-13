@@ -89,6 +89,8 @@ internal fun VideoCardStacked(
             modifier = Modifier.fillMaxWidth(),
             // Yoğun kartta `shapes.medium` (12 dp), listede `shapes.large` (16 dp).
             cornerRadius = if (dense) 12.dp else 16.dp,
+            // Canlı yayında süre yerine `CANLI` rozeti (ticket 37).
+            isLive = video.isLive,
         )
 
         Column(

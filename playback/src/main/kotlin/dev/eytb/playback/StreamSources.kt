@@ -6,6 +6,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
 import androidx.media3.exoplayer.dash.DashMediaSource
 import androidx.media3.exoplayer.dash.manifest.DashManifestParser
+import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.source.MergingMediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
@@ -58,14 +59,27 @@ import java.io.ByteArrayInputStream
  * `ProgressiveMediaSource` aynı şekilde merge edilir ve hangi yolun kullanıldığı
  * loglanır. YouTube progressive GET'leri kısıyor (ticket-07 §1.2/b), yani bu yol
  * *çalışabilir ama yavaş*; birincil yol değil, teşhis yedeği.
+ *
+ * ## Canlı yayın (ticket 37)
+ *
+ * Canlıda yol **tek**: extractor'ın verdiği HLS manifesti (`VideoStreams.liveHlsUrl`) →
+ * `HlsMediaSource`. Neden DASH değil, ölçülmüş gerekçe `:data-extractor/StreamRouting`
+ * KDoc'unda (canlı yayında `sq=0` artık sunulmuyor; DASH üreticileri manifest üretemiyor).
+ * Media3 HLS'i **canlı** oynatıyor: kayan pencere, canlı uçtan devam, manifesti kendi
+ * yeniliyor. Bu yüzden canlıda progressive yedeği **yoktur** (tek parça dosya yok, `url`
+ * `sq=0`'sız taban adres) — DASH kurulamazsa hata anlamlı bir sonuca dönüşür, sessiz
+ * "yavaş yol"a düşülmez.
  */
 @UnstableApi
 internal class StreamSources(private val dataSourceFactory: DataSource.Factory) {
 
     class Built(val source: MediaSource, val path: SourcePath)
 
-    /** Önce DASH, olmazsa progressive. Asla `null`, asla yarım kaynak. */
+    /** Önce DASH, olmazsa progressive. Canlıda **yalnız HLS**. Asla `null`, asla yarım kaynak. */
     fun build(streams: VideoStreams, mediaItem: MediaItem): Built {
+        // Canlı yayın: tek manifest (HLS), yedek yol yok (yukarıdaki KDoc).
+        if (streams.isLive) return Built(hls(streams, mediaItem), SourcePath.HLS_LIVE)
+
         // Altyazı **her iki** yolda da aynı şekilde eklenir: video/ses birleşiminin üstüne
         // bir çocuk daha (`SubtitleSources`). Kurulamazsa altyazısız devam eder — bir metin
         // izi yüzünden video açılmamalı.
@@ -79,6 +93,22 @@ internal class StreamSources(private val dataSourceFactory: DataSource.Factory) 
         }
 
         return Built(SubtitleSources.merge(base, streams.subtitles, dataSourceFactory), path)
+    }
+
+    /**
+     * **Canlı yayın** kaynağı: extractor'ın HLS manifesti (ticket 37).
+     *
+     * Manifest adresi `:data-extractor`'dan, kapıdan geçmiş [VideoStreams] içinde geliyor;
+     * burada üretilen bir adres yok (ADR-0001). Altyazı canlıda da eklenir: HLS'in kendi
+     * metin izleri yok, ayrı `timedtext` parçaları var.
+     */
+    private fun hls(streams: VideoStreams, mediaItem: MediaItem): MediaSource {
+        val url = checkNotNull(streams.liveHlsUrl?.takeIf { it.isNotBlank() }) {
+            "${streams.videoId.value}: canlı yayın ama HLS manifesti yok"
+        }
+        val base = HlsMediaSource.Factory(dataSourceFactory)
+            .createMediaSource(mediaItem.buildUpon().setUri(Uri.parse(url)).build())
+        return SubtitleSources.merge(base, streams.subtitles, dataSourceFactory)
     }
 
     private fun dash(streams: VideoStreams, mediaItem: MediaItem): MediaSource {

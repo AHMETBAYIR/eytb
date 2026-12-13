@@ -1,0 +1,22 @@
+# Ticket 37 ölçümü — gerçek YouTube yanıtlarından okunan akış türleri (2026-12-13).
+#
+# Kaynak: `StreamInfo.getStreamType()` + `VideoStream.getDeliveryMethod()` (extractor
+# v0.27.1). Sütunlar: kanal | videoId | streamType | teslim | beklenen üretici
+#
+# Ölçülen ayrıntılar (aynı gün, aynı kanallar):
+# - Canlı yayında `&sq=0` isteği HTTP 404 döndü; canlı ucun yakınındaki `sq` değerleri 200.
+#   Yani `YoutubeOtfDashManifestCreator` ve `YoutubePostLiveStreamDvrDashManifestCreator`
+#   (ikisi de `sq=0` ister) çalışan bir yayında manifest üretemiyor.
+# - Canlı yayında `X-Head-Seqnum` / `X-Head-Time-Millis` başlıkları geliyor ve HLS manifesti
+#   (`hls_variant`, 3600 s'lik pencere) 200 dönüyor → canlı yol HLS.
+# - `POST_LIVE_STREAM` (yeni bitmiş yayın DVR'ı) o gün hiçbir kanalda yakalanamadı; satırı
+#   yok. Tablo testi o dalı upstream kodundan kilitliyor.
+#
+UCoMdktPbSTixAyNGwb-UYkQ	53SxFKpbKDE	LIVE_STREAM	DASH	HLS
+UCknLrEdhRCp1aegoMqRaCZg	LuKwFajn37U	LIVE_STREAM	DASH	HLS
+UCBgTP2LOFVPmq15W-RH-WXA	wQyRme4Sans	LIVE_STREAM	DASH	HLS
+UC9TDTjbOjFB9jADmPhSAPsw	pqq5c6k70kk	LIVE_STREAM	DASH	HLS
+UCNye-wNBqNL5ZzHSJj3l8Bg	gCNeDWCI0vo	LIVE_STREAM	DASH	HLS
+UCknLrEdhRCp1aegoMqRaCZg	xE8-Icf8H0k	VIDEO_STREAM	PROGRESSIVE	PROGRESSIVE
+UCNye-wNBqNL5ZzHSJj3l8Bg	V-G8aj3CnCk	VIDEO_STREAM	PROGRESSIVE	PROGRESSIVE
+UCsXVk37bltHxD1rDPwtNM8Q	fEjvSbI_PT4	VIDEO_STREAM	PROGRESSIVE	PROGRESSIVE

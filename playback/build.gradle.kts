@@ -51,6 +51,10 @@ dependencies {
 
     implementation(libs.androidx.media3.exoplayer)
     implementation(libs.androidx.media3.exoplayer.dash)
+    // Canlı yayın (ticket 37): extractor canlı için HLS manifesti veriyor; DASH üreticileri
+    // çalışan yayında `sq=0` bulamıyor (ölçüm: `:data-extractor/StreamRouting`). HLS modülü
+    // Apache-2.0 ve media3'ün parçası — kapalı kaynak Cast SDK'sıyla ilgisi yok.
+    implementation(libs.androidx.media3.exoplayer.hls)
     implementation(libs.androidx.media3.session)
 
     testImplementation(platform(libs.junit.bom))

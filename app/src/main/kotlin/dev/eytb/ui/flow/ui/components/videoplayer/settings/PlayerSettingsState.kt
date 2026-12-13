@@ -71,6 +71,14 @@ data class PlayerSettingsState(
     val isLooping: Boolean = false,
     /** Sessiz kısımları atla — ExoPlayer'ın `skipSilenceEnabled` özelliği (Flow `AudioFeaturesManager`). */
     val isSkipSilenceEnabled: Boolean = false,
+    /**
+     * **Canlı yayın** (ticket 37). Ayarlar sayfasının tek girdisi: hız kontrolü.
+     *
+     * GLOSSARY: canlı yayında **hız yok**. Hız satırı "1×" gösterip basınca boş bir sayfa
+     * açsaydı, olmayan bir özelliği vaat eden bir yüzey olurdu; bu yüzden satır **hiç
+     * çizilmiyor** (`showsSpeedControls`).
+     */
+    val isLive: Boolean = false,
 ) {
     /**
      * CC düğmesi ve "Açıklamalı Altyazılar" bölümü **tek** kurala bakar: metin izi yoksa
@@ -79,6 +87,14 @@ data class PlayerSettingsState(
      * açılabilir bir sayfa vaat ediyordu).
      */
     val showsSubtitleControls: Boolean get() = availableSubtitles.isNotEmpty()
+
+    /**
+     * Hız satırı görünür mü? Canlı yayında **hayır** (ticket 37).
+     *
+     * Tek kural, iki yüzey: ayarlar satırı ve alt bardaki hız hapı aynı bayrağa bakıyor.
+     * Ayrı ayrı karar verilseydi biri "1×" gösterirken diğeri susardı.
+     */
+    val showsSpeedControls: Boolean get() = !isLive
 
     companion object {
         /**
@@ -97,6 +113,8 @@ data class PlayerSettingsState(
             videoOptions: List<VideoOption> = emptyList(),
             /** Bu liste içinden **şu an seçili** olanın kimliği. */
             selectedVideoOption: String? = null,
+            /** **Canlı yayın** (ticket 37): hız satırı çizilmez. */
+            isLive: Boolean = false,
         ): PlayerSettingsState {
             val videoFormats = tracks.formatsOf(C_TRACK_TYPE_VIDEO)
             val selectedVideo = videoFormats.firstOrNull { it.second }
@@ -157,6 +175,7 @@ data class PlayerSettingsState(
                     },
                 selectedSubtitleIndex = textFormats.indexOfFirst { it.second }.takeIf { it >= 0 },
                 playbackSpeed = playbackSpeed,
+                isLive = isLive,
                 isLooping = isLooping,
             isSkipSilenceEnabled = isSkipSilenceEnabled,
             )

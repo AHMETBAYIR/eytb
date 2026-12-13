@@ -81,6 +81,14 @@ fun PlayerTransportControls(
     actions: PlayerControlActions,
     modifier: Modifier = Modifier,
     isLayerVisible: () -> Boolean = { true },
+    /**
+     * **Canlı yayın** (ticket 37): ±10 sn düğmeleri **çizilmez**.
+     *
+     * Gizlemek değil, olmamak: canlıda geri sarmak diye bir eylem yok (geçmiş pencereye
+     * atlama "Canlıya dön"ün tersi bir niyet) ve ileri sarmak canlı uçtan ileri gidemez.
+     * Basıldığında hiçbir şey yapmayan bir düğme, bozuk bir düğmedir.
+     */
+    isLive: Boolean = false,
 ) {
     val showIndicator = showBufferingSpinner && isLayerVisible()
     val haptics = LocalHapticFeedback.current
@@ -105,14 +113,16 @@ fun PlayerTransportControls(
                         scaleY = scale
                     },
         ) {
-            SkipSecondsButton(
-                seconds = 10,
-                forward = false,
-                onClick = {
-                    haptics.performHapticFeedback(HapticFeedbackType.ContextClick)
-                    actions.onSkipBack()
-                },
-            )
+            if (!isLive) {
+                SkipSecondsButton(
+                    seconds = 10,
+                    forward = false,
+                    onClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.ContextClick)
+                        actions.onSkipBack()
+                    },
+                )
+            }
 
             val interaction = remember { MutableInteractionSource() }
             Box(
@@ -160,14 +170,16 @@ fun PlayerTransportControls(
                 }
             }
 
-            SkipSecondsButton(
-                seconds = 10,
-                forward = true,
-                onClick = {
-                    haptics.performHapticFeedback(HapticFeedbackType.ContextClick)
-                    actions.onSkipForward()
-                },
-            )
+            if (!isLive) {
+                SkipSecondsButton(
+                    seconds = 10,
+                    forward = true,
+                    onClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.ContextClick)
+                        actions.onSkipForward()
+                    },
+                )
+            }
         }
     }
 }

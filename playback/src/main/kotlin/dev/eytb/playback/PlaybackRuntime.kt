@@ -80,6 +80,15 @@ object PlaybackRuntime {
         val channelId: ChannelId,
         val title: String,
         val durationMs: Long,
+        /**
+         * **Canlı yayın mı** (ticket 37)? Oynatıcı ekranı bunu **yayınlanan DTO'dan**
+         * öğreniyor: `:app` `VideoStreams`'i görmüyor (ADR-0001), dolayısıyla "canlı"
+         * bilgisi kapının DTO'sundan bu köprüye kopyalanıyor.
+         *
+         * Kimlik taşır, adres taşımaz: seek/hız/indirme kurallarını çizen şey bu bayrağın
+         * taşıdığı **anlam**, kaynağın nerede olduğu değil.
+         */
+        val isLive: Boolean = false,
     )
 
     @Volatile
@@ -189,6 +198,47 @@ object PlaybackRuntime {
 
     fun removeSkipListener(listener: (SkippedItem) -> Unit) {
         skipListeners.remove(listener)
+    }
+
+    /**
+     * **"Yayın sona erdi"** (ticket 37).
+     *
+     * Canlı yayın bitince oynatıcı `STATE_ENDED`'a döner ve **kendi kendine** devam etmez:
+     * canlı pencerede "son karede duran video" bir donma gibi görünür. Ürün kuralı tek
+     * satır: 「Yayın sona erdi」 ve oynatma durur — sessiz donma yok.
+     *
+     * Neden [SkippedItem] ile aynı desen (yayın + tek seferlik okuma): ekran kapalıyken
+     * biten bir yayın, ekran açılınca da cümlesini göstermeli; oturum komutu bağlı
+     * denetleyici ister ve o anda kimse bağlı olmayabilir.
+     */
+    data class LiveEnded(val videoId: String)
+
+    private val liveEndedListeners = CopyOnWriteArrayList<(LiveEnded) -> Unit>()
+
+    @Volatile
+    private var liveEndedNotice: LiveEnded? = null
+
+    /** `:playback` içi: servis canlı yayının bittiğini bildirir. */
+    internal fun publishLiveEnded(notice: LiveEnded) {
+        liveEndedNotice = notice
+        for (listener in liveEndedListeners) {
+            runCatching { listener(notice) }
+        }
+    }
+
+    /** Bir kez okur ve temizler: aynı cümle iki ekranda iki kez görünmesin. */
+    fun consumeLiveEnded(): LiveEnded? {
+        val notice = liveEndedNotice
+        liveEndedNotice = null
+        return notice
+    }
+
+    fun addLiveEndedListener(listener: (LiveEnded) -> Unit) {
+        liveEndedListeners.add(listener)
+    }
+
+    fun removeLiveEndedListener(listener: (LiveEnded) -> Unit) {
+        liveEndedListeners.remove(listener)
     }
 
     fun addPlayingListener(listener: (Boolean) -> Unit) {

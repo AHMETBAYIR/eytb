@@ -55,8 +55,11 @@ data class DownloadSpec(
         }
         return RangeDownloader.TrackRequest(
             url = track.url,
-            initRange = track.initRange,
-            indexRange = track.indexRange,
+            // `from` aralıkların varlığını doğruluyor (`hasByteRanges`): burada okunan değerler
+            // kesin, ama tip hâlâ `ByteRange?` olduğu için açıkça daraltılıyor — `!!` değil,
+            // çünkü "hangi parça" bilgisi hata metnine girsin.
+            initRange = checkNotNull(track.initRange) { "${videoId.value}: init aralığı yok" },
+            indexRange = checkNotNull(track.indexRange) { "${videoId.value}: index aralığı yok" },
             kind = kind,
         )
     }
@@ -71,10 +74,30 @@ data class DownloadSpec(
          * (`GatedContentSource.streams`); burada **izin** kontrolü yok, yalnızca
          * konteyner/aralık tutarlılığı var. İndirme başlatma izni çağıranın işi:
          * `ContentSource.streams` zaten kapıdan geçiyor ve `ContentDenied` fırlatıyor.
+         *
+         * **Canlı yayın indirilemez** (ticket 37): numaralı parça akışıdır ve indirme hattı
+         * `Range` istekleriyle tek dosya indiriyor. Düğme arayüzde hiç **sunulmuyor**
+         * ([dev.eytb.gate.VideoStreams.downloadable] → `VideoQuickActionsBottomSheet`);
+         * buradaki ret ikinci savunma: yüzey unutsa bile bozuk bir dosya üretilmiyor.
          */
         fun from(streams: VideoStreams): DownloadSpec {
+            require(!streams.isLive) {
+                "${streams.videoId.value}: canlı yayın indirilemez — parça (segment) tabanlı akış"
+            }
+
             val video = streams.video
             val audio = streams.audio
+
+            require(video.hasByteRanges && audio.hasByteRanges) {
+                "${streams.videoId.value}: segment tabanlı akış indirilemez " +
+                    "(video ${video.initRange}/${video.indexRange}, ses ${audio.initRange}/${audio.indexRange})"
+            }
+            // `hasByteRanges` doğrulandıktan sonra aralıklar kesin: `require` ile sözleşme
+            // daraltılıyor, `!!` ile değil (hata metni "neden"i söylüyor).
+            val videoInit = requireNotNull(video.initRange)
+            val videoIndex = requireNotNull(video.indexRange)
+            val audioInit = requireNotNull(audio.initRange)
+            val audioIndex = requireNotNull(audio.indexRange)
 
             require(video.isVideoOnly) { "${streams.videoId.value}: video parçası video-only değil" }
             require(!audio.isVideoOnly) { "${streams.videoId.value}: ses parçası video-only" }
@@ -84,17 +107,17 @@ data class DownloadSpec(
             require(audio.mimeType.equals(MP4_AUDIO, ignoreCase = true)) {
                 "${streams.videoId.value}: ses mimeType ${audio.mimeType} — mux için $MP4_AUDIO gerekli"
             }
-            require(video.initRange.start == 0L) {
-                "${streams.videoId.value}: video init ${video.initRange} sıfırdan başlamıyor"
+            require(videoInit.start == 0L) {
+                "${streams.videoId.value}: video init $videoInit sıfırdan başlamıyor"
             }
-            require(audio.initRange.start == 0L) {
-                "${streams.videoId.value}: ses init ${audio.initRange} sıfırdan başlamıyor"
+            require(audioInit.start == 0L) {
+                "${streams.videoId.value}: ses init $audioInit sıfırdan başlamıyor"
             }
-            require(video.indexRange.start > video.initRange.endInclusive) {
-                "${streams.videoId.value}: video index ${video.indexRange} init ile çakışıyor"
+            require(videoIndex.start > videoInit.endInclusive) {
+                "${streams.videoId.value}: video index $videoIndex init ile çakışıyor"
             }
-            require(audio.indexRange.start > audio.initRange.endInclusive) {
-                "${streams.videoId.value}: ses index ${audio.indexRange} init ile çakışıyor"
+            require(audioIndex.start > audioInit.endInclusive) {
+                "${streams.videoId.value}: ses index $audioIndex init ile çakışıyor"
             }
 
             return DownloadSpec(

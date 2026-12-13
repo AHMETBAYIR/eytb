@@ -120,6 +120,18 @@ class PlaybackService : MediaSessionService() {
     @Volatile
     private var currentChannel: ChannelId? = null
 
+    /**
+     * Şu an oynayan içerik **canlı yayın** mı (ticket 37)?
+     *
+     * Kaynaktan (kapılı `VideoStreams`) bir kez okunur ve oynatma boyunca sabittir; DVR
+     * ve normal videoda `false`. İki yerde kullanılıyor: (1) geçmiş/"kaldığı yer"
+     * yazımı — canlı yayının konumu kaydedilemez (yayın kaymaya devam ediyor, dünkü
+     * saniye bugün başka bir sahne), (2) `STATE_ENDED` — canlı yayın bitince "yayın sona
+     * erdi" cümlesi ve oynatmanın durması.
+     */
+    @Volatile
+    private var currentIsLive = false
+
     /** Oynatıcı thread'inden güncellenir, süpervizör `PlaybackRuntime`'dan okur. */
     @Volatile
     private var isPlayingNow = false
@@ -279,6 +291,8 @@ class PlaybackService : MediaSessionService() {
             /** Menü için: seçilebilir kaliteler ve **şu an seçili** olan. */
             val options: List<VideoOption>,
             val selectedOption: String?,
+            /** Canlı yayın mı (ticket 37): oynatma kuralları ve "yayın sona erdi" buna bağlı. */
+            val isLive: Boolean,
         ) : Resolution
 
         class Failed(val outcome: PlaybackOutcome) : Resolution
@@ -351,16 +365,29 @@ class PlaybackService : MediaSessionService() {
                 // formatı sabit); teşhis için yalnız logda görünür: "altyazı neden yok".
                 "subtitles=${streams.subtitles.size} " +
                 // Kalite menüsünün kanıtı: kaç seçenek sunuldu ve hangisi seçili.
-                "options=${streams.videoOptions.size} selected=${streams.selectedVideoOption}",
+                "options=${streams.videoOptions.size} selected=${streams.selectedVideoOption} " +
+                // **Canlı kanıtı** (ticket 37): cihazda "canlı gerçekten canlı yoldan mı
+                // oynadı" sorusu bu iki alanla cevaplanıyor (log = kanıt, `dump` değil).
+                "live=${streams.isLive} hls=${streams.liveHlsUrl != null}",
         )
 
+        // **Canlı yayın** (ticket 37): kaydedilmiş bir konum yok, olmamalı da. Media3 canlı
+        // pencerede varsayılan konumu (canlı uç) kendisi seçiyor; biz `C.TIME_UNSET`'i
+        // "kaynağın kararı" olarak geçiyoruz (`setMediaSource(source, long)` sözleşmesi).
+        // `START_FROM_RESUME` yorumlanmadığı için "dünkü yayının 1245. saniyesi" gibi bir
+        // konum canlı yayına sızamıyor.
+        //
         // `START_FROM_RESUME` (negatif) = bellekten/diskten bilinen konumdan devam. Açık bir
         // konum verilmişse o kazanır (kalite değişimi bu yolu kullanır — `QualitySwitch`).
         val startMs =
-            QualitySwitch.effectiveStartMs(
-                requestedMs = requestedStartMs,
-                resumeMs = PlaybackRuntime.watch.positionOf(profile, VideoId(videoId)),
-            )
+            if (streams.isLive) {
+                C.TIME_UNSET
+            } else {
+                QualitySwitch.effectiveStartMs(
+                    requestedMs = requestedStartMs,
+                    resumeMs = PlaybackRuntime.watch.positionOf(profile, VideoId(videoId)),
+                )
+            }
 
         return Resolution.Ready(
             outcome = PlaybackOutcome.Prepared(videoId, built.path),
@@ -374,6 +401,7 @@ class PlaybackService : MediaSessionService() {
             durationMs = streams.durationSeconds * 1000L,
             options = streams.videoOptions,
             selectedOption = streams.selectedVideoOption,
+            isLive = streams.isLive,
         )
     }
 
@@ -401,6 +429,7 @@ class PlaybackService : MediaSessionService() {
         currentProfile = resolution.profileId
         currentTitle = resolution.title
         currentDurationMs = resolution.durationMs
+        currentIsLive = resolution.isLive
         // "Listeye ekle" yüzeyi için künye: kanal kimliği burada, oynatıcı ekranında değil.
         PlaybackRuntime.publishNowPlaying(
             PlaybackRuntime.NowPlaying(
@@ -408,6 +437,7 @@ class PlaybackService : MediaSessionService() {
                 channelId = resolution.channelId,
                 title = resolution.title,
                 durationMs = resolution.durationMs,
+                isLive = resolution.isLive,
             ),
         )
         // Kalite menüsü: liste hazırlama sırasında zaten üretildi, arayüz ikinci bir
@@ -840,10 +870,37 @@ class PlaybackService : MediaSessionService() {
                         exoPlayer.playbackState == Player.STATE_ENDED &&
                         !exoPlayer.isPlaying
                 if (actuallyEnded && (ended == null || ended == currentVideoId)) {
+                    val video = currentVideoId
+
+                    // **Canlı yayın bitti** (ticket 37): tek cümle + oynatma durur.
+                    //
+                    // Neden ayrı dal: canlı pencerenin sonu bir "video sonu" değil, *yayının*
+                    // sonudur. Kaydın bitişindeki davranış (satırı bitir, `Replay` ikonu,
+                    // kuyrukta sıradaki) burada yanlış olurdu: tekrar oynatılacak bir kayıt
+                    // yok, ve kuyrukta sıradaki öğeye geçmek, çocuğun izlediği yayın
+                    // bitti diye başka bir videoya atlamak demekti (otomatik oynatma yasak).
+                    if (currentIsLive) {
+                        Log.i(TAG, "CANLI: yayın sona erdi video=$video")
+                        currentChannel = null
+                        currentProfile = null
+                        PlaybackRuntime.publishPlaying(isPlaying = false, channel = null)
+                        PlaybackRuntime.publishNowPlaying(null)
+                        if (video != null) {
+                            PlaybackRuntime.publishLiveEnded(PlaybackRuntime.LiveEnded(video))
+                        }
+                        // Oynatma durur: son karede donmuş bir yayın bırakılmaz.
+                        pausePlayer()
+                        // `currentIsLive` **true kalıyor**: `stopFunnel` içindeki son
+                        // `recordResume()` çağrısı canlı için de yutulsun (canlı yayın izleme
+                        // geçmişine "yarıda kalan" satırı yazmaz — bkz. `recordResume`).
+                        stopFunnel("canlı yayın sona erdi")
+                        currentIsLive = false
+                        return
+                    }
+
                     // Oynatma başlarken satır zaten yazıldı (aşağıda, `onIsPlayingChanged`),
                     // yani `markFinished` satırı bulur; bulamazsa hiçbir şey uydurmaz.
                     val profile = currentProfile
-                    val video = currentVideoId
                     if (profile != null && video != null) {
                         PlaybackRuntime.watch.markFinished(profile, VideoId(video))
                     }
@@ -989,6 +1046,13 @@ class PlaybackService : MediaSessionService() {
      * yazılır; yoksa yeniden açıldığında "2 saniye oynayıp bitiyordu" (`player-core.md` #6).
      */
     private fun recordResume() {
+        // **Canlı yayında geçmiş yazılmaz** (ticket 37). "Kaldığı yer" canlı bir pencerede
+        // anlamsız: konum bir sahne değil, canlı ucun gerisindeki gecikmedir; yayın bitip
+        // kayıt (VOD) olduğunda aynı milisaniye bambaşka bir yere düşer. Yazsaydık
+        // "Kaldığın yerden" şeridi, hiç yarıda bırakılmamış bir yayının ortasından devam
+        // önerirdi. Bütçe muhasebesi bu satırdan **bağımsız** (o `:app`'te, duvar saatiyle).
+        if (currentIsLive) return
+
         val videoId = currentVideoId ?: return
         val exoPlayer = player ?: return
 

@@ -37,7 +37,9 @@ import kotlin.math.abs
  *   ile küçültme yok — tam ekran düğmesi var (Flow'un kendi alt barı).
  * - **Ses güçlendirme** (`allowVolumeBoost`, %200): cihaz ses tavanının üstüne çıkmak bir çocuk
  *   uygulamasında istenmeyen bir kazanç; tavan %100.
- * - `isSeekLocked` / canlı yayın dalları: kilit modu ve canlı yok.
+ * - `isSeekLocked`: kilit modu yok. **Canlı yayın dalı artık var** (ticket 37) ama Flow'un
+ *   `isLiveEdge` mantığı değil: canlıda yatay sürükleme **hiç sahiplenilmez**
+ *   (`seekAllowed = false`), yani jest ne sarar ne de sarıyormuş gibi görünür.
  */
 
 private const val SEEK_DRAG_SPAN_MS = 90_000L
@@ -77,6 +79,15 @@ internal fun Modifier.playerDragGestures(
     haptics: HapticFeedback,
     lastBrightnessApplied: FloatArray,
     lastBrightnessAppliedAt: LongArray,
+    /**
+     * Yatay sürükleme **sarabilir mi** (ticket 37)?
+     *
+     * `false` (canlı yayın) → yatay eksen hiç sahiplenilmez (`onAxisAccepted` reddeder):
+     * jest ne sarar ne de ekranda bir sarma baloncuğu açar. Dikey jestler (parlaklık/ses)
+     * etkilenmez. "Yut ama gösterme" değil, **sahiplenmemek**: sahiplenilen bir jest,
+     * altındaki katmanın (burada oynatıcı yüzeyi) dokunuşunu da keserdi.
+     */
+    seekAllowed: State<Boolean>,
 ): Modifier {
     val currentPositionProvider by currentPosition
     val currentDuration by duration
@@ -94,6 +105,7 @@ internal fun Modifier.playerDragGestures(
     val currentAudioManager by audioManager
     val currentActivity by activity
     val currentSideEdgeIgnorePx by sideEdgeIgnorePx
+    val currentSeekAllowed by seekAllowed
 
     return this.pointerInput(Unit) {
         val thresholds = PlayerGestureThresholds(density)
@@ -286,7 +298,9 @@ internal fun Modifier.playerDragGestures(
             },
             onAxisAccepted = { axis ->
                 when (axis) {
-                    PlayerDragAxis.HORIZONTAL -> currentDuration > 0L
+                    // Canlıda yatay ekseni **sahiplenmiyoruz** (ticket 37): sarılacak bir
+                    // konum yok, o yüzden jest hiç başlamıyor.
+                    PlayerDragAxis.HORIZONTAL -> currentSeekAllowed && currentDuration > 0L
                     PlayerDragAxis.VERTICAL -> true
                 }
             },

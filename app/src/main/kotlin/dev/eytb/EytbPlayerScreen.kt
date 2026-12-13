@@ -273,6 +273,40 @@ internal fun EytbPlayerScreen(
 
     /** Şu an oynayan **medya öğesi** kimliği (kuyrukta videoId'den farklı olabilir). */
     fun currentMediaId(): String = controller?.currentMediaItem?.mediaId ?: videoId
+
+    // ------------------------------------------------------------------ canlı yayın (ticket 37)
+    //
+    // "Canlı mı" bilgisi **yayınlanan künyeden** geliyor: `:app` `VideoStreams`'i görmez
+    // (ADR-0001), servis ise DTO'daki bayrağı `PlaybackRuntime.NowPlaying`e kopyalıyor.
+    // Anahtar ekrandaki `videoId` değil **o an oynayan medya öğesi** kimliği: kuyrukta
+    // sıradaki video açıldığında ekran aynı kalıyor.
+    val playingIsLive = PlaybackRuntime.nowPlaying?.takeIf { it.videoId == currentMediaId() }?.isLive == true
+
+    /**
+     * Canlı uçtan gecikme (ms) — "Canlıya dön" düğmesinin tek girdisi.
+     *
+     * `Player.getCurrentLiveOffset()` canlı olmayan içerikte `C.TIME_UNSET` döndürüyor;
+     * 250 ms'lik yoklama bu değeri de okuyor (yeni bir dinleyici kurmadan).
+     */
+    var liveOffsetMs by remember { mutableLongStateOf(C.TIME_UNSET) }
+
+    /**
+     * **"Yayın sona erdi"** (ticket 37) — servis yayın bitince yayınlıyor.
+     *
+     * Tek satır, tek düğme yok: yapılacak bir şey yok, oynatma durdu. Kalıcı bir kart
+     * göstermek, çocuğa "tekrar dene" vaadi olurdu; yayın bittiyse tekrar denenecek bir
+     * şey yok. `consumeLiveEnded` **ekran açılmadan önce** biten yayını da yakalıyor.
+     */
+    var liveEnded by remember { mutableStateOf(PlaybackRuntime.consumeLiveEnded()) }
+    DisposableEffect(Unit) {
+        val listener: (PlaybackRuntime.LiveEnded) -> Unit = { notice ->
+            // Yalnız **bu ekranda** oynayan video için: kuyrukta başka bir öğeye geçilmişse
+            // eski yayının cümlesi yeni videonun üstüne düşmemeli.
+            if (notice.videoId == currentMediaId()) liveEnded = notice else liveEnded = null
+        }
+        PlaybackRuntime.addLiveEndedListener(listener)
+        onDispose { PlaybackRuntime.removeLiveEndedListener(listener) }
+    }
     var isLooping by remember { mutableStateOf(false) }
     // Sessiz kısımları atla — oturum boyunca korunur, cihaz tercihine yazılır.
     var skipSilence by remember { mutableStateOf(container.store.skipSilence()) }
@@ -316,6 +350,8 @@ internal fun EytbPlayerScreen(
             playbackState = state
             buffering = state == Player.STATE_BUFFERING || state == Player.STATE_IDLE
             durationMs = player.duration.coerceAtLeast(0L)
+            // Canlı uçtan gecikme: düğmenin kararı bu sayıdan (`PlayerSeekPolicy`).
+            liveOffsetMs = player.currentLiveOffset
             if (!scrubbing) positionMs = player.currentPosition.coerceAtLeast(0L)
             delay(250L)
         }
@@ -391,7 +427,9 @@ internal fun EytbPlayerScreen(
      */
     fun seekTo(targetMs: Long) {
         val player = controller ?: return
-        when (val target = PlayerSeekPolicy.seekTarget(targetMs, durationMs)) {
+        // Canlıda seek isteği **yutulur** (ticket 37): şerit zaten çizilmiyor, ±10 sn
+        // düğmeleri yok, sürükleme sahiplenilmiyor; bu son savunma katmanı (çift dokunma).
+        when (val target = PlayerSeekPolicy.seekTarget(targetMs, durationMs, isLive = playingIsLive)) {
             SeekTarget.Ignore -> {
                 interactionTick++
                 return
@@ -426,6 +464,9 @@ internal fun EytbPlayerScreen(
             PlayAction.Pause -> player.pause()
             PlayAction.Play -> player.play()
             PlayAction.Restart -> {
+                // **Canlı yayında "tekrar oynat" yok** (ticket 37): yayın bittiyse yeniden
+                // başlatılacak bir kayıt yok, süren bir yayında ise bitmiş sayılmaz.
+                if (playingIsLive) return
                 // Konum **yerelde** de sıfırlanıyor: 250 ms'lik yoklama gelene kadar
                 // şerit eski uçta kalmasın. `playbackState` bilinçli olarak yazılmıyor —
                 // `MediaController` durumu oturumdan alıyor, burada taklit etmek yalan olurdu.
@@ -700,6 +741,8 @@ internal fun EytbPlayerScreen(
             isSkipSilenceEnabled = skipSilence,
             videoOptions = qualityOfPlayingItem?.options.orEmpty(),
             selectedVideoOption = qualityOfPlayingItem?.selectedOption,
+            // Hız satırı/hapı canlıda **hiç** çizilmiyor (ticket 37).
+            isLive = playingIsLive,
         )
     val subtitlesEnabled = settingsState.selectedSubtitleIndex != null
 
@@ -797,6 +840,7 @@ internal fun EytbPlayerScreen(
             scrubbing = dragging
             if (dragging) controlsVisible = true
         }
+        val seekAllowedState = rememberUpdatedState(!playingIsLive)
         val seekUpdateState = rememberUpdatedState<(Long, Long) -> Unit> { target, _ -> positionMs = target }
         val seekCancelState = rememberUpdatedState<(Boolean) -> Unit> { }
         val seekCommitState = rememberUpdatedState<(Long) -> Unit> { target -> seekTo(target) }
@@ -819,7 +863,11 @@ internal fun EytbPlayerScreen(
                             },
                             onDoubleTap = { offset ->
                                 val third = size.width / 3f
+                                // Canlıda çift dokunmanın yanları **sarmaz**: iki yanda da
+                                // oynat/duraklat. Sessizce yutulan bir sarma jesti, "bozuk"
+                                // hissinden başka bir şey üretmez.
                                 when {
+                                    playingIsLive -> playOrReplay()
                                     offset.x < third -> seekBy(-SKIP_MS)
                                     offset.x > third * 2 -> seekBy(SKIP_MS)
                                     else -> playOrReplay()
@@ -847,6 +895,7 @@ internal fun EytbPlayerScreen(
                         haptics = haptics,
                         lastBrightnessApplied = remember { floatArrayOf(-2f) },
                         lastBrightnessAppliedAt = remember { longArrayOf(0L) },
+                        seekAllowed = seekAllowedState,
                     ),
         )
 
@@ -907,6 +956,8 @@ internal fun EytbPlayerScreen(
                     actions = actions,
                     modifier = Modifier.align(Alignment.Center),
                     isLayerVisible = { controlsVisible },
+                    // Canlı yayında ±10 sn düğmeleri **çizilmez** (ticket 37).
+                    isLive = playingIsLive,
                 )
 
                 PlayerBottomBar(
@@ -918,7 +969,12 @@ internal fun EytbPlayerScreen(
                         settingsState.effectiveQuality
                             .takeIf { it > 0 }
                             ?.let { height -> playerQualityBadgeLabel(compactPlayerQualityBadge("${height}p")) },
-                    speedIndicatorLabel = speed.takeIf { it != 1f }?.let { PlayerSessionSpeed.label() },
+                    // Canlıda hız hapı **yok**: `showsSpeedControls` zaten `false`, ama
+                    // hapın kendi kuralı da aynı bayrağa bakıyor (tek karar, iki yüzey).
+                    speedIndicatorLabel =
+                        speed
+                            .takeIf { settingsState.showsSpeedControls && it != 1f }
+                            ?.let { PlayerSessionSpeed.label() },
                     metrics = PlayerBottomBarMetrics(
                         pillHeight = 32.dp,
                         pillsRowMinHeight = 40.dp,
@@ -941,6 +997,17 @@ internal fun EytbPlayerScreen(
                     onScrubFinished = {
                         scrubbing = false
                         seekTo(positionMs)
+                        interactionTick++
+                    },
+                    isLive = playingIsLive,
+                    // Geride miyim? Ölçü `Player.getCurrentLiveOffset()`; eşik politikada.
+                    showReturnToLive =
+                        PlayerSeekPolicy.showsReturnToLive(playingIsLive, liveOffsetMs),
+                    onReturnToLive = {
+                        // Canlı uç Media3'ün kararı (`seekToDefaultPosition`): pencere
+                        // kayıyor, hedefi oynatıcı biliyor. "Sarıyormuş gibi" bir konum
+                        // hesabı iki saniye sonra yanlış olurdu.
+                        controller?.seekToDefaultPosition()
                         interactionTick++
                     },
                     modifier = Modifier.align(Alignment.BottomCenter).systemBarsPadding(),
@@ -977,6 +1044,29 @@ internal fun EytbPlayerScreen(
                 item = item,
                 modifier = Modifier.align(Alignment.TopCenter).systemBarsPadding().padding(top = 64.dp),
             )
+        }
+
+        // **"Yayın sona erdi"** (ticket 37) — tek satır, düğme yok. Servis oynatmayı zaten
+        // durdurdu; buradaki cümle sessiz donmanın yerine geçiyor (ticket'ın tek kabulü).
+        liveEnded?.let {
+            Box(
+                modifier = Modifier.fillMaxSize().background(Color(0xCC000000)).padding(24.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = Color(0xF21A1712),
+                    contentColor = PlayerScrimContent,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        text = "Yayın sona erdi",
+                        textAlign = TextAlign.Center,
+                        style = MaterialTheme.typography.bodyLarge,
+                        modifier = Modifier.padding(20.dp),
+                    )
+                }
+            }
         }
 
         if (addToPlaylist) {
