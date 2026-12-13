@@ -20,8 +20,8 @@ private val ProgressBarHeight = 3.dp
 
 /*
  * Özellik çıkarımı: Flow'un `rememberWatchProgress(videoId)` deposu (izleme geçmişi
- * veritabanı) çıkarıldı. eytb'de ilerleme, oynatma katmanının **var olan** devam
- * konumundan gelir (`PlaybackRuntime.resume`); bileşen değeri parametre olarak alır.
+ * veritabanı) çıkarıldı. eytb'de ilerleme, oynatma katmanının **kalıcı** devam konumundan
+ * gelir (`PlaybackRuntime.watch`, ticket 12); bileşen değeri parametre olarak alır.
  */
 
 /** A video's watch progress over its thumbnail; renders nothing when [progress] is null. */

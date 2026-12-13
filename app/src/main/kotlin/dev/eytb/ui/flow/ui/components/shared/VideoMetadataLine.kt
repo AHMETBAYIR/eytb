@@ -18,8 +18,10 @@ package dev.eytb.ui.flow.ui.components.shared
  * - **Canlı / yaklaşan / prömiyer / DeArrow yok** — v1 kapsamı dışı.
  * - Tarih geldiğinde tek ayraç `" · "`; iki parça da boşsa boş dize (asılı ayraç olmaz).
  *
- * `uploadedLabel` bugün `null`: `:gate`'in `VideoSummary`'si yükleme tarihini taşımıyor.
- * Etiket verildiği gün satır kendiliğinden `kanal · tarih` olur.
+ * `uploadedLabel` çağıran tarafından `null` veriliyor: tarih **altyapıda hazır** ama feed
+ * henüz göstermiyor (ticket 19/13 işi). Verildiği gün satır kendiliğinden `kanal · tarih`
+ * olur; etiket `:gate`'in `VideoSummary.uploadedAtText(now, zone)` çıktısıdır ve tarih
+ * yoksa `null` döner — "bilinmiyor" yazılmaz.
  */
 fun videoMetadataLine(
     channelName: String?,

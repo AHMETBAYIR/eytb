@@ -34,9 +34,14 @@ object VideoCardDefaults {
  * One video as a card. Every screen that lists videos draws them through here, so a video looks
  * and behaves the same wherever it appears.
  *
- * `channelName` and `watchProgress` come from the app, not from [VideoSummary]: the gate's
- * summary carries ids, the title, the duration and the thumbnail only, and the resume position
- * belongs to the playback layer.
+ * `channelName`, `uploadedLabel` and `watchProgress` come from the app, not from [VideoSummary]:
+ * the gate's summary carries ids, the title, the duration, the thumbnail and the publication
+ * instant only; the label is a rendering of that instant against the current time
+ * ([dev.eytb.gate.uploadedAtText]) and the resume position belongs to the playback layer.
+ *
+ * `uploadedLabel` was added for ticket 19: a channel page lists one channel's videos, so the
+ * channel name is redundant there and the *date* is the useful second line. The feed still
+ * passes `null` for it (its metadata line is `channel · date` once ticket 13 lands).
  */
 @Composable
 fun MediaVideoCard(
@@ -46,10 +51,12 @@ fun MediaVideoCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     contentDescription: String? = null,
+    uploadedLabel: String? = null,
 ) {
     VideoCardStacked(
         video = video,
         channelName = channelName,
+        uploadedLabel = uploadedLabel,
         watchProgress = watchProgress,
         onClick = onClick,
         modifier = modifier,

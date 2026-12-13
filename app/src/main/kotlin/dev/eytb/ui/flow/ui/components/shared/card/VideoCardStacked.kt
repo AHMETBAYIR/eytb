@@ -38,6 +38,7 @@ import dev.eytb.ui.flow.ui.theme.cardTitle
 internal fun VideoCardStacked(
     video: VideoSummary,
     channelName: String?,
+    uploadedLabel: String?,
     watchProgress: Float?,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
@@ -74,7 +75,7 @@ internal fun VideoCardStacked(
             )
 
             Text(
-                text = videoMetadataLine(channelName = channelName, uploadedLabel = null),
+                text = videoMetadataLine(channelName = channelName, uploadedLabel = uploadedLabel),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,

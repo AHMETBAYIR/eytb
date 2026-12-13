@@ -177,6 +177,17 @@ data class PlayerControlActions(
     val onPlayPause: () -> Unit,
     val onSkipBack: () -> Unit,
     val onSkipForward: () -> Unit,
+    // Flow'un `PlayerControlActions`'ından gelenler: üst bar (`onBack`, `onSettingsClick`,
+    // `onSubtitleClick`) ve alt bar (`onQualityClick`, `onSpeedClick`, `onFullscreenClick`,
+    // `onToggleRemainingTime`). Çıkarılan eylemler (cast, PiP, yorum, bölüm, SponsorBlock, canlı,
+    // oto oynatma, uyku, kuyruk, ses-only) burada yok — gemide olmayan bir düğmenin eylemi de yok.
+    val onBack: () -> Unit = {},
+    val onSettingsClick: () -> Unit = {},
+    val onQualityClick: () -> Unit = {},
+    val onSpeedClick: () -> Unit = {},
+    val onFullscreenClick: () -> Unit = {},
+    val onSubtitleClick: () -> Unit = {},
+    val onToggleRemainingTime: () -> Unit = {},
 )
 
 /**

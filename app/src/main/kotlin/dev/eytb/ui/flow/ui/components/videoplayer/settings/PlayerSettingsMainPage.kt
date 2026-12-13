@@ -1,0 +1,104 @@
+/*
+ * Kaynak: Flow (GPL-3.0), ui/components/videoplayer/settings/PlayerSettingsMainPage.kt
+ * eytb'ye uyarlanmıştır: paket adı, veri modeli, özellik çıkarımı.
+ * eytb GPL-3.0-or-later. Ayrıntı: docs/ATTRIBUTION.md
+ */
+package dev.eytb.ui.flow.ui.components.videoplayer.settings
+
+import androidx.compose.runtime.Composable
+import dev.eytb.ui.flow.ui.components.shared.FlowNavRow
+import dev.eytb.ui.flow.ui.components.shared.FlowRowGroup
+import dev.eytb.ui.flow.ui.components.shared.FlowSectionHeader
+import dev.eytb.ui.flow.ui.components.shared.FlowSwitchRow
+import dev.eytb.ui.flow.ui.components.shared.flowRowGroupShape
+import dev.eytb.ui.flow.ui.components.shared.playbackSpeedLabel
+
+/*
+ * Özellik çıkarımı — hedef ekran `docs/design/reference/flow-player-settings.png` ile
+ * karşılaştırıldığında **kalan** bölümler: Video, Oynatma, Ses Ayarları, Açıklamalı Altyazılar.
+ *
+ * Çıkarılanlar (hepsi ürünün kapsamı dışında, hiçbiri "kapalı" olarak da gemide değil):
+ * - **"Sonraki Videoyu Otomatik Oynat" satırı**: ürün otomatik oynatmayı yasakladı (ticket 12).
+ *   Satır silindi, devre dışı bırakılmadı.
+ * - **"Not" bölümü** (`PlayerNotes`), **"Kare kaydet"** (ekran görüntüsü hattı).
+ * - **"Yayın kontrolü"**: cast (Cast SDK kapalı kaynak — AGENTS değişmezi), PiP, uyku zamanlayıcısı.
+ * - **"Ses efektleri"**: eşkolayzır, sessizlik atlama, ses normalleştirme, kararlı ses.
+ * - **"Ekran"**: ambient mod/parlaklık, 360° küre, zoom-to-fill, `stats_for_nerds`.
+ * - `sponsorBlock*`, `onStreamOnline`, `useGroupedQualitySelector` parametreleri.
+ * - Satır başındaki ikonlar: `material-icons-extended` bağımlılığı yok (bkz. `FlowGlyphs.kt`).
+ *   Flow'un satır **yerleşimi** korunuyor — etiket solda, değer ve `›` sağda.
+ */
+
+private const val VIDEO_ROWS = 1
+private const val PLAYBACK_ROWS = 2
+private const val AUDIO_ROWS = 1
+private const val CAPTION_ROWS = 1
+
+@Composable
+internal fun PlayerSettingsMainPage(
+    playerState: PlayerSettingsState,
+    subtitlesEnabled: Boolean,
+    onNavigateToPage: (PlayerSettingsPage) -> Unit,
+    onLoopToggle: (Boolean) -> Unit,
+) {
+    val qualityResolution =
+        qualitySummaryResolution(
+            currentQuality = playerState.currentQuality,
+            currentQualityKey = playerState.currentQualityKey,
+            effectiveQuality = playerState.effectiveQuality,
+            options = playerState.availableQualities,
+        )
+    FlowSectionHeader("Video")
+    FlowRowGroup {
+        FlowNavRow(
+            title = "Kalite",
+            trailingText = qualityResolution ?: "Otomatik",
+            shape = flowRowGroupShape(0, VIDEO_ROWS),
+            onClick = { onNavigateToPage(PlayerSettingsPage.Quality) },
+        )
+    }
+
+    FlowSectionHeader("Oynatma")
+    FlowRowGroup {
+        FlowNavRow(
+            title = "Oynatma Hızı",
+            trailingText = playbackSpeedLabel(playerState.playbackSpeed),
+            shape = flowRowGroupShape(0, PLAYBACK_ROWS),
+            onClick = { onNavigateToPage(PlayerSettingsPage.Speed) },
+        )
+        FlowSwitchRow(
+            title = "Videoyu döngüye al",
+            checked = playerState.isLooping,
+            shape = flowRowGroupShape(1, PLAYBACK_ROWS),
+            onCheckedChange = onLoopToggle,
+        )
+    }
+
+    // "Ses Ayarları" bölümü yalnızca gerçekten birden fazla ses parçası varsa görünür: tek
+    // parçalı bir videoda "Ses Parçası 1" satırı, olmayan bir seçim sunar.
+    if (playerState.availableAudioTracks.size > 1) {
+        FlowSectionHeader("Ses Ayarları")
+        FlowRowGroup {
+            FlowNavRow(
+                title = "Ses Parçası",
+                trailingText =
+                    audioTrackDisplayLabel(
+                        playerState.availableAudioTracks.getOrNull(playerState.currentAudioTrack),
+                        playerState.currentAudioTrack,
+                    ),
+                shape = flowRowGroupShape(0, AUDIO_ROWS),
+                onClick = { onNavigateToPage(PlayerSettingsPage.Audio) },
+            )
+        }
+    }
+
+    FlowSectionHeader("Açıklamalı Altyazılar")
+    FlowRowGroup {
+        FlowNavRow(
+            title = "Altyazılar",
+            trailingText = if (subtitlesEnabled) "Açık" else "Kapalı",
+            shape = flowRowGroupShape(0, CAPTION_ROWS),
+            onClick = { onNavigateToPage(PlayerSettingsPage.Subtitles) },
+        )
+    }
+}

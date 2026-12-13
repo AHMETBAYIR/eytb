@@ -100,6 +100,58 @@ abone/görüntüleme sayıları çıkarıldı; `ChannelAvatar`'da Coil yerine ey
 `RemoteImage`'ı ve baş harf yedeği var.
 
 
+**Ticket 30 — Oynatıcı + Oynatıcı Ayarları** (ürün sahibi kararı: "evet direkt kopyası olsun";
+ekran `docs/design/reference/flow-player-settings.png`). Başlıklar: kaynak yol + GPL-3.0.
+Özellik çıkarımları dosyaların kendi başlıklarında tek tek yazılı; en büyük çıkarımlar
+**otomatik oynatma satırı**, canlı sohbet, not, eşkolayzır, ambient, küre/360, cast, PiP,
+SponsorBlock ve mini player.
+
+| Kaynak (Flow) | Hedef (eytb) | Satır |
+|---|---|---|
+| `ui/components/shared/FlowListRows.kt` | `…/shared/FlowListRows.kt` | 316 |
+| `ui/components/shared/SegmentedList.kt` | `…/shared/SegmentedList.kt` | 26 |
+| `ui/components/shared/FlowSwitch.kt` | `…/shared/FlowSwitch.kt` | 41 |
+| `ui/components/shared/FlowSheetHeader.kt` | `…/shared/FlowSheetHeader.kt` | 161 |
+| `ui/components/shared/FlowBottomSheet.kt` | `…/shared/FlowBottomSheet.kt` | 302 |
+| `ui/components/shared/MediaQualitySelector.kt` | `…/shared/MediaQualitySelector.kt` | 45 |
+| `ui/components/shared/MediaAudioTrackRow.kt` | `…/shared/MediaAudioTrackRow.kt` | 40 |
+| `ui/components/shared/MediaPlaybackSpeedPicker.kt` | `…/shared/MediaPlaybackSpeedPicker.kt` | 67 |
+| `ui/components/shared/MediaPlaybackSpeedSlider.kt` (yalnız seviye listesi) | `…/shared/MediaPlaybackSpeedLevels.kt` | 27 |
+| `ui/components/shared/GestureLevelOverlays.kt` | `…/shared/GestureLevelOverlays.kt` | 186 |
+| `ui/components/videoplayer/settings/PlayerSettingsSheet.kt` | `…/videoplayer/settings/PlayerSettingsSheet.kt` | 176 |
+| `ui/components/videoplayer/settings/PlayerSettingsMainPage.kt` | `…/settings/PlayerSettingsMainPage.kt` | 104 |
+| `ui/components/videoplayer/settings/PlayerSettingsPages.kt` | `…/settings/PlayerSettingsPages.kt` | 159 |
+| `ui/components/videoplayer/settings/PlayerQualitySummary.kt` | `…/settings/PlayerQualitySummary.kt` | 32 |
+| `ui/components/videoplayer/controls/VideoPlayerTopBar.kt` | `…/controls/VideoPlayerTopBar.kt` | 211 |
+| `ui/components/videoplayer/controls/PlayerBottomBar.kt` | `…/controls/PlayerBottomBar.kt` | 200 |
+| `ui/components/videoplayer/controls/PlayerIconButton.kt` | `…/controls/PlayerIconButton.kt` | 66 |
+| `ui/components/videoplayer/controls/PlayerQualityLabel.kt` | `…/controls/PlayerQualityLabel.kt` | 73 |
+| `ui/components/videoplayer/controls/PlayerEdgeScrim.kt` | `…/controls/PlayerEdgeScrim.kt` | 44 |
+| `ui/components/videoplayer/controls/EasedInsets.kt` (yalnız `insetPadding`) | `…/controls/PlayerInsets.kt` | 48 |
+| `ui/components/videoplayer/gesture/PlayerDragGestures.kt` | `…/gesture/PlayerDragGestures.kt` | 325 |
+| `ui/components/videoplayer/gesture/PlayerDragDetector.kt` | `…/gesture/PlayerDragDetector.kt` | 75 |
+| `ui/components/videoplayer/gesture/PlayerDragClaim.kt` | `…/gesture/PlayerDragClaim.kt` | 31 |
+| `ui/components/videoplayer/gesture/GestureLevelSteps.kt` | `…/gesture/GestureLevelSteps.kt` | 55 |
+| `ui/components/videoplayer/motion/PlayerGestureThresholds.kt` | `…/motion/PlayerGestureThresholds.kt` | 86 |
+| `ui/screens/player/PlaybackSpeedPolicy.kt` | `…/screens/player/PlaybackSpeedPolicy.kt` | 60 |
+| **toplam (26 dosya)** | | **2956** |
+
+Ticket 30'da **elle yazılanlar** (kopya değil, dikişler ve zorunlu boşluklar):
+
+| Dosya | Neden |
+|---|---|
+| `app/…/EytbPlayerScreen.kt` (664) | Ekranın kendisi: `Playback` bağlantısı, üç dikiş, `PlayerView` interop |
+| `…/videoplayer/settings/PlayerSettingsState.kt` (141) | **Dikiş 1**: Flow `EnhancedPlayerState` → bizim, `Tracks`'ten türeyen durum |
+| `…/shared/FlowSegmentedRow.kt` (97) | M3 **Expressive** `SegmentedListItem` eytb'nin material3 1.4.0'ında yok; eşdeğeri yazıldı |
+| `…/shared/FlowGlyphs.kt` (132) | `material-icons-extended` bağımlılığı yok; 12 glif `ImageVector` olarak. Yol verisi Material Icons (Apache-2.0) |
+| `tools/copyflow.sh` | Kopyalama yardımcısı (başlık + paket adı dönüşümü) |
+
+Ticket 30 notu: `PlayerControlsAutoHideEffects.kt`, `FlowSectionHeader.kt`, `FlowRowGroup.kt`,
+`FlowNavRow.kt` bu Flow revizyonunda **yok** — ilk üçü `PlayerControlsOverlay.kt`'te, son üçü
+`FlowListRows.kt`'te yaşıyor. `VideoPlayerSurface.kt` ve `DraggablePlayerLayout.kt`
+kopyalanmadı: ikisi de Flow'un `EnhancedPlayerManager` singleton'ına, PiP/ambient/360 yüzeyine
+ve mini-player navigasyonuna bağlı (bkz. `docs/handoff/30-wiring.md`).
+
 ### Lisans sonucu
 
 LibreTube ve Flow **GPL-3.0 (yalnız v3)** olduğu için eytb'nin lisansı **`GPL-3.0`**

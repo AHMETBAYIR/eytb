@@ -1,0 +1,132 @@
+/*
+ * Kaynak: eytb (yeni dosya). Flow'un kopyalanan bileşenleri `androidx.compose.material.icons.*`
+ * bekliyor; bu projede ikon bağımlılığı **yok** (bkz. `PlayerTransportControls.kt` başlığı).
+ * Bu yüzden gerekli on glif burada `ImageVector` olarak tanımlanıyor.
+ *
+ * Yol verisi Material Icons'tan (Apache-2.0) alınmıştır; Apache-2.0 → GPL-3.0-uyumlu.
+ * Ayrıntı: docs/ATTRIBUTION.md
+ * eytb GPL-3.0-or-later.
+ */
+package dev.eytb.ui.flow.ui.components.shared
+
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.addPathNodes
+import androidx.compose.ui.unit.dp
+
+private fun glyph(
+    name: String,
+    path: String,
+): ImageVector =
+    ImageVector.Builder(
+        name = "FlowGlyph.$name",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f,
+    ).addPath(
+        pathData = addPathNodes(path),
+        fill = SolidColor(Color.Black),
+    ).build()
+
+/**
+ * Kopyalanan Flow bileşenlerinin `ImageVector` yuvası. Adlar Flow'un kullandığı adlarla aynıdır,
+ * böylece kopya kodda tek değişen şey `Icons.Filled.X` → `FlowGlyphs.X` olur.
+ */
+object FlowGlyphs {
+    val Check: ImageVector by lazy { glyph("Check", "M9,16.17 L4.83,12 l-1.42,1.41 L9,19 L21,7 l-1.41,-1.41 z") }
+
+    val ChevronRight: ImageVector by lazy { glyph("ChevronRight", "M10,6 L8.59,7.41 L13.17,12 l-4.58,4.59 L10,18 l6,-6 z") }
+
+    val Close: ImageVector by lazy {
+        glyph(
+            "Close",
+            "M19,6.41 L17.59,5 L12,10.59 L6.41,5 L5,6.41 L10.59,12 L5,17.59 L6.41,19 " +
+                "L12,13.41 L17.59,19 L19,17.59 L13.41,12 z",
+        )
+    }
+
+    val ArrowBack: ImageVector by lazy {
+        glyph("ArrowBack", "M20,11 H7.83 l5.59,-5.59 L12,4 l-8,8 l8,8 l1.41,-1.41 L7.83,13 H20 z")
+    }
+
+    val KeyboardArrowDown: ImageVector by lazy {
+        glyph("KeyboardArrowDown", "M7.41,8.59 L12,13.17 l4.59,-4.58 L18,10 l-6,6 l-6,-6 z")
+    }
+
+    val Settings: ImageVector by lazy {
+        glyph(
+            "Settings",
+            "M19.14,12.94 c0.04,-0.3 0.06,-0.61 0.06,-0.94 c0,-0.32 -0.02,-0.64 -0.07,-0.94 " +
+                "l2.03,-1.58 c0.18,-0.14 0.23,-0.41 0.12,-0.61 l-1.92,-3.32 c-0.12,-0.22 " +
+                "-0.37,-0.29 -0.59,-0.22 l-2.39,0.96 c-0.5,-0.38 -1.03,-0.7 -1.62,-0.94 " +
+                "L14.4,2.81 c-0.04,-0.24 -0.24,-0.41 -0.48,-0.41 h-3.84 c-0.24,0 -0.43,0.17 " +
+                "-0.47,0.41 L9.25,5.35 C8.66,5.59 8.12,5.92 7.63,6.29 L5.24,5.33 c-0.22,-0.08 " +
+                "-0.47,0 -0.59,0.22 L2.74,8.87 C2.62,9.08 2.66,9.34 2.86,9.48 l2.03,1.58 " +
+                "C4.84,11.36 4.8,11.69 4.8,12 s0.02,0.64 0.07,0.94 l-2.03,1.58 c-0.18,0.14 " +
+                "-0.23,0.41 -0.12,0.61 l1.92,3.32 c0.12,0.22 0.37,0.29 0.59,0.22 l2.39,-0.96 " +
+                "c0.5,0.38 1.03,0.7 1.62,0.94 l0.36,2.54 c0.05,0.24 0.24,0.41 0.48,0.41 h3.84 " +
+                "c0.24,0 0.44,-0.17 0.47,-0.41 l0.36,-2.54 c0.59,-0.24 1.13,-0.56 1.62,-0.94 " +
+                "l2.39,0.96 c0.22,0.08 0.47,0 0.59,-0.22 l1.92,-3.32 c0.12,-0.22 0.07,-0.47 " +
+                "-0.12,-0.61 L19.14,12.94 z M12,15.6 c-1.98,0 -3.6,-1.62 -3.6,-3.6 s1.62,-3.6 " +
+                "3.6,-3.6 s3.6,1.62 3.6,3.6 S13.98,15.6 12,15.6 z",
+        )
+    }
+
+
+    val Brightness: ImageVector by lazy {
+        glyph(
+            "Brightness",
+            "M12,7 c-2.76,0 -5,2.24 -5,5 s2.24,5 5,5 s5,-2.24 5,-5 S14.76,7 12,7 z " +
+                "M2,13 h2 v-2 H2 v2 z M20,13 h2 v-2 h-2 v2 z M11,2 v2 h2 V2 h-2 z M11,20 v2 h2 v-2 h-2 z " +
+                "M5.99,4.58 L4.58,5.99 l1.41,1.41 l1.41,-1.41 L5.99,4.58 z " +
+                "M18.01,19.42 l-1.41,-1.41 l-1.41,1.41 l1.41,1.41 L18.01,19.42 z " +
+                "M5.99,19.42 l1.41,-1.41 l-1.41,-1.41 l-1.41,1.41 L5.99,19.42 z " +
+                "M18.01,4.58 l-1.41,1.41 l1.41,1.41 l1.41,-1.41 L18.01,4.58 z",
+        )
+    }
+
+    val VolumeUp: ImageVector by lazy {
+        glyph(
+            "VolumeUp",
+            "M3,9 v6 h4 l5,5 V4 L7,9 H3 z M16.5,12 c0,-1.77 -1.02,-3.29 -2.5,-4.03 v8.05 " +
+                "c1.48,-0.73 2.5,-2.25 2.5,-4.02 z M14,3.23 v2.06 c2.89,0.86 5,3.54 5,6.71 " +
+                "s-2.11,5.85 -5,6.71 v2.06 c4.01,-0.91 7,-4.49 7,-8.77 s-2.99,-7.86 -7,-8.77 z",
+        )
+    }
+
+    val VolumeMute: ImageVector by lazy {
+        glyph(
+            "VolumeMute",
+            "M7,9 v6 h4 l5,5 V4 L11,9 H7 z",
+        )
+    }
+
+    val ClosedCaption: ImageVector by lazy {
+        glyph(
+            "ClosedCaption",
+            "M19,4 H5 C3.89,4 3,4.9 3,6 v12 c0,1.1 0.89,2 2,2 h14 c1.1,0 2,-0.9 2,-2 V6 " +
+                "c0,-1.1 -0.9,-2 -2,-2 z M11,11 H9.5 v-0.5 h-2 v3 h2 V13 H11 v1 c0,0.55 -0.45,1 " +
+                "-1,1 H7 c-0.55,0 -1,-0.45 -1,-1 v-4 c0,-0.55 0.45,-1 1,-1 h3 c0.55,0 1,0.45 1,1 " +
+                "v1 z M18,11 h-1.5 v-0.5 h-2 v3 h2 V13 H18 v1 c0,0.55 -0.45,1 -1,1 h-3 " +
+                "c-0.55,0 -1,-0.45 -1,-1 v-4 c0,-0.55 0.45,-1 1,-1 h3 c0.55,0 1,0.45 1,1 v1 z",
+        )
+    }
+
+    val OpenInFull: ImageVector by lazy {
+        glyph(
+            "OpenInFull",
+            "M21,11 V3 h-8 l3.29,3.29 L10,12.59 L11.41,14 l6.3,-6.29 L21,11 z " +
+                "M3,13 v8 h8 l-3.29,-3.29 L14,11.41 L12.59,10 l-6.3,6.29 L3,13 z",
+        )
+    }
+
+    val CloseFullscreen: ImageVector by lazy {
+        glyph(
+            "CloseFullscreen",
+            "M3,19.59 L4.41,21 L11,14.41 V19 h2 v-8 h-8 v2 h4.59 L3,19.59 z " +
+                "M21,4.41 L19.59,3 L13,9.59 V5 h-2 v8 h8 v-2 h-4.59 L21,4.41 z",
+        )
+    }
+}
