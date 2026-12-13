@@ -63,6 +63,9 @@ object VideoCardDefaults {
  * yan iç boşluk 12→4 dp, başlık `cardTitleSmall`, künye 1 satır, thumbnail köşesi 12 dp.
  * Varsayılan `false` = bugünkü liste görünümü; kararı çağıran veriyor (`EytbRoot`),
  * kart kendi kendine "hangi düzen" sorusunu sormuyor.
+ *
+ * `onLongClick` eklendi (ticket 31): uzun basma hızlı eylemler menüsünü açar. Varsayılanı
+ * `null`, yani menüsü olmayan yüzeyler (ör. arama sonucu) değişmiyor.
  */
 @Composable
 fun MediaVideoCard(
@@ -75,6 +78,7 @@ fun MediaVideoCard(
     uploadedLabel: String? = null,
     trailing: (@Composable () -> Unit)? = null,
     dense: Boolean = false,
+    onLongClick: (() -> Unit)? = null,
 ) {
     VideoCardStacked(
         video = video,
@@ -86,5 +90,6 @@ fun MediaVideoCard(
         contentDescription = contentDescription,
         trailing = trailing,
         dense = dense,
+        onLongClick = onLongClick,
     )
 }

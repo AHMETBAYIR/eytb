@@ -1,0 +1,115 @@
+/*
+ * Kaynak: eytb (yeni dosya) — Flow'un `quickactions/QuickActionsViewModel.kt` (398 satır)
+ * yerine geçer. **Sıfırdan yazıldı, çünkü Flow'un dosyası kopyalanamaz:** içinde Hilt
+ * enjeksiyonu, Room veritabanı, oynatma listeleri, abonelik/bildirim deposu, beğeni
+ * geri bildirimi, oynatma kuyruğu ve indirme kuyruğu var — hepsi eytb'de **yok** olan
+ * özellikler (ADR-0005 §"Fork değil, vendoring": veri katmanı ithal edilmez).
+ *
+ * Bizim karşılığımız tek bir sınıf: eylemleri [AppContainer]'a bağlar, geri bildirimi
+ * [QuickActionMessage] olarak yayınlar, indirme istemini kabuğa (`QuickActionsHost`)
+ * devreder.
+ *
+ * ## Geçmişten kaldır **yok**
+ *
+ * Kopyalanan menüde "geçmişten kaldır" satırı vardı (Flow'da `ResumeStore.clear`).
+ * eytb'de geçmiş silme **yalnız ebeveynin** işi (ticket 20; `AppContainer.deleteHistory`
+ * ebeveyn ekranından çağrılıyor). Çocuğun gördüğü bir menüye o satırı koymak, ürün
+ * kararını arayüzden delmek olurdu — o yüzden satır, geri alma türü ve bu sınıftaki
+ * metotlar **hiç yazılmadı**. Geçmiş durumu yine okunuyor değil: bu sınıf
+ * [dev.eytb.playback.WatchStore]'a hiç dokunmuyor.
+ *
+ * eytb GPL-3.0. Ayrıntı: docs/ATTRIBUTION.md
+ */
+package dev.eytb.ui.flow.ui.components.shared.quickactions
+
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import dev.eytb.AppContainer
+import dev.eytb.DownloadStatus
+import dev.eytb.download.DownloadSpec
+import dev.eytb.gate.VideoSummary
+import dev.eytb.policy.VideoId
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.withContext
+
+/** Flow: `utils.youtubeWatchUrl`. Tek satır; ayrı bir yardımcı dosya açmadık. */
+fun youtubeWatchUrl(videoId: String): String = "https://www.youtube.com/watch?v=$videoId"
+
+/**
+ * A video menu's actions, bound to the app's single dependency graph.
+ *
+ * ## Neden `QuickActionsViewModel` değil
+ *
+ * Flow'un menüsü bir `ViewModel`e bağlı: Room, Hilt, oynatma listesi, abonelik deposu.
+ * eytb'de bunların hiçbiri yok; kopyalanacak kısım olsaydı veri katmanını da birlikte
+ * getirirdi — ADR-0005'in açıkça yasakladığı şey. Burada menü yalnızca üç şey yapıyor:
+ * indirme iste (hat `:download`ta), bağlantı kopyalandı bildirimi, ve "kanala git" için
+ * çağırana haber vermek.
+ *
+ * `ResumeStore` (bu ağaçta [dev.eytb.playback.WatchStore]) **bilinçli olarak bağlanmadı**:
+ * tek geçmiş eylemi "geçmişten kaldır"dı ve o eylem ebeveynin yetkisinde (ticket 20).
+ *
+ * @param container tek bağımlılık grafiği; indirme yüzeyi oradan okunuyor.
+ */
+@Stable
+class VideoQuickActionsState(
+    private val container: AppContainer,
+) {
+
+    /**
+     * İndirme popup'ının konusu. `null` = kapalı.
+     *
+     * Akış Flow'dakiyle aynı: menüde "indir"e basılır, menü kapanır, **kabuk** popup'ı
+     * açar (`QuickActionsHost`). Popup'ı menünün içine gömmek, modal üstüne modal açar.
+     */
+    var downloadPrompt: VideoSummary? by mutableStateOf(null)
+        private set
+
+    private val _messages = MutableSharedFlow<QuickActionMessage>(extraBufferCapacity = 4)
+
+    /** Kabuktaki snackbar'ın okuduğu geri bildirimler. */
+    val messages: SharedFlow<QuickActionMessage> = _messages.asSharedFlow()
+
+    // ------------------------------------------------------------------ indirme
+
+    fun requestDownload(video: VideoSummary) {
+        downloadPrompt = video
+    }
+
+    fun dismissDownload() {
+        downloadPrompt = null
+    }
+
+    /**
+     * Diskteki durum. Dosya okur; **IO**'da çağrılmalı (`produceState` / `LaunchedEffect`).
+     *
+     * "İndirildi" bir *istek* değil, diskteki kaydın hâlidir: aynı videoyu iki kez indirmek
+     * yok (ticket 27), o yüzden menüdeki etiket de buradan geliyor.
+     */
+    suspend fun statusOf(videoId: VideoId): DownloadStatus =
+        withContext(Dispatchers.IO) { container.downloadStatus(videoId) }
+
+    /**
+     * İndirme planı — **kapıdan**: `DownloadRuntime.plan` → `GatedContentSource.streams`.
+     * Kanal allowlist'ten çıkarıldıysa `ContentDenied` fırlar ve popup "indirilemez"
+     * gösterir; tek bayt inmez. Ağ + extraction (ölçüldü: 1.6–1.9 s), bu yüzden IO'da.
+     */
+    suspend fun planOf(videoId: VideoId): DownloadSpec =
+        withContext(Dispatchers.IO) { container.downloadPlan(videoId) }
+
+    /** Foreground servisi başlatır; indirme hattının tamamı `:download`ta kalır. */
+    fun startDownload(videoId: VideoId) {
+        container.startDownload(videoId)
+    }
+
+    // ---------------------------------------------------------------- geri bildirim
+
+    fun announceLinkCopied() {
+        _messages.tryEmit(QuickActionMessage(plainText = "Bağlantı kopyalandı"))
+    }
+}

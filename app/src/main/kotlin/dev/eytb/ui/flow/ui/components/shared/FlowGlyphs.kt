@@ -212,4 +212,56 @@ object FlowGlyphs {
                 "M12,16 c-1.1,0 -2,0.9 -2,2 s0.9,2 2,2 s2,-0.9 2,-2 s-0.9,-2 -2,-2 z",
         )
     }
+
+    // --- ticket 31 (uzun basma menüsü + indirme popup'ı) ---
+
+    /*
+     * Flow'un kopyalanan menüsü ve indirme popup'ı beş glif bekliyor:
+     * `Icons.Outlined.Download`, `Icons.Filled.DownloadDone`, `Icons.Outlined.History`,
+     * `Icons.Outlined.ContentCopy`, `Icons.Outlined.Person`. Yol verisi Material Icons
+     * (Apache-2.0 → GPL-3.0-uyumlu); dosya başlığındaki lisans zinciri burada da geçerli.
+     */
+
+    val Download: ImageVector by lazy {
+        glyph("Download", "M19,9 h-4 V3 H9 v6 H5 l7,7 7,-7 z M5,18 v2 h14 v-2 H5 z")
+    }
+
+    val DownloadDone: ImageVector by lazy {
+        glyph(
+            "DownloadDone",
+            "M5,18 h14 v2 H5 v-2 z M9.59,13.42 L5.41,9.25 L4,10.66 l5.59,5.59 l11,-11 " +
+                "L19.17,3.84 l-9.58,9.58 z",
+        )
+    }
+
+    val ContentCopy: ImageVector by lazy {
+        glyph(
+            "ContentCopy",
+            "M16,1 H4 C2.9,1 2,1.9 2,3 v14 h2 V3 h12 V1 z M19,5 H8 C6.9,5 6,5.9 6,7 v14 " +
+                "c0,1.1 0.9,2 2,2 h11 c1.1,0 2,-0.9 2,-2 V7 c0,-1.1 -0.9,-2 -2,-2 z M19,21 H8 V7 h11 v14 z",
+        )
+    }
+
+    val Person: ImageVector by lazy {
+        glyph(
+            "Person",
+            "M12,12 c2.21,0 4,-1.79 4,-4 s-1.79,-4 -4,-4 -4,1.79 -4,4 1.79,4 4,4 z " +
+                "M12,14 c-2.67,0 -8,1.34 -8,4 v2 h16 v-2 c0,-2.66 -5.33,-4 -8,-4 z",
+        )
+    }
+
+    /**
+     * Menünün "geçmişten kaldır" satırı Flow'da bunu kullanıyordu; o satır **bizde yok**
+     * (geçmiş silme yalnız ebeveynin işi), yani bugün çağıranı yok. Ticket 20'nin ebeveyn
+     * geçmiş yüzeyi isterse diye duruyor.
+     */
+    val History: ImageVector by lazy {
+        glyph(
+            "History",
+            "M13,3 c-4.97,0 -9,4.03 -9,9 H1 l3.89,3.89 0.07,0.14 L9,12 H6 c0,-3.87 " +
+                "3.13,-7 7,-7 s7,3.13 7,7 -3.13,7 -7,7 c-1.93,0 -3.68,-0.79 -4.94,-2.06 " +
+                "l-1.42,1.42 C8.27,19.99 10.51,21 13,21 c4.97,0 9,-4.03 9,-9 s-4.03,-9 -9,-9 z " +
+                "M12,8 v5 l4.28,2.54 0.72,-1.21 -3.5,-2.08 V8 H12 z",
+        )
+    }
 }

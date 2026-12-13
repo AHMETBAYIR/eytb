@@ -157,6 +157,36 @@ Ticket 30 notu: `PlayerControlsAutoHideEffects.kt`, `FlowSectionHeader.kt`, `Flo
 kopyalanmadı: ikisi de Flow'un `EnhancedPlayerManager` singleton'ına, PiP/ambient/360 yüzeyine
 ve mini-player navigasyonuna bağlı (bkz. `docs/handoff/30-wiring.md`).
 
+**Ticket 31 — Uzun basma menüsü + indirme popup'ları** (ürün sahibi: *"videoya basılı tutma
+ve indirme popup'ları aynen Flow'unki gibi olsun, kodu kopyala"*). Başlıklar: kaynak yol +
+GPL-3.0; özellik çıkarımları dosyaların kendi başlıklarında tek tek yazılı.
+
+| Kaynak (Flow) | Hedef (eytb) | Satır |
+|---|---|---|
+| `ui/components/shared/quickactions/QuickActionsSheet.kt` | `…/shared/quickactions/QuickActionsSheet.kt` | 259 |
+| `ui/components/shared/quickactions/VideoQuickActionsSheet.kt` | `…/quickactions/VideoQuickActionsSheet.kt` | 180 |
+| `ui/components/shared/quickactions/QuickActionsHost.kt` | `…/quickactions/QuickActionsHost.kt` | 74 |
+| `ui/components/shared/quickactions/QuickActionMessage.kt` | `…/quickactions/QuickActionMessage.kt` | 36 |
+| `ui/components/shared/MediaDownloadSheet.kt` | `…/shared/MediaDownloadSheet.kt` | 166 |
+| `ui/components/shared/MediaDownloadPrompt.kt` | `…/shared/MediaDownloadPrompt.kt` | 131 |
+| `ui/components/shared/DownloadSheetFrame.kt` | `…/shared/DownloadSheetFrame.kt` | 95 |
+| `ui/components/shared/DownloadSheetChoices.kt` | `…/shared/DownloadSheetChoices.kt` | 90 |
+| `ui/components/shared/DownloadChoiceTile.kt` | `…/shared/DownloadChoiceTile.kt` | 93 |
+| **toplam (9 dosya)** | | **1124** |
+
+Ticket 31'de **elle yazılanlar** (kopya değil): `DownloadStatus.kt` (43 — `:download`ın altı
+hâlinin arayüze indirgenmesi; hiçbir istemcide karşılığı yok), `FlowGroupButtons.kt` (86 —
+material3 1.4.0'da Expressive `FilledTonalButton`/`ToggleButton` yok), `VideoQuickActionsState.kt`
+(115 — Flow'un `QuickActionsViewModel`'i Hilt + Room + kuyruk taşıyor; ADR-0005 §"Fork değil,
+vendoring"), `DownloadSheetChoices`'ın kalite/boyut hesabı (`:gate` DTO'sundan).
+
+Ticket 31'de **kopyalanmayanlar** (gerekçeleri dosya başlıklarında): "YouTube'da aç" ve paylaş
+(**kapıyı atlar**, ADR-0001), beğeni/beğenmeme, kanal engelleme (bizde allowlist),
+oynatma listesine ekle/kuyruk (ticket 21 menüde yok), uyku zamanlayıcı, `MediaDownloadSheetCompact`
+(bizde tek kalite/tek ses parçası var — kopyalansaydı boş bir form kalırdı), Flow'un kalite
+kataloğu + WiFi/hücresel kısıtı + toplu indirme. **"Geçmişten kaldır" de çıktı**: geçmiş silme
+yalnız ebeveynin işi (`AGENTS.md` Değişmezler; ticket 20).
+
 **Ticket 16 — Altyazı (veri yolu + seçim kuralları)** (aynı politika: başlık + özellik
 çıkarımı + veri modeli eşlemesi; kaynak commit `1ee128f`). Filtre: hiçbiri izin verilmeyen bir
 videoya yeni yol açmıyor — hepsi **kapıdan geçmiş tek videonun içindeki** parça seçimi.

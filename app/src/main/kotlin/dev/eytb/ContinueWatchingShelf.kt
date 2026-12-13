@@ -6,7 +6,7 @@
  */
 package dev.eytb
 
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -36,13 +36,16 @@ import dev.eytb.ui.flow.ui.components.shared.pressScale
 /*
  * Özellik çıkarımı — Flow'dan **kopyalanmayanlar** ve nedenleri:
  *
- * - `onLongClick` → `VideoQuickActionsBottomSheet`: içinde **paylaş** ve \"linki kopyala\"
- *   var (`utils.youtubeWatchUrl`). Uygulama dışına çıkan canlı bir yol; ADR-0001'in tek
- *   filtresi bu (izin verilmeyen bir videoya yeni yol açan özellik kopyalanmaz).
- * - Satırdaki `X` (geçmişten sil) ve \"Tümünü gör\" oku: hedefleri ticket 20'de geliyor;
+ * - Satırdaki `X` (geçmişten sil) ve "Tümünü gör" oku: hedefleri ticket 20'de geliyor;
  *   bugün çalışmayan bir düğme ölü koddur. Silme ticket 20'nin işi.
  * - `VideoCollaboratorResolver`, `distinctByNonBlankKeyOrSelf`, d-pad gezinmesi, başlıktaki
  *   `PlayCircle` ikonu: eytb'de ortak çalışan kanal, d-pad ve şerit ikonu yok.
+ *
+ * Uzun basma **var** (ticket 31): şerit kartı hızlı eylemler menüsünü açar. Ticket 12'de bu
+ * satır "Flow'un menüsü paylaş ve dış bağlantı taşıyor" gerekçesiyle çıkarılmıştı; kopyalanan
+ * menü artık **paylaşım taşımıyor** (yalnız pano + kapıdan indirme + kanal sayfası), o yüzden
+ * yasak gerekçesi düştü ve ürün kararı (ticket 31 kabul kriteri) uzun basmayı istiyor.
+ * Geçmiş **satırında** (Geçmiş sekmesi) uzun basma yok: geçmiş silmek ebeveynin işi.
  *
  * Geometri Flow'dan **birebir**: kart 350 dp tavanlı ve ekran genişliğinden türetilir
  * (`feedStripCardWidth`), LazyRow yan boşluğu 12 dp, kartlar arası 10 dp, başlık
@@ -85,6 +88,8 @@ internal fun ContinueWatchingShelf(
     rows: List<WatchRow>,
     channelName: (ChannelId) -> String?,
     onOpen: (videoId: String, title: String) -> Unit,
+    /** Uzun basma: hızlı eylemler menüsü (ticket 31). `null` = şerit yalnız tıklanır. */
+    onLongClick: ((WatchRow) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     if (rows.isEmpty()) return
@@ -108,6 +113,7 @@ internal fun ContinueWatchingShelf(
                         channelName = channelName(row.channel),
                         cardWidth = cardWidth,
                         onClick = { onOpen(row.video.value, row.title) },
+                        onLongClick = onLongClick?.let { long -> { long(row) } },
                     )
                 }
             }
@@ -121,6 +127,7 @@ private fun ContinueWatchingCard(
     channelName: String?,
     cardWidth: Dp,
     onClick: () -> Unit,
+    onLongClick: (() -> Unit)? = null,
 ) {
     val interaction = remember { MutableInteractionSource() }
     // Rozet Flow'daki gibi **kalan** süreyi yazar: çocuğun sorusu "ne kadar kaldı".
@@ -131,7 +138,12 @@ private fun ContinueWatchingCard(
             Modifier
                 .width(cardWidth)
                 .pressScale(interaction, pressedScale = 0.98f)
-                .clickable(interactionSource = interaction, indication = null, onClick = onClick),
+                .combinedClickable(
+                    interactionSource = interaction,
+                    indication = null,
+                    onLongClick = onLongClick,
+                    onClick = onClick,
+                ),
     ) {
         VideoCardThumbnail(
             thumbnailUrl = watchThumbnailUrl(row.video.value),

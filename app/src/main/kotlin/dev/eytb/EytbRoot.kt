@@ -24,6 +24,8 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -38,6 +40,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -49,11 +53,15 @@ import dev.eytb.gate.feedSections
 import dev.eytb.gate.uploadedAtText
 import dev.eytb.playback.ContinueWatchingRule
 import dev.eytb.playback.PlaybackRuntime
+import dev.eytb.playback.WatchRow
 import dev.eytb.policy.DenyReason
 import dev.eytb.ui.flow.ui.components.shared.FlowNewItemsButton
 import dev.eytb.ui.flow.ui.components.shared.FlowSpinner
 import dev.eytb.ui.flow.ui.components.shared.animateMediaListItem
 import dev.eytb.ui.flow.ui.components.shared.card.MediaVideoCard
+import dev.eytb.ui.flow.ui.components.shared.quickactions.QuickActionsHost
+import dev.eytb.ui.flow.ui.components.shared.quickactions.VideoQuickActionsBottomSheet
+import dev.eytb.ui.flow.ui.components.shared.quickactions.VideoQuickActionsState
 import java.time.Instant
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -275,6 +283,17 @@ private fun ChildFlow(
                 onOpenVideo = { videoId, title ->
                     setScreen(Screen.Player(videoId, title, back = current))
                 },
+                // "Kanala git" (ticket 31): menünün **yeni bir içerik yolu açmadığı** yer.
+                // Hedef, Kanallar sekmesinin aynı iç sayfası; liste orada, her öğe sırası
+                // geldiğinde `channelUploads` ile **kapıdan** yeniden okunuyor (ADR-0001).
+                onOpenChannel = { video ->
+                    setScreen(
+                        Screen.ChannelVideos(
+                            channelId = video.channelId.value,
+                            channelName = container.channelName(video.channelId) ?: "Kanal",
+                        ),
+                    )
+                },
                 onOpenSearch = { setScreen(Screen.Search) },
                 onSelectTab = selectTab,
             )
@@ -443,6 +462,8 @@ private fun ChildFeed(
     onOpenSearch: () -> Unit,
     onOpen: (VideoSummary) -> Unit,
     onOpenVideo: (videoId: String, title: String) -> Unit,
+    /** "Kanala git" (ticket 31): aynı [Screen.ChannelVideos] durağı, kapıdan okunuyor. */
+    onOpenChannel: (VideoSummary) -> Unit,
     onSelectTab: (EytbTab) -> Unit,
 ) {
     val revision = container.revision
@@ -462,6 +483,19 @@ private fun ChildFeed(
 
     // "Listeye ekle" yüzeyi (ticket 21) — kart başına bir düğme, tek sayfa.
     var addToPlaylist by remember { mutableStateOf<VideoSummary?>(null) }
+
+    // **Hızlı eylemler** (ticket 31): uzun basma menüsü, indirme popup'ı ve geri bildirim kabuğu.
+    // Kabuk ekran başına **bir kez** kuruluyor (`QuickActionsHost` KDoc'u).
+    var quickActionsFor by remember { mutableStateOf<VideoSummary?>(null) }
+    val snackbar = remember { SnackbarHostState() }
+    val quickActions = remember(container) { VideoQuickActionsState(container) }
+    // Titreşim **çağıranda**: menüyü açan tek yer burası, kart kendi haptiğini bilmiyor
+    // (Flow'da da titreşim eylemde, kartta değil).
+    val haptics = LocalHapticFeedback.current
+    val longPress: (VideoSummary) -> Unit = { video ->
+        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+        quickActionsFor = video
+    }
 
     // **Son ziyaret** damgası (ticket 13). Oturum başında **bir kez** okunur ve bu
     // oturumun bölümlemesini belirler; yazılan yeni damga bir sonraki ziyaret içindir.
@@ -552,6 +586,30 @@ private fun ChildFeed(
     val ordered = remember(videos) { chronological(videos.orEmpty()) }
     val sections = remember(ordered, lastVisit) { feedSections(ordered, lastVisit) }
 
+    // **Hızlı eylemler menüsü** (ticket 31): ekran başına bir tane. İndirme isteği burada
+    // isteğe dönüşmüyor — menü kapanıyor, popup'ı kabuk (`QuickActionsHost`) açıyor.
+    quickActionsFor?.let { video ->
+        VideoQuickActionsBottomSheet(
+            video = video,
+            channelName = container.channelName(video.channelId),
+            state = quickActions,
+            onDismiss = { quickActionsFor = null },
+            // Kanalın kendi sayfası yok: hedef Kanallar sekmesinin **aynı** iç sayfası.
+            onOpenChannel = {
+                quickActionsFor = null
+                onOpenChannel(video)
+            },
+        )
+    }
+
+    // Kabuk: indirme popup'ı + snackbar (geri bildirim). Bir kez, ekranın kabuğunda.
+    QuickActionsHost(
+        snackbarHostState = snackbar,
+        container = container,
+        state = quickActions,
+        channelName = { video -> container.channelName(video.channelId) },
+    )
+
     EytbScreenScaffold(
         title = "eytb",
         tab = EytbTab.Watch,
@@ -563,147 +621,173 @@ private fun ChildFeed(
             EytbBudgetChip(remainingMinutes = container.usageToday().remaining?.value)
         },
     ) {
-        Column(modifier = Modifier.fillMaxSize()) {
-            FreshnessStrip(
-                channelCount = channels.size,
-                lastUpdated = refreshedAt,
-                now = now,
-                loading = loading,
-                offline = offline,
-                onRefresh = { refresh++ },
-            )
-
-            when {
-                loading && videos.isNullOrEmpty() -> Box(
-                    modifier = Modifier.fillMaxWidth().padding(top = 48.dp),
-                    contentAlignment = Alignment.Center,
-                ) { CircularProgressIndicator() }
-
-                channels.isEmpty() -> EmptyState(
-                    title = "Henüz kanal eklenmedi",
-                    body = "Çocuk modunda hiçbir video görünmez. Ebeveyn modunu açıp " +
-                        "izlenecek kanalları ekle.",
-                    action = "Ebeveyn modu",
-                    onAction = { onSelectTab(EytbTab.Parent) },
+        Box(modifier = Modifier.fillMaxSize()) {
+            Column(modifier = Modifier.fillMaxSize()) {
+                FreshnessStrip(
+                    channelCount = channels.size,
+                    lastUpdated = refreshedAt,
+                    now = now,
+                    loading = loading,
+                    offline = offline,
+                    onRefresh = { refresh++ },
                 )
 
-                videos.isNullOrEmpty() -> EmptyState(
-                    title = denyReason?.let { refusalText(it, container.window()) }
-                        ?: "Gösterilecek video yok",
-                    body = denyReason?.let {
-                        "Kanal listede; izleme şu an kapalı. Pencere ve günlük süre " +
-                            "ebeveyn modundan değiştirilir."
-                    } ?: error?.let { "Ağ ya da kaynak hatası:\n$it" }
-                        ?: "Kanalların son video listesi boş döndü.",
-                    action = "Ebeveyn modu",
-                    onAction = { onSelectTab(EytbTab.Parent) },
-                )
+                when {
+                    loading && videos.isNullOrEmpty() -> Box(
+                        modifier = Modifier.fillMaxWidth().padding(top = 48.dp),
+                        contentAlignment = Alignment.Center,
+                    ) { CircularProgressIndicator() }
 
-                // Listeyi **saran** Box: "Yeni videolar" düğmesi listenin üstünde yüzsün,
-                // kaydırmayla birlikte kaymasın (Flow `HomeFeedBody`: aynı katman).
-                else -> Box(modifier = Modifier.fillMaxSize()) {
-                    if (grid) {
-                        // **Izgara** (ticket 17): iki sütun, Flow'un yoğun kartı (`dense`).
-                        // Bölüm başlıkları ve "Tekrar izle" şeridi tam genişlik (`maxLineSpan`):
-                        // bölümleme listeyle **aynı** kalır, yalnız kartlar daralır.
-                        LazyVerticalGrid(
-                            state = gridState,
-                            columns = GridCells.Fixed(GRID_COLUMNS),
-                            modifier = Modifier.fillMaxSize(),
-                            contentPadding = PaddingValues(bottom = 8.dp),
-                        ) {
-                            item(key = "continue-watching", span = { GridItemSpan(maxLineSpan) }) {
-                                ContinueWatchingShelf(
-                                    rows = watchShelf,
-                                    channelName = { id -> container.channelName(id) },
-                                    onOpen = onOpenVideo,
-                                )
-                            }
+                    channels.isEmpty() -> EmptyState(
+                        title = "Henüz kanal eklenmedi",
+                        body = "Çocuk modunda hiçbir video görünmez. Ebeveyn modunu açıp " +
+                            "izlenecek kanalları ekle.",
+                        action = "Ebeveyn modu",
+                        onAction = { onSelectTab(EytbTab.Parent) },
+                    )
 
-                            if (sections.newVideos.isNotEmpty()) {
-                                item(key = "section-new", span = { GridItemSpan(maxLineSpan) }) {
-                                    FeedSectionHeader("Yeni videolar")
+                    videos.isNullOrEmpty() -> EmptyState(
+                        title = denyReason?.let { refusalText(it, container.window()) }
+                            ?: "Gösterilecek video yok",
+                        body = denyReason?.let {
+                            "Kanal listede; izleme şu an kapalı. Pencere ve günlük süre " +
+                                "ebeveyn modundan değiştirilir."
+                        } ?: error?.let { "Ağ ya da kaynak hatası:\n$it" }
+                            ?: "Kanalların son video listesi boş döndü.",
+                        action = "Ebeveyn modu",
+                        onAction = { onSelectTab(EytbTab.Parent) },
+                    )
+
+                    // Listeyi **saran** Box: "Yeni videolar" düğmesi listenin üstünde yüzsün,
+                    // kaydırmayla birlikte kaymasın (Flow `HomeFeedBody`: aynı katman).
+                    else -> Box(modifier = Modifier.fillMaxSize()) {
+                        if (grid) {
+                            // **Izgara** (ticket 17): iki sütun, Flow'un yoğun kartı (`dense`).
+                            // Bölüm başlıkları ve "Tekrar izle" şeridi tam genişlik (`maxLineSpan`):
+                            // bölümleme listeyle **aynı** kalır, yalnız kartlar daralır.
+                            LazyVerticalGrid(
+                                state = gridState,
+                                columns = GridCells.Fixed(GRID_COLUMNS),
+                                modifier = Modifier.fillMaxSize(),
+                                contentPadding = PaddingValues(bottom = 8.dp),
+                            ) {
+                                item(key = "continue-watching", span = { GridItemSpan(maxLineSpan) }) {
+                                    ContinueWatchingShelf(
+                                        rows = watchShelf,
+                                        channelName = { id -> container.channelName(id) },
+                                        onOpen = onOpenVideo,
+                                        onLongClick = { row -> longPress(row.toSummary()) },
+                                    )
                                 }
-                                gridItems(sections.newVideos, key = { it.videoId.value }) { video ->
-                                    FeedVideoCard(video, container, now, onOpen, { addToPlaylist = it }, dense = true)
-                                }
-                                if (sections.olderVideos.isNotEmpty()) {
-                                    item(key = "section-old", span = { GridItemSpan(maxLineSpan) }) {
-                                        FeedSectionHeader("Önceki videolar")
+
+                                if (sections.newVideos.isNotEmpty()) {
+                                    item(key = "section-new", span = { GridItemSpan(maxLineSpan) }) {
+                                        FeedSectionHeader("Yeni videolar")
+                                    }
+                                    gridItems(sections.newVideos, key = { it.videoId.value }) { video ->
+                                        FeedVideoCard(
+                                            video = video,
+                                            container = container,
+                                            now = now,
+                                            onOpen = onOpen,
+                                            onAddToPlaylist = { addToPlaylist = it },
+                                            onLongClick = { longPress(video) },
+                                            dense = true,
+                                        )
+                                    }
+                                    if (sections.olderVideos.isNotEmpty()) {
+                                        item(key = "section-old", span = { GridItemSpan(maxLineSpan) }) {
+                                            FeedSectionHeader("Önceki videolar")
+                                        }
                                     }
                                 }
-                            }
-                            gridItems(sections.olderVideos, key = { it.videoId.value }) { video ->
-                                FeedVideoCard(video, container, now, onOpen, { addToPlaylist = it }, dense = true)
-                            }
-                        }
-                    } else {
-                        LazyColumn(
-                            state = listState,
-                            modifier = Modifier.fillMaxSize(),
-                            contentPadding = PaddingValues(bottom = 8.dp),
-                        ) {
-                            // **Tekrar izle** — feed'in **üstünde**, ilk kartın üstünde (ticket 12).
-                            // Otomatik oynatmanın yerine geçen tek şey bu: geriye bakar, sıradaki
-                            // videoyu üretmez (ADR-0001).
-                            item(key = "continue-watching") {
-                                ContinueWatchingShelf(
-                                    rows = watchShelf,
-                                    channelName = { id -> container.channelName(id) },
-                                    onOpen = onOpenVideo,
-                                )
-                            }
-
-                            // **Yeni videolar** bölümü (ticket 13). Grubu olmayan bir listeye
-                            // başlık yazılmaz: tek bölümün etiketi gürültü olurdu.
-                            if (sections.newVideos.isNotEmpty()) {
-                                item(key = "section-new") { FeedSectionHeader("Yeni videolar") }
-                                items(sections.newVideos, key = { it.videoId.value }) { video ->
+                                gridItems(sections.olderVideos, key = { it.videoId.value }) { video ->
                                     FeedVideoCard(
-                                        video,
-                                        container,
-                                        now,
-                                        onOpen,
-                                        { addToPlaylist = it },
+                                        video = video,
+                                        container = container,
+                                        now = now,
+                                        onOpen = onOpen,
+                                        onAddToPlaylist = { addToPlaylist = it },
+                                        onLongClick = { longPress(video) },
+                                        dense = true,
+                                    )
+                                }
+                            }
+                        } else {
+                            LazyColumn(
+                                state = listState,
+                                modifier = Modifier.fillMaxSize(),
+                                contentPadding = PaddingValues(bottom = 8.dp),
+                            ) {
+                                // **Tekrar izle** — feed'in **üstünde**, ilk kartın üstünde (ticket 12).
+                                // Otomatik oynatmanın yerine geçen tek şey bu: geriye bakar, sıradaki
+                                // videoyu üretmez (ADR-0001).
+                                item(key = "continue-watching") {
+                                    ContinueWatchingShelf(
+                                        rows = watchShelf,
+                                        channelName = { id -> container.channelName(id) },
+                                        onOpen = onOpenVideo,
+                                        onLongClick = { row -> longPress(row.toSummary()) },
+                                    )
+                                }
+
+                                // **Yeni videolar** bölümü (ticket 13). Grubu olmayan bir listeye
+                                // başlık yazılmaz: tek bölümün etiketi gürültü olurdu.
+                                if (sections.newVideos.isNotEmpty()) {
+                                    item(key = "section-new") { FeedSectionHeader("Yeni videolar") }
+                                    items(sections.newVideos, key = { it.videoId.value }) { video ->
+                                        FeedVideoCard(
+                                            video = video,
+                                            container = container,
+                                            now = now,
+                                            onOpen = onOpen,
+                                            onAddToPlaylist = { addToPlaylist = it },
+                                            onLongClick = { longPress(video) },
+                                            modifier = animateMediaListItem(),
+                                        )
+                                    }
+                                    if (sections.olderVideos.isNotEmpty()) {
+                                        item(key = "section-old") { FeedSectionHeader("Önceki videolar") }
+                                    }
+                                }
+                                items(sections.olderVideos, key = { it.videoId.value }) { video ->
+                                    FeedVideoCard(
+                                        video = video,
+                                        container = container,
+                                        now = now,
+                                        onOpen = onOpen,
+                                        onAddToPlaylist = { addToPlaylist = it },
+                                        onLongClick = { longPress(video) },
                                         modifier = animateMediaListItem(),
                                     )
                                 }
-                                if (sections.olderVideos.isNotEmpty()) {
-                                    item(key = "section-old") { FeedSectionHeader("Önceki videolar") }
-                                }
-                            }
-                            items(sections.olderVideos, key = { it.videoId.value }) { video ->
-                                FeedVideoCard(
-                                    video,
-                                    container,
-                                    now,
-                                    onOpen,
-                                    { addToPlaylist = it },
-                                    modifier = animateMediaListItem(),
-                                )
                             }
                         }
-                    }
 
-                    // **"Yeni videolar (3)"** — NewPipe'ın `feed_new_items` düğmesinin karşılığı
-                    // (ticket 13). Görünürlük tek kaynaktan: yeni öğe var **ve** liste başında
-                    // değil. Liste zaten baştaysa düğme "gördüğün şeyin yerine git" derdi;
-                    // başa dönüldüğü an kendiliğinden kaybolur (Flow'un yana kaydırıp kapatması
-                    // bu yüzden kopyalanmadı). Izgarada da aynı düğme: iki düzen aynı davranışı
-                    // paylaşır, ikinci bir "yeni öğe" yolu yok.
-                    val firstVisible = if (grid) gridState.firstVisibleItemIndex else listState.firstVisibleItemIndex
-                    FlowNewItemsButton(
-                        visible = sections.newCount > 0 && firstVisible > 0,
-                        label = "Yeni videolar (${sections.newCount})",
-                        onClick = {
-                            scope.launch {
-                                if (grid) gridState.animateScrollToItem(0) else listState.animateScrollToItem(0)
-                            }
-                        },
-                        modifier = Modifier.align(Alignment.TopCenter),
-                    )
+                        // **"Yeni videolar (3)"** — NewPipe'ın `feed_new_items` düğmesinin karşılığı
+                        // (ticket 13). Görünürlük tek kaynaktan: yeni öğe var **ve** liste başında
+                        // değil. Liste zaten baştaysa düğme "gördüğün şeyin yerine git" derdi;
+                        // başa dönüldüğü an kendiliğinden kaybolur (Flow'un yana kaydırıp kapatması
+                        // bu yüzden kopyalanmadı). Izgarada da aynı düğme: iki düzen aynı davranışı
+                        // paylaşır, ikinci bir "yeni öğe" yolu yok.
+                        val firstVisible = if (grid) gridState.firstVisibleItemIndex else listState.firstVisibleItemIndex
+                        FlowNewItemsButton(
+                            visible = sections.newCount > 0 && firstVisible > 0,
+                            label = "Yeni videolar (${sections.newCount})",
+                            onClick = {
+                                scope.launch {
+                                    if (grid) gridState.animateScrollToItem(0) else listState.animateScrollToItem(0)
+                                }
+                            },
+                            modifier = Modifier.align(Alignment.TopCenter),
+                        )
+                    }
                 }
             }
+            SnackbarHost(
+                hostState = snackbar,
+                modifier = Modifier.align(Alignment.BottomCenter),
+            )
         }
     }
 
@@ -747,6 +831,9 @@ private fun AddToPlaylistButton(onClick: () -> Unit) {
  * videoda etiket `null` döner ve satır yalnız kanalı yazar — "bilinmiyor" yazılmaz.
  *
  * Oynatma yolu değişmiyor: dokunuş mevcut `Screen.Player` durağına gider (ADR-0001).
+ *
+ * `onLongClick` (ticket 31): uzun basma hızlı eylemler menüsünü açar; titreşim ve menü
+ * durumu çağıranda (`ChildFeed`), kartta yalnız iletiliyor.
  */
 @Composable
 private fun FeedVideoCard(
@@ -755,6 +842,7 @@ private fun FeedVideoCard(
     now: Instant,
     onOpen: (VideoSummary) -> Unit,
     onAddToPlaylist: (VideoSummary) -> Unit,
+    onLongClick: () -> Unit,
     /** Izgara düzeninde yoğun kart (ticket 17); listede varsayılan `false`. */
     dense: Boolean = false,
     /**
@@ -776,6 +864,7 @@ private fun FeedVideoCard(
         // başlatmadan. Tek yazma; oynatma yolu değişmiyor (ADR-0001).
         trailing = { AddToPlaylistButton(onClick = { onAddToPlaylist(video) }) },
         dense = dense,
+        onLongClick = onLongClick,
     )
 }
 
@@ -887,6 +976,27 @@ private fun looksOffline(error: Throwable): Boolean =
  */
 internal fun watchProgressOf(video: VideoSummary): Float? =
     watchProgressOf(video.videoId, video.durationSeconds)
+
+/**
+ * "Kaldığın yerden" satırını hızlı eylemler menüsünün konusuna çevirir (ticket 31).
+ *
+ * Menü bir [VideoSummary] istiyor; şerit satırı [WatchRow]. Alanlar **satırdan** geliyor,
+ * uydurulmuyor: `durationMs` → saniye (tek dönüşüm), thumbnail Flow'un aynı türetmesiyle
+ * ([watchThumbnailUrl]). `uploadedAt` taşınmıyor (satırda yok) ve `isShort` **bilinmiyor**
+ * (`null`) — "sıfır uydurma" kuralı.
+ *
+ * Bu dönüşüm **içerik yolu açmıyor**: menüdeki hiçbir eylem bu özetle video oynatmıyor;
+ * oynatma hâlâ `Screen.Player` → kapı (ADR-0001).
+ */
+private fun WatchRow.toSummary(): VideoSummary =
+    VideoSummary(
+        videoId = video,
+        channelId = channel,
+        title = title,
+        durationSeconds = (durationMs / 1000L).coerceAtLeast(0L),
+        thumbnailUrl = watchThumbnailUrl(video.value),
+        isShort = null,
+    )
 
 /**
  * Aynı kural, liste satırları için: bir [dev.eytb.lists.PlaylistItem] künyesi `VideoSummary`

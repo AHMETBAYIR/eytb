@@ -5,7 +5,7 @@
  */
 package dev.eytb.ui.flow.ui.components.shared.card
 
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -42,6 +42,12 @@ import dev.eytb.ui.flow.ui.theme.cardTitleSmall
  * yan iç boşluk `DenseInset`, başlık `cardTitleSmall`, başlık–künye arası 2 dp, künye 1 satır,
  * thumbnail köşesi `shapes.medium` (12 dp). Izgarada iki kart yan yana sığar; liste görünümü
  * (varsayılan) **değişmez**.
+ *
+ * `onLongClick` eklendi (ticket 31): Flow'un kart üzerindeki ⋮ düğmesi yerine **uzun basma** —
+ * menü tek yoldan açılıyor ve kartın içine ikon sıkışmıyor. Basış geri bildirimi aynı:
+ * `pressScale` eşiği `combinedClickable`ın `interactionSource`'una bağlı, dolayısıyla uzun
+ * basışta da küçülüyor; titreşim çağıranda (`HapticFeedbackType.LongPress`), Flow'da olduğu
+ * gibi.
  */
 @Composable
 internal fun VideoCardStacked(
@@ -56,6 +62,8 @@ internal fun VideoCardStacked(
     trailing: (@Composable () -> Unit)? = null,
     /** Yoğun (ızgara) kart: Flow'un dört sayısı uygulanır. Varsayılan `false`. */
     dense: Boolean = false,
+    /** Uzun basma: hızlı eylemler menüsü (ticket 31). `null` = kart yalnızca tıklanır. */
+    onLongClick: (() -> Unit)? = null,
 ) {
     val interaction = remember { MutableInteractionSource() }
     val inset = if (dense) VideoCardDefaults.DenseInset else VideoCardDefaults.Inset
@@ -65,7 +73,12 @@ internal fun VideoCardStacked(
             modifier
                 .fillMaxWidth()
                 .pressScale(interaction, pressedScale = 0.98f)
-                .clickable(interactionSource = interaction, indication = null, onClick = onClick)
+                .combinedClickable(
+                    interactionSource = interaction,
+                    indication = null,
+                    onLongClick = onLongClick,
+                    onClick = onClick,
+                )
                 .padding(horizontal = inset, vertical = VideoCardDefaults.RowVerticalPadding),
     ) {
         VideoCardThumbnail(
