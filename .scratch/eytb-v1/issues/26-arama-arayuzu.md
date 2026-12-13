@@ -5,12 +5,13 @@ sekme **değil**: `İzle` sekmesinin başlığında bir alan. Sonuçlar **yerel 
 (ticket 06), yani **çevrimdışı da çalışır** ve **hiçbir ağ isteği yapmaz** — bu, ürünün "izin
 verilmeyen içeriğe giden yol yok" kuralının arama tarafındaki karşılığıdır (ADR-0001, ADR-0003).
 
-**Blocked by:** 06 (indeks), 23 (profil — indeks profil başına filtrelenir)
+**Blocked by:** 06 (indeks), 23 (profil), **29 (tam indeksleme — sayfalama onarımı)**
 
 **Status:** ready-for-agent
 
 - [ ] `İzle` başlığında arama alanı; dokununca tam ekran arama görünümü (sekme eklenmez)
 - [ ] Sorgu **yalnız yerel indekse** gider; ağ isteği **yok** (test: ağ katmanı çağrılmıyor)
+- [ ] İndeks, allowlist'teki her kanalın **tüm videolarını** kapsar (ticket 29 onarımı sonrası: 60+ video/kanal ölçülür)
 - [ ] Sonuçlar **aktif profilin allowlist'i** ile sınırlı
 - [ ] Türkçe katlama: `kilic` → `Kılıç`, `ı`/`i` eşleşir; çok kelime = **örtük AND** (FTS4'te `AND` operatörü yok)
 - [ ] 250 ms debounce; her tuş vuruşunda sorgu atılmaz
