@@ -1,0 +1,49 @@
+# Çok çocuklu profil: tek uygulama, çocuk başına ayrı sınır
+
+Ürün sahibi kararı: uygulama **birden fazla çocuk** için kullanılır. Her çocuğun kendi
+allowlist'i, kendi günlük süresi, kendi program penceresi, kendi kanal sınırları ve kendi
+geçmişi olur. Tek ebeveyn PIN'i hepsini yönetir.
+
+Gerekçe: hedef kitle **4–15 yaş**. 4 yaşındaki için 4 kanal ve 30 dakika, 13 yaşındaki için
+20 kanal ve 180 dakika doğru cevap. Tek liste bu aralığa hizmet edemez; ortak liste küçük
+çocuğu abisinin içeriğine maruz bırakır.
+
+## Kararlar
+
+| Karar | Seçim |
+|---|---|
+Allowlist | **Profil başına** |
+Günlük süre | **Profil başına** |
+Program penceresi | **Profil başına** |
+Kanal sınırı | **Profil başına**, toplamdan **bağımsız** (ikisinden önce dolan durdurur) |
+PIN | **Tek ebeveyn PIN'i**; profiller PIN'siz seçilir |
+Profil değiştirme | Açılışta seçim + uygulama içinde üstten; **şifre yok** |
+Tek profil varsa | Seçim ekranı **hiç gösterilmez**, doğrudan o profile girilir |
+
+## Veri modeli sonucu
+
+Bugün `usage(cycle_start_ms, channel, minutes, carry_ms)` — tek çocuk varsayımı. Profil
+gelince:
+
+```
+usage(cycle_start_ms, profile_id, channel, minutes, carry_ms)
+profiles(id, name, position, allowlist_json, budget_minutes, window_start, window_end, caps_json)
+```
+
+**Taşıma:** mevcut kurulumun kullanımı ve ayarları `default` profiline devredilir; 46 dakikalık
+geçmiş kullanım **kaybedilmez** (ölçülmüş bir sayı, sessizce sıfırlamak veri kaybıdır).
+
+## Considered Options
+
+- **Ortak allowlist, profil başına yalnız süre**: daha az iş, ama asıl gerekçeyi (yaşa uygun
+  içerik) çözmez. Reddedildi.
+- **Profil başına PIN**: 4 yaşındaki için kullanılamaz. Reddedildi.
+
+## Consequences
+
+- **Kalan ticket'ların beşi bu modelin üstüne yazıyor** (12, 18, 19, 20, 21) — bu yüzden
+  profil işi onlardan **önce** gelir; sırası değişti.
+- `:gate`'in motor sağlayıcısı (`provider`) zaten aktif allowlist'i okuyor: profil desteği
+  sağlayıcının içinde çözülür, `GatedContentSource` imzası **değişmez** (ADR-0001 korunur).
+- Kaçış yolu olarak kalan şey: çocuk kardeşinin profilini seçebilir. Ürün sahibi "çocuk
+  heklemeyecek" varsayımını kabul etti (Q1); bu bir güvenlik iddiası değil, bir düzen.

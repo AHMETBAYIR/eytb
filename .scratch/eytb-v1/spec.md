@@ -9,13 +9,21 @@ Bir ebeveyn, çocuğunun tablette video izlemesini istiyor ama YouTube'un kendi 
 
 Bugün bu ihtiyacı karşılayan bir çözüm yok. Genel ebeveyn denetim uygulamaları cihazın tamamını denetlemeye çalışıyor: fazla geniş, ağır izinler, kurulumu zor. YouTube istemcileri ise ya tamamen açık ya da hiç kullanılamaz durumda.
 
-## Kitle: 6–15 yaş
+## Kitle: 4–15 yaş
 
-Uygulama **çocuk uygulaması değil**. Bugün hedef kullanıcı 15 yaşındaki bir genç — yani
+Uygulama **çocuk uygulaması değil**. Aralık 4–15: 4 yaşındaki için 4 kanal ve kısa süre,
+15 yaşındaki için 20 kanal ve uzun süre — fark **profille** kurulur (ADR-0006). En üst uçtaki kullanıcı
+gencin kendisi — yani
 uygulamayı küçümsemeden, normal bir istemci gibi kullanacak biri. Kısıtlar **görünümde
 değil, politikada**: allowlist, günlük bütçe, program penceresi. Bu yüzden "çocuk olduğu
 için" hiçbir özellik kısılmaz (hız, altyazı, kalite, geçmiş, listeler, arama tam kapsamdadır);
 yalnızca "politikaya aykırı olduğu için" kısılır.
+
+## Profiller (ADR-0006)
+
+Her çocuk bir **profil**: kendi allowlist'i, günlük süresi, program penceresi, kanal sınırları ve
+geçmişi. Tek ebeveyn PIN'i profilleri yönetir; profiller arası geçiş **şifresizdir**. Tek profil
+varsa seçim ekranı hiç gösterilmez. Kanal sınırı toplamdan bağımsızdır: ikisinden önce dolan durdurur.
 
 ## Navigasyon — beş sekme (sabit)
 
