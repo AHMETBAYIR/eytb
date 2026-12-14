@@ -25,10 +25,12 @@ import dev.eytb.download.LocalLibrary
 import dev.eytb.download.LocalPlaybackDecision
 import dev.eytb.download.LocalPlaybackGate
 import dev.eytb.gate.ChannelPlaylist
+import dev.eytb.gate.ChannelImport
 import dev.eytb.gate.ChannelSummary
 import dev.eytb.gate.ContentSource
 import dev.eytb.gate.DownloadOption
 import dev.eytb.gate.GatedContentSource
+import dev.eytb.gate.ImportReport
 import dev.eytb.gate.ThumbnailQuality
 import dev.eytb.lists.AddOutcome
 import dev.eytb.lists.Playlist
@@ -1609,6 +1611,26 @@ class AppContainer(private val context: Context) {
     fun setLastFeedVisit(at: Instant?) {
         val profile = store.activeProfileId()
         if (at == null) feedVisits.forget(profile) else feedVisits.markVisited(profile, at)
+    }
+
+    /**
+     * **Kanal listesi içe aktarma** (ticket 15): tek çağrı, üç sayaç.
+     *
+     * Yazma **yeni bir yol değil**: her çözülen kanal [addChannel]'dan geçer, yani içe
+     * aktarılan kanal da aynı allowlist'e ve aynı indeks tazelemesine girer (ADR-0001).
+     * Çözmeleme kapılı kaynaktan (`content.resolveChannel`) — `NewPipeContentSource` doğrudan
+     * görünmez, `.app` extractor tipi bilmez.
+     *
+     * Çözülemeyen satır **raporlanır**, atılmaz: [ImportReport.unresolved] satırın kendisini
+     * taşır. Yarım kimlik buradan geçemez — süzgeç [ChannelImport.run] içinde.
+     */
+    fun importChannels(text: String): ImportReport {
+        val report =
+            ChannelImport.run(text, existing = store.allowlistIds()) { line ->
+                content.resolveChannel(line)
+            }
+        for (summary in report.added) addChannel(summary)
+        return report
     }
 
     /** `false` = kanal zaten listede (ad güncellenmiş olabilir). */

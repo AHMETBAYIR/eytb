@@ -41,6 +41,7 @@ Bu projelerin *tasarımı* okundu; hiçbirinden kopyala-yapıştır yapılmadı.
 **ScreenTime** (Unlicense) | Minimal kullanım defteri şeması | `:policy/BudgetLedger` |
 **yt-dlp** (Unlicense) | İndirme hattı semantiği: `.part` + yeniden adlandırma, devam ettirme, geçici 403'ü kalıcı hatadan ayırma, format seçimi | `:download` |
 **NewPipe** (GPL-3.0) | Kanal sekmelerinden akış okuma, PO token'ın bu sürümde gereksizliği, canary fikri | `:data-extractor`, `:canary` |
+**NewPipe** (GPL-3.0) | Abonelik dosyası **biçimi** (`subscriptions[]` + `service_id`/`url`, 0 = YouTube) ve "YouTube dışı abonelik alınmaz" kuralı; ayrıştırma ve yazma bizim (NewPipe Jackson + Room'a yazıyor, bizde tek yazma yolu ebeveyn allowlist'i) | `:gate/ChannelImport.kt`, `app/…/ImportSection.kt` (ticket 15) |
 
 ## Sıfırdan yazılanlar
 

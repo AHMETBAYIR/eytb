@@ -533,6 +533,13 @@ internal fun ParentScreen(container: AppContainer, onLock: () -> Unit, onSelectT
                 }
             }
 
+            // ------------------------------------------------------- liste içe aktar
+            //
+            // Yirmi kanalı tek tek eklemek onboarding'in en büyük sürtünmesiydi (ticket 15).
+            // Bölüm **yalnız burada** çiziliyor: ebeveyn ekranı PIN'siz açılmıyor, dolayısıyla
+            // içe aktarma çocuk modunda hiç görünmez (yeni yüzey yok, aynı ekran).
+            ImportSection(container)
+
             // ---------------------------------------------------------------- bugun
             //
             // "Bugün": toplam + kanal başına dağılım. Sayılar saniyede bir tazelenir, çünkü

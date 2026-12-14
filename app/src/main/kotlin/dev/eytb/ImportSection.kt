@@ -1,0 +1,105 @@
+// Kaynak: NewPipe (GPL-3.0), app/src/main/java/org/schabi/newpipe/local/subscription/
+// workers/ImportExportJsonHelper.kt — NewPipe abonelik dosyası **biçimi** ve "0 = YouTube"
+// kuralı. Kod uyarlanmadı: NewPipe dosyayı Jackson ile okuyup Room'a yazıyor; burada çıkarılan
+// satırlar tek yazma yolundan (ebeveyn allowlist'i) geçiyor. Ayrıntı: docs/ATTRIBUTION.md.
+package dev.eytb
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.material3.Button
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import dev.eytb.gate.ImportReport
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/**
+ * **Liste içe aktar** (ticket 15) — yalnız ebeveyn ekranında çizilir ([ParentScreen]).
+ *
+ * İki girdi: NewPipe abonelik JSON'u ya da satır başına bir kanal URL'si/@handle. Çözme ve
+ * yazma [AppContainer.importChannels] içinde: her satır **kapılı** `ContentSource.resolveChannel`
+ * ile çözülür, allowlist'e yalnız doğrulanmış `UC…` kimliği yazılır. Çözülemeyen satırlar
+ * sayılmakla kalınmaz, **adıyla listelenir** — sessiz yutma yok.
+ */
+@Composable
+internal fun ImportSection(container: AppContainer) {
+    val scope = rememberCoroutineScope()
+    var text by remember { mutableStateOf("") }
+    var report by remember { mutableStateOf<ImportReport?>(null) }
+    var busy by remember { mutableStateOf(false) }
+
+    EytbCard {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            EytbSectionTitle("Liste içe aktar")
+            Text(
+                text = "NewPipe abonelik JSON dosyasını ya da satır başına bir kanal " +
+                    "URL'si/@handle yapıştır.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+
+            OutlinedTextField(
+                value = text,
+                onValueChange = { text = it },
+                minLines = 3,
+                maxLines = 8,
+                label = { Text("JSON ya da satır listesi") },
+                modifier = Modifier.fillMaxWidth(),
+            )
+
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(
+                    modifier = Modifier.weight(1f),
+                    enabled = !busy && text.isNotBlank(),
+                    onClick = {
+                        busy = true
+                        val pasted = text
+                        scope.launch {
+                            // Ağ + çözmeleme IO'da; sayaçlar dönünce tek karede yazılır.
+                            val result = withContext(Dispatchers.IO) { container.importChannels(pasted) }
+                            busy = false
+                            report = result
+                            // Çözülemeyen satır varsa metin **kalır**: veli düzeltip yeniden
+                            // deneyebilsin. Hepsi çözüldüyse alan temizlenir.
+                            if (result.unresolved.isEmpty()) text = ""
+                        }
+                    },
+                ) { Text(if (busy) "İçe aktarılıyor…" else "İçe aktar") }
+            }
+
+            report?.let { result ->
+                Text(
+                    text = result.summary,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+                if (result.unresolved.isNotEmpty()) {
+                    Text(
+                        text = "Çözülemeyen satırlar:",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    for (line in result.unresolved) {
+                        Text(
+                            text = "· $line",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
