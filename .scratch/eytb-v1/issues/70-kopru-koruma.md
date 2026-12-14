@@ -45,3 +45,27 @@ telefonunda gerçek veriyle duruyorsa risk gerçek.**
 - [ ] `adb shell` (uid 2000) tüm op'ları çalıştırmaya devam ediyor — mevcut iş akışı bozulmuyor
 - [ ] Release APK'da değişiklik yok (bileşen yok)
 - [ ] `AGENTS.md`'ye tek satır: köprü yalnız kabuk/kendi uid'ini kabul eder
+
+## Kanıt eki — v1 sürüm kontrolü (2026-12-14)
+
+**APK düzeyinde, iki yönlü ölçüm** (`unzip` ile dex + `aapt2 dump xmltree`):
+
+| | debug | release |
+|---|---|---|
+| `dev.eytb.debug.*` sınıfı | **5** (`DebugBridge`, `DebugBridgeKt`, `DownloadProbe`, `ProbeActivity`, `SenderGuard`) | **0** |
+| receiver | 2 (`DebugBridge` + AndroidX) | 1 — **bizim değil**: `androidx.profileinstaller.ProfileInstallReceiver` (AndroidX; aynı `DUMP` izni, `exported=true`) |
+| `DebugBridge` bloğu | `android:permission="android.permission.DUMP"`, `exported="true"`, action `dev.eytb.DEBUG` | — |
+
+Yani aynı kontrol varken **buluyor** (5) ve release'te **bulamıyor** (0). `main` manifest'inde
+receiver/köprü izi: 0.
+
+**Bekçi:** `BridgeOpsReleaseTest` (4 test) — `crash`/`diagnostics`/`probe` dispatcher satırları
+yalnız debug köprüsünde; `main`/`release` (173 dosya) hiçbir yerde `"op"` ekstrasını okumaz;
+kasıtlı çökmenin sentinel sırları (`SENTINEL-ID`, `SENTINEL-SIG44`, `SENTINEL@example.com`)
+release'e sızmaz; köprü `DUMP` izniyle **yalnız** debug manifest'inde (`ProbeActivity`
+`exported="false"`). İzin satırını tutan başka test yoktu.
+
+**Mutasyon kanıtı:** `main`'e sahte `"crash" ->` satırı eklendi → aynı test `BUILD FAILED`
+(`AssertionFailedError at BridgeOpsReleaseTest.kt:54` — tam olarak yeni op'ların `assertFalse`'ı;
+4 testten yalnız o kırmızı; konsol mesaj metnini yazmıyor, yerini yazıyor). `git checkout` ile
+geri alındı → yeşil (app 174 test, 0 hata).
