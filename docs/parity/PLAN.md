@@ -95,5 +95,5 @@ Bunlar bulgu değil; plana madde olarak girmemeli:
 - Kalite değişiminin yeniden hazırlama olması (ADR-0002 tek `Representation`), canlı yayın/yorum/SponsorBlock/storyboard'un çıkarılması, mini-player'ın olmaması (ADR-0005 dosya kopyalama tablosu).
 - Arama yalnız yerel indekste, ağ araması/öneri/geçmiş yok (ADR-0003); `@Fts4` + katlanmış gölge sütun bizim tasarımımız.
 - İndirmenin tek işçi + sıralı iki iz olması, ilerlemenin diske yazılmaması (konum = dosya boyutu), indirmenin allowlist'ten muaf olmaması (ADR-0001, ADR-0006).
-- Profil başına veri + tek PIN (ADR-0006), tek satır silmenin geri alınabilir / toplu silmenin onaylı olması.
+- Profil başına veri + tek PIN (ADR-0006), geçmiş silmenin **yalnız ebeveynde** olması (AGENTS.md; çocuk sekmesinde tek satır silme yok — `HistoryDeletionGuardTest`), toplu silmenin onaylı olması.
 - İndeks veritabanının destructive migration ile silinmesi (türetilebilir önbellek) ve `PRAGMA foreign_keys`'in yalnız gerektiği yerde açık olması.

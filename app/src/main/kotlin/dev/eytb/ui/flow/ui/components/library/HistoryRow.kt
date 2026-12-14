@@ -85,7 +85,7 @@ internal fun HistoryRow(
     watchedLabel: String,
     thumbnailUrl: String,
     onClick: () -> Unit,
-    onLongClick: () -> Unit,
+    onLongClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
     dimmed: Boolean = false,
 ) {

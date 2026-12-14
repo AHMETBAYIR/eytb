@@ -1,5 +1,11 @@
 # 20: Geçmiş sekmesi
 
+> **Sonradan karar (2026-12-13, commit `1f1a63b`):** geçmiş silme **yalnız ebeveyne** ait
+> (AGENTS.md — "Geçmiş silme ebeveyndir"). Bu ticket'teki "Tek videoyu sil (kaydır veya uzun
+> bas) + Geri al" ve "hepsini temizle" maddeleri çocuk sekmesinden **kaldırıldı** (2026-12-14,
+> kod denetimi); temizleme yalnız ebeveyn ekranında, PIN arkasında ve onaylıdır. Aşağıdaki
+> onay kutuları tarihseldir.
+
 **What to build:** Üst düzey **Geçmiş** sekmesi. İzlenen videoların listesi (en yeni üstte), her satırda ilerleme çubuğu ve "kaldığın yer" işareti; üstte "Devam et" bölümü (yarıda kalanlar). Veri tarafı ticket 12'de (kalıcı konum + geçmiş kaydı) kurulur; bu ticket **ekranı** yapar ve feed satırı yerine tam bir hedef verir.
 
 **Blocked by:** 23 (profil — veri modeli), 12 (izleme geçmişi + kalıcı konum), 03 (kapı)

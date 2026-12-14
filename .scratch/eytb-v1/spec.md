@@ -31,7 +31,7 @@ varsa seçim ekranı hiç gösterilmez. Kanal sınırı toplamdan bağımsızdı
 |---|---|---|
 **İzle** | Feed: tazelik şeridi, kalan süre rozeti, videolar, "tekrar izle" satırı | 07, 12, 13, 14 |
 **Kanallar** | Allowlist kanalları; kanala dokun → o kanalın videoları | 19 |
-**Geçmiş** | İzlenenler, "devam et", tek öğe/tümünü sil | 20 |
+**Geçmiş** | İzlenenler, "devam et"; silme **yalnız ebeveynde** (AGENTS.md, karar `1f1a63b`) | 20 |
 **Listeler** | Yerel oynatma listeleri; kuyruk kapıyı atlamaz | 21 |
 **Ebeveyn** | PIN, allowlist, bütçe, pencere, "bugün", görünüm | 04, 05, 15, 17, 18 |
 
