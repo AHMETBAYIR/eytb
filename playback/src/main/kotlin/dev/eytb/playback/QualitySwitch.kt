@@ -50,4 +50,29 @@ object QualitySwitch {
      */
     fun effectiveStartMs(requestedMs: Long, resumeMs: Long): Long =
         if (requestedMs >= 0L) requestedMs else resumeMs.coerceAtLeast(0L)
+
+    /**
+     * Yeniden hazırlamadan **sonra** oynatma isteği ne olacak?
+     *
+     * ## Neden ayrı bir kural (cihazdaki arıza)
+     *
+     * Kalite değişimi kaynağı yeniden kurar; `applyResolution` ise her hazırlamada
+     * `playWhenReady = true` yazıyordu. Sonuç: **duraklatılmış** bir videoda kalite
+     * değiştiren kullanıcı, kendi isteği dışında oynatmayı başlatıyordu. Oynatma isteği
+     * "kalite" değil "oynatıcı" durumudur; yeniden hazırlama onu **devralmalı**, kendi
+     * kararını vermemeli.
+     *
+     * Kaynak: Flow `player/media/MediaLoader.kt:195-209` — yeniden yüklemede
+     * `exoPlayer.playWhenReady = playWhenReady` (çağrı anında yakalanan değer).
+     *
+     * Kural **yalnız kalite değişiminde** ses çıkarıyor: yeni bir video açmak
+     * (`isQualityChange = false`) oynatma kararını kullanıcıdan alır ve her zaman oynar.
+     * Duraklatılmış videoyu genelleştirmek, "A'yı duraklattım, B de duraklatılmış açılsın"
+     * gibi bir davranış üretirdi; bu ürünün istediği o değil.
+     *
+     * @param currentlyPlaying yeniden hazırlama **isteği** anındaki `playWhenReady`.
+     * @param isQualityChange istek aynı videonun başka bir temsili mi (`option != null`)?
+     */
+    fun echoPlayWhenReady(currentlyPlaying: Boolean, isQualityChange: Boolean): Boolean =
+        if (isQualityChange) currentlyPlaying else true
 }

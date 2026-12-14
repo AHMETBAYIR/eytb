@@ -40,14 +40,28 @@ import dev.eytb.ui.flow.ui.screens.channel.ChannelUiState
 import java.time.Instant
 import java.time.ZoneId
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 
 private const val TAG = "EytbChannels"
 
 /** Kanal satırı için tek istek: son videonun **anı** yeter (tarih + künye ondan türüyor). */
 private const val LATEST_PROBE_MAX = 1
+
+/**
+ * Tazelemede **aynı anda** kaç kanal sorgulanacak (ticket 42).
+ *
+ * Seri döngü, `n` kanalda `n × RTT` demekti: 3 kanal = 3 ağ turu, bir kanalın yavaşlığı
+ * diğerlerinin verisini geciktiriyordu. Üst sınır var çünkü allowlist büyüdüğünde sınırsız
+ * `async` YouTube'a istek yağmuru olurdu (ve cihazda soket/ısı maliyeti).
+ */
+private const val PROBE_CONCURRENCY = 3
 
 /**
  * **Kanallar sekmesi** — kanal allowlist'i, satır satır.
@@ -113,9 +127,35 @@ internal fun ChannelsTab(
         // Anlık görüntü **IO thread'inde** yazılıyor: `commit()` fsync yapar, arayüz
         // thread'inde çağırmak kare düşürür.
         val fetchedAt = container.now()
+        // **Sınırlı paralel** (ticket 42) — kanal başına ayrı: bir kanalın hatası diğer
+        // satırları düşürmesin (feed ile aynı kural). Yalnız **ağ** kısmı paralel; disk
+        // yazımı aşağıda tek sırada kalıyor.
         val fetched = withContext(Dispatchers.IO) {
-            channels.map { id ->
-                val result = runCatching { container.content.latestUploads(id, max = LATEST_PROBE_MAX) }
+            coroutineScope {
+                val limit = Semaphore(PROBE_CONCURRENCY)
+                channels
+                    .map { id ->
+                        async {
+                            id to
+                                limit.withPermit {
+                                    runCatching {
+                                        container.content.latestUploads(
+                                            id,
+                                            max = LATEST_PROBE_MAX,
+                                        )
+                                    }
+                                }
+                        }
+                    }
+                    .awaitAll()
+            }
+        }
+
+        // Anlık görüntü **tek sırada** yazılıyor: `commit()` fsync yapar ve iki kanalın
+        // kaydı eşzamanlı yazılırsa dosya yarışı doğar. Ağ paralel, disk seri.
+        // (`record()` IO thread'inde: arayüz thread'inde fsync kare düşürür.)
+        withContext(Dispatchers.IO) {
+            for ((id, result) in fetched) {
                 result.onSuccess { uploads ->
                     container.channelSnapshots.record(
                         channel = id,
@@ -123,7 +163,6 @@ internal fun ChannelsTab(
                         fetchedAt = fetchedAt,
                     )
                 }
-                id to result
             }
         }
 

@@ -408,24 +408,31 @@ class PlaybackService : MediaSessionService() {
     }
 
     /** Main thread'de yapılan kısım: oynatıcıya dokunan tek yer burası. */
-    private fun install(videoId: String, resolution: Resolution): SessionResult {
+    private fun install(videoId: String, resolution: Resolution, playWhenReady: Boolean): SessionResult {
         when (resolution) {
             is Resolution.Failed -> return PlaybackOutcomes.encode(resolution.outcome)
 
             is Resolution.Ready -> {
-                applyResolution(videoId, resolution)
+                applyResolution(videoId, resolution, playWhenReady)
                 return PlaybackOutcomes.encode(resolution.outcome)
             }
         }
     }
 
     /** Oynatıcıya uygula; dönüş `false` = oynatıcı yok (teknik). */
-    private fun applyResolution(videoId: String, resolution: Resolution.Ready): Boolean {
+    private fun applyResolution(
+        videoId: String,
+        resolution: Resolution.Ready,
+        playWhenReady: Boolean = true,
+    ): Boolean {
         val exoPlayer = player ?: return false
 
         exoPlayer.setMediaSource(resolution.source, resolution.startMs)
         exoPlayer.prepare()
-        exoPlayer.playWhenReady = true
+        // **Oynatma isteği parametre**: hazırlama onu kendi başına "evet"e çevirmez.
+        // Sabit `true` yazmak, duraklatılmış videoda kalite değiştiren kullanıcının
+        // oynatmayı kendi eliyle başlatmasına yol açıyordu (`QualitySwitchPlayStateTest`).
+        exoPlayer.playWhenReady = playWhenReady
         currentVideoId = videoId
         currentChannel = resolution.channelId
         currentProfile = resolution.profileId
@@ -580,6 +587,16 @@ class PlaybackService : MediaSessionService() {
         // `null` = kaynağın kendi seçimi (menü hiç açılmadı) — davranış eskisiyle aynı.
         val option = args.getString(Playback.EXTRA_VIDEO_OPTION_ID)
 
+        // **Oynatma isteği istek anında yakalanır** (Flow `MediaLoader.kt:195-209`): yeniden
+        // hazırlama oynatıcıyı yeniden kurar, ama kullanıcının "duraklat" kararı bu videoya
+        // ait — kalite değişimi onu çalmaz. `playQueueStep` ve yeni video yolları varsayılanla
+        // (`true`) çalışmaya devam eder.
+        val playWhenReady =
+            QualitySwitch.echoPlayWhenReady(
+                currentlyPlaying = player?.playWhenReady ?: true,
+                isQualityChange = option != null,
+            )
+
         // **Kalite değişimi kuyruğu düşürmez**: aynı video yeniden hazırlanıyor, liste
         // ilerlemesi yerinde kalmalı. Yeni bir video hazırlamaksa (option == null) eski
         // liste bırakılır, yoksa `STATE_ENDED` başka bir listeyi sürdürürdü.
@@ -609,7 +626,7 @@ class PlaybackService : MediaSessionService() {
                 }
                 // Başlangıç kararı `streams()` içinde, kapıda verildi: kapı kanal
                 // allowlist, bütçe ve program penceresine birlikte bakar.
-                settled.set(install(videoId, resolution))
+                settled.set(install(videoId, resolution, playWhenReady))
             }
         }
         return settled

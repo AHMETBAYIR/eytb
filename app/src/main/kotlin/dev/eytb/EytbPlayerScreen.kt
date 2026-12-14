@@ -290,6 +290,9 @@ internal fun EytbPlayerScreen(
     var tracks by remember { mutableStateOf<Tracks?>(null) }
     // Metin izleri düz liste: seçicideki satır (`SubtitleOption.index`) ile aynı sırada.
     val subtitleTracks = remember(tracks) { textTracksOf(tracks) }
+    // Ses parçaları da **düz liste**: menüdeki satır (`PlayerSettingsState.currentAudioTrack`)
+    // `Tracks.groups`'u aynı şekilde düzleştiriyor; iki ayrı kural iki ayrı satır demek olurdu.
+    val audioTracks = remember(tracks) { audioTracksOf(tracks) }
     // **Kalite listesi** servisten gelir, `Tracks`'ten değil: bizim DASH MPD'miz tek
     // `Representation` taşıyor (upstream extractor çok-temsilli VOD üreticisi sunmuyor),
     // yani `currentTracks` her zaman **tek** video izi gösterir. Menüdeki öteki satırlar
@@ -645,6 +648,71 @@ internal fun EytbPlayerScreen(
             setTrackTypeDisabled(true)
         }
         subtitlesResolvedFor = currentMediaId()
+        interactionTick++
+    }
+
+    /**
+     * Ses parçası seçimini uygula — **önce doğrula, sonra yaz** (`applyTextOverride` deseni).
+     *
+     * `TrackSelectionOverride` bir `TrackGroup` **nesnesi** taşır ve o nesneler her yeniden
+     * hazırlamada yenilenir. Bu yüzden seçim **kimlikle** doğrulanıyor: karar
+     * [PlayerAudioChoice]'da (saf, test edilmiş), kimlik **canlı** `currentTracks`'ten
+     * yeniden hesaplanıp karşılaştırılıyor. Eşleşme yoksa önceki override **temizlenir** ve
+     * `false` dönülür: ekranın "seçili" demesi ile sesin gerçekten değişmesi ayrışmasın.
+     *
+     * Doğrulamayı `runCatching` ile yumuşatmak yasak deseni geri getirirdi (sessiz başarısız
+     * seçim); kural açıkça yazılıyor.
+     */
+    fun applyAudioOverride(track: AudioTrackRef): Boolean {
+        val player = controller ?: return false
+        val liveGroups = player.currentTracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }
+        val decision =
+            PlayerAudioChoice.decide(
+                live = liveGroups.map { group -> PlayerAudioChoice.LiveAudioGroup(
+                    groupId = group.mediaTrackGroup.id,
+                    languages = audioLanguagesOf(group),
+                ) },
+                wantedIdentity = audioIdentityOf(track.group),
+                trackIndex = track.trackIndex,
+            )
+
+        val live = when (decision) {
+            is PlayerAudioChoice.Decision.Clear -> null
+            is PlayerAudioChoice.Decision.Apply ->
+                liveGroups.firstOrNull { it.mediaTrackGroup.id == decision.groupId }
+        }
+        if (decision !is PlayerAudioChoice.Decision.Apply || live == null) {
+            // Parça oynatıcıda yok (grup bayat / video değişti): uydurma override yazılmaz,
+            // eskisi de kalkar — yoksa "seçili görünen ama uygulanmamış" durum kalırdı.
+            Log.w(TAG, "ses parçası oynatıcıda yok: ${track.languageTag} — seçim yazılmadı")
+            player.trackSelectionParameters =
+                player.trackSelectionParameters
+                    .buildUpon()
+                    .clearOverridesOfType(C.TRACK_TYPE_AUDIO)
+                    .build()
+            return false
+        }
+
+        player.trackSelectionParameters =
+            player.trackSelectionParameters
+                .buildUpon()
+                .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, false)
+                .clearOverridesOfType(C.TRACK_TYPE_AUDIO)
+                // Yeniden hazırlamaya dayanıklı kısım: dil tercihi oynatıcıda kalır, grup
+                // nesnesi saklanmaz (kalite değişiminden sonra seçim dil olarak yaşar).
+                .apply { decision.language?.let { setPreferredAudioLanguage(it) } }
+                // Anlık, kesin seçim: **canlı** grup nesnesi.
+                .setOverrideForType(
+                    TrackSelectionOverride(live.mediaTrackGroup, decision.trackIndex),
+                )
+                .build()
+        return true
+    }
+
+    /** Menü satırı → seçim. `null` (satır yok) hiçbir şey yazmaz. */
+    fun chooseAudioTrack(track: AudioTrackRef?) {
+        if (track == null) return
+        applyAudioOverride(track)
         interactionTick++
     }
 
@@ -1105,6 +1173,7 @@ internal fun EytbPlayerScreen(
                     controller?.let { Playback.setSkipSilence(it, enabled) }
                 },
                 onQualitySelected = { option -> chooseQuality(option) },
+                onAudioTrackSelected = { index -> chooseAudioTrack(audioTracks.getOrNull(index)) },
                 onSubtitleSelected = { index -> chooseSubtitle(subtitleTracks.getOrNull(index)) },
                 onDisableSubtitles = { chooseSubtitle(null) },
             )
@@ -1377,6 +1446,39 @@ private fun textTracksOf(tracks: Tracks?): List<TextTrackRef> =
             }
         }
         .orEmpty()
+
+/** Oynatıcının bildirdiği **ses izi**. Düz liste sırası `PlayerSettingsState`'in
+ * `availableAudioTracks`'i ile aynıdır: ikisi de `Tracks.groups`'u aynı şekilde düzleştirir.
+ * Kimlik `PlayerAudioChoice`'a verilir; seçim oynatma anında **canlı** grupla doğrulanır. */
+private data class AudioTrackRef(
+    val group: Tracks.Group,
+    val trackIndex: Int,
+    val languageTag: String?,
+)
+
+private fun audioTracksOf(tracks: Tracks?): List<AudioTrackRef> =
+    tracks?.groups
+        ?.filter { it.type == C.TRACK_TYPE_AUDIO && it.isSupported }
+        ?.flatMap { group ->
+            (0 until group.length).map { index ->
+                AudioTrackRef(
+                    group = group,
+                    trackIndex = index,
+                    languageTag = group.getTrackFormat(index).language,
+                )
+            }
+        }
+        .orEmpty()
+
+private fun audioLanguagesOf(group: Tracks.Group): List<String?> =
+    (0 until group.length).map { group.getTrackFormat(it).language }
+
+private fun audioIdentityOf(group: Tracks.Group): String =
+    PlayerAudioChoice.identityOf(
+        groupId = group.mediaTrackGroup.id,
+        languages = audioLanguagesOf(group),
+        trackCount = group.length,
+    )
 
 /**
  * Immersive: sistem çubuklarını gizler, **oynarken** ekranın kapanmasını engeller, çıkarken

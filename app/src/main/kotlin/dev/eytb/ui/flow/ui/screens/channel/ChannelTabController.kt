@@ -120,7 +120,11 @@ internal class ChannelTabController(
                 onSuccess = { page ->
                     update(ChannelScreenTab.Videos) { state ->
                         state.copy(
-                            videos = state.videos + page.items,
+                            // **Tekrarlar ayıklanır** (Flow `ContentDeduplication.kt:3-16`):
+                            // imleç sayfa sınırında örtüşük öğe döndürüyor ve düz `+`
+                            // birleştirmesi aynı videoyu iki kez listeye koyuyordu —
+                            // `LazyVerticalGrid` kimlikle anahtarladığı için bu bir çökme.
+                            videos = ChannelVideoMerge.append(state.videos, page.items),
                             cursor = page.next,
                             isLoadingMore = false,
                         )
