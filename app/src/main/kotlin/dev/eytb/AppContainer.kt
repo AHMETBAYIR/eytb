@@ -420,6 +420,9 @@ class AppContainer(internal val context: Context) {
     internal val settings by lazy { SettingsHolder(this) }
     internal val appearance by lazy { AppearanceHolder(this) }
     internal val pin by lazy { PinHolder(this) }
+
+    /** İlk açılış tanıtımının bayrağı (ticket 51) — `intro_seen`, cihaz düzeyinde. */
+    internal val intro by lazy { IntroHolder(this) }
     internal val playback by lazy { PlaybackHolder(this) }
     internal val reset by lazy { ResetHolder(this) }
 
@@ -829,6 +832,25 @@ class AppContainer(internal val context: Context) {
 
     /** Son PIN olayları (en yeni sonda) — cihaz kanıtı (`dump`) ve testler buradan okur. */
     fun pinEvents(): List<String> = pin.pinEvents()
+
+    // ------------------------------------------------ tanıtım (ilk açılış, ticket 51)
+
+    /**
+     * `intro_seen` — **cihaz düzeyinde** bayrak. İlk açılışta profil yok, bu yüzden profil
+     * başına olamaz: ikinci çocuk tanıtımı yeniden okurdu (bkz. [ParentStore.introSeen]).
+     */
+    fun introSeen(): Boolean = intro.introSeen()
+
+    /** Tanıtım bitti: bayrak yazılır ve `bump()` ile arayüz aynı karede yeniden çizilir. */
+    fun markIntroSeen() = intro.markIntroSeen()
+
+    /**
+     * Tanıtım **çizilsin mi** — tek karar yeri [showsIntro].
+     *
+     * `PinState.Ready` burada her zaman `false` döndürür (bayrak ne derse desin): kurulmuş
+     * cihaza — özellikle bayrağı düşmüş kurulmuş cihaza — tanıtım geri gelmez.
+     */
+    fun introVisible(): Boolean = showsIntro(pinState(), introSeen())
 
     private fun bootCount(): Int = runCatching {
         Settings.Global.getInt(context.contentResolver, Settings.Global.BOOT_COUNT)

@@ -211,15 +211,39 @@ class ParentStore(context: Context) : ParentPinStore {
             .commit()
     }
 
+    // ------------------------------------------------------- tanıtım (ticket 51)
+
+    /**
+     * **Tanıtım gösterildi mi** — `intro_seen`, **cihaz düzeyinde** (profil değil).
+     *
+     * Kapsam bilinçli `setup_done` ve PIN kaydıyla aynı, çünkü muhatap cihazın velisi:
+     * 1. **İlk açılışta profil yok.** Profil başına bayrak ya var olmayan bir kimliğe
+     *    yazılırdı ya da (bkz. [activeProfile]'un sentetik `default`u) ilk gerçek profilin
+     *    gölgesinde kalırdı → tanıtım **ikinci kez** gelirdi.
+     * 2. **İkinci çocuk = ikinci tanıtım.** Veli, ikinci profili eklerken aynı anlatımı
+     *    yeniden okumak zorunda kalırdı.
+     * 3. **Profil silme bayrağı etkilemez** (ticket 44): bayrak cihazda kaldığı için dönmez.
+     *
+     * Yeni depo açılmadı (9. değil): bu dosya [wipeForGood] ile **bütünüyle** silindiği için
+     * `ResetStore.PARENT` bayrağı bedava temizliyor, `ResetPlan`/`ResetPlanTest` değişmiyor.
+     */
+    fun introSeen(): Boolean = prefs.getBoolean(KEY_INTRO_SEEN, false)
+
+    /** `intro_seen = true`. `.commit()`: dosyadaki bütün yazımlar gibi (ADR-0004). */
+    fun markIntroSeen() {
+        prefs.edit().putBoolean(KEY_INTRO_SEEN, true).commit()
+    }
+
     /**
      * **Sıfırlama** (ticket 45): bu dosyadaki **her** anahtar gider — PIN kaydı,
-     * `setup_done`, profiller, allowlist, bütçe, pencere, tavanlar, tercihler ve deneme
-     * sayacı.
+     * `setup_done`, `intro_seen`, profiller, allowlist, bütçe, pencere, tavanlar, tercihler
+     * ve deneme sayacı.
      *
      * `commit()` bilinçli, `apply()` değil: sıfırlamadan sonra süreç bitiyor ve "yarıda
      * kalmış sıfırlama" diye bir hâl olmamalı. `setup_done` silindiği için bir sonraki
      * açılış [PinState.NeedsSetup] — yani eski PIN **reddedilir**, çünkü doğrulanacak kayıt
-     * kalmamıştır.
+     * kalmamıştır. `intro_seen` de aynı dosyada: sıfırlama tanıtımı geri getirir (ticket 51),
+     * ve bunun için `ResetPlan`'a bir satır **eklenmedi**.
      */
     fun wipeForGood(): Boolean = prefs.edit().clear().commit()
 
@@ -600,6 +624,12 @@ class ParentStore(context: Context) : ParentPinStore {
 
         const val KEY_SKIP_SILENCE = "skip_silence"
         const val KEY_SETUP_DONE = "setup_done"
+
+        /**
+         * Tanıtım gösterildi (ticket 51). **Cihaz düzeyinde** — `PROFILE_KEYS`'e girmez:
+         * ilk açılışta profil yok, ikinci çocuk ikinci tanıtım demek olurdu.
+         */
+        const val KEY_INTRO_SEEN = "intro_seen"
         const val KEY_FAILED_COUNT = "failed_count"
         const val KEY_LOCKED_UNTIL = "locked_until"
 
