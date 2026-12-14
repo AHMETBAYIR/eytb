@@ -51,6 +51,11 @@ Kapsam ve kararlar: `.scratch/eytb-v1/spec.md`, `docs/adr/`, `GLOSSARY.md`.
   akışlarını veriyor ve MPD'yi **biz** üretiyoruz (tek `Representation`, yalnız `googlevideo.com`).
   Bu yüzden reklam engelleyici katman yok, olmasına gerek de yok. **Bozulursa** (bir gün akışlara
   reklam karışırsa) canary kırmızı olur; sessizce geçmesin diye ticket 25 ile test altına alındı.
+  Denetim iki yerde tek kaynaktan gelir: `:data-extractor/DashManifestAudit` (tek `Period`,
+  tek `Representation`, tek `BaseURL`, izinli host listesi `*.googlevideo.com` — liste **tek yerde**,
+  genişletmek bilinçli karar) ve `:gate/StreamDurations` (seçilen akışın/indirilen izin süresi
+  videonun süresine eşit; reklam dikilmiş akış **uzar**). **Canary kırmızıysa release durur**:
+  "geçici" diye yayınlanmaz, tolerans büyütülmez, host listesi genişletilmez — önce ne olduğu anlaşılır.
 - **Kod kopyalanarak alınır** (ADR-0005). UI ve ek özellikler mevcut istemcilerden kopyalanıp
   uyarlanır: kaynak+lisans başlığı, kullanılmadığımız özellikler silinir, veri modeli bizim
   DTO'ya eşlenir, `docs/ATTRIBUTION.md` güncellenir.

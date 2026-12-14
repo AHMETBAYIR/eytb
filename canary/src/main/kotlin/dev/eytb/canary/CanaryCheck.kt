@@ -1,10 +1,13 @@
 package dev.eytb.canary
 
+import dev.eytb.data.DashManifestAudit
 import dev.eytb.data.NewPipeContentSource
 import dev.eytb.data.RssChannelFeed
 import dev.eytb.gate.ContentDenied
 import dev.eytb.gate.GatedContentSource
+import dev.eytb.gate.StreamDurations
 import dev.eytb.gate.SubtitleTrack
+import dev.eytb.gate.VideoStreams
 import dev.eytb.policy.AllowList
 import dev.eytb.policy.BudgetLedger
 import dev.eytb.policy.ChannelId
@@ -38,7 +41,10 @@ import java.time.Duration
  *    yürüyeceği yol (sidx → init → ilk medya segmenti) gerçek Range istekleriyle yürünüyor
  *    (`DashManifestProbe`)
  * 4. Allowlist dışı kanalın videosu için **ret** — kapı gerçek yolda çalışıyor mu
- * 5. Kanal akışı (imleç sayfalaması)
+ * 5. **Reklamsızlık** (ticket 25): üretilen MPD'lerde tek `Period`/`Representation`, tüm
+ *    mutlak adresler `*.googlevideo.com` ve seçilen akışların süresi videonun süresine eşit
+ *    — akışa reklam eklenmiş olsa süre uzardı (`verifyNoAds`)
+ * 6. Kanal akışı (imleç sayfalaması)
  *
  * Herhangi bir adım başarısız olursa istisna fırlar, süreç sıfır olmayan kodla çıkar.
  * Kanıt: `docs/research/extractor-spike.md`, `docs/research/ticket-05-channels.md`.
@@ -117,6 +123,9 @@ internal object CanaryCheck {
         // `subtitles=none` yazar. Boşken patlamak canary'yi yalancı yapardı.
         val subtitleReport = verifySubtitles(streams.subtitles)
 
+        // 2d) **Reklamsızlık** (ticket 25): yapı + host + süre iddiası.
+        val noAdsReport = verifyNoAds(streams)
+
         // 3) Allowlist dışı kanal: kapı gerçek yolda ret veriyor mu
         val denied = runCatching { gated.streams(VideoId(OTHER_CHANNEL_VIDEO_ID)) }
         check(denied.exceptionOrNull() is ContentDenied) {
@@ -193,12 +202,71 @@ internal object CanaryCheck {
             append("audioProbe=$audioProbe videoProbe=$videoProbe ")
             append("$audioManifest $videoManifest ")
             append("$subtitleReport ")
+            append("$noAdsReport ")
             append("feedItems=${page.items.size} hasNext=${page.next != null} ")
             append("paged=${paged.channelId.value} page1=${page1.items.size} ")
             append("page2=${page2.items.size} overlap=0 ")
             append("rss=${feed.videos.size} newest=${feed.newest?.videoId ?: "-"} ")
             append("denied=${(denied.exceptionOrNull() as ContentDenied).reason} ")
             append("requests=${fetcher.requests.get()} pot=false")
+        }
+    }
+
+    /**
+     * **Reklamsızlık iddiası** (ticket 25) — "reklam yok" tesadüf değil, kontrol edilen bir
+     * sonuç olsun.
+     *
+     * ## Neden bu üç iddia
+     *
+     * Reklam YouTube'da **oynatıcıya** enjekte edilir; biz oynatıcıyı kullanmıyoruz ve MPD'yi
+     * kendimiz üretiyoruz, bu yüzden reklam yolu bugün yok. Bir gün olursa iki şekilde görünür
+     * ve ikisi de burada kırmızı olur:
+     *
+     * 1. **Yapı**: manifest ikinci bir `Period`/`Representation`/`BaseURL` taşımaya başlar ya da
+     *    adres izinli host'un (`*.googlevideo.com`) dışına çıkar → [DashManifestAudit].
+     * 2. **Süre**: akışın kendisine reklam dikilir; o zaman yapı temiz kalır ama **süre uzar**
+     *    (15 s pre-roll → 10:00 video 10:15 görünür) → [StreamDurations]. Bu yüzden dört sayı
+     *    videonun süresiyle karşılaştırılıyor: iki akış ve iki manifest.
+     *
+     * Sürelerden biri bilinmiyorsa iddia **kurulmaz** (`unknown`) — uydurma kırmızı, kırmızının
+     * kendisini değersizleştirirdi. Ama gizlenmez: `unknowns=[...]` olarak rapora yazılır.
+     */
+    private fun verifyNoAds(streams: VideoStreams): String {
+        val audioMpd = DashManifestAudit.audit(streams.audioDashManifest)
+            .requireClean("ses DASH manifesti")
+        val videoMpd = DashManifestAudit.audit(streams.videoDashManifest)
+            .requireClean("video DASH manifesti")
+
+        // Videonun süresi tek referans: extractor'ın `StreamInfo.getDuration()`'ı.
+        val referenceMs = streams.durationSeconds * 1000
+        val claims = listOf(
+            "audio" to streams.audio.durationMs,
+            "video" to streams.video.durationMs,
+            "audioMpd" to audioMpd.mediaPresentationDurationMs,
+            "videoMpd" to videoMpd.mediaPresentationDurationMs,
+        )
+
+        val problems = claims.flatMap { (label, actualMs) ->
+            StreamDurations.problems(label, referenceMs, actualMs)
+        }
+        check(problems.isEmpty()) {
+            "${streams.videoId.value}: süre iddiası tutmadı — reklam eklenmiş akış şüphesi: " +
+                problems.joinToString(" | ")
+        }
+
+        val unknowns = claims
+            .filter { (_, actualMs) ->
+                StreamDurations.verdict(referenceMs, actualMs) == StreamDurations.Verdict.UNKNOWN
+            }
+            .map { (label, _) -> label }
+
+        return buildString {
+            append("noAds=ok duration=${referenceMs}ms ")
+            claims.forEach { (label, actualMs) ->
+                append("${StreamDurations.describe(label, referenceMs, actualMs)} ")
+            }
+            append("${audioMpd.describe("audioMpdAudit")} ${videoMpd.describe("videoMpdAudit")} ")
+            append("unknowns=${unknowns.ifEmpty { listOf("none") }.joinToString(",")}")
         }
     }
 

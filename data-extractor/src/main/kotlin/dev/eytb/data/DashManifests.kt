@@ -90,15 +90,29 @@ internal object DashManifests {
         track: StreamTrack,
         itag: ItagItem,
         durationSecondsFallback: Long,
+    ): String = manifestFor(track.url, itag, durationSecondsFallback)
+
+    /**
+     * Progresif MPD metni: tek `Period`, tek `Representation`, tek `BaseURL`.
+     *
+     * [of]'ten ayrı duruyor çünkü **ağsız** test edilebilir olması gerekiyor (ticket 25):
+     * üretici saf XML kuruyor, ağa çıkmıyor — yalnız extractor'ın `Stream` sarmalayıcısına
+     * ihtiyaç duymayan bir giriş noktası yoktu. Bu seam sayesinde birim testi gerçek üreticiyi
+     * sahte bir `ItagItem` ile çalıştırıp çıkan metni denetliyor ([DashManifestAudit]).
+     */
+    internal fun manifestFor(
+        url: String,
+        itag: ItagItem,
+        durationSecondsFallback: Long,
     ): String = try {
         YoutubeProgressiveDashManifestCreator.fromProgressiveStreamingUrl(
-            track.url,
+            url,
             itag,
             durationSecondsFallback,
         )
     } catch (e: CreationException) {
         throw IllegalStateException(
-            "itag ${track.itag}: DASH manifesti üretilemedi — ${e.message}",
+            "itag ${itag.id}: DASH manifesti üretilemedi — ${e.message}",
             e,
         )
     }
