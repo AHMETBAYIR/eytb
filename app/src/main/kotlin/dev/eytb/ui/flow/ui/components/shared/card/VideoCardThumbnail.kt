@@ -58,7 +58,9 @@ internal const val LIVE_BADGE_TEXT = "CANLI"
 /**
  * A card's thumbnail: the 16:9 still, the duration badge and the watch-progress bar.
  *
- * The image is decorative because the card's title already names the video.
+ * The image is **decorative**: it carries no `contentDescription` (parity #18, `feed-cards.md`
+ * #4). Künyeyi kart satırı `cardSemantics` ile **bir kez** yayınlar; görsel de o metni
+ * tekrarlasaydı aynı bilgi iki kez okunurdu.
  *
  * [width] `null` = kart gibi tam genişlik (feed, kanal sayfası). Sabit genişlik, **liste
  * satırı**nın 152 dp'lik küçük görseli için: aynı çizim iki yerde ayrı yazılmasın diye
@@ -75,7 +77,6 @@ internal fun VideoCardThumbnail(
     thumbnailUrl: String?,
     durationSeconds: Long,
     watchProgress: Float?,
-    contentDescription: String?,
     modifier: Modifier = Modifier,
     width: Dp? = null,
     cornerRadius: Dp = 16.dp,
@@ -110,7 +111,8 @@ internal fun VideoCardThumbnail(
     ) {
         RemoteImage(
             url = candidates.getOrNull(attempt),
-            contentDescription = contentDescription,
+            // Dekoratif: künye satırdan geliyor (parity #18).
+            contentDescription = null,
             modifier = Modifier.fillMaxSize(),
             onError = { if (attempt + 1 < candidates.size) attempt++ },
         )

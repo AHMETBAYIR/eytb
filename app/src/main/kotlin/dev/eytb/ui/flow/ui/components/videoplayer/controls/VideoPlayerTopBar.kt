@@ -20,6 +20,10 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -158,14 +162,18 @@ internal fun VideoPlayerTopBar(
 
                 // Altyazı anahtarı yalnızca gerçekten bir altyazı izi varsa görünür: olmayan bir
                 // düğme, çocuğun dokunup hiçbir şey olmamasını öğretir.
+                //
+                // **İşaretlenebilir** (parity #18, `player-ui.md` #8): eskiden sıradan bir
+                // `IconButton`'dı, TalkBack altyazıların açık mı kapalı mı olduğunu
+                // söylemiyordu. Şimdi aç/kapa anahtarı olarak duyurulur.
                 if (showsSubtitlesToggle) {
-                    TopBarIconButton(
-                        onClick = actions.onSubtitleClick,
+                    TopBarToggleIconButton(
+                        checked = isSubtitlesEnabled,
+                        onCheckedChange = actions.onSubtitleClick,
                         buttonSize = actionButtonSize,
                         iconSize = actionIconSize,
                         icon = FlowGlyphs.ClosedCaption,
                         contentDescription = "Altyazılar",
-                        tint = if (isSubtitlesEnabled) MaterialTheme.colorScheme.primary else PlayerScrimContent,
                     )
                 }
 
@@ -205,6 +213,47 @@ private fun TopBarIconButton(
             imageVector = icon,
             contentDescription = contentDescription,
             tint = tint,
+            modifier = Modifier.size(iconSize),
+        )
+    }
+}
+
+/**
+ * Üst barda **açık/kapalı** bir eylem (parity #18). Flow: `TopBarToggleIconButton`.
+ *
+ * İşaret durumu ve rol semantik olarak yayınlanır; ikonun kendi `contentDescription`'ı
+ * `null`, yoksa ad iki kez okunur.
+ */
+@Composable
+private fun TopBarToggleIconButton(
+    checked: Boolean,
+    onCheckedChange: () -> Unit,
+    buttonSize: Dp,
+    iconSize: Dp,
+    icon: ImageVector,
+    contentDescription: String,
+) {
+    val haptics = LocalHapticFeedback.current
+    IconButton(
+        onClick = {
+            haptics.performHapticFeedback(
+                if (checked) HapticFeedbackType.ToggleOff else HapticFeedbackType.ToggleOn,
+            )
+            onCheckedChange()
+        },
+        modifier =
+            Modifier
+                .size(buttonSize)
+                .semantics {
+                    role = subtitleToggleRole()
+                    toggleableState = subtitleToggleableState(checked)
+                    this.contentDescription = contentDescription
+                },
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = if (checked) MaterialTheme.colorScheme.primary else PlayerScrimContent,
             modifier = Modifier.size(iconSize),
         )
     }

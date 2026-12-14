@@ -20,6 +20,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import dev.eytb.formatDuration
 import dev.eytb.gate.VideoSummary
 import dev.eytb.ui.flow.ui.components.shared.pressScale
 import dev.eytb.ui.flow.ui.components.shared.videoMetadataLine
@@ -67,6 +68,14 @@ internal fun VideoCardStacked(
 ) {
     val interaction = remember { MutableInteractionSource() }
     val inset = if (dense) VideoCardDefaults.DenseInset else VideoCardDefaults.Inset
+    // Künye **tek** metin (parity #18): başlık → kanal/tarih → süre. Görsel dekoratif,
+    // metinler susturulmuş; kart TalkBack'te tek düğüm olarak bir kez okunur.
+    val caption =
+        contentDescription ?: cardCaption(
+            title = video.title,
+            secondary = videoMetadataLine(channelName = channelName, uploadedLabel = uploadedLabel),
+            badge = if (video.isLive) LIVE_BADGE_TEXT else formatDuration(video.durationSeconds),
+        )
 
     Column(
         modifier =
@@ -79,13 +88,14 @@ internal fun VideoCardStacked(
                     onLongClick = onLongClick,
                     onClick = onClick,
                 )
+                .cardSemantics(caption)
                 .padding(horizontal = inset, vertical = VideoCardDefaults.RowVerticalPadding),
     ) {
         VideoCardThumbnail(
             thumbnailUrl = video.thumbnailUrl,
             durationSeconds = video.durationSeconds,
             watchProgress = watchProgress,
-            contentDescription = contentDescription,
+            // Görsel dekoratif: künye yukarıdaki tek düğümde (parity #18).
             modifier = Modifier.fillMaxWidth(),
             // Yoğun kartta `shapes.medium` (12 dp), listede `shapes.large` (16 dp).
             cornerRadius = if (dense) 12.dp else 16.dp,
@@ -108,6 +118,7 @@ internal fun VideoCardStacked(
                 color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.cardContentHidden(),
             )
 
             Row(
@@ -120,7 +131,7 @@ internal fun VideoCardStacked(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.weight(1f).cardContentHidden(),
                 )
                 trailing?.invoke()
             }

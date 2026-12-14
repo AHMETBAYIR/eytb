@@ -207,7 +207,6 @@ internal fun ChannelPlaylistRoute(
                                 thumbnailUrl = video.thumbnailUrl,
                                 durationSeconds = video.durationSeconds,
                                 watchProgress = watchProgressOf(video),
-                                contentDescription = null,
                             )
                         },
                     )

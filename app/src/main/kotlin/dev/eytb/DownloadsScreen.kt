@@ -464,7 +464,6 @@ private fun DownloadThumbnail(row: DownloadRow) {
             thumbnailUrl = null,
             durationSeconds = row.durationSeconds,
             watchProgress = null,
-            contentDescription = "${row.title}, ${formatDuration(row.durationSeconds)}",
             width = DownloadThumbnailWidth,
             modifier = Modifier.padding(vertical = MediaRowDefaults.TextSpacing),
         )

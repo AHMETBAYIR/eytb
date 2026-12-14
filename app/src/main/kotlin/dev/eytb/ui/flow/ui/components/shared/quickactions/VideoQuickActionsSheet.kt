@@ -80,7 +80,6 @@ fun VideoQuickActionsBottomSheet(
                 thumbnailUrl = video.thumbnailUrl,
                 durationSeconds = video.durationSeconds,
                 watchProgress = null,
-                contentDescription = null,
                 width = QuickActionsDefaults.VideoArtworkWidth,
             )
         }

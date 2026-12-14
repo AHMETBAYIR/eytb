@@ -81,6 +81,8 @@ import dev.eytb.ui.flow.ui.components.videoplayer.controls.playerQualityBadgeLab
 import dev.eytb.ui.flow.ui.components.videoplayer.gesture.ActivityWindowBrightness
 import dev.eytb.ui.flow.ui.components.videoplayer.gesture.BRIGHTNESS_OVERRIDE_NONE
 import dev.eytb.ui.flow.ui.components.videoplayer.gesture.PlayerPosition
+import dev.eytb.ui.flow.ui.components.videoplayer.gesture.SeekTapAccumulator
+import dev.eytb.ui.flow.ui.components.videoplayer.gesture.SeekTapZone
 import dev.eytb.ui.flow.ui.components.videoplayer.gesture.WindowBrightness
 import dev.eytb.ui.flow.ui.components.videoplayer.gesture.playerDragGestures
 import dev.eytb.ui.flow.ui.components.videoplayer.settings.PlayerSettingsState
@@ -995,20 +997,31 @@ internal fun EytbPlayerScreen(
                 Modifier
                     .fillMaxSize()
                     .pointerInput(durationMs) {
+                        // `TapZone` birikimi (parity #18, `player-ui.md` #9): pencere 800 ms
+                        // açıkken dokunuşlar **ilk** dokunuşun bölgesinde sayılır. Eskiden iki
+                        // yan yana bölge vardı ve sınırın üstüne düşen ikinci dokunuş 
+                        // kendi bölgesine gidiyordu: aynı yere iki kez dokunan çocuk bir geri
+                        // bir ileri sarıyordu.
+                        val tapZones = SeekTapAccumulator()
                         detectTapGestures(
                             onTap = {
                                 controlsVisible = !controlsVisible
                                 interactionTick++
                             },
                             onDoubleTap = { offset ->
-                                val third = size.width / 3f
+                                val zone =
+                                    tapZones.tap(
+                                        x = offset.x,
+                                        width = size.width.toFloat(),
+                                        nowMs = android.os.SystemClock.uptimeMillis(),
+                                    )
                                 // Canlıda çift dokunmanın yanları **sarmaz**: iki yanda da
                                 // oynat/duraklat. Sessizce yutulan bir sarma jesti, "bozuk"
                                 // hissinden başka bir şey üretmez.
                                 when {
                                     playingIsLive -> playOrReplay()
-                                    offset.x < third -> seekBy(-SKIP_MS)
-                                    offset.x > third * 2 -> seekBy(SKIP_MS)
+                                    zone == SeekTapZone.BACK -> seekBy(-SKIP_MS)
+                                    zone == SeekTapZone.FORWARD -> seekBy(SKIP_MS)
                                     else -> playOrReplay()
                                 }
                             },

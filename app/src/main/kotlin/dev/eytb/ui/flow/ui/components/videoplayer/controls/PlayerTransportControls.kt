@@ -27,6 +27,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -125,12 +130,25 @@ fun PlayerTransportControls(
             }
 
             val interaction = remember { MutableInteractionSource() }
+            // Ad, çizilen simgeyle **aynı** bayraklardan geliyor (`playPauseLabel`): dört
+            // durumun dördü de adını söyler (parity #18).
+            val icon =
+                when {
+                    showIndicator -> TransportIcon.Buffering
+                    hasEnded -> TransportIcon.Replay
+                    isPlaying -> TransportIcon.Pause
+                    else -> TransportIcon.Play
+                }
             Box(
                 modifier =
                     Modifier
                         .size(PlayPauseButtonSize)
                         .pressScale(interaction, pressedScale = 0.88f)
                         .background(PlayerScrimAffordance, CircleShape)
+                        .semantics {
+                            role = transportRole()
+                            contentDescription = playPauseLabel(showIndicator, hasEnded, isPlaying)
+                        }
                         .clickable(interactionSource = interaction, indication = null) {
                             haptics.performHapticFeedback(
                                 if (isPlaying) HapticFeedbackType.ToggleOff else HapticFeedbackType.ToggleOn,
@@ -139,13 +157,6 @@ fun PlayerTransportControls(
                         },
                 contentAlignment = Alignment.Center,
             ) {
-                val icon =
-                    when {
-                        showIndicator -> TransportIcon.Buffering
-                        hasEnded -> TransportIcon.Replay
-                        isPlaying -> TransportIcon.Pause
-                        else -> TransportIcon.Play
-                    }
                 AnimatedContent(
                     targetState = icon,
                     transitionSpec = { fadeIn(tween(120)) togetherWith fadeOut(tween(120)) },
@@ -228,6 +239,10 @@ private fun SkipSecondsButton(
                 .size(SkipButtonSize)
                 .pressScale(interaction, pressedScale = 0.82f)
                 .background(PlayerScrimAffordance, CircleShape)
+                .semantics {
+                    role = transportRole()
+                    contentDescription = skipLabel(seconds, forward)
+                }
                 .clickable(interactionSource = interaction, indication = null, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
@@ -268,6 +283,8 @@ private fun SkipSecondsButton(
             style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, lineHeight = 10.sp),
             fontWeight = FontWeight.Bold,
             color = PlayerScrimContent,
+            // Çıplak "10" okunmasın: adı düğme söylüyor ("10 saniye geri").
+            modifier = Modifier.clearAndSetSemantics { },
         )
     }
 }

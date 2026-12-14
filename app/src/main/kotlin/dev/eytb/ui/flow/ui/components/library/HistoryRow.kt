@@ -107,8 +107,8 @@ internal fun HistoryRow(
                 thumbnailUrl = thumbnailUrl,
                 durationSeconds = badgeSeconds,
                 watchProgress = row.fraction,
-                // Görsel dekoratif: başlık videoyu adıyla söylüyor, süre rozeti okunur metin.
-                contentDescription = "${row.title}, ${formatDuration(badgeSeconds)}",
+                // Görsel dekoratif (parity #18): satır başlığı ve süre rozeti zaten okunur,
+                // görsel de aynı künyeyi söylüyordu — TalkBack iki kez okuyordu.
                 width = HistoryThumbnailWidth,
                 modifier = Modifier.padding(vertical = MediaRowDefaults.TextSpacing),
             )

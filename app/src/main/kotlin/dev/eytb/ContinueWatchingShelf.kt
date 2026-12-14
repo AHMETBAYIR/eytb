@@ -31,6 +31,9 @@ import androidx.compose.ui.unit.dp
 import dev.eytb.playback.WatchRow
 import dev.eytb.policy.ChannelId
 import dev.eytb.ui.flow.ui.components.shared.card.VideoCardThumbnail
+import dev.eytb.ui.flow.ui.components.shared.card.cardCaption
+import dev.eytb.ui.flow.ui.components.shared.card.cardContentHidden
+import dev.eytb.ui.flow.ui.components.shared.card.cardSemantics
 import dev.eytb.ui.flow.ui.components.shared.pressScale
 
 /*
@@ -132,6 +135,14 @@ private fun ContinueWatchingCard(
     val interaction = remember { MutableInteractionSource() }
     // Rozet Flow'daki gibi **kalan** süreyi yazar: çocuğun sorusu "ne kadar kaldı".
     val remainingSeconds = ((row.durationMs - row.positionMs).coerceAtLeast(0L)) / 1000L
+    // Künye **tek** metin (parity #18): başlık → kanal → kalan süre. Bugün aynı bilgi
+    // thumbnail'ın `contentDescription`'ında ve altındaki iki satırda **iki kez** okunuyordu.
+    val caption =
+        cardCaption(
+            title = row.title,
+            secondary = channelName,
+            badge = "kalan ${formatDuration(remainingSeconds)}",
+        )
 
     Column(
         modifier =
@@ -143,20 +154,14 @@ private fun ContinueWatchingCard(
                     indication = null,
                     onLongClick = onLongClick,
                     onClick = onClick,
-                ),
+                )
+                .cardSemantics(caption),
     ) {
         VideoCardThumbnail(
             thumbnailUrl = watchThumbnailUrl(row.video.value),
             durationSeconds = remainingSeconds,
             watchProgress = row.fraction,
-            contentDescription =
-                listOfNotNull(
-                    row.title,
-                    channelName,
-                    "kalan ${formatDuration(remainingSeconds)}".takeUnless {
-                        formatDuration(remainingSeconds) == "--:--"
-                    },
-                ).joinToString(", "),
+            // Dekoratif: künye kartın tek düğümünde.
             modifier = Modifier.fillMaxWidth(),
         )
         Spacer(Modifier.height(6.dp))
@@ -166,6 +171,7 @@ private fun ContinueWatchingCard(
             fontWeight = FontWeight.SemiBold,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.cardContentHidden(),
         )
         if (!channelName.isNullOrBlank()) {
             Spacer(Modifier.height(4.dp))
@@ -175,6 +181,7 @@ private fun ContinueWatchingCard(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.cardContentHidden(),
             )
         }
     }

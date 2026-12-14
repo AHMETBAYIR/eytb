@@ -290,7 +290,6 @@ private fun PlaylistVideoRow(
                 thumbnailUrl = item.thumbnailUrl,
                 durationSeconds = item.durationSeconds,
                 watchProgress = hasProgress,
-                contentDescription = null,
                 width = 112.dp,
             )
         },
