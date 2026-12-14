@@ -53,7 +53,15 @@ private const val UI_JSON_BUDGET = 1200
 private const val UI_TEXT_BUDGET = 3500
 
 /** Etiket kırpma sınırı: feed kartları tek satırda 60+ karakter olabiliyor. */
-private const val UI_LABEL_MAX = 44
+/**
+ * Etiket kırpma sınırı.
+ *
+ * 44 çok küçüktü: kart künyesi `başlık, kanal, tarih, süre` (ticket 68) bu sınırın
+ * üstüne çıkıyor ve **tarih/süre kayboluyordu**. Üstelik kırpma sessizdi: `…` gören
+ * ajan, uygulamanın kestiğini sanabilir (bir kez sanıldı). Sınır 80'e çıkarıldı ve
+ * kırpılan düğüm `"cut":true` ile **açıkça** işaretleniyor.
+ */
+private const val UI_LABEL_MAX = 80
 
 /** `--es match` modunda en çok kaç eşleşme yazılır (tekrar eden satırlar taşmasın). */
 private const val UI_MATCH_LIMIT = 12
@@ -1934,14 +1942,14 @@ class DebugBridge : BroadcastReceiver() {
                 val b = node.bounds
                 // Kırpma **yazarken**: arama `--es match` tam etiket üzerinde çalışmaya
                 // devam etsin (uzun bir kartın sonundaki kelime de bulunabilsin).
+                val cut = node.label.length > UI_LABEL_MAX
                 val label =
-                    if (node.label.length > UI_LABEL_MAX) {
-                        node.label.take(UI_LABEL_MAX - 1) + "…"
-                    } else {
-                        node.label
-                    }
-                append("{\"label\":\"").append(esc(label))
-                append("\",\"role\":\"").append(node.role)
+                    if (cut) node.label.take(UI_LABEL_MAX - 1) + "…" else node.label
+                append("{\"label\":\"").append(esc(label)).append('"')
+                // Kırpma **gizli değil**: `cut:true` görülünce ajan "uygulama kesti" diye
+                // yorum yapmaz; gerekirse `--es match` ile o düğümü tam arar.
+                if (cut) append(",\"cut\":true")
+                append(",\"role\":\"").append(node.role)
                 append("\",\"bounds\":[")
                 append(b.left.roundToInt()).append(',').append(b.top.roundToInt()).append(',')
                 append(b.right.roundToInt()).append(',').append(b.bottom.roundToInt())
