@@ -724,7 +724,11 @@ private fun ChildFeed(
         // de bu yüzden `withContext(IO)` kullanıyor). Tek tur: bölmeler + tarama satırları
         // + indeks sayacı — üçü de aynı anın fotoğrafı.
         val built = withContext(Dispatchers.IO) {
-            runCatching {
+            // İptal **yutulmaz**: `CancellationException` bir `Throwable` olduğu için
+            // `runCatching` onu "feed kurulamadı" diye hataya çeviriyordu. Bugün görünür
+            // etkisi yoktu (`withContext` dönüşünde iptal yeniden atılıyor) ama araya
+            // konacak ilk `catch`/yazımla sessiz bir hataya dönüşürdü (`HomeFeedLoader.kt:418-422`).
+            catchingCancellation {
                 Loaded(
                     lanes = container.feedLanes(useCache = feed.refresh == 0),
                     sweeps = container.indexSweeps(),
@@ -919,7 +923,11 @@ private fun ChildFeed(
                             // Tam genişlik (`maxLineSpan`): kaydırılabilir şerit bir hücreye
                             // sıkışmaz. Otomatik oynatmanın yerine geçen tek şey bu: geriye bakar,
                             // sıradaki videoyu üretmez (ADR-0001).
-                            item(key = "continue-watching", span = { GridItemSpan(maxLineSpan) }) {
+                            item(
+                                key = "continue-watching",
+                                span = { GridItemSpan(maxLineSpan) },
+                                contentType = FeedContentType.Shelf,
+                            ) {
                                 ContinueWatchingShelf(
                                     rows = watchShelf,
                                     channelName = { id -> container.channelName(id) },
@@ -932,10 +940,18 @@ private fun ChildFeed(
                             // yazılmaz: tek bölümün etiketi gürültü olurdu. Başlıklar da tam
                             // genişlik, yani bölünme dikeyde ve yatayda **aynı** kalıyor.
                             if (sections.newVideos.isNotEmpty()) {
-                                item(key = "section-new", span = { GridItemSpan(maxLineSpan) }) {
+                                item(
+                                    key = "section-new",
+                                    span = { GridItemSpan(maxLineSpan) },
+                                    contentType = FeedContentType.Header,
+                                ) {
                                     FeedSectionHeader("Yeni videolar")
                                 }
-                                gridItems(sections.newVideos, key = { it.videoId.value }) { video ->
+                                gridItems(
+                                    sections.newVideos,
+                                    key = { it.videoId.value },
+                                    contentType = { FeedContentType.Card },
+                                ) { video ->
                                     FeedVideoCard(
                                         video = video,
                                         container = container,
@@ -949,12 +965,20 @@ private fun ChildFeed(
                                     )
                                 }
                                 if (sections.olderVideos.isNotEmpty()) {
-                                    item(key = "section-old", span = { GridItemSpan(maxLineSpan) }) {
+                                    item(
+                                        key = "section-old",
+                                        span = { GridItemSpan(maxLineSpan) },
+                                        contentType = FeedContentType.Header,
+                                    ) {
                                         FeedSectionHeader("Önceki videolar")
                                     }
                                 }
                             }
-                            gridItems(sections.olderVideos, key = { it.videoId.value }) { video ->
+                            gridItems(
+                                sections.olderVideos,
+                                key = { it.videoId.value },
+                                contentType = { FeedContentType.Card },
+                            ) { video ->
                                 FeedVideoCard(
                                     video = video,
                                     container = container,
@@ -1179,6 +1203,15 @@ private fun FreshnessStrip(
  * Okuma **bellekten** ([dev.eytb.playback.WatchStore]): buradan diske gidilseydi her
  * kaydırma bir SQLite sorgusu olurdu (ticket 12 risk 2).
  */
+/**
+ * Izgaranın **yeniden kullanım havuzu** türleri (`HomeFeedGrid.kt:91-96`, `:180`).
+ *
+ * Izgara tek bir `LazyVerticalGrid`; `contentType` verilmezse şerit, bölüm başlığı ve video
+ * kartı **aynı** havuzda geri dönüştürülüyor. Üçünün ağacı bambaşka: karttan başlığa geri
+ * dönüşümde Compose düğümleri yeniden kuruyor, yani ayrı havuzların önlediği iş tam da bu.
+ */
+internal enum class FeedContentType { Shelf, Header, Card }
+
 internal fun watchProgressOf(video: VideoSummary): Float? =
     watchProgressOf(video.videoId, video.durationSeconds)
 

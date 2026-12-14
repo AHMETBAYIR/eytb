@@ -257,10 +257,11 @@ class ParentStore(context: Context) : ParentPinStore {
     fun allowlistIds(): Set<ChannelId> = allowlistIds(activeProfileId())
 
     fun allowlistIds(profile: ProfileId): Set<ChannelId> =
-        prefs.getStringSet(key(profile, KEY_ALLOWLIST), emptySet()).orEmpty()
-            .filter { it.isNotBlank() }
-            .map { ChannelId(it) }
-            .toSet()
+        allowlistFrom(
+            keys = prefs.all.keys,
+            prefix = key(profile, CHANNEL_NAME_PREFIX),
+            legacy = prefs.getStringSet(key(profile, KEY_ALLOWLIST), emptySet()).orEmpty(),
+        )
 
     /** Kanalların görünen adları; allowlist kimlik kümesinden ayrı tutuluyor. */
     fun channelName(id: ChannelId): String? = channelName(activeProfileId(), id)
@@ -271,23 +272,22 @@ class ParentStore(context: Context) : ParentPinStore {
     /**
      * Kanalı aktif profilin allowlist'ine ekler. Zaten varsa `false` döner — arayüz
      * "eklendi" ile "zaten listede" arasındaki farkı söyleyebilsin.
+     *
+     * **Tek satır yazılır** (parity #20): üyelik, kanal başına anahtarın **kendisidir**
+     * (`prof_<id>_ch_<kanal> = ad`). Eskiden üyelik tek bir `StringSet`'ti ve her ekleme
+     * kümenin tamamını yeniden yazıyordu: araya giren ikinci ekleme birincinin kanalını
+     * sessizce siliyordu (son yazan kazanır). Kopya kaynağı NewPipe'ın ölçülmüş kuralı:
+     * ekleme bir **satır** işlemidir, listenin yeniden yazımı değil
+     * (`SubscriptionDAO.kt:92-99` — `@Insert(onConflict = IGNORE)` + `@Transaction`).
+     * Aynı soru artık aynı biçimde saklanıyor: kanal adı, tavan ve üyelik de kanal başına
+     * anahtar (`cap_<kanal>` zaten öyleydi).
      */
     fun addChannel(id: ChannelId, name: String): Boolean {
         val profile = activeProfileId()
-        val current = prefs.getStringSet(key(profile, KEY_ALLOWLIST), emptySet()).orEmpty()
-        if (current.contains(id.value)) {
-            // Ad sonradan öğrenildiyse güncelle.
-            if (channelName(profile, id) != name) {
-                prefs.edit().putString(key(profile, CHANNEL_NAME_PREFIX + id.value), name).commit()
-            }
-            return false
-        }
-
-        prefs.edit()
-            .putStringSet(key(profile, KEY_ALLOWLIST), current + id.value)
-            .putString(key(profile, CHANNEL_NAME_PREFIX + id.value), name)
-            .commit()
-        return true
+        val wasMember = allowlistIds(profile).contains(id)
+        // Ad sonradan öğrenilmiş olabilir: satır yine tek yazım.
+        prefs.edit().putString(key(profile, CHANNEL_NAME_PREFIX + id.value), name).commit()
+        return !wasMember
     }
 
     fun removeChannel(id: ChannelId) {
@@ -551,7 +551,7 @@ class ParentStore(context: Context) : ParentPinStore {
 
         val editor = prefs.edit()
         if (!prefs.contains(KEY_ORDER) || profileOrder().isEmpty()) {
-            val legacyAllowlist = prefs.getStringSet(LEGACY_ALLOWLIST, emptySet()).orEmpty()
+            val legacyAllowlist = prefs.getStringSet(PRE_PROFILE_ALLOWLIST, emptySet()).orEmpty()
             val default = ProfileId.DEFAULT
 
             editor.putString(KEY_ORDER, default.value)
@@ -561,21 +561,21 @@ class ParentStore(context: Context) : ParentPinStore {
 
             // Kanal adları da taşınır: ada göre "hangi kanal" sorusu kaybolmasın.
             for (raw in legacyAllowlist) {
-                val name = prefs.getString(LEGACY_NAME_PREFIX + raw, null) ?: continue
+                val name = prefs.getString(PRE_PROFILE_NAME_PREFIX + raw, null) ?: continue
                 editor.putString(key(default, CHANNEL_NAME_PREFIX + raw), name)
             }
 
-            if (prefs.contains(LEGACY_BUDGET)) {
+            if (prefs.contains(PRE_PROFILE_BUDGET)) {
                 editor.putInt(
                     key(default, KEY_BUDGET),
-                    prefs.getInt(LEGACY_BUDGET, -1).coerceAtLeast(0),
+                    prefs.getInt(PRE_PROFILE_BUDGET, -1).coerceAtLeast(0),
                 )
             }
-            if (prefs.contains(LEGACY_WINDOW_START)) {
-                editor.putInt(key(default, KEY_WINDOW_START), prefs.getInt(LEGACY_WINDOW_START, -1))
+            if (prefs.contains(PRE_PROFILE_WINDOW_START)) {
+                editor.putInt(key(default, KEY_WINDOW_START), prefs.getInt(PRE_PROFILE_WINDOW_START, -1))
             }
-            if (prefs.contains(LEGACY_WINDOW_END)) {
-                editor.putInt(key(default, KEY_WINDOW_END), prefs.getInt(LEGACY_WINDOW_END, -1))
+            if (prefs.contains(PRE_PROFILE_WINDOW_END)) {
+                editor.putInt(key(default, KEY_WINDOW_END), prefs.getInt(PRE_PROFILE_WINDOW_END, -1))
             }
         } else if (prefs.getString(KEY_ACTIVE, null).isNullOrBlank()) {
             // Yarım kalmış bir kurulum: aktif profil yoksa ilk sıradaki aktif olur.
@@ -677,16 +677,38 @@ class ParentStore(context: Context) : ParentPinStore {
          */
         const val DEFAULT_NAME = "Varsayılan"
 
-        // Eski (tekil) anahtarlar — yalnız göçte **okunur**, silinmez. Adları bilinçli
-        // olarak yeni anahtarlardan farklı: göç kodu bir gün yanlışlıkla canlı okuma
-        // yaparsa derleyici değil, test yakalasın diye ayrı sabitler.
-        private const val LEGACY_ALLOWLIST = "allowlist"
-        private const val LEGACY_NAME_PREFIX = "name_"
-        private const val LEGACY_BUDGET = "budget_minutes"
-        private const val LEGACY_WINDOW_START = "window_start"
-        private const val LEGACY_WINDOW_END = "window_end"
+        // Göç öncesi (**profilsiz**) sürümün tek anahtarları. Adları "eski" oldukları
+        // için değil, **donmuş disk sözlüsü** oldukları için ayrı: bu stringler cihazda
+        // yazılmış durumda ve bir daha değişmeyecek. Canlı anahtarlar artık `prof_<id>_…`
+        // önekli olduğu için bunlarla çakışmıyor; ayrı sabit tutmanın koruması da bu
+        // yüzden "derleyici yakalar" değil, "göç betiğinin okuduğu metin dondurulmuştur"
+        // (NewPipe `Migrations.kt:43-46`: eski adlar yalnız göç dosyasında sabit).
+        private const val PRE_PROFILE_ALLOWLIST = "allowlist"
+        private const val PRE_PROFILE_NAME_PREFIX = "name_"
+        private const val PRE_PROFILE_BUDGET = "budget_minutes"
+        private const val PRE_PROFILE_WINDOW_START = "window_start"
+        private const val PRE_PROFILE_WINDOW_END = "window_end"
     }
 }
+
+/**
+ * Allowlist **üyeliğini** iki kaynaktan birleştirir: kanal başına anahtarlar (bugünkü yazma
+ * biçimi) + göç öncesi tek `StringSet` (okuma uyumluluğu).
+ *
+ * Saf fonksiyon, çünkü `ParentStore` `Context` istiyor ve bu kural JVM testinde doğrulanmalı:
+ * "satır satır yazılan üyelik, eski blob'la birlikte okununca hiçbir kanalı kaybetmez".
+ * Önek `prof_<id>_ch_`; alt anahtarın kendisi kanal kimliğidir ([ParentStore] `key()` sözleşmesi:
+ * kanal kimliği sonda olduğu için `_` içerse bile çakışmaz).
+ */
+internal fun allowlistFrom(
+    keys: Set<String>,
+    prefix: String,
+    legacy: Set<String>,
+): Set<ChannelId> =
+    (keys.asSequence().filter { it.startsWith(prefix) }.map { it.removePrefix(prefix) } + legacy.asSequence())
+        .filter { it.isNotBlank() }
+        .map { ChannelId(it) }
+        .toSet()
 
 /** PIN kaydının okunabilirlik durumu. [Broken] fail-closed: tek çıkış veriyi temizlemek. */
 sealed interface PinState {

@@ -38,15 +38,36 @@ import dev.eytb.ui.flow.ui.components.shared.ThumbnailWatchProgress
  * yapılır.
  *
  * Kalanlar birebir Flow'un yerleşimi: 16:9, köşe `MaterialTheme.shapes.large` (=16 dp),
- * sağ altta süre rozeti 8 dp içeride, alt kenarda 3 dp izleme ilerlemesi.
+ * sağ altta süre rozeti **6 dp** içeride (`MediaThumbnailDefaults.BadgePadding`), alt kenarda
+ * 3 dp izleme ilerlemesi. Ölçü 8 dp'ydi: KDoc onu Flow'un ölçüsü sayıyordu, oysa kaynak
+ * `MediaThumbnail.kt:31` 6 dp.
  *
  * Ticket 17'de iki ekleme: [cornerRadius] parametresi (ızgara kartında 12 dp) ve **thumbnail
  * kalitesi**. Kalite, adresi **kapıdan gelen** biçimde değiştirir (`ThumbnailTiers.urlFor`):
  * `videoId`'den yeni URL **kurulmaz** (ADR-0001) ve tanınmayan biçim aynen geçer.
  */
 
-private val BadgePadding = 8.dp
+private val BadgePadding = 6.dp
 private const val THUMBNAIL_ASPECT = 16f / 9f
+
+/**
+ * Rozetin yazacağı metin; **`null` = rozet çizilmez**.
+ *
+ * Süre bilinmiyorken (`0` / negatif — extractor videoyu çözemedi) eskiden `--:--`
+ * yazılıyordu: yer tutucu, "süresi şu kadar" diye okunan bir sayının yerini alıyordu.
+ * Flow `MediaThumbnail.kt:88-97` rozeti `durationSeconds > 0` koşuluna bağlıyor; LibreTube
+ * bilinmeyen süreyi `CANLI` diye **etiketliyor**, sayı uydurmuyor. Canlı yayında ise süre
+ * diye bir şey yok, o yüzden yerine `CANLI` yazılıyor.
+ */
+internal fun durationBadgeText(
+    durationSeconds: Long,
+    isLive: Boolean,
+): String? =
+    when {
+        isLive -> LIVE_BADGE_TEXT
+        durationSeconds > 0L -> formatDuration(durationSeconds)
+        else -> null
+    }
 
 /**
  * Canlı yayın rozeti — **tek metin**, tek yerde. Kart, oynatıcı ve kanal sekmesi aynı
@@ -117,10 +138,12 @@ internal fun VideoCardThumbnail(
             onError = { if (attempt + 1 < candidates.size) attempt++ },
         )
 
-        MediaTextBadge(
-            text = if (isLive) LIVE_BADGE_TEXT else formatDuration(durationSeconds),
-            modifier = Modifier.padding(BadgePadding).align(Alignment.BottomEnd),
-        )
+        durationBadgeText(durationSeconds, isLive)?.let { badge ->
+            MediaTextBadge(
+                text = badge,
+                modifier = Modifier.padding(BadgePadding).align(Alignment.BottomEnd),
+            )
+        }
 
         ThumbnailWatchProgress(
             progress = watchProgress,

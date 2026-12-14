@@ -52,7 +52,7 @@ private val IconSize = 24.dp
  * custom action, since the swipe is not reachable from a screen reader — the row therefore
  * has **two** delete paths, not one.
  *
- * `remember` değil `rememberSaveable`: liste anahtarla geri yükleniyor; "geri al" ile geri
+ * `rememberSaveable` değil `remember`: liste anahtarla geri yükleniyor; "geri al" ile geri
  * gelen satır kaydırılmış hâlde dönüp kendini yeniden silmemeli (Flow'un ölçülmüş notu).
  */
 @Composable

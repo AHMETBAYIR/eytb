@@ -35,6 +35,7 @@ import dev.eytb.ui.flow.ui.components.shared.card.cardCaption
 import dev.eytb.ui.flow.ui.components.shared.card.cardContentHidden
 import dev.eytb.ui.flow.ui.components.shared.card.cardSemantics
 import dev.eytb.ui.flow.ui.components.shared.pressScale
+import dev.eytb.ui.flow.ui.components.shared.thumbnailGradientOverlay
 
 /*
  * Özellik çıkarımı — Flow'dan **kopyalanmayanlar** ve nedenleri:
@@ -161,8 +162,12 @@ private fun ContinueWatchingCard(
             thumbnailUrl = watchThumbnailUrl(row.video.value),
             durationSeconds = remainingSeconds,
             watchProgress = row.fraction,
+            // Şeritte köşe `shapes.medium` (12 dp): 350 dp'lik bir kartta 16 dp köşe
+            // Flow'un ölçüsünden sapıyordu.
+            cornerRadius = 12.dp,
             // Dekoratif: künye kartın tek düğümünde.
-            modifier = Modifier.fillMaxWidth(),
+            // Gradyan örtü: kalan süre rozeti açık karelerde okunmuyordu.
+            modifier = Modifier.fillMaxWidth().thumbnailGradientOverlay(),
         )
         Spacer(Modifier.height(6.dp))
         Text(

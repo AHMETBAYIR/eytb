@@ -89,7 +89,7 @@ internal fun VideoCardStacked(
                     onClick = onClick,
                 )
                 .cardSemantics(caption)
-                .padding(horizontal = inset, vertical = VideoCardDefaults.RowVerticalPadding),
+                .padding(horizontal = inset),
     ) {
         VideoCardThumbnail(
             thumbnailUrl = video.thumbnailUrl,
@@ -107,7 +107,14 @@ internal fun VideoCardStacked(
             modifier =
                 Modifier
                     .fillMaxWidth()
-                    .padding(top = if (dense) VideoCardDefaults.DenseDetailsTopPadding else VideoCardDefaults.Inset),
+                    // Dikey dolgu **künyede**, kartta değil (Flow `VideoCardStacked.kt:82`):
+                    // kartta olsaydı thumbnail'ın üstüne de 8 dp biner, künyenin altı ise
+                    // 12 dp olması gerekirken 8'de kalırdı. `RowVerticalPadding` Flow'da
+                    // **satır** düzeninin sabiti, yığın kartın değil.
+                    .padding(
+                        top = if (dense) VideoCardDefaults.DenseDetailsTopPadding else VideoCardDefaults.Inset,
+                        bottom = VideoCardDefaults.Inset,
+                    ),
             verticalArrangement = Arrangement.spacedBy(
                 if (dense) VideoCardDefaults.DenseTextSpacing else VideoCardDefaults.StackedTextSpacing,
             ),

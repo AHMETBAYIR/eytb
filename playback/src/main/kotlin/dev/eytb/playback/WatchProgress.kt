@@ -115,9 +115,22 @@ fun continueWatching(
         .map { it.clamped() }
         .filter { allowList.contains(it.channel) }
         .filter { ContinueWatchingRule.canContinue(it.positionMs, it.durationMs) }
-        .sortedByDescending { it.updatedAtMs }
+        .sortedWith(HISTORY_ORDER)
         .take(limit.coerceAtLeast(0))
         .toList()
+
+/**
+ * Geçmiş sırası: **en yeni önce, eşitlikte `videoId` artan**.
+ *
+ * İkinci anahtar zorunlu, çünkü `updatedAtMs` tek başına **kararsız**: aynı turda yazılan
+ * iki satır çoğu zaman aynı milisaniyeye düşüyor (bütçe/kayıt turu toplu yazıyor) ve tek
+ * anahtarlı `sortedBy` eşitlikte giriş sırasını korur — yani tablo sayfası değişince şerit ve
+ * geçmiş, yeniden çizimde **yer değiştirebilir**. Bu, [WatchCursor]'ın keyset sözleşmesiyle
+ * (`updated_at_ms DESC, video_id ASC`) aynı toplam düzen: liste ile SQL sayfası aynı şeyi
+ * söylüyor, "sayfa 2'nin ilk satırı sayfa 1'in sonundan sonra" varsayımı da böylece doğru.
+ */
+internal val HISTORY_ORDER: Comparator<WatchRow> =
+    compareByDescending<WatchRow> { it.updatedAtMs }.thenBy { it.video.value }
 
 /**
  * **Geçmiş sekmesi**nin iki bölümü (ticket 20) — tek karar noktası.
@@ -152,7 +165,8 @@ data class HistorySections(
  * izlemedin"). Kilit zaten bütün çocuk ekranlarını kapatıyor; burada sorulan soru
  * "hangi satırlar izinli kanallardan" — "şu an izlenebilir mi" değil.
  *
- * Sıra: `updatedAtMs` azalan (en yeni önce). Öneri motoru yok (ticket 20 son notu):
+ * Sıra: `updatedAtMs` azalan, eşitlikte `videoId` artan ([HISTORY_ORDER]) — tek anahtarlı
+ * sıralama eşit zaman damgalarında kararsızdı. Öneri motoru yok (ticket 20 son notu):
  * hiçbir satır "sıradaki video" diye öne çıkarılmıyor, liste yalnız geriye bakıyor.
  */
 fun historySections(
@@ -163,7 +177,7 @@ fun historySections(
         rows.asSequence()
             .map { it.clamped() }
             .filter { allowList.contains(it.channel) }
-            .sortedByDescending { it.updatedAtMs }
+            .sortedWith(HISTORY_ORDER)
             .toList()
     // Bölümler ayrık: `past` "devam et olmayan"dır, `isFinished` değil.
     val (resume, past) = visible.partition {

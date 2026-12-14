@@ -49,8 +49,12 @@ private val ThumbSize = 14.dp
  * A real [Slider]: its custom look lives in the `track` slot, so Material owns dragging,
  * press-to-position, keyboard and accessibility.
  *
- * The playhead is read out of one [SliderState]: it is a snapshot-backed float, so the track and
- * the thumb pick a tick up in the layout and draw phases and this composable is not invalidated.
+ * The playhead is **not** held in a [androidx.compose.material3.SliderState]: the `Slider(state =…,`
+ * overload of material3 1.4.0 takes no `onValueChange`, and this bar must push every drag out
+ * to the player (a scrub is a seek, not a local float). So the value-based overload is used and
+ * [value] is read once per recomposition — 250 ms ticks are cheap on a 3 dp track. Flow keeps a
+ * `SliderState` here; that difference is deliberate, and turning this file into a state-based
+ * slider needs an `onValueChange` bridge first.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
