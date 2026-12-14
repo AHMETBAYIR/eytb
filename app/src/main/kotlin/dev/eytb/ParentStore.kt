@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import dev.eytb.auth.AttemptState
 import dev.eytb.auth.AttemptStore
+import dev.eytb.auth.ParentPinStore
 import dev.eytb.auth.PinRecord
 import dev.eytb.gate.ThumbnailQuality
 import dev.eytb.policy.AllowList
@@ -61,7 +62,7 @@ import java.time.Instant
  * `AttemptLimiter` bu yüzden sayacı doğrulamadan **önce** yazar; burada da `commit()`
  * ile senkron yazılıyor (ADR-0004 son madde).
  */
-class ParentStore(context: Context) : AttemptStore {
+class ParentStore(context: Context) : ParentPinStore {
 
     private val prefs: SharedPreferences =
         context.applicationContext.getSharedPreferences(PREFS_FILE, Context.MODE_PRIVATE)
@@ -198,13 +199,47 @@ class ParentStore(context: Context) : AttemptStore {
         return if (record == null) PinState.Broken else PinState.Ready(record)
     }
 
+    /**
+     * Kayıttan **okunabilir** hâl: `null` = yok ya da bozuk — ikisi de fail-closed (ADR-0004).
+     *
+     * `:auth` kuralları bu ayrımı görmez ([pinState] ekran seçimi için ayırıyor): doğrulanacak
+     * kayıt yoksa PIN değiştirme de kapı da açılmaz.
+     */
+    override fun pinRecord(): PinRecord? = (pinState() as? PinState.Ready)?.record
+
     /** Yeni PIN kaydı + kurulum işareti **tek** commit'te: ikisi ayrı düşmemeli. */
-    fun savePin(record: PinRecord) {
+    override fun savePin(record: PinRecord) {
         prefs.edit()
             .putString(KEY_PIN_RECORD, record.serialize())
             .putBoolean(KEY_SETUP_DONE, true)
             .commit()
     }
+
+    // ---------------------------------------------------- PIN olay kaydı (ticket 41)
+
+    /**
+     * **PIN olay kaydı** — olay yazılır, **değer yazılmaz**.
+     *
+     * Neden içerik kapısının denetim kaydına (`eytb_audit.db`, ticket 18) yazılmıyor: o tablo
+     * bir **ret** satırı — zaman, gerekçe, video ve kanal taşıyor (GLOSSARY "Denetim kaydı").
+     * PIN değişiminin videosu yok; sahte bir video kimliği yazmak, olmayan bir olayı varmış
+     * gibi göstermek ve "hangi video reddedildi" sorusuna yanlış cevap vermek olurdu. Bu
+     * yüzden ayrı ve **sınırlı** bir halka: son [MAX_PIN_EVENTS] satır, ebeveyn dosyasında.
+     *
+     * Satır biçimi `Instant|olay`; PIN'in kendisi hiçbir alana giremez.
+     */
+    fun recordPinEvent(at: Instant, event: String) {
+        val line = at.toString() + EVENT_FIELD + event.replace(EVENT_FIELD, " ")
+        val kept = (pinEvents() + line).takeLast(MAX_PIN_EVENTS)
+        prefs.edit().putString(KEY_PIN_EVENTS, kept.joinToString(SEPARATOR)).commit()
+    }
+
+    /** En yeni sonda — `dump` kanıtı ve testler buradan okur. */
+    fun pinEvents(): List<String> =
+        prefs.getString(KEY_PIN_EVENTS, null)
+            ?.split(SEPARATOR)
+            ?.filter { it.isNotBlank() }
+            .orEmpty()
 
     // ------------------------------------------------------------ kanal allowlist
     //
@@ -559,6 +594,17 @@ class ParentStore(context: Context) : AttemptStore {
         const val KEY_SETUP_DONE = "setup_done"
         const val KEY_FAILED_COUNT = "failed_count"
         const val KEY_LOCKED_UNTIL = "locked_until"
+
+        /** PIN olay satırları (son [MAX_PIN_EVENTS]): `Instant|olay`, satır ayırıcı `\n`. */
+        const val KEY_PIN_EVENTS = "pin_events"
+        const val MAX_PIN_EVENTS = 10
+        private const val EVENT_FIELD = "|"
+
+        /**
+         * Değişimin kayda geçen **adı**. Sabit metin: değer değil olay yazılıyor, yani
+         * kayıt PIN'i geri çözebilecek hiçbir bilgi taşımıyor.
+         */
+        const val EVENT_PIN_CHANGED = "PIN değiştirildi"
 
         /** Görünüm: sistem renkleri (varsayılan kapalı, sıcak palet). */
         const val KEY_DYNAMIC_COLOR = "dynamic_color"

@@ -9,7 +9,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import dev.eytb.auth.PinChangeResult
 import dev.eytb.auth.PinHasher
+import dev.eytb.auth.PinSetup
+import dev.eytb.auth.PinSetupResult
 import dev.eytb.data.NewPipeContentSource
 import dev.eytb.download.AndroidDownloads
 import dev.eytb.download.DownloadProgressBoard
@@ -1265,16 +1268,23 @@ class AppContainer(private val context: Context) {
      * 07:00–22:00 ebeveyn modundan değiştirilebilir; gizli bir varsayılan değil, ekranda
      * yazıyor. Varsayılanlar **aktif profile** yazılır (tek profilde: `default`).
      */
-    fun completeSetup(pin: String) {
+    fun completeSetup(pin: String): PinSetupResult {
         val chars = pin.toCharArray()
-        try {
-            store.savePin(PinHasher.create(chars))
+        val result = try {
+            PinSetup.create(chars)
         } finally {
             chars.fill('\u0000')
         }
+        // **Zayıf PIN kaydı yazılmaz** (ticket 41): kural `:auth`'ta (`PinRules`) ve PIN
+        // değiştirme yolu da aynı kuralı kullanıyor. Sessiz bir "olmadı" yok: sonuç
+        // [PinSetupResult.Weak] olarak dönüyor ki ekran hangi kurala takıldığını söylesin.
+        if (result !is PinSetupResult.Saved) return result
+
+        store.savePin(result.record)
         if (store.budget() == null) store.saveBudget(DEFAULT_BUDGET)
         if (store.window() == null) store.saveWindow(DEFAULT_WINDOW)
         bump()
+        return result
     }
 
     // ------------------------------------------------------------ kanal allowlist
@@ -1542,6 +1552,30 @@ class AppContainer(private val context: Context) {
     }
 
     fun pinState(): PinState = store.pinState()
+
+    /**
+     * **PIN değiştirme** (ticket 41) — tek giriş noktası: ebeveyn ekranı da debug köprüsü de
+     * buradan geçer, yani kural (kilit, mevcut PIN doğrulaması, merdiven, zayıf PIN) iki yerde
+     * yaşamaz. Kurallar `:auth/PinChange`'te; burada iki şey yapılıyor:
+     *
+     * 1. Başarılı değişim **olay** olarak yazılıyor ([ParentStore.EVENT_PIN_CHANGED]): değer
+     *    değil olay — kayıt PIN'i geri çözemez.
+     * 2. Sürüm artıyor: ekran "değişti" hâlini görsün.
+     *
+     * Ebeveyn oturumunun kapanması [ParentSession.changePin] içinde: kural, oturumun sahibinin
+     * yanında duruyor.
+     */
+    fun changePin(current: String, newPin: String, confirm: String): PinChangeResult {
+        val result = session.changePin(current, newPin, confirm)
+        if (result is PinChangeResult.Changed) {
+            store.recordPinEvent(clock.tick().instant, ParentStore.EVENT_PIN_CHANGED)
+            bump()
+        }
+        return result
+    }
+
+    /** Son PIN olayları (en yeni sonda) — cihaz kanıtı (`dump`) ve testler buradan okur. */
+    fun pinEvents(): List<String> = store.pinEvents()
 
     private fun bootCount(): Int = runCatching {
         Settings.Global.getInt(context.contentResolver, Settings.Global.BOOT_COUNT)

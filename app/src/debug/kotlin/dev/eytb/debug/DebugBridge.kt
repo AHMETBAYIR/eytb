@@ -6,6 +6,9 @@ import android.content.Intent
 import android.util.Log
 import dev.eytb.AppContainer
 import dev.eytb.EytbApplication
+import dev.eytb.ParentStore
+import dev.eytb.auth.PinChangeResult
+import dev.eytb.auth.PinHasher
 import dev.eytb.gate.ChannelSummary
 import dev.eytb.index.feed.isFresh
 import dev.eytb.policy.ChannelId
@@ -129,11 +132,31 @@ class DebugBridge : BroadcastReceiver() {
                     respondDump(context, container, note = "allow:$id ekledi=$added")
                 }
                 "pin" -> {
-                    // Kurulum/sıfırlama sonrası test durumu: PIN'i doğrudan kurar.
+                    // **Fikstür**: PIN kaydını doğrudan yazar, ürün yolundaki zayıf-PIN
+                    // kuralını **atlar**. Gerekçe somut: cihazın bilinen test PIN'i (111111)
+                    // o kurala takılır ve test sonrası geri yazılması gerekir. Ürün yolunda
+                    // böyle bir kapı yok — kurulum ([dev.eytb.AppContainer.completeSetup]) ve
+                    // değiştirme ([dev.eytb.AppContainer.changePin]) `PinRules`'tan geçer.
                     val value = intent.getStringExtra("value")
                         ?: return respond(context, container, "{\"error\":\"value yok\"}")
-                    container.completeSetup(value)
-                    respondDump(context, container, note = "pin kuruldu ($value)")
+                    installPinFixture(context, value)
+                    // Nota PIN **değeri** yazılmıyor; kanıt kurulduğunu söyleyen satır.
+                    respondDump(context, container, note = "pin kuruldu")
+                }
+                // **PIN değiştirme** (ticket 41) — `--es current … --es new … --es confirm …`.
+                // Ürün yoluyla **aynı** fonksiyon ([AppContainer.changePin]): mevcut PIN
+                // doğrulaması, deneme merdiveni ve zayıf PIN kuralı burada atlanamaz.
+                // Nota yalnız sonuç yazılır — PIN değeri asla.
+                "pin-change" -> {
+                    val current = intent.getStringExtra("current")
+                    val next = intent.getStringExtra("new")
+                    val again = intent.getStringExtra("confirm")
+                    if (current == null || next == null || again == null) {
+                        respond(context, container, "{\"error\":\"current/new/confirm eksik\"}")
+                    } else {
+                        val result = container.changePin(current, next, again)
+                        respondDump(context, container, note = "pin-change ${pinChangeNote(result)}")
+                    }
                 }
                 "window" -> {
                     // start=0700 end=2200 biçimi.
@@ -771,7 +794,7 @@ class DebugBridge : BroadcastReceiver() {
                     context,
                     container,
                     "{\"error\":\"bilinmeyen op\",\"ops\":[" +
-                        "\"dump\",\"budget\",\"cap\",\"lock\",\"unallow\",\"allow\",\"pin\"," +
+                        "\"dump\",\"budget\",\"cap\",\"lock\",\"unallow\",\"allow\",\"pin\",\"pin-change\"," +
                         "\"window\",\"profile\",\"profile-delete\",\"flush\",\"feed\",\"visit\",\"history-clear\",\"history-delete\"," +
                         "\"playlists\",\"playlist-create\",\"playlist-rename\",\"playlist-delete\"," +
                         "\"playlist-move\",\"playlist-add\",\"playlist-remove\",\"playlist-queue\"," +
@@ -1104,6 +1127,42 @@ class DebugBridge : BroadcastReceiver() {
         Log.i(TAG, "yazıldı: ${wrote ?: "(dış depolama yok)"}")
     }
 
+    /**
+     * `pin-change` sonucunun tek kelimelik adı. **PIN değeri yazılmaz** — sonuç, değer değil.
+     */
+    private fun pinChangeNote(result: PinChangeResult): String = when (result) {
+        is PinChangeResult.Changed -> "changed"
+        is PinChangeResult.Locked -> "locked"
+        is PinChangeResult.Unavailable -> "unavailable"
+        is PinChangeResult.Incomplete -> "incomplete"
+        is PinChangeResult.WrongCurrent -> "wrong-current failures=${result.failedCount}"
+        is PinChangeResult.Weak -> "weak ${result.rule.id}"
+        is PinChangeResult.Mismatch -> "mismatch"
+    }
+
+    /**
+     * **Cihaz fikstürü**: PIN kaydını doğrudan yazar. Yalnız debug köprüsünde, yalnız
+     * `app/src/debug`'te — ürün kodunda kuralı atlayan bir fonksiyon **yok**.
+     *
+     * Deneme merdiveni de sıfırlanıyor: yeni bir kayıt, eski kaydın hatalarını miras almaz
+     * (ticket 41'in kuralı, fikstürde de aynı).
+     */
+    private fun installPinFixture(context: Context, value: String) {
+        val chars = value.toCharArray()
+        val record = try {
+            PinHasher.create(chars)
+        } finally {
+            chars.fill('\u0000')
+        }
+        context.getSharedPreferences(ParentStore.PREFS_FILE, Context.MODE_PRIVATE)
+            .edit()
+            .putString(ParentStore.KEY_PIN_RECORD, record.serialize())
+            .putBoolean(ParentStore.KEY_SETUP_DONE, true)
+            .remove(ParentStore.KEY_FAILED_COUNT)
+            .remove(ParentStore.KEY_LOCKED_UNTIL)
+            .commit()
+    }
+
     private fun dump(container: AppContainer, note: String? = null): String {
         val usage = container.usageToday()
         val budget = usage.budget
@@ -1159,7 +1218,11 @@ class DebugBridge : BroadcastReceiver() {
             append("\"session\":{")
             append("\"parentUnlocked\":${container.session.unlocked},")
             append("\"lockReason\":\"${container.lockReason ?: "-"}\",")
-            append("\"failedPinAttempts\":${container.session.failedCount()}")
+            append("\"failedPinAttempts\":${container.session.failedCount()},")
+            // **PIN değiştirme kanıtı** (ticket 41): bekleme bitişi ve olay kaydı. Satır
+            // `Instant|olay` biçiminde; PIN değeri hiçbir alanda yok.
+            append("\"pinLockedUntil\":\"${container.session.lockedUntil() ?: "-"}\",")
+            append("\"pinEvents\":[${container.pinEvents().joinToString(",") { "\"${esc(it)}\"" }}]")
             append("},")
             append("\"config\":{")
             append("\"allowlist\":[${allow.joinToString(",") { "\"${esc(it.value)}\"" }}],")

@@ -952,6 +952,11 @@ internal fun ParentScreen(container: AppContainer, onLock: () -> Unit, onSelectT
                 }
             }
 
+            // ------------------------------------------------------------ güvenlik
+            // **PIN değiştir** (ticket 41). Başarılı değişimde oturum `changePin` içinde
+            // kapanıyor; `onLock` bunun **rotası**: ebeveyn ekranından çocuk moduna.
+            PinChangeSection(container = container, onChanged = onLock)
+
             Text(
                 text = "PIN uygulamayı korur, cihazı değil. Uygulama verisi temizlenirse PIN, " +
                     "kanal listesi ve süre birlikte silinir; bu bir hata değil, kapsam sınırı.",

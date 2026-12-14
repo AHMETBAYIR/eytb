@@ -22,3 +22,30 @@ Spec'teki üç varsayım araştırmayla çürüdü ve bu ADR onları değiştiri
 - Kayıt okunamazsa uygulama **kilitli kalır** (fail-closed); kurtarma yolu "veriyi temizle"dir.
 - Kayıt biçimi algoritmayı taşır (`pbkdf2-sha256$v1$it=…$salt$hash`), böylece ileride parametre değişse bile eski kayıtlar doğrulanabilir.
 - Deneme sayacı **doğrulamadan önce** artırılır ve kalıcıdır; süreç öldürülerek ücretsiz deneme kazanılamaz.
+
+## PIN değiştirme (ticket 41)
+
+Depo (`ParentStore.savePin`) hazırdı, **ekran yoktu**: değiştirilemeyen bir PIN kilit değil,
+kutusuna basılmış şifredir. Akış tek ekranda (mevcut → yeni → yeni tekrar) ve şu kurallarla:
+
+- **Zayıf PIN reddedilir; kural tek yerde** (`:auth/PinRules`): 6 hane, tekrar eden (`111111`),
+  sıralı (`123456`/`654321`). İlk kurulum da (`PinSetup`) PIN değiştirme de (`PinChange`) aynı
+  fonksiyonu çağırır — iki kopya, iki farklı cevap demek olurdu. Cümle `:app`'te
+  (`pinRuleText`): gerekçe `:auth`'tan, metin arayüzden.
+- **Başarıda deneme merdiveni sıfırlanır** (`failed_count = 0`, `locked_until = null`): yeni PIN,
+  eski PIN'in hatalarını **miras almaz**. Aksi hâlde "PIN'imi değiştirdim" diyen ebeveyn bir
+  sonraki açılışta kendini kilitli bulurdu.
+- **Mevcut PIN, deneme merdiveninden geçerek** doğrulanır: sayaç doğrulamadan **önce** yazılır
+  (aynı `increment-then-verify`); yanlışsa kayıt değişmez, sayaç artar.
+- **Kilitliyken değiştirme kapalı**: merdiven dolmuşsa doğrulanacak bir "mevcut PIN" yoktur;
+  kilidi açan bir yol kilidi anlamsız kılardı.
+- **Başarıdan sonra ebeveyn oturumu kapanır** (`ParentSession.lock()`): PIN'i az önce yazmış
+  olmak, ebeveyn modunu açık bırakmanın gerekçesi değil; `RelockPolicy` bundan sonra normal işler.
+- **Olay yazılır, değer yazılmaz**: `pin_events` halkasında `Instant|PIN değiştirildi` (son 10
+  satır, `ParentStore`). İçerik kapısının **denetim kaydına** (`eytb_audit.db`) yazılmıyor: o
+  tablo bir **ret** satırı — video, kanal ve gerekçe taşıyor. PIN değişiminin videosu yok; sahte
+  bir video kimliği yazmak "hangi video reddedildi" sorusunu bozardı (GLOSSARY: *Denetim kaydı*).
+
+Yan sonuç, açıkça yazılıyor: cihazın bilinen test PIN'i `111111` bu kurala takılır, yani ürün
+yolu onu **hiçbir zaman** yazmaz. Test/kurulum fikstürü (`app/src/debug` `op pin`) kaydı doğrudan
+yazar; ürün kodunda kuralı atlayan bir API yoktur.

@@ -33,6 +33,7 @@ import androidx.compose.ui.unit.dp
 import dev.eytb.auth.AttemptGate
 import dev.eytb.auth.AttemptLimiter
 import dev.eytb.auth.PinHasher
+import dev.eytb.auth.PinSetupResult
 import java.time.Duration
 import java.time.Instant
 import kotlinx.coroutines.delay
@@ -122,14 +123,27 @@ fun FirstRunScreen(container: AppContainer, onDone: () -> Unit) {
                                 }
 
                                 Step.Confirm -> {
-                                    if (first == second) {
-                                        container.completeSetup(first)
-                                        onDone()
-                                    } else {
-                                        error = "PIN'ler eşleşmedi. Baştan dene."
-                                        step = Step.Set
-                                        first = ""
-                                        second = ""
+                                    when {
+                                        first != second -> {
+                                            error = "PIN'ler eşleşmedi. Baştan dene."
+                                            step = Step.Set
+                                            first = ""
+                                            second = ""
+                                        }
+
+                                        // Kural `:auth`'ta (`PinRules`): kurulum, PIN
+                                        // değiştirmeyle **aynı** kapıdan geçer. Zayıf PIN
+                                        // kaydedilmez ve hangi kurala takıldığı yazar.
+                                        else -> when (val saved = container.completeSetup(first)) {
+                                            is PinSetupResult.Saved -> onDone()
+
+                                            is PinSetupResult.Weak -> {
+                                                error = "Bu PIN zayıf: ${pinRuleText(saved.rule)}"
+                                                step = Step.Set
+                                                first = ""
+                                                second = ""
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -369,6 +383,7 @@ internal fun PinField(
     value: String,
     onValueChange: (String) -> Unit,
     enabled: Boolean = true,
+    label: String = "PIN (6 hane)",
 ) {
     OutlinedTextField(
         value = value,
@@ -377,7 +392,7 @@ internal fun PinField(
         },
         enabled = enabled,
         singleLine = true,
-        label = { Text("PIN (6 hane)") },
+        label = { Text(label) },
         visualTransformation = PasswordVisualTransformation(),
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
         modifier = Modifier.fillMaxWidth(),

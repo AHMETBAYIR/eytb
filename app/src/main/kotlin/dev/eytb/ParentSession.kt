@@ -5,6 +5,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import dev.eytb.auth.AttemptGate
 import dev.eytb.auth.AttemptLimiter
+import dev.eytb.auth.ParentPinStore
+import dev.eytb.auth.PinChange
+import dev.eytb.auth.PinChangeResult
 import dev.eytb.auth.PinHasher
 import dev.eytb.auth.RelockPolicy
 import dev.eytb.policy.TrustedClock
@@ -31,13 +34,22 @@ import java.time.Instant
  * `ParentStore.save` → `commit()`): süreç, KDF çalışırken öldürülürse deneme yine
  * sayılmış olur. Doğru PIN gelince sayaç sıfırlanır (`reset`), yani "önce artır, sonra
  * iade et".
+ *
+ * ## PIN değiştirme (ticket 41)
+ *
+ * Kurallar `:auth`'ta ([PinChange]); buradaki tek ek iş **oturumun kapanması**: başarılı bir
+ * değişimden sonra `unlocked = false`. Az önce PIN yazmış olmak, ebeveyn modunu açık
+ * bırakmanın gerekçesi değil — `RelockPolicy` o andan sonra normal işliyor.
  */
 class ParentSession(
-    private val store: ParentStore,
+    private val store: ParentPinStore,
     private val clock: TrustedClock,
 ) {
 
     private val limiter = AttemptLimiter(store)
+
+    /** Değiştirme kuralı — mevcut PIN doğrulaması da aynı merdiveni kullanır. */
+    private val changer = PinChange(store, limiter)
 
     /** Compose tarafından okunur; değişince arayüz yeniden çizilir. */
     var unlocked: Boolean by mutableStateOf(false)
@@ -46,7 +58,31 @@ class ParentSession(
     /** Uygulamanın arka plana düştüğü an (güvenilir saat). `null` = hiç düşmedi. */
     private var awaySince: Instant? = null
 
-    fun pinState(): PinState = store.pinState()
+    /**
+     * **PIN değiştirme** (ticket 41) — mevcut → yeni → yeni (tekrar), tek çağrı.
+     *
+     * Kural `:auth`'ta ([PinChange]): kilitliyken reddeder, mevcut PIN'i deneme merdiveniyle
+     * doğrular, zayıf PIN'i `PinRules` ile reddeder, başarıda merdiveni **sıfırlar** (yeni PIN
+     * eski PIN'in hatalarını miras almaz).
+     *
+     * Buradaki iş: (1) giriş dizilerini geri dönüşte sıfırlamak, (2) başarıda oturumu
+     * kapatmak. Oturum kapanmazsa PIN'i az önce giren kişi ebeveyn modunda kalırdı.
+     */
+    fun changePin(current: String, newPin: String, confirm: String, at: Instant = now()): PinChangeResult {
+        val a = current.toCharArray()
+        val b = newPin.toCharArray()
+        val c = confirm.toCharArray()
+        val result = try {
+            changer.change(a, b, c, at)
+        } finally {
+            a.fill('\u0000')
+            b.fill('\u0000')
+            c.fill('\u0000')
+        }
+
+        if (result is PinChangeResult.Changed) lock()
+        return result
+    }
 
     /** Güvenilir saat — koşullu beklemenin kaynağı budur, duvar saati değil. */
     fun now(): Instant = clock.tick().instant
@@ -81,8 +117,8 @@ class ParentSession(
      * — fail-closed, çünkü "kayıt yok" asla "şifre yok" demek değildir.
      */
     fun attempt(pin: String, at: Instant = now()): AttemptResult {
-        val state = store.pinState()
-        if (state !is PinState.Ready) return AttemptResult.Unavailable
+        // Kayıt yok/bozuk: fail-closed. `:auth` için ikisi aynı şey — `pinRecord()` `null`.
+        val record = store.pinRecord() ?: return AttemptResult.Unavailable
 
         when (val gate = limiter.gate(at)) {
             is AttemptGate.Locked -> return AttemptResult.Cooling(gate.remaining)
@@ -100,7 +136,7 @@ class ParentSession(
         // 1) Sayacı ÖNCE yaz (commit). 2) Sonra KDF.
         val after = limiter.recordFailure(at)
         val ok = try {
-            PinHasher.verify(chars, state.record)
+            PinHasher.verify(chars, record)
         } catch (_: Exception) {
             false
         } finally {
