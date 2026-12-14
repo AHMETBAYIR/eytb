@@ -14,11 +14,28 @@ sealed interface TrackProbe {
 
     data class Known(val total: Long) : TrackProbe
 
+    /**
+     * **Tahmini** toplam — DVR kaydında (ticket 43) toplam boyut sunucuda yok: parçaların
+     * her biri kendi kaynağı. `bitrate × süre` ile tahmin ediliyor ([SegmentPlan.estimatedBytes]).
+     * Ön kontrol bu sayıyı **kullanır** (sessizce atlamaz), ama ölçüm olarak sunmaz:
+     * tahminin altında kalınan bir durumda indirici parça başına boş alan kontrolünde
+     * durur ve yarım dosya korunur.
+     */
+    data class Estimated(val total: Long) : TrackProbe
+
     /** Sunucu yanıt verdi ama boyutu söylemedi (ör. `200` + `Content-Length` yok). */
     data object Unknown : TrackProbe
 
     /** İstek düştü: ağ, `5xx/429`, ya da kalıcı bir ret. */
     data class Failed(val failure: DownloadFailure, val detail: String) : TrackProbe
+
+    /** Ön kontrolün kullanacağı toplam; `null` = ölçülemedi/tahmin edilemedi. */
+    val bytesOrNull: Long?
+        get() = when (this) {
+            is Known -> total
+            is Estimated -> total
+            is Unknown, is Failed -> null
+        }
 }
 
 /**
@@ -75,15 +92,17 @@ object DownloadPreflight {
         (video as? TrackProbe.Failed)?.let { return Verdict.Refused("${it.failure}: ${it.detail}") }
         (audio as? TrackProbe.Failed)?.let { return Verdict.Refused("${it.failure}: ${it.detail}") }
 
-        if (video !is TrackProbe.Known || audio !is TrackProbe.Known) {
+        val videoBytes = video.bytesOrNull
+        val audioBytes = audio.bytesOrNull
+        if (videoBytes == null || audioBytes == null) {
             return Verdict.Refused("indirme boyutu öğrenilemedi (sunucu boyut bildirmedi) — tekrar dene")
         }
 
         // Mux tepe tüketimi (`DownloadBudget`: ham çift + çıktı = 2×).
-        val required = DownloadBudget.required(video.total, audio.total)
+        val required = DownloadBudget.required(videoBytes, audioBytes)
             ?: return Verdict.Refused(
-                "indirme boyutu geçersiz (video ${formatBytes(video.total)}, " +
-                    "ses ${formatBytes(audio.total)}) — tekrar dene",
+                "indirme boyutu geçersiz (video ${formatBytes(videoBytes)}, " +
+                    "ses ${formatBytes(audioBytes)}) — tekrar dene",
             )
 
         // Üst sınır: **sessizce bir şey silinmez** (ADR-0006). Yalnız söylenir.

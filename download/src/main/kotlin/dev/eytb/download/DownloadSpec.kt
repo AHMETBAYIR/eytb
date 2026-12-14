@@ -39,7 +39,24 @@ data class DownloadSpec(
     val durationSeconds: Long,
     val video: StreamTrack,
     val audio: StreamTrack,
+    /**
+     * DVR kaydının **video** parça planı (ticket 43); normal videoda `null`.
+     *
+     * Bayt aralığı varken plan yoktur; ikisi asla birlikte bulunmaz ([segmented]).
+     */
+    val videoSegments: SegmentPlan? = null,
+    /** DVR kaydının **ses** parça planı; normal videoda `null`. */
+    val audioSegments: SegmentPlan? = null,
 ) {
+
+    /** Parçalar hâlinde mi iniyor (DVR)? `false` = bayt aralığıyla tek dosya. */
+    val segmented: Boolean get() = videoSegments != null || audioSegments != null
+
+    /** `kind` parçasının planı; bayt aralıklı videoda `null`. */
+    fun segmentsFor(kind: TrackKind): SegmentPlan? = when (kind) {
+        TrackKind.VIDEO -> videoSegments
+        TrackKind.AUDIO -> audioSegments
+    }
 
     /** Ebeveyne gösterilecek kalite etiketi: `720p avc1.4d401f`. */
     val quality: String
@@ -52,6 +69,10 @@ data class DownloadSpec(
         val track = when (kind) {
             TrackKind.VIDEO -> video
             TrackKind.AUDIO -> audio
+        }
+        check(track.hasByteRanges) {
+            "${videoId.value}: ${kind.name} parçası bayt aralığı taşımıyor — " +
+                "DVR'da parça planı kullanılır ([segmentsFor])"
         }
         return RangeDownloader.TrackRequest(
             url = track.url,
@@ -75,29 +96,23 @@ data class DownloadSpec(
          * konteyner/aralık tutarlılığı var. İndirme başlatma izni çağıranın işi:
          * `ContentSource.streams` zaten kapıdan geçiyor ve `ContentDenied` fırlatıyor.
          *
-         * **Canlı yayın indirilemez** (ticket 37): numaralı parça akışıdır ve indirme hattı
-         * `Range` istekleriyle tek dosya indiriyor. Düğme arayüzde hiç **sunulmuyor**
-         * ([dev.eytb.gate.VideoStreams.downloadable] → `VideoQuickActionsBottomSheet`);
-         * buradaki ret ikinci savunma: yüzey unutsa bile bozuk bir dosya üretilmiyor.
+         * **Canlı yayın indirilemez** (ticket 37): akış bitmez, numaralı parça akışıdır.
+         * Düğme arayüzde hiç **sunulmuyor** ([dev.eytb.gate.VideoStreams.downloadable] →
+         * `VideoQuickActionsBottomSheet`); buradaki ret ikinci savunma: yüzey unutsa bile
+         * bozuk bir dosya üretilmiyor.
+         *
+         * **DVR indirilebilir** (ticket 43): yayın bitti, parça numaraları sabit — plan
+         * manifestten kuruluyor ([DvrSegments]). OTF gibi parça sayısı bilinmeyen segment
+         * akışları hâlâ reddediliyor: eksik parçalarla yarım bir MP4 üretmek, hiç
+         * indirmemekten kötü olurdu.
          */
         fun from(streams: VideoStreams): DownloadSpec {
             require(!streams.isLive) {
-                "${streams.videoId.value}: canlı yayın indirilemez — parça (segment) tabanlı akış"
+                "${streams.videoId.value}: canlı yayın indirilemez — akış biter, indirilecek dosya yok"
             }
 
             val video = streams.video
             val audio = streams.audio
-
-            require(video.hasByteRanges && audio.hasByteRanges) {
-                "${streams.videoId.value}: segment tabanlı akış indirilemez " +
-                    "(video ${video.initRange}/${video.indexRange}, ses ${audio.initRange}/${audio.indexRange})"
-            }
-            // `hasByteRanges` doğrulandıktan sonra aralıklar kesin: `require` ile sözleşme
-            // daraltılıyor, `!!` ile değil (hata metni "neden"i söylüyor).
-            val videoInit = requireNotNull(video.initRange)
-            val videoIndex = requireNotNull(video.indexRange)
-            val audioInit = requireNotNull(audio.initRange)
-            val audioIndex = requireNotNull(audio.indexRange)
 
             require(video.isVideoOnly) { "${streams.videoId.value}: video parçası video-only değil" }
             require(!audio.isVideoOnly) { "${streams.videoId.value}: ses parçası video-only" }
@@ -107,6 +122,48 @@ data class DownloadSpec(
             require(audio.mimeType.equals(MP4_AUDIO, ignoreCase = true)) {
                 "${streams.videoId.value}: ses mimeType ${audio.mimeType} — mux için $MP4_AUDIO gerekli"
             }
+
+            // ---- DVR: bayt aralığı yok, numaralı parçalar var (ticket 43) ------------------
+            if (!video.hasByteRanges || !audio.hasByteRanges) {
+                require(streams.isDvr) {
+                    "${streams.videoId.value}: segment tabanlı akış indirilemez " +
+                        "(video ${video.initRange}/${video.indexRange}, ses ${audio.initRange}/${audio.indexRange})"
+                }
+
+                val videoPlan = DvrSegments.planOf(
+                    manifest = streams.videoDashManifest,
+                    bitrateBps = video.bitrate,
+                    durationSeconds = streams.durationSeconds,
+                )
+                val audioPlan = DvrSegments.planOf(
+                    manifest = streams.audioDashManifest,
+                    bitrateBps = audio.bitrate,
+                    durationSeconds = streams.durationSeconds,
+                )
+                require(videoPlan != null && audioPlan != null) {
+                    "${streams.videoId.value}: DVR manifesti parça planı vermedi " +
+                        "(video ${videoPlan != null}, ses ${audioPlan != null}) — indirme başlatılmadı"
+                }
+
+                return DownloadSpec(
+                    videoId = streams.videoId,
+                    channelId = streams.channelId,
+                    title = streams.title,
+                    durationSeconds = streams.durationSeconds,
+                    video = video,
+                    audio = audio,
+                    videoSegments = videoPlan,
+                    audioSegments = audioPlan,
+                )
+            }
+
+            // `hasByteRanges` doğrulandıktan sonra aralıklar kesin: `require` ile sözleşme
+            // daraltılıyor, `!!` ile değil (hata metni "neden"i söylüyor).
+            val videoInit = requireNotNull(video.initRange)
+            val videoIndex = requireNotNull(video.indexRange)
+            val audioInit = requireNotNull(audio.initRange)
+            val audioIndex = requireNotNull(audio.indexRange)
+
             require(videoInit.start == 0L) {
                 "${streams.videoId.value}: video init $videoInit sıfırdan başlamıyor"
             }

@@ -38,6 +38,32 @@ class DownloadPreflightTest {
     }
 
     @Test
+    fun `dvr tahmini boyut on kontrolden gecer`() {
+        // Ticket 43: DVR'da toplam boyut sunucuda yok (parçalar ayrı kaynak), `bitrate × süre`
+        // tahmini kullanılıyor. Karar **atlanmıyor**: tahmin sığmıyorsa indirme başlamaz.
+        val fits = DownloadPreflight.decide(
+            video = TrackProbe.Estimated(300 * mb),
+            audio = TrackProbe.Estimated(10 * mb),
+            freeBytes = 4_000 * mb,
+            usedBytes = 0L,
+            maxBytes = DownloadPipeline.DEFAULT_MAX_BYTES,
+        )
+        assertEquals(DownloadPreflight.Verdict.Proceed, fits)
+
+        val refused = DownloadPreflight.decide(
+            video = TrackProbe.Estimated(300 * mb),
+            audio = TrackProbe.Estimated(10 * mb),
+            freeBytes = 100 * mb,
+            usedBytes = 0L,
+            maxBytes = DownloadPipeline.DEFAULT_MAX_BYTES,
+        )
+        assertTrue(
+            (refused as? DownloadPreflight.Verdict.Refused)?.error?.contains("yer yok") == true,
+            "tahmin de olsa yer yoksa reddedilmeli: $refused",
+        )
+    }
+
+    @Test
     fun `bos alan yetmezse ilk bayttan once reddeder`() {
         val verdict = decide(video = 300 * mb, audio = 10 * mb, free = 100 * mb)
 

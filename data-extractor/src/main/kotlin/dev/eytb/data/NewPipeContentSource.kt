@@ -287,6 +287,9 @@ class NewPipeContentSource(
                 .firstOrNull { it.id == VideoOption.idOf(videoTrackSource.itagItem?.id ?: 0) }
                 ?.id,
             isLive = nature == StreamNature.LIVE,
+            // DVR = yayını bitmiş canlı yayın: canlı değil, **indirilebilir** (ticket 43).
+            // Bayrağı yönlendirme kararı ([StreamRouting]) veriyor, burada yalnız taşınıyor.
+            isDvr = nature == StreamNature.POST_LIVE_DVR,
             liveHlsUrl = hlsUrl.takeIf { nature == StreamNature.LIVE },
         )
     }

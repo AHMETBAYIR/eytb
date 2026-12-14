@@ -235,6 +235,20 @@ data class VideoStreams(
      * kararın sonucunu anlatıyor.
      */
     val isLive: Boolean = false,
+
+    /**
+     * **Yayını bitmiş** canlı yayının DVR kaydı (ticket 43).
+     *
+     * Canlı **değildir** (GLOSSARY: DVR) ve ayrı bir bayrak olmasının tek sebebi indirme
+     * yolu: DVR parçaları numaralıdır (`&sq=N`), yani `StreamTrack.initRange`/`indexRange`
+     * **yoktur** ve `hasByteRanges` `false` döner. Buna rağmen indirilebilir — `:download`
+     * parça planını manifestin `SegmentTemplate`'ından kurar (`SegmentPlan`).
+     *
+     * Varsayılanı `false`: bayrağı taşımayan kaynaklar (yerel indeks, testler) indirme
+     * yolunu değiştirmez. Ters varsayılan, bayt aralığı olmayan her akışı (OTF dahil)
+     * "indirilebilir" ilan ederdi.
+     */
+    val isDvr: Boolean = false,
     /**
      * Canlı yayının **HLS** manifesti (`StreamInfo.getHlsUrl()`), varsa.
      *
@@ -250,11 +264,28 @@ data class VideoStreams(
     val liveHlsUrl: String? = null,
 ) {
     /**
-     * İndirme sunulabilir mi? Canlı yayın **hayır** (ticket 37): numaralı parça akışıdır ve
-     * düğme sunulup hata vermek yasak. DVR/OTF gibi segment tabanlı kayıtlar da hayır —
-     * indirme hattı `Range` ile tek dosya indiriyor.
+     * İndirme sunulabilir mi? Canlı yayın **hayır** (ticket 37): akış bitmez, numaralı
+     * parçalardan oluşur ve düğme sunulup hata vermek yasak.
+     *
+     * **DVR evet** (ticket 43) — ama yalnız çift **mux'lanabilir**se. Segment akışı artık
+     * indirilebiliyor (`:download/SegmentDownloader`), fakat mux hattı MP4 ister
+     * ([dev.eytb.download.DownloadSpec.MP4_VIDEO]) ve YouTube DVR kayıtlarını **VP9/Opus
+     * (webm)** olarak sunuyor — ölçüldü, 5/5 bitmiş yayın: menüde hiç `avc1` seçeneği yok.
+     * Webm çiftini MP4'e mux'lamak bozuk dosya riski taşıdığı için düğme **çizilmiyor**:
+     * "sunulup hata veren düğme yasak" kuralı burada da geçerli. YouTube DVR'a MP4 temsil
+     * eklerse kural kendiliğinden açar (ve `:download/DownloadRuntime` avc1 seçeneğini ister).
      */
-    val downloadable: Boolean get() = !isLive && audio.hasByteRanges && video.hasByteRanges
+    val downloadable: Boolean
+        get() = !isLive &&
+            (
+                (audio.hasByteRanges && video.hasByteRanges) ||
+                    (isDvr && !audio.hasByteRanges && !video.hasByteRanges && muxablePair)
+                )
+
+    /** Mux hedefi MP4 olduğu için iki parça da MP4 olmalı — `:gate` extractor'sız kalıyor. */
+    private val muxablePair: Boolean
+        get() = video.mimeType.equals("video/mp4", ignoreCase = true) &&
+            audio.mimeType.equals("audio/mp4", ignoreCase = true)
     /**
      * Eski düz alanlar korunur: `:gate`'in dışındaki kod ve testler adresleri böyle okuyor.
      * Türetilmiş özellik oldukları için `audio`/`video` ile asla çelişemezler.

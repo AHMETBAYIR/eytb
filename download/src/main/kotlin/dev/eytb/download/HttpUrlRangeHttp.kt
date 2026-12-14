@@ -41,7 +41,17 @@ class HttpUrlRangeHttp(
             // Tuzak 1: gzip aralıkla uyuşmaz.
             setRequestProperty("Accept-Encoding", "identity")
             setRequestProperty("User-Agent", userAgent)
-            setRequestProperty("Range", range.toHttpRangeHeader())
+            // Açık uçlu aralık (`bytes=0-`): DVR parça indirmesinde parçanın boyutu önceden
+            // **bilinmiyor**, sunucu `Content-Range` ile söylüyor. `Long.MAX_VALUE` sonu
+            // "dosyanın sonuna kadar" demek, `bytes=0-9223…807` gibi bir istek değil.
+            setRequestProperty(
+                "Range",
+                if (range.endInclusive == Long.MAX_VALUE) {
+                    "bytes=${range.start}-"
+                } else {
+                    range.toHttpRangeHeader()
+                },
+            )
         }
 
         return try {
