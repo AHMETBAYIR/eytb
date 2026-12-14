@@ -3,6 +3,7 @@ package dev.eytb.download
 import dev.eytb.policy.ChannelId
 import dev.eytb.policy.VideoId
 import java.io.File
+import java.io.FileOutputStream
 
 /**
  * Konteyner — **dosya uzantısının** da kaynağı.
@@ -184,24 +185,83 @@ class DownloadRecords(private val file: File) {
         true
     }
 
+    /**
+     * **Terminal yazımların tek kapısı.**
+     *
+     * Bir indirmenin bitişi dört ayrı yerde (iptal → `QUEUED`, izin geri alındı → `FAILED`,
+     * kalıcı hata → `FAILED`, tamam → `READY`) yazılıyordu. Dört ayrı `put` demek, birinin
+     * `fsync`/karantina yolundan sapması demek; ve "bitti" diyen satır, deftere **tek**
+     * biçimde girmeli. Bu yüzden biten satırlar buradan geçer.
+     *
+     * Sözleşme: yalnız **bitmiş** durumlar (`READY`/`PAIRED`/`FAILED`) ve yeniden
+     * başlatılabilir `QUEUED`. `DOWNLOADING` yazan bir yer, süreç ölürse "sonsuza kadar
+     * iniyor" diyen bir satır bırakırdı.
+     */
+    fun finish(record: DownloadRecord) {
+        val allowed = record.state.isTerminal ||
+            record.state == DownloadState.FAILED ||
+            record.state == DownloadState.QUEUED
+        require(allowed) { "deftere yalnız biten satır yazılır, ${record.state} değil" }
+        put(record)
+    }
+
+    /**
+     * Defteri okur; **bozuk satır çökertmez, karantinaya alınır**.
+     *
+     * Eskiden bozuk satır `mapNotNull` ile sessizce düşürülüyordu: kullanıcı "indirdiğim
+     * video kayboldu" görüyor, sebep hiçbir yerde durmuyordu. Şimdi satır
+     * [QUARANTINE_NAME] dosyasına **aynen** yazılıyor (teşhis için) ve defter kendi kendini
+     * onarıyor. Karantina yazımı başarısız olsa bile (salt okunur dizin) okuma devam eder:
+     * bir teşhis dosyası yüzünden uygulamayı çökertmek, veri kaybından daha kötü olurdu.
+     */
     private fun read(): List<DownloadRecord> {
         if (!file.isFile) return emptyList()
         val lines = file.readLines()
         // Sürüm dosya düzeyinde: yazma her zaman tüm dosyayı tek sürümde yeniden yazar.
         val legacy = lines.any { it.startsWith(V1_HEADER) } && !lines.any { it.startsWith(V2_HEADER) }
-        return lines
-            .filter { it.isNotBlank() }
-            .filterNot { it.startsWith(HEADER_PREFIX) }
-            .mapNotNull { decode(it, legacy) }
+
+        val kept = ArrayList<DownloadRecord>(lines.size)
+        val broken = ArrayList<String>()
+        for (line in lines) {
+            if (line.isBlank() || line.startsWith(HEADER_PREFIX)) continue
+            val record = decode(line, legacy)
+            if (record == null) broken += line else kept += record
+        }
+
+        if (broken.isNotEmpty()) {
+            quarantine(broken)
+            // Kendini onaran defter: bozuk satır her okumada yeniden karantinaya yazılmasın.
+            runCatching { write(kept) }
+        }
+        return kept
+    }
+
+    /** Bozuk satırları **silmez**, yan dosyaya taşır (ekleme: önceki kanıt kaybolmaz). */
+    private fun quarantine(lines: List<String>) {
+        val target = File(file.parentFile, QUARANTINE_NAME)
+        runCatching {
+            target.parentFile?.let { if (!it.isDirectory) it.mkdirs() }
+            target.appendText(lines.joinToString("\n", postfix = "\n"))
+        }
     }
 
     private fun write(records: List<DownloadRecord>) {
         file.parentFile?.let { if (!it.isDirectory) check(it.mkdirs() || it.isDirectory) }
         val temp = File(file.parentFile, "${file.name}.tmp")
-        temp.writeText(buildString {
+        val bytes = buildString {
             appendLine(V2_HEADER)
             records.forEach { appendLine(encode(it)) }
-        })
+        }.toByteArray()
+
+        // `fsync` + rename: rename atomiktir ama **yalnız metadata**yı taşır. `fd.sync()`
+        // olmadan güç kesintisi, yeni adı boş/kısa bir dosyayla bırakabilir — yani tüm
+        // indirme defteri. Bu, LibreTube `DownloadService.kt:506-535` ve Android
+        // `DownloadManagerService.java:337-343`'ün aynı sırası: yaz → `sync` → rename.
+        FileOutputStream(temp).use { out ->
+            out.write(bytes)
+            out.flush()
+            out.fd.sync()
+        }
         check(temp.renameTo(file)) { "indirme defteri yazılamadı: $file" }
     }
 
@@ -301,6 +361,14 @@ class DownloadRecords(private val file: File) {
     companion object {
         /** Depo kökünde yaşayan tek meta dosya. `.` ile başlıyor: video sanılmasın. */
         const val FILE_NAME = ".kitap.tsv"
+
+        /**
+         * Bozuk satırların karantinası — aynı kökte, `.` ile başlayan yan dosya.
+         *
+         * Silinmiyor: "hangi satır bozuktu" sorusunun cevabı burada durur. Defter onarılır,
+         * kanıt kalır.
+         */
+        const val QUARANTINE_NAME = ".kitap.tsv.bozuk"
 
         private const val HEADER_PREFIX = "#eytb-download-v"
         private const val V1_HEADER = "#eytb-download-v1"

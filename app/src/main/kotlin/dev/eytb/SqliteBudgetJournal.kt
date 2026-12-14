@@ -111,10 +111,28 @@ class SqliteBudgetJournal(context: Context) :
         )
     }
 
-    /** Profil başına döngü satırları + çıpa; hiç yazılmadıysa boş liste. Tek okuma. */
+    /**
+     * Profil başına döngü satırları + çıpa; hiç yazılmadıysa boş liste.
+     *
+     * **Tek transaction.** İki sorgu (çıpa + döngü satırları) ayrı ayrı koşsaydı, arada
+     * düşen bir `commit()` (bütçe yazımı) okunan çifti tutarsız bırakırdı: çıpa eski
+     * oturumdan, dakikalar yeni oturumdan gelir — ve bu sayı **karar girdisi**
+     * (`BudgetLedger` harcamayı bundan hesaplıyor). `beginTransactionNonExclusive`
+     * (DEFERRED) seçildi: okuma yazma kilidi almaz, WAL'da okuma anını sabitler.
+     */
     override fun read(): List<BudgetSnapshot> {
         val db = readableDatabase
+        db.beginTransactionNonExclusive()
+        return try {
+            val snapshots = readInTransaction(db)
+            db.setTransactionSuccessful()
+            snapshots
+        } finally {
+            db.endTransaction()
+        }
+    }
 
+    private fun readInTransaction(db: android.database.sqlite.SQLiteDatabase): List<BudgetSnapshot> {
         val anchor = db.rawQuery(
             "SELECT trusted_ms, elapsed_ms, boot_count, wall_offset_ms " +
                 "FROM $TABLE_CLOCK WHERE id = 1",

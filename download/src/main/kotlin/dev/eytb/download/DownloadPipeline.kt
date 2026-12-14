@@ -168,7 +168,7 @@ class DownloadPipeline(
         ) {
             is DownloadPreflight.Verdict.Refused -> {
                 val failed = record.withState(DownloadState.FAILED, now()).copy(error = verdict.error)
-                library.put(failed)
+                library.putTerminal(failed)
                 log("ön kontrol: reddedildi — ${verdict.error}")
                 report(onProgress, failed, DownloadProgress(DownloadState.FAILED, 0, -1))
                 return failed
@@ -265,7 +265,7 @@ class DownloadPipeline(
                     if (result.failure == DownloadFailure.CANCELLED && stopNow == Stop.CANCEL) {
                         // Kullanıcı iptali: kayıt kuyruğa döner, `.part` korunur (devam edebilir).
                         val queued = record.withState(DownloadState.QUEUED, now()).copy(error = null)
-                        library.put(queued)
+                        library.putTerminal(queued)
                         report(onProgress, queued, DownloadProgress(DownloadState.QUEUED, videoDone + audioDone, -1))
                         return queued
                     }
@@ -277,7 +277,7 @@ class DownloadPipeline(
                             error = "izin geri alındı: indirme durduruldu (${result.detail})",
                             completedAt = now(),
                         )
-                        library.put(failed)
+                        library.putTerminal(failed)
                         report(onProgress, failed, DownloadProgress(DownloadState.FAILED, videoDone + audioDone, -1))
                         return failed
                     }
@@ -291,7 +291,7 @@ class DownloadPipeline(
                         error = "${result.failure}: ${result.detail}",
                         completedAt = now(),
                     )
-                    library.put(failed)
+                    library.putTerminal(failed)
                     report(onProgress, failed, DownloadProgress(DownloadState.FAILED, videoDone + audioDone, -1))
                     return failed
                 }
@@ -335,7 +335,7 @@ class DownloadPipeline(
                 "(toplam $total B, ${tracks.size} iz)",
         )
 
-        library.put(terminal)
+        library.putTerminal(terminal)
         report(onProgress, terminal, DownloadProgress(terminal.state, terminal.bytes, terminal.bytes))
         return terminal
     }
@@ -449,7 +449,7 @@ class DownloadPipeline(
         reason: String,
     ): DownloadRecord {
         val failed = record.copy(state = DownloadState.FAILED, error = reason, completedAt = now())
-        library.put(failed)
+        library.putTerminal(failed)
         report(onProgress, failed, DownloadProgress(DownloadState.FAILED, 0, -1))
         return failed
     }

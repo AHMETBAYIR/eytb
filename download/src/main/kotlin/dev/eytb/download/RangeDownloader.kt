@@ -17,6 +17,20 @@ import java.io.RandomAccessFile
 fun interface RangeHttp {
     /** `range` **her zaman** dolu: indirici aralıksız istek atmaz. */
     fun get(url: String, range: ByteRange): RangeHttpResponse
+
+    /**
+     * **Uçuştaki bağlantıyı keser.**
+     *
+     * İptal, `shouldContinue()` bayrağını çevirmekle biter sanılır; bitmez. Bayrak ancak
+     * *parçalar arasında* okunur: 32 KB'lık bir `read()` soket zaman aşımına (30 s) kadar
+     * bloklanabilir, yani "iptal"e basıldıktan sonra baytlar inmeye devam eder ve kullanıcı
+     * iptalin çalışmadığını görür. `disconnect()` baytı **şimdi** durdurur — LibreTube
+     * `DownloadService.kt:506-535` ve yt-dlp'nin iptal yolu da bağlantıyı kapatıyor
+     * (`DownloadRunnable.java:171-183`).
+     *
+     * Varsayılan gövde boş: sahte taşıyıcılar (JVM testleri) bunu uygulamak zorunda değil.
+     */
+    fun disconnect() = Unit
 }
 
 /**
@@ -204,11 +218,7 @@ class RangeDownloader(
         var restarted = false
 
         while (true) {
-            if (!shouldContinue()) {
-                return TrackDownload.Stopped(
-                    DownloadFailure.CANCELLED, part.length(), total, "iptal edildi",
-                )
-            }
+            if (!shouldContinue()) return cancelled(part, total)
 
             if (freeBytes() < reserveBytes) {
                 return TrackDownload.Stopped(
@@ -358,9 +368,7 @@ class RangeDownloader(
                 )
 
                 when (copied) {
-                    is CopyResult.Cancelled -> return TrackDownload.Stopped(
-                        DownloadFailure.CANCELLED, part.length(), total, "yazarken iptal",
-                    )
+                    is CopyResult.Cancelled -> return cancelled(part, total, "yazarken iptal")
 
                     is CopyResult.Failed -> return TrackDownload.Stopped(
                         copied.failure, part.length(), total, copied.detail,
@@ -442,6 +450,18 @@ class RangeDownloader(
         return null
     }
 
+    /**
+     * İptal yolu — **tek yer**: uçuştaki bağlantı kesilir, sonra durum döner.
+     *
+     * Bağlantı kesilmezse `copyTo` içindeki bloklanmış `read()` iptalden sonra da bayt
+     * bekler; kesilince `IOException` düşer ve `CopyResult.Cancelled` yoluna değil, hata
+     * yoluna girer — o yüzden burada dönmeden **önce** kesiyoruz.
+     */
+    private fun cancelled(part: File, total: Long, detail: String = "iptal edildi"): TrackDownload {
+        runCatching { http.disconnect() }
+        return TrackDownload.Stopped(DownloadFailure.CANCELLED, part.length(), total, detail)
+    }
+
     /** `.part`'ı sıfırla: devam ettirme mümkün değilse baştan başlamak için. */
     private fun reset(part: File): Boolean = part.delete() && part.createNewFile()
 
@@ -485,7 +505,8 @@ class RangeDownloader(
         val out = try {
             FileOutputStream(part, append)
         } catch (e: IOException) {
-            return CopyResult.Failed(DownloadFailure.IO, "açılamadı: ${e.message}")
+            val mapped = DownloadErrors.fromWrite(e)
+            return CopyResult.Failed(mapped.failure, "açılamadı: ${mapped.detail}")
         }
 
         out.use { stream ->
@@ -503,10 +524,15 @@ class RangeDownloader(
                 try {
                     stream.write(buffer, 0, read)
                 } catch (e: IOException) {
-                    val full = freeBytes() < reserveBytes
+                    // Sınıfı **errno** söyler, tahmin değil (bkz. [DownloadErrors]):
+                    // `ENOSPC`/`EDQUOT` → `NO_SPACE` (`.part` korunur, yer açılınca sürer),
+                    // `EACCES` → izin reddi. Eski `freeBytes() < reserveBytes` tahmini,
+                    // yer varken düşen bir izin hatasını "yer yok" diye raporluyor ve
+                    // diskin dolduğu durumu da yanlış sınıflayabiliyordu.
+                    val mapped = DownloadErrors.fromWrite(e)
                     return CopyResult.Failed(
-                        if (full) DownloadFailure.NO_SPACE else DownloadFailure.IO,
-                        "${e.javaClass.simpleName}: ${e.message}",
+                        mapped.failure,
+                        "${e.javaClass.simpleName}: ${mapped.detail}",
                     )
                 }
 

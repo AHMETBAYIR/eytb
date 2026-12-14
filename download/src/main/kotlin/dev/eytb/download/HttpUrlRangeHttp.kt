@@ -31,6 +31,22 @@ class HttpUrlRangeHttp(
     private val readTimeoutMs: Int = 30_000,
 ) : RangeHttp {
 
+    /**
+     * Uçuştaki bağlantı: iptal **bunu** keser ([RangeHttp.disconnect]).
+     *
+     * Tek taşıyıcı, tek iş parçacığı (indirici) olduğu için "listeye" gerek yok; ama
+     * yazma başka bir iş parçacığından gelebildiği için `@Volatile`.
+     */
+    @Volatile
+    private var inflight: HttpURLConnection? = null
+
+    override fun disconnect() {
+        val connection = inflight ?: return
+        inflight = null
+        Log.i(TAG, "iptal: uçuştaki bağlantı kesiliyor")
+        runCatching { connection.disconnect() }
+    }
+
     override fun get(url: String, range: ByteRange): RangeHttpResponse {
         val connection = (URL(url).openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
@@ -54,6 +70,8 @@ class HttpUrlRangeHttp(
             )
         }
 
+        inflight = connection
+
         return try {
             val status = connection.responseCode
             val stream: InputStream = if (status in 200..299) {
@@ -70,9 +88,13 @@ class HttpUrlRangeHttp(
                 // Tuzak 1'in ikinci yarısı: `identity` istedik ama sunucu yine de sıkıştırdıysa
                 // indirici bunu görüp reddeder (offsetler kaymış olur).
                 contentEncoding = connection.getHeaderField("Content-Encoding"),
-                onClose = { runCatching { connection.disconnect() } },
+                onClose = {
+                    inflight = null
+                    runCatching { connection.disconnect() }
+                },
             )
         } catch (e: IOException) {
+            inflight = null
             runCatching { connection.disconnect() }
             throw e
         }

@@ -48,6 +48,10 @@ abstract class EytbIndexDatabase : RoomDatabase() {
          */
         fun open(context: Context): EytbIndexDatabase =
             Room.databaseBuilder(context, EytbIndexDatabase::class.java, NAME)
+                // Gerçek göçler (satır koruyan): 1→2 tarama duvarı, 2→3 kanal adıyla arama.
+                // Yıkıcı yol yalnız **bilinmeyen** bir sürüm için son çare olarak kalıyor;
+                // bilinen sürümler buradan geçer ve satırlar korunur (`goc satirlari korur`).
+                .addMigrations(*IndexMigrations.ALL.toTypedArray())
                 // İndeks bir önbellek: bozuk/açılamayan dosya veri kaybı değil, arama
                 // geçici olarak "hazırlanıyor" der ve yeniden doldurulur.
                 .fallbackToDestructiveMigration(dropAllTables = true)

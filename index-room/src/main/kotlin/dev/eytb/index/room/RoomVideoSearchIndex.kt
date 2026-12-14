@@ -44,6 +44,15 @@ class RoomVideoSearchIndex(
         dao.renameChannelFolded(channelId, folded)
     }
 
+    /**
+     * Çok adımlı okuma/yazmanın **tek penceresi** ([AtomicUnit]).
+     *
+     * `load()` iki sorgu (kanal satırı + satır sayısı), `save()` oku-değiştir-yaz, `status()`
+     * dört sayım yapıyor. Bunlar ayrı koşarsa araya düşen bir yazma tutarsız çift üretir:
+     * "500 video indekslendi" diyen bir sayaç, 480 satırlık depoyla birlikte görünür.
+     */
+    private val atomic = AtomicUnit { block -> db.runInTransaction(java.lang.Runnable { block() }) }
+
     // --- VideoSearchIndex ---------------------------------------------------
 
     /**
@@ -236,13 +245,15 @@ class RoomVideoSearchIndex(
     }
 
     /** "İndeks boş" ile "sonuç yok" ayrımı + "indeksleniyor · N video" (rapor §5.3). */
-    fun status(): IndexStatus = IndexStatus(
-        videoCount = dao.videoCount(),
-        trackedChannels = dao.trackedChannelCount(),
-        preparingChannels = dao.preparingChannelCount(),
-        // "Tamam mı?" sorusunun tek cevabı: hedef derinliğine ulaşmayan kanal kaldı mı?
-        incompleteChannels = dao.incompleteChannelCount(),
-    )
+    fun status(): IndexStatus = atomic.run {
+        IndexStatus(
+            videoCount = dao.videoCount(),
+            trackedChannels = dao.trackedChannelCount(),
+            preparingChannels = dao.preparingChannelCount(),
+            // "Tamam mı?" sorusunun tek cevabı: hedef derinliğine ulaşmayan kanal kaldı mı?
+            incompleteChannels = dao.incompleteChannelCount(),
+        )
+    }
 
     /**
      * Ebeveyn ekranının **tarama satırları** (ticket 29) — kanal başına ilerleme.
@@ -311,14 +322,17 @@ class RoomVideoSearchIndex(
      *
      * `indexedCount` depodaki gerçek satır sayısından okunur: sayaç kayarsa kendini onarır.
      */
-    override fun load(channel: ChannelId): BackfillProgress? {
-        val row = dao.channel(channel.value) ?: return null
-        return row.toProgress(dao.videoCountOf(channel.value))
+    override fun load(channel: ChannelId): BackfillProgress? = atomic.run {
+        val row = dao.channel(channel.value) ?: return@run null
+        row.toProgress(dao.videoCountOf(channel.value))
     }
 
     override fun save(progress: BackfillProgress) {
-        val row = dao.channel(progress.channel.value) ?: return
-        dao.updateChannel(progress.applyTo(row))
+        // Oku-değiştir-yaz **tek pencere**: `indexedCount` iki güncelleme arasında kaymasın.
+        atomic.run {
+            val row = dao.channel(progress.channel.value) ?: return@run
+            dao.updateChannel(progress.applyTo(row))
+        }
     }
 
     companion object {

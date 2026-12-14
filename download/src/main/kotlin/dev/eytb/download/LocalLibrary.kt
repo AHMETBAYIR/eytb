@@ -50,6 +50,12 @@ class LocalLibrary(
         records.put(record)
     }
 
+    /** Terminal satırların kapısı ([DownloadRecords.finish]) — `fsync`'li aynı yol. */
+    fun putTerminal(record: DownloadRecord) {
+        ensure()
+        records.finish(record)
+    }
+
     /**
      * Bir kaydın diskteki oynatılabilir dosyaları — **video önce** (iz demetinin sırası).
      *

@@ -1,5 +1,6 @@
 package dev.eytb.download
 
+import android.app.NotificationManager
 import android.app.Service
 import android.content.Context
 import android.content.Intent
@@ -66,6 +67,21 @@ class DownloadService : Service() {
     private var job: Future<*>? = null
     private val cancelRequested = AtomicBoolean(false)
 
+    /**
+     * İstek sırası ([DownloadQueue]): tek işçi, sıralı başlama.
+     *
+     * Eskiden ikinci istek **yok sayılıyordu** (`Log.i … yok sayıldı`): kullanıcı iki video
+     * seçtiğinde ikincisi sessizce kaybolurdu. Şimdi sıraya giriyor ve birincisi bitince
+     * başlıyor.
+     */
+    private val queue = DownloadQueue()
+
+    /** `startForeground` sayacı: yalnız **durum geçişinde** ön plana geçilir. */
+    private val foreground = ForegroundTransitions()
+
+    /** Sıradaki işin **yakalanmış** bağımlılığı: profil değişse bile iş isteyene yazılır. */
+    private val pendingDeps = HashMap<String, DownloadRuntime.Deps>()
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
@@ -78,10 +94,17 @@ class DownloadService : Service() {
             ACTION_CANCEL -> {
                 Log.i(TAG, "iptal istendi")
                 cancelRequested.set(true)
+                // Sıra da düşer: iptal, süren işi durdurur ve arkadan geleni **başlatmaz**.
+                queue.cancel()
+                // **Uçuştaki bağlantıyı şimdi kes.** Bayrak (`cancelRequested`) ancak parçalar
+                // arasında okunur; bloklanmış bir soket okuması 30 s'ye kadar sürer, yani
+                // "iptal ettim" diyen kullanıcı baytların inmeye devam ettiğini görürdü.
+                runCatching { DownloadRuntime.depsOrNull()?.http?.disconnect() }
                 // Canlı ilerleme satırı hemen düşsün: arayüz "İndiriliyor %42" yazmaya
                 // devam ederse iptal **çalışmamış** gibi görünür. Defterdeki durum işçi
                 // thread'inde yazılıyor; tahtadaki sayı yalnızca gösterim.
                 DownloadRuntime.depsOrNull()?.progress?.clearAll()
+                foreground.reset()
                 // **Süren iş yoksa servis kapanır.** `ACTION_CANCEL` `startService` ile
                 // gönderiliyor; iş yokken yaşayan bildirimsiz bir arka plan servisi
                 // bırakmak, "iptal ettim ama servis duruyor" demek olurdu.
@@ -102,8 +125,8 @@ class DownloadService : Service() {
                 // Popup'ta seçilen satır (ticket 33). Bir **kimlik**tir, adres değil:
                 // `planWith` onu kapıdan yeniden çözer.
                 val optionId = intent.getStringExtra(EXTRA_OPTION_ID)?.takeIf { it.isNotBlank() }
-                // Ön plana geçiş ilk bayttan **önce**: kullanıcı arkaya atsa da sürsün.
-                startForegroundCompat(notifications.progress(videoId, DownloadState.QUEUED, null))
+                // Ön plana geçiş **burada değil**, iş gerçekten başlarken ([start]): sıraya
+                // giren ikinci istek, süren indirmenin bildirimini `QUEUED` ile ezmemeli.
                 cancelRequested.set(false)
                 enqueue(VideoId(videoId), optionId)
                 return START_NOT_STICKY
@@ -134,6 +157,9 @@ class DownloadService : Service() {
     override fun onDestroy() {
         cancelRequested.set(true)
         job?.cancel(true)
+        queue.clear()
+        pendingDeps.clear()
+        foreground.reset()
         worker.shutdownNow()
         super.onDestroy()
     }
@@ -161,21 +187,85 @@ class DownloadService : Service() {
             return
         }
 
-        // Aynı anda tek iş. Süren bir indirme **yeniden başlatılmaz**: arayüzden iki kez
-        // dokunmak, ya da etkinliğin yeniden kurulması, indirmeyi sıfırdan başlatmamalı —
-        // bu, `.part` dosyalarını iki hat arasında paylaştırır ve kaydı bozar.
-        val running = job?.let { !it.isDone } == true
-        if (running) {
-            Log.i(TAG, "zaten süren bir indirme var, yeni istek yok sayıldı: ${video.value}")
-            return
-        }
+        // Aynı anda tek iş: süren bir indirme **yeniden başlatılmaz**. İkinci istek artık
+        // yok sayılmıyor, **sıraya giriyor** ([DownloadQueue.submit]); kaybolmuyor.
         val existing = deps.library.get(video)
         if (existing?.state?.isTerminal == true) {
             Log.i(TAG, "${video.value} zaten indirilmiş, yeniden indirilmiyor")
             postTerminal(existing)
             return
         }
-        job = worker.submit { runOne(deps, video, optionId) }
+
+        val request = DownloadJob(video, optionId)
+        when (val decision = queue.submit(request)) {
+            SubmitResult.Started -> {
+                Log.i(TAG, "indirme başladı: ${video.value}")
+                start(deps, request)
+            }
+
+            is SubmitResult.Queued -> {
+                Log.i(TAG, "sıraya alındı (${decision.position}): ${video.value}")
+                // Kalıcı satır **varsa** `QUEUED` yazılır. Yoksa satır yazılmıyor: `channelId`
+                // ancak kapıdan çözüldükten sonra bilinir ve uydurma bir sahip yazmak
+                // "sahibi bilinmeyen indirme" üretirdi (ADR-0001).
+                if (existing != null && existing.state != DownloadState.QUEUED) {
+                    runCatching {
+                        deps.library.putTerminal(
+                            existing.copy(state = DownloadState.QUEUED, error = null, completedAt = 0),
+                        )
+                    }
+                }
+                deps.progress.update(video, DownloadProgress(DownloadState.QUEUED, 0, -1))
+                notifyQueued(video, decision.position)
+            }
+
+            SubmitResult.AlreadyRunning, SubmitResult.AlreadyWaiting -> Log.i(
+                TAG,
+                "${video.value} isteği yinelenmiş — yeni hat açılmadı",
+            )
+        }
+    }
+
+    /**
+     * Sıradaki işi **başlatır**: ön plana geçiş ve işçi tek yerden kalkar.
+     */
+    private fun start(deps: DownloadRuntime.Deps, request: DownloadJob) {
+        pendingDeps[request.video.value] = deps
+        // Yeni iş = yeni geçiş: `reset` olmasaydı, aynı durumda başlayan ikinci indirme
+        // ön plana hiç geçmez ve sistem servisi öldürürdü.
+        foreground.reset()
+        postProgress(request.video.value, DownloadProgress(DownloadState.QUEUED, 0, -1))
+        job = worker.submit { runOne(deps, request.video, request.optionId) }
+    }
+
+    /**
+     * İş bitti: sıradaki **varsa o başlar**, yoksa servis kapanır.
+     *
+     * Her terminal yol (başarı, hata, iptal, izin geri alınması) buradan geçer; aksi hâlde
+     * bir yol sırayı unutur ve bekleyen indirme hiç başlamazdı.
+     */
+    private fun advanceQueue() {
+        val next = queue.finished()
+        if (next == null) {
+            foreground.reset()
+            pendingDeps.clear()
+            stopForegroundCompat()
+            stopSelf()
+            return
+        }
+
+        val deps = pendingDeps.remove(next.video.value) ?: DownloadRuntime.depsOrNull()
+        if (deps == null) {
+            Log.w(TAG, "sıradaki iş için bağımlılık yok — sıra durduruldu")
+            queue.clear()
+            stopForegroundCompat()
+            stopSelf()
+            return
+        }
+
+        Log.i(TAG, "sıradaki indirme başlıyor: ${next.video.value}")
+        cancelRequested.set(false)
+        start(deps, next)
     }
 
     private fun runOne(
@@ -287,31 +377,57 @@ class DownloadService : Service() {
             runCatching {
                 val notification = record?.let { notifications.terminal(it) }
                     ?: notifications.error(video.value, reason)
-                val manager = getSystemService(Context.NOTIFICATION_SERVICE)
-                    as android.app.NotificationManager
-                manager.notify(DownloadNotifications.NOTIFICATION_ID, notification)
-                stopForegroundCompat()
-                stopSelf()
+                notificationManager().notify(DownloadNotifications.NOTIFICATION_ID, notification)
+            }
+            advanceQueue()
+        }
+    }
+
+    /**
+     * Bildirim `notify` ile tazelenir; ön plana **yalnız durum geçişinde** geçilir.
+     *
+     * Her ilerlemede `startForeground` çağırmak FGS tipini tekrar tekrar bildirir ve zaman
+     * bütçesi muhasebesini tetikler; ilerleme çubuğu için doğru yol aynı kimlikle `notify`
+     * (LibreTube `DownloadService.kt:405-418`). Karar [ForegroundTransitions]'ta.
+     */
+    private fun postProgress(title: String, progress: DownloadProgress) {
+        main.post {
+            runCatching {
+                val notification =
+                    notifications.progress(title.ifBlank { "video" }, progress.state, progress)
+                if (foreground.shouldEnter(progress.state)) {
+                    startForegroundCompat(notification)
+                } else {
+                    notificationManager().notify(DownloadNotifications.NOTIFICATION_ID, notification)
+                }
             }
         }
     }
 
-    private fun postProgress(title: String, progress: DownloadProgress) {
+    /** Sıradaki istek ayrı bildirim kimliğiyle gösterilir: sürenin satırını ezmez. */
+    private fun notifyQueued(video: VideoId, position: Int) {
         main.post {
-            val notification = notifications.progress(title.ifBlank { "video" }, progress.state, progress)
-            runCatching { startForegroundCompat(notification) }
+            runCatching {
+                notificationManager().notify(
+                    DownloadNotifications.NOTIFICATION_ID + position,
+                    notifications.progress(video.value, DownloadState.QUEUED, null),
+                )
+            }
         }
     }
+
+    private fun notificationManager(): NotificationManager =
+        getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
 
     private fun postTerminal(record: DownloadRecord) {
         main.post {
             runCatching {
-                val manager = getSystemService(Context.NOTIFICATION_SERVICE)
-                    as android.app.NotificationManager
-                manager.notify(DownloadNotifications.NOTIFICATION_ID, notifications.terminal(record))
-                stopForegroundCompat()
-                stopSelf()
+                notificationManager().notify(
+                    DownloadNotifications.NOTIFICATION_ID,
+                    notifications.terminal(record),
+                )
             }
+            advanceQueue()
         }
     }
 

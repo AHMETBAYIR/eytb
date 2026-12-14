@@ -81,6 +81,13 @@ class DownloadPipelineTest {
         /** Gerçek veri istekleri (ön kontrol hariç). */
         val dataCalls: Int get() = calls.count { it.second.length > 1L }
 
+        /** İptal kaç kez **uçuştaki bağlantıyı** kesti ([RangeHttp.disconnect]). */
+        var disconnects = 0
+
+        override fun disconnect() {
+            disconnects++
+        }
+
         override fun get(url: String, range: ByteRange): RangeHttpResponse {
             calls += url to range
             override?.invoke(url, calls.size, range)?.let { return it }
@@ -119,6 +126,33 @@ class DownloadPipelineTest {
         // Testler beklemesin: backoff süreleri politika testinde kanıtlanıyor.
         sleep = {},
     )
+
+    /**
+     * **İptal bağlantıyı keser.**
+     *
+     * Yalnız `shouldContinue()` bayrağını çevirmek yetmez: bayrak *parçalar arasında*
+     * okunur, bloklanmış bir soket okuması 30 saniyeye kadar sürer — kullanıcı "iptal"e
+     * bastıktan sonra baytlar inmeye devam ederdi. Kanıt: taşıyıcının `disconnect()`
+     * sayacı artıyor (`RangeDownloader.cancelled`, servis tarafında da
+     * `DownloadService.ACTION_CANCEL` → `deps.http.disconnect()`).
+     */
+    @Test
+    fun `iptal baglantiyi keser`() {
+        val library = library()
+        val server = Server()
+        var cancel = false
+
+        val record = pipeline(server, library).run(
+            spec = spec(),
+            stop = { if (cancel) Stop.CANCEL else Stop.CONTINUE },
+            // İlk **veri** parçasından sonra iptal: iptal gerçekten indirme sırasında geliyor.
+            onProgress = { progress -> if (progress.state == DownloadState.DOWNLOADING) cancel = true },
+        )
+
+        assertEquals(DownloadState.QUEUED, record.state, "iptal yeniden başlatılabilir kalmalı")
+        assertTrue(server.dataCalls >= 1, "iptal indirme sırasında geldi")
+        assertTrue(server.disconnects >= 1, "iptal uçuştaki bağlantıyı kesmeli")
+    }
 
     private fun videoFile() = File(root, "jNQXAC9IVRw.video.mp4")
     private fun audioFile() = File(root, "jNQXAC9IVRw.audio.mp4")
