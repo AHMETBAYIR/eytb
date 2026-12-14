@@ -235,6 +235,16 @@ class ParentStore(context: Context) : ParentPinStore {
     }
 
     /**
+     * Bayrağı **açıkça** yazar — yalnız debug köprüsü içindir (ticket 51).
+     *
+     * Üründe tek yön vardır ([markIntroSeen]); `false` yalnız bir cihazı yeniden ilk açılış
+     * durumuna sokup tanıtımı **yeniden görmek** için gerekir.
+     */
+    fun setIntroSeen(value: Boolean) {
+        prefs.edit().putBoolean(KEY_INTRO_SEEN, value).commit()
+    }
+
+    /**
      * **Sıfırlama** (ticket 45): bu dosyadaki **her** anahtar gider — PIN kaydı,
      * `setup_done`, `intro_seen`, profiller, allowlist, bütçe, pencere, tavanlar, tercihler
      * ve deneme sayacı.

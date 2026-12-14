@@ -844,6 +844,9 @@ class AppContainer(internal val context: Context) {
     /** Tanıtım bitti: bayrak yazılır ve `bump()` ile arayüz aynı karede yeniden çizilir. */
     fun markIntroSeen() = intro.markIntroSeen()
 
+    /** Debug köprüsü: bayrağı iki yöne de yazar (`op intro --es seen false`). */
+    fun setIntroSeen(value: Boolean) = intro.setIntroSeen(value)
+
     /**
      * Tanıtım **çizilsin mi** — tek karar yeri [showsIntro].
      *

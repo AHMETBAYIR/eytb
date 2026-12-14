@@ -27,4 +27,10 @@ internal class IntroHolder(private val c: AppContainer) {
         c.store.markIntroSeen()
         c.bump()
     }
+
+    /** Debug köprüsü: bayrağı iki yöne de yazar ([ParentStore.setIntroSeen]). */
+    fun setIntroSeen(value: Boolean) {
+        c.store.setIntroSeen(value)
+        c.bump()
+    }
 }

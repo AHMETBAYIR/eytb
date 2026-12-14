@@ -297,6 +297,23 @@ class DebugBridge : BroadcastReceiver() {
                 // Açık unutulan kalıcı bir bayrak, uçak modunun düştüğü tuzağın aynısı
                 // olurdu: "ağ bozuk" sanılır. Cevaba `offline` alanı yazılıyor ki bu
                 // tuzak bir bakışta okunsun.
+                // Tanıtım bayrağı (ticket 51, debug): `--es seen true|false`.
+                // `false` yalnız tanıtımı yeniden görmek içindir; gerçek kullanıcı `op reset`
+                // ile yapar. Değer yoksa hata döner — sessizce "true" varsaymak yanıltıcı olurdu.
+                "intro" -> {
+                    val raw = intent.getStringExtra("seen")?.lowercase()
+                    val want = when (raw) {
+                        "true", "1", "on" -> true
+                        "false", "0", "off" -> false
+                        else -> null
+                    }
+                    if (want == null) {
+                        respond(context, container, "{\"error\":\"seen true|false değil\"}")
+                    } else {
+                        container.setIntroSeen(want)
+                        respondDump(context, container, note = "intro.seen=$want")
+                    }
+                }
                 "offline" -> {
                     val raw = intent.getStringExtra("value")
                     val want = offlineRequested(raw)
@@ -1449,6 +1466,11 @@ class DebugBridge : BroadcastReceiver() {
             // `offline:true` görüldüğünde "ağ bozuk" teşhisi kurulmasın — bu bilinçli
             // bir test bayrağı, süreç ölünce kendiliğinden `false`'a döner.
             append("\"offline\":${Offline.enabled},")
+            // Tanıtım bayrağı (ticket 51): "tanıtım neden çıktı / neden çıkmadı" sorusunun
+            // tek bakışta cevabı. `PinState.Ready` iken bayrak false olsa bile tanıtım
+            // gösterilmez — o karar `introVisible()` ayrı alanıdır.
+            append("\"intro\":{\"seen\":${container.introSeen()},")
+            append("\"visible\":${container.introVisible()}},")
             append("\"profile\":{")
             append("\"active\":\"${esc(activeProfile.id.value)}\",")
             append("\"name\":\"${esc(activeProfile.name)}\",")
