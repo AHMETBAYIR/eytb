@@ -24,6 +24,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import dev.eytb.ui.flow.ui.components.shared.card.cardContentHidden
+import dev.eytb.ui.flow.ui.components.shared.card.cardSemantics
 
 /*
  * Özellik çıkarımı (ADR-0005 kural 1) — Flow'un `MediaRow`'undan **çıkarılanlar**:
@@ -58,6 +60,13 @@ fun MediaRow(
     title: String,
     modifier: Modifier = Modifier,
     subtitle: String? = null,
+    /**
+     * Verilirse satır **tek düğüm** olur ve TalkBack bunu okur (ticket 68): başlık ve alt
+     * satır susturuluyor ki aynı bilgi ikinci kez gelmesin — kart yüzeylerindeki
+     * `cardSemantics` sözleşmesinin satır hâli. `null` = bugünkü davranış (çocuklar okunur),
+     * liste/oynatma listesi satırları böyle kullanıyor.
+     */
+    contentDescription: String? = null,
     titleMaxLines: Int = 2,
     titleStyle: TextStyle = MaterialTheme.typography.bodyLarge,
     onClick: (() -> Unit)? = null,
@@ -82,7 +91,8 @@ fun MediaRow(
                     } else {
                         Modifier
                     },
-                ).padding(
+                ).then(contentDescription?.let { Modifier.cardSemantics(it) } ?: Modifier)
+                .padding(
                     horizontal = MediaRowDefaults.HorizontalPadding,
                     vertical = MediaRowDefaults.VerticalPadding,
                 ),
@@ -94,7 +104,10 @@ fun MediaRow(
         thumbnail()
 
         Column(
-            modifier = Modifier.weight(1f),
+            modifier =
+                Modifier
+                    .weight(1f)
+                    .then(if (contentDescription != null) Modifier.cardContentHidden() else Modifier),
             verticalArrangement = Arrangement.spacedBy(MediaRowDefaults.TextSpacing),
         ) {
             Text(

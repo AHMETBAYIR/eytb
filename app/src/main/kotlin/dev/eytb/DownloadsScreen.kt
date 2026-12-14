@@ -51,6 +51,9 @@ import dev.eytb.ui.flow.ui.components.shared.FlowEmptyState
 import dev.eytb.ui.flow.ui.components.shared.FlowGlyphs
 import dev.eytb.ui.flow.ui.components.shared.MediaRowDefaults
 import dev.eytb.ui.flow.ui.components.shared.card.VideoCardThumbnail
+import dev.eytb.ui.flow.ui.components.shared.card.cardCaption
+import dev.eytb.ui.flow.ui.components.shared.card.cardContentHidden
+import dev.eytb.ui.flow.ui.components.shared.card.cardSemantics
 import java.time.Instant
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -359,17 +362,29 @@ private fun DownloadRowItem(
     // Kaydırma yalnız gerçekten silinebilir satırda: süren bir indirmenin altından dosya
     // çekmek (`.part` yarışı) `DownloadRow.canDelete` ile kapalı.
     HistorySwipeToDelete(enabled = row.canDelete, onDelete = onDelete) {
+        // İndirilenler satırı da **aynı** üreticiden geçiyor (ticket 68): başlık → kanal →
+        // tarih → süre. Yalnız hazır satır tıklanabilir; orada düğüm tek ve Role.Button.
+        // Süren bir işte satır tıklanabilir değil — "düğme" demek yalan olurdu, çocuklar okunur.
+        val merged = row.status == DownloadStatus.READY
+        val caption =
+            cardCaption(
+                title = row.title,
+                channel = row.channelName,
+                date = dateLabel,
+                duration = formatDuration(row.durationSeconds),
+            )
         Row(
             modifier =
                 Modifier
                     .fillMaxWidth()
                     .then(
-                        if (row.status == DownloadStatus.READY) {
+                        if (merged) {
                             Modifier.clickable(onClick = onOpen)
                         } else {
                             Modifier
                         },
-                    ).padding(
+                    ).then(if (merged) Modifier.cardSemantics(caption) else Modifier)
+                    .padding(
                         horizontal = MediaRowDefaults.HorizontalPadding,
                         vertical = MediaRowDefaults.VerticalPadding,
                     ),
@@ -389,6 +404,8 @@ private fun DownloadRowItem(
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
+                    // Künyede aynı başlık var: susturulmasa iki kez okunur (parity #18).
+                    modifier = Modifier.cardContentHidden(),
                 )
                 val detail = DownloadRowText.detailText(row, dateLabel)
                 if (detail.isNotBlank()) {
@@ -398,6 +415,7 @@ private fun DownloadRowItem(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.cardContentHidden(),
                     )
                 }
                 Row(

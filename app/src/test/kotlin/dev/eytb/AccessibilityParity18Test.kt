@@ -32,10 +32,16 @@ class AccessibilityParity18Test {
 
     @Test
     fun `kart kunyesi tek kez okunur`() {
-        val caption = cardCaption(title = "Kediler", secondary = "Kanal · 3 gün önce", badge = "12:34")
+        val caption =
+            cardCaption(
+                title = "Kediler",
+                channel = "Kanal",
+                date = "3 gün önce",
+                duration = "12:34",
+            )
 
-        // Sıra: başlık → kanal/tarih → süre.
-        assertEquals("Kediler, Kanal · 3 gün önce, 12:34", caption)
+        // Sıra (ticket 68): başlık → kanal → tarih → süre.
+        assertEquals("Kediler, Kanal, 3 gün önce, 12:34", caption)
         // Başlık künyede **bir** kez geçer: thumbnail'ın `contentDescription`'ı artık yok,
         // satır da bu tek metni yayıyor. (Bugün: aynı başlık iki kez okunuyordu.)
         assertEquals(1, caption.split("Kediler").size - 1)
@@ -44,11 +50,11 @@ class AccessibilityParity18Test {
 
     @Test
     fun `kart kunyesi yinelenen parcayi ikinci kez yazmaz`() {
-        // Kanal adı hem ikinci satırda hem rozette geçerse bir kez kalır.
-        assertEquals("Kanal", cardCaption(title = "Kanal", secondary = "Kanal"))
+        // Kanal adı hem ikinci alanda hem tarihte geçerse bir kez kalır.
+        assertEquals("Kanal", cardCaption(title = "Kanal", channel = "Kanal"))
         // Bilinmeyen süre (`--:--`) künyeye hiç girmez: "süre yok" diye okunmaz.
-        assertEquals("Kediler", cardCaption(title = "Kediler", badge = "--:--"))
-        assertEquals("Kediler", cardCaption(title = "Kediler", secondary = "  ", badge = null))
+        assertEquals("Kediler", cardCaption(title = "Kediler", duration = "--:--"))
+        assertEquals("Kediler", cardCaption(title = "Kediler", channel = "  ", date = null, duration = null))
     }
 
     // ---------------------------------------------------------------- taşıma düğmeleri

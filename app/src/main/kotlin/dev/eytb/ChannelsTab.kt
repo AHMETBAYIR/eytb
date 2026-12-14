@@ -33,6 +33,7 @@ import dev.eytb.ui.flow.ui.components.channel.ChannelRow
 import dev.eytb.ui.flow.ui.components.shared.FlowEmptyState
 import dev.eytb.ui.flow.ui.components.shared.animateMediaListItem
 import dev.eytb.ui.flow.ui.components.shared.FlowLoadingIndicator
+import dev.eytb.ui.flow.ui.components.shared.card.cardCaption
 import dev.eytb.ui.flow.ui.screens.channel.ChannelScreen
 import dev.eytb.ui.flow.ui.screens.channel.ChannelScreenTab
 import dev.eytb.ui.flow.ui.screens.channel.ChannelTabController
@@ -393,11 +394,14 @@ internal fun ChannelVideosRoute(
         },
         watchProgress = { video -> watchProgressOf(video) },
         accessibilityLabel = { video ->
-            listOfNotNull(
-                video.title,
-                uploadedAtText(video.uploadedAt, now, ZoneId.systemDefault()),
-                formatDuration(video.durationSeconds).takeUnless { it == "--:--" },
-            ).joinToString(", ")
+            // Kanaldaki kart da **aynı** üreticiden geçiyor (ticket 68): burada kanal adı
+            // yoktu, feed'de tarih yoktu — aynı listede iki komşu kart farklı okunuyordu.
+            cardCaption(
+                title = video.title,
+                channel = channelName,
+                date = uploadedAtText(video.uploadedAt, now, ZoneId.systemDefault()),
+                duration = formatDuration(video.durationSeconds),
+            )
         },
     )
 }

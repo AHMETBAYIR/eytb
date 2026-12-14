@@ -16,9 +16,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.eytb.formatDuration
+import dev.eytb.formatDuration
 import dev.eytb.playback.WatchRow
 import dev.eytb.ui.flow.ui.components.shared.MediaRow
 import dev.eytb.ui.flow.ui.components.shared.MediaRowDefaults
+import dev.eytb.ui.flow.ui.components.shared.card.cardCaption
 import dev.eytb.ui.flow.ui.components.shared.card.VideoCardThumbnail
 
 /*
@@ -100,6 +102,16 @@ internal fun HistoryRow(
         title = row.title.ifBlank { row.video.value },
         modifier = modifier.graphicsLayer { alpha = if (dimmed) DIMMED_ALPHA else 1f },
         subtitle = supporting,
+        // Geçmiş satırı da **aynı** üreticiden geçiyor (ticket 68): başlık → kanal → tarih →
+        // süre. Rozet kalan süreyi yazdığı için künye de onu söyler; görsel ile konuşulan
+        // çelişmesin.
+        contentDescription =
+            cardCaption(
+                title = row.title.ifBlank { row.video.value },
+                channel = channelName,
+                date = watchedLabel,
+                duration = formatDuration(badgeSeconds),
+            ),
         onClick = onClick,
         onLongClick = onLongClick,
         thumbnail = {

@@ -1176,7 +1176,9 @@ private fun FeedVideoCard(
         uploadedLabel = video.uploadedAtText(now),
         watchProgress = watchProgressOf(video),
         onClick = { onOpen(video) },
-        contentDescription = accessibilityLabel(video, channelName(video.channelId)),
+        // Künyeyi **kart** üretiyor (ticket 68): başlık → kanal → tarih → süre. Burada ikinci
+        // bir `accessibilityLabel` vardı ve tarihi düşürüyordu; aynı listede iki komşu kart
+        // farklı okunuyordu.
         modifier = modifier,
         // **Listeye ekle** (ticket 21): künye satırının sağında, oynatmayı
         // başlatmadan. Tek yazma; oynatma yolu değişmiyor (ADR-0001).
@@ -1334,13 +1336,6 @@ internal fun watchProgressOf(videoId: dev.eytb.policy.VideoId, durationSeconds: 
 }
 
 /** Süre rozeti de `contentDescription`'a dahil (spec §7): "Me at the zoo, 19 saniye". */
-private fun accessibilityLabel(video: VideoSummary, channel: String?): String {
-    return listOfNotNull(
-        video.title,
-        channel,
-        formatDuration(video.durationSeconds).takeUnless { it == "--:--" },
-    ).joinToString(", ")
-}
 
 @Composable
 private fun EmptyState(

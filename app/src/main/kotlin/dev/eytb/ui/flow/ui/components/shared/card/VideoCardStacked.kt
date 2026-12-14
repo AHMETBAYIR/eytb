@@ -73,8 +73,9 @@ internal fun VideoCardStacked(
     val caption =
         contentDescription ?: cardCaption(
             title = video.title,
-            secondary = videoMetadataLine(channelName = channelName, uploadedLabel = uploadedLabel),
-            badge = if (video.isLive) LIVE_BADGE_TEXT else formatDuration(video.durationSeconds),
+            channel = channelName,
+            date = uploadedLabel,
+            duration = if (video.isLive) LIVE_BADGE_TEXT else formatDuration(video.durationSeconds),
         )
 
     Column(

@@ -152,8 +152,8 @@ private fun ContinueWatchingCard(
     val caption =
         cardCaption(
             title = row.title,
-            secondary = channelName,
-            badge = "kalan ${formatDuration(remainingSeconds)}",
+            channel = channelName,
+            duration = "kalan ${formatDuration(remainingSeconds)}",
         )
 
     Column(
