@@ -8,6 +8,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -19,6 +21,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import dev.eytb.gate.ImportReport
 import kotlinx.coroutines.Dispatchers
@@ -40,6 +43,25 @@ internal fun ImportSection(container: AppContainer) {
     var report by remember { mutableStateOf<ImportReport?>(null) }
     var busy by remember { mutableStateOf(false) }
 
+    /**
+     * İçe aktarmayı başlatır — düğme ve klavyenin "Bitti" eylemi **aynı** yolu kullanır:
+     * iki ayrı tetikleyici iki ayrı davranış doğurmasın (ticket 50).
+     */
+    fun startImport() {
+        if (busy || text.isBlank()) return
+        busy = true
+        val pasted = text
+        scope.launch {
+            // Ağ + çözmeleme IO'da; sayaçlar dönünce tek karede yazılır.
+            val result = withContext(Dispatchers.IO) { container.importChannels(pasted) }
+            busy = false
+            report = result
+            // Çözülemeyen satır varsa metin **kalır**: veli düzeltip yeniden
+            // deneyebilsin. Hepsi çözüldüyse alan temizlenir.
+            if (result.unresolved.isEmpty()) text = ""
+        }
+    }
+
     EytbCard {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             EytbSectionTitle("Liste içe aktar")
@@ -56,6 +78,11 @@ internal fun ImportSection(container: AppContainer) {
                 minLines = 3,
                 maxLines = 8,
                 label = { Text("JSON ya da satır listesi") },
+                // Ticket 50: çok satırlı alanda varsayılan IME eylemi "yeni satır"dı —
+                // çok satırlı yapıştırma bozulmasın diye "Bitti" **eylemi** olarak kalıyor
+                // (satır sonu yapıştırılan metinden gelir), ama artık aktarmayı başlatır.
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                keyboardActions = KeyboardActions(onDone = { startImport() }),
                 modifier = Modifier.fillMaxWidth(),
             )
 
@@ -63,19 +90,7 @@ internal fun ImportSection(container: AppContainer) {
                 Button(
                     modifier = Modifier.weight(1f),
                     enabled = !busy && text.isNotBlank(),
-                    onClick = {
-                        busy = true
-                        val pasted = text
-                        scope.launch {
-                            // Ağ + çözmeleme IO'da; sayaçlar dönünce tek karede yazılır.
-                            val result = withContext(Dispatchers.IO) { container.importChannels(pasted) }
-                            busy = false
-                            report = result
-                            // Çözülemeyen satır varsa metin **kalır**: veli düzeltip yeniden
-                            // deneyebilsin. Hepsi çözüldüyse alan temizlenir.
-                            if (result.unresolved.isEmpty()) text = ""
-                        }
-                    },
+                    onClick = { startImport() },
                 ) { Text(if (busy) "İçe aktarılıyor…" else "İçe aktar") }
             }
 

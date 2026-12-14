@@ -328,20 +328,47 @@ class AppContainer(private val context: Context) {
      * okunuyor, `ContentSource` imzası değişmiyor ve tavan yalnız parça **seçimini**
      * daraltıyor — izin/ret kararı hâlâ `GatedContentSource`'ta (ADR-0001).
      */
+    /**
+     * Extractor'a dayanan kaynak — **iki yüzeyin ortak alt katmanı** (ticket 49).
+     *
+     * Tek örnek: içerik kapısı ([content]) ve yalnız künye veren [channelDirectory]
+     * aynı kaynağı paylaşır, böylece "ikinci bir extractor" (ikinci bir `/c/`, `/user/`
+     * çözme kuralı) doğmaz. Ayrı olan şey kaynak değil, **arayüz**: künye yolu videoya
+     * ulaşan bir metot taşımaz (`:gate/ChannelDirectory.kt`).
+     */
+    private val extractor =
+        NewPipeContentSource(
+            fetcher = fetcher,
+            // `CodecCapability` **geçilmeli**: ürün kararı AV1 → VP9 → H.264 ve cihaz
+            // `c2.qti.av1.decoder` bildiriyor. Geçilmezse varsayılan (VP9+H264) devreye
+            // girer ve AV1 hiç teklif edilmez — sessiz bir geri dönüş.
+            videoHeightCap = { streamHeightCap() },
+            supportedVideoCodecs = CodecCapability.supportedVideoCodecs(),
+        )
+
+    /**
+     * **Kanal dizini** (ticket 49) — allowlist yönetiminin künye yüzeyi.
+     *
+     * İçerik kapısından **ayrı** ve `GatedContentSource`'un **üstünden değil**, extractor'ın
+     * üstünden: içe aktarma kendi kendini kilitliyordu (`content.resolveChannel` → kapı →
+     * "kanal izinli değil"). Bu bir atlatma **değil**: buradan dönen tür yalnız
+     * `ChannelLookup` (kimlik + ad), yani video/akış/indirme bu yoldan çıkamaz; içerik hâlâ
+     * tek yoldan, [content] üzerinden geçer ve kapı orada karar verir (ADR-0001).
+     * Çocuk modunda **kapalı**: [session] kilidi açık değilse dizin `null` döner.
+     */
+    val channelDirectory: dev.eytb.gate.ChannelDirectory =
+        dev.eytb.gate.ParentModeChannelDirectory(
+            delegate = dev.eytb.data.ExtractorChannelDirectory(extractor),
+            isUnlocked = { session.unlocked },
+        )
+
     val content: ContentSource =
         GatedContentSource(
             // **Hepsi adlandırılmış**: `supportedVideoCodecs` sondaki lambda'dan önce
             // geliyor; konumsal vermek `Set<String>`i lambda sanıp derlemeyi kırıyordu.
             //
-            // `CodecCapability` **geçilmeli**: ürün kararı AV1 → VP9 → H.264 ve cihaz
-            // `c2.qti.av1.decoder` bildiriyor. Geçilmezse varsayılan (VP9+H264) devreye
-            // girer ve AV1 hiç teklif edilmez — sessiz bir geri dönüş.
-            delegate =
-                NewPipeContentSource(
-                    fetcher = fetcher,
-                    videoHeightCap = { streamHeightCap() },
-                    supportedVideoCodecs = CodecCapability.supportedVideoCodecs(),
-                ),
+            // **Ortak örnek**: [extractor] yukarıda bir kez kuruluyor; kapı onu sarar.
+            delegate = extractor,
             engineProvider = { engine() },
             // **Denetim kaydı** (ticket 18): kapı reddi bildirir, karar değişmez. Profil ve
             // zaman **o anda** okunur: kayıt, denemenin yapıldığı profile yazılmalı.
@@ -1618,8 +1645,11 @@ class AppContainer(private val context: Context) {
      *
      * Yazma **yeni bir yol değil**: her çözülen kanal [addChannel]'dan geçer, yani içe
      * aktarılan kanal da aynı allowlist'e ve aynı indeks tazelemesine girer (ADR-0001).
-     * Çözmeleme kapılı kaynaktan (`content.resolveChannel`) — `NewPipeContentSource` doğrudan
-     * görünmez, `.app` extractor tipi bilmez.
+     *
+     * **Çözmeleme [channelDirectory]'den** (ticket 49): kapılı `ContentSource`'tan
+     * çözümek, eklenmemiş kanal için kapının haklı reddini (`CHANNEL_NOT_ALLOWED`) veriyordu —
+     * içe aktarma kendi kendini kilitliyordu. Dizin yalnız künye döndürür ve ebeveyn
+     * modunda açıktır; içerik kararı bu değişiklikten etkilenmez.
      *
      * Çözülemeyen satır **raporlanır**, atılmaz: [ImportReport.unresolved] satırın kendisini
      * taşır. Yarım kimlik buradan geçemez — süzgeç [ChannelImport.run] içinde.
@@ -1627,7 +1657,11 @@ class AppContainer(private val context: Context) {
     fun importChannels(text: String): ImportReport {
         val report =
             ChannelImport.run(text, existing = store.allowlistIds()) { line ->
-                content.resolveChannel(line)
+                // Dar tür → mevcut yazma sözleşmesi (`ChannelSummary`): avatar taşınmaz,
+                // çünkü dizin onu bilmez (`addChannel` zaten yalnız kimlik + ad yazar).
+                channelDirectory.lookupChannel(line)?.let { lookup ->
+                    ChannelSummary(channelId = lookup.id, name = lookup.name, avatarUrl = null)
+                }
             }
         for (summary in report.added) addChannel(summary)
         return report
