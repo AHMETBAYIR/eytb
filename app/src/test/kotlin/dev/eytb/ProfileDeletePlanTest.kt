@@ -108,12 +108,15 @@ class ProfileDeletePlanTest {
     /** `AppContainer.kt` — Gradle testleri modül dizininde koşar (`app/`). */
     private fun appContainerSource(): String {
         val candidates = listOf(
-            File("src/main/kotlin/dev/eytb/AppContainer.kt"),
-            File("app/src/main/kotlin/dev/eytb/AppContainer.kt"),
-            File("../app/src/main/kotlin/dev/eytb/AppContainer.kt"),
+            "src/main/kotlin/dev/eytb/AppContainer.kt",
+            "app/src/main/kotlin/dev/eytb/AppContainer.kt",
+            "../app/src/main/kotlin/dev/eytb/AppContainer.kt",
         )
-        val file = candidates.firstOrNull { it.isFile }
-            ?: error("AppContainer.kt bulunamadı: ${candidates.map { it.absolutePath }}")
-        return file.readText()
+        val file = candidates.map { File(it) }.firstOrNull { it.isFile }
+            ?: error("AppContainer.kt bulunamadı: ${candidates.map { File(it).absolutePath }}")
+        // Ticket 64: silme sırası `ProfileHolder`'a taşındı; tarama **iki dosyayı** birleşik
+        // okuyor, yoksa kural "karar yazmadan önce" iddiasını denetleyemezdi.
+        val holder = File(file.parentFile, "ProfileHolder.kt")
+        return file.readText() + "\n" + (if (holder.isFile) holder.readText() else "")
     }
 }
