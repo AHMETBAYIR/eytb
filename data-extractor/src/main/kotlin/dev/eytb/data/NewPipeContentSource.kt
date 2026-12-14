@@ -230,6 +230,8 @@ class NewPipeContentSource(
             }
 
         // İndirme seçenekleri: aynı aday listesinden, aynı kodek yeteneğiyle (ticket 33).
+        // **Tavan aynı kaynaktan** (ticket 48): `videoHeightCap()` — oynatıcı menüsü, parça
+        // seçimi ve indirme popup'ı tek tedarikçiyi okuyor, ikinci bir cap mekanizması yok.
         // Canlı yayında **boş**: indirilecek dosya yok (`VideoStreams.downloadable`), satır
         // sunmak "indirilebilir" demek olurdu.
         val downloadOptions =
@@ -240,6 +242,7 @@ class NewPipeContentSource(
                     videoCandidates = candidates,
                     audioCandidates = audioCandidates,
                     durationSeconds = info.duration.coerceAtLeast(0).toLong(),
+                    maxHeight = videoHeightCap(),
                     supportedCodecs = supportedVideoCodecs,
                 )
             }

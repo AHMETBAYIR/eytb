@@ -170,6 +170,34 @@ interface IndexDao {
     @Query("UPDATE video SET owner_verified = 1 WHERE video_id IN (:videoIds)")
     fun markVerified(videoIds: List<String>): Int
 
+    /**
+     * Kanal **yeniden adlandırıldı**: o kanalın videolarının katlanmış adını tazele
+     * (ticket 47).
+     *
+     * ## `AND channel_name_folded != :folded` neden burada
+     *
+     * Bir tarama binlerce satıra dokunabilir; kör bir `UPDATE` her turda her satırı yazar ve
+     * `video_fts` senkron trigger'larını (`AFTER UPDATE` → DELETE + INSERT) boşuna çalıştırır.
+     * Eşitsizlik yüklemi **yalnız gerçekten eski** satırları günceller; dönen sayı da "kaç
+     * satır yazıldı"dır (`0` = hiçbir şey değişmedi). `track()` ayrıca ad hiç değişmediyse bu
+     * sorguyu **hiç** çağırmıyor — iki katmanlı kapı, tek yazma yolu.
+     *
+     * ## FTS tarafı neden ayrıca yazılmıyor
+     *
+     * `video_fts` **harici içerik** tablosu (`content = video`) ve Room'un ürettiği
+     * `room_fts_content_sync_video_fts_*` trigger'ları `video` üzerindeki her `UPDATE`te
+     * indeks satırını silip yeniden yazıyor. Yani bu tek sorgu **iki tarafı** da tazeliyor;
+     * `video_fts`'e doğrudan yazmak (çift yazma) indeksi ikinci bir doğruluk kaynağı yapardı.
+     * `video_fts`'in `channel_name_folded` sütununu da taşıması şart (v3 şeması).
+     */
+    @Query(
+        """
+        UPDATE video SET channel_name_folded = :folded
+        WHERE channel_id = :channelId AND channel_name_folded != :folded
+        """,
+    )
+    fun renameChannelFolded(channelId: String, folded: String): Int
+
     // --- kanal durumu -------------------------------------------------------
 
     @Query("SELECT * FROM channel WHERE channel_id = :channelId")

@@ -27,6 +27,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import dev.eytb.AppContainer
+import dev.eytb.DownloadOptionsKey
 import dev.eytb.DownloadStatus
 import dev.eytb.download.DownloadSpec
 import dev.eytb.gate.DownloadOption
@@ -111,9 +112,25 @@ class VideoQuickActionsState(
      *
      * Boş liste: canlı yayın (indirilecek akış yok) ya da kapı reddi. İkisi de "indirilecek
      * bir şey yok" demek; ayrımı popup gerekirse plan çözerek yapar.
+     *
+     * Listenin içeriği **tavana bağlı** (ticket 48): tavan 720p iken 1080p satırı hiç yok.
+     * Tavan değişince listenin tazelenmesi popup'ın anahtarına bakıyor ([optionsKey]).
      */
     suspend fun optionsOf(videoId: VideoId): List<DownloadOption> =
         withContext(Dispatchers.IO) { container.downloadOptions(videoId) }
+
+    /**
+     * Popup'ın **tazelenme anahtarı** (ticket 48): kalite tavanı + allowlist revizyonu.
+     *
+     * `container.revision` bir Compose durumu: bu metot **kompozisyon sırasında** çağrıldığı
+     * için okuma kaydedilir ve `bump()` (tavan/allowlist değişimi) yeniden hesaplamayı
+     * tetikler. Kopyalanmış bir `Int` değil, canlı okuma — bkz. [DownloadOptionsKey].
+     */
+    fun optionsKey(): DownloadOptionsKey =
+        DownloadOptionsKey.of(
+            heightCap = container.streamHeightCap(),
+            allowlistRevision = container.revision,
+        )
 
     /**
      * Foreground servisi başlatır; indirme hattının tamamı `:download`ta kalır.

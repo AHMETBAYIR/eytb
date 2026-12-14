@@ -279,6 +279,9 @@ class TrackSelectorTest {
             videoCandidates = video,
             audioCandidates = audio,
             durationSeconds = 60,
+            // Tavan 1080p: bu test **sıralamayı** ölçüyor, tavanı değil (aşağıdaki
+            // `tavan 720p iken …` testi sınırın kendisini ölçer).
+            maxHeight = 1080,
             supportedCodecs = setOf(TrackSelector.AV1, TrackSelector.VP9, TrackSelector.H264),
         )
 
@@ -306,12 +309,74 @@ class TrackSelectorTest {
             videoCandidates = withAv1,
             audioCandidates = audio,
             durationSeconds = 60,
+            maxHeight = 1080,
             supportedCodecs = setOf(TrackSelector.VP9, TrackSelector.H264),
         )
 
         val videos = list.filter { it.kind == DownloadOption.Kind.VIDEO_AUDIO }
         assertFalse(videos.any { it.codec == TrackSelector.AV1 }, "desteklenmeyen kodek listelenmemeli")
         assertEquals(1080, videos.first().height, "1080p yine var — yalnız AV1 değil")
+    }
+
+    // -------------------------------------------------- tavan (ticket 48)
+
+    @Test
+    fun `tavan 720p iken 1080p ve uzeri listelenmez`() {
+        // Cihazda 2160p AV1 ≈742 MB olarak listelenmişti: indirme, oynatıcının tavanını
+        // yok sayıyordu. Tavan üstü satır **hiç** listelenmez (devre dışı bir satır, tıklanınca
+        // reddedilecek bir teklif göstermek olurdu).
+        val with4k = video + Candidate(itag = 401, codec = "av01.0.16M.08", height = 2160, bitrate = 40_000_000)
+
+        val list = TrackSelector.downloadOptions(
+            videoCandidates = with4k,
+            audioCandidates = audio,
+            durationSeconds = 60,
+            maxHeight = 720,
+            supportedCodecs = setOf(TrackSelector.AV1, TrackSelector.VP9, TrackSelector.H264),
+        )
+
+        val videos = list.filter { it.kind == DownloadOption.Kind.VIDEO_AUDIO }
+        assertTrue(videos.isNotEmpty(), "tavan altında satır kaldı: $videos")
+        assertTrue(videos.none { (it.height ?: 0) > 720 }, "tavan üstü satır sızdı: ${videos.map { it.height }}")
+        assertEquals(720, videos.first().height, "en yüksek seçenek tavandır")
+        assertFalse(list.any { it.id == "video-401" }, "2160p satırı hiç olmamalı")
+    }
+
+    @Test
+    fun `ses only tavan ustunde de listelenir`() {
+        // Ses satırının yüksekliği yok: tavan onu kısıtlamaz. Tavan 144p'ye inse bile
+        // "yalnız ses" indirme seçeneği durur (boyutu küçük, ayrı bir karar).
+        val sesli = TrackSelector.downloadOptions(
+            videoCandidates = video,
+            audioCandidates = audio,
+            durationSeconds = 60,
+            maxHeight = 144,
+        )
+
+        val ses = sesli.filter { it.kind == DownloadOption.Kind.AUDIO }
+        assertEquals(listOf("audio-140", "audio-139"), ses.map { it.id }, "ses satırları tavandan etkilenmez")
+        assertEquals(
+            listOf(144, 144),
+            sesli.filter { it.kind == DownloadOption.Kind.VIDEO_AUDIO }.mapNotNull { it.height },
+        )
+    }
+
+    @Test
+    fun `tavan degisince ayni adaylardan farkli liste cikar`() {
+        // Tazelenmenin **içeriği**: anahtar değiştiğinde liste gerçekten farklı olmalı.
+        // (Anahtarın kendisi `:app` testinde: `tavan degisince liste tazelenir`.)
+        fun listOf(cap: Int) = TrackSelector.downloadOptions(
+            videoCandidates = video,
+            audioCandidates = audio,
+            durationSeconds = 60,
+            maxHeight = cap,
+        ).filter { it.kind == DownloadOption.Kind.VIDEO_AUDIO }.mapNotNull { it.height }
+
+        val genis = listOf(720)
+        val dar = listOf(480)
+
+        assertTrue(genis.max() > dar.max(), "tavan düşünce liste daralmalı: ${genis} / ${dar}")
+        assertTrue(dar.all { it <= 480 }, "480p tavanı aşıldı: $dar")
     }
 
     @Test

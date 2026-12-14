@@ -182,13 +182,26 @@ object TrackSelector {
      * bit hızına göre en fazla [MAX_AUDIO_OPTIONS] tanedir: aynı kodekin beş bit hızı
      * seçim değil, gürültü olurdu.
      *
+     * ## Tavan (ticket 48) bu listeyi de bağlar
+     *
+     * `maxHeight` **oynatıcının** tavanıdır, indirmenin kendi tavanı değil: ikinci bir cap
+     * mekanizması yok, `NewPipeContentSource` aynı `videoHeightCap()` tedarikçisini buraya
+     * geçiriyor. Tavan üstündeki çözünürlük **hiç listelenmez** — devre dışı bırakılmış ya
+     * da "tavan 720p" notlu bir satır, tıklanınca reddedilecek bir teklif göstermek olurdu.
+     * `videoOptions`'tan farkı: sınırın altında aday yoksa **en küçüğe düşülmez**, liste boş
+     * kalır (indirme bir tekliftir, "mecburen tek seçenek" değil).
+     *
+     * Ses satırları tavandan **etkilenmez**: yükseklikleri yok, boyutları küçük.
+     *
      * @param durationSeconds demet boyutu tahmini için; `0` → `approxBytes = null` (uydurma yok).
+     * @param maxHeight video satırları için üst piksel yüksekliği; `videoOptions` ile **aynı** değer.
      * @return video satırları (çözünürlük azalan) **sonra** ses satırları (bit hızı azalan).
      */
     fun downloadOptions(
         videoCandidates: List<Candidate>,
         audioCandidates: List<Candidate>,
         durationSeconds: Long,
+        maxHeight: Int = MAX_VIDEO_HEIGHT,
         supportedCodecs: Set<String> = setOf(VP9, H264),
     ): List<DownloadOption> {
         // Demet toplamı: oynatıcının seçeceği ses parçası her video satırına dahil.
@@ -198,6 +211,8 @@ object TrackSelector {
         val videos = videoCandidates
             .filter { it.height > 0 && it.itag > 0 }
             .filter { candidate -> codecFamily(candidate.codec) in supportedCodecs }
+            // Tavan: üstündeki satır **hiç** yok (bkz. KDoc). Ses listesi aşağıda, ayrı.
+            .filter { candidate -> candidate.height <= maxHeight }
             // Aynı çözünürlük + aynı kodek ailesi = tek satır; en yüksek bit hızı kalır
             // (YouTube aynı kombinasyonu bazen iki temsille sunuyor).
             .groupBy { it.height to codecFamily(it.codec) }

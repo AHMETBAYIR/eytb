@@ -38,6 +38,10 @@ import dev.eytb.ui.flow.ui.components.shared.quickactions.VideoQuickActionsState
  *    içerik yoludur). Liste **kimlik** taşır, adres taşımaz; seçilen kimlik indirme
  *    başlarken kapıdan **yeniden** çözülür (`DownloadRuntime.planWith`).
  *    Ağ + extraction ölçüldü 1.6–1.9 s, bu yüzden açılışta bir kez ve IO'da çözülüyor.
+ *    **Tazeleme anahtarı** ([VideoQuickActionsState.optionsKey], ticket 48): liste kalite
+ *    tavanına ve allowlist revizyonuna bağlı — tavan düşünce elde 1080p satırı kalmaz,
+ *    liste **anında** yeniden çözülür. Anahtar `produceState`'in parçası; `remember(…)`
+ *    içine gizlenmiş bir "bir kez çöz" yeterli olmazdı.
  * 2. **Durum** — diskteki kayıt (`READY` → "İndirildi").
  *
  * Flow'daki `MediaDownloadSheetCompact` **kopyalanmadı**: başlık düzenleme, ses parçası ve
@@ -69,8 +73,19 @@ fun MediaDownloadPrompt(
 ) {
     var attempt by remember(video.videoId) { mutableIntStateOf(0) }
 
+    // **Tazeleme anahtarı** (ticket 48): tavan + allowlist revizyonu. Kompozisyonda okunuyor,
+    // yani `container.revision` gözlemleniyor: veri tasarrufu (tavan 480p) ya da allowlist
+    // değişimi popup açıkken bile listeyi yeniden çözdürüyor. Aksi hâlde elde, artık
+    // listelenmemesi gereken bir satır kalırdı.
+    val optionsKey = download.optionsKey()
+
     val sheetState by
-        produceState<DownloadSheetState>(DownloadSheetState.Loading, video.videoId, attempt) {
+        produceState<DownloadSheetState>(
+            DownloadSheetState.Loading,
+            video.videoId,
+            attempt,
+            optionsKey,
+        ) {
             val options = runCatching { download.optionsOf(video.videoId) }
             value =
                 when {

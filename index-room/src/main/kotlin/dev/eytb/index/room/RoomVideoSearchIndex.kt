@@ -35,6 +35,15 @@ class RoomVideoSearchIndex(
 
     private val dao: IndexDao = db.indexDao()
 
+    /**
+     * Kanal adı tazelemesi (ticket 47): `track()` bir **yeniden adlandırma** gördüğünde
+     * videoların katlanmış adını da çeker. Tek yazma yolu [ChannelNameRefresh];
+     * `track()` başka hiçbir yerde ad yazmıyor.
+     */
+    private val channelNameRefresh = ChannelNameRefresh { channelId, folded ->
+        dao.renameChannelFolded(channelId, folded)
+    }
+
     // --- VideoSearchIndex ---------------------------------------------------
 
     /**
@@ -135,6 +144,10 @@ class RoomVideoSearchIndex(
      * temizlenir, durum `pending`'e döner ve imleç atılır — çünkü çıkarılırken videoları
      * silinmişti, ilk sayfadan yürünmesi gerekir.
      *
+     * **Ad değiştiyse** o kanalın videolarının katlanmış adı da tazelenir (ticket 47):
+     * `INSERT OR IGNORE` var olan satırları güncellemediği için, ad değişimi aksi hâlde
+     * aramada hiç görünmezdi. Tek transaction; ayrıntı [ChannelNameRefresh].
+     *
      * @param target plan derinliği; [BackfillRules.depth] ile 1..2000 aralığına sıkışır.
      */
     fun track(
@@ -210,7 +223,15 @@ class RoomVideoSearchIndex(
             indexCursor = if (needsMore) null else revived.indexCursor,
             indexCursorAt = if (needsMore) null else revived.indexCursorAt,
         )
-        dao.updateChannel(updated)
+
+        // **Tek transaction**: kanal satırının adı ile videoların katlanmış adı birlikte
+        // değişiyor. Ayrı yazılsalardı bir çökme arada kalır ve tam da bu ticket'ın
+        // düzelttiği durum doğardı (ad yeni, videolar eski).
+        db.runInTransaction {
+            dao.updateChannel(updated)
+            channelNameRefresh.apply(channel, previousName = existing.name, newName = name)
+        }
+
         return load(channel) ?: error("kanal okunamadı: ${channel.value}")
     }
 
