@@ -31,3 +31,40 @@ arayüz bunu hiç anlatmıyor.
 - [ ] Test: saf sıfırlama fonksiyonu + "son profil silinemez" (44) ile çakışmıyor
       (sıfırlama profil *silme* değil, *kurulumu geri alma*)
 - [ ] Cihaz kanıtı: sıfırlama öncesi/sonrası ekran görüntüsü + `dump`
+
+## Uygulama
+
+- **Tek liste** `ResetStore` (8 depo) + `ResetRunner`; silme `AppContainer.wipeStore` içinde
+  `when` ile **exhaustive** — dokuzuncu depo plana yazılmazsa derleme kırılır.
+- Tamlık nöbetçisi `ResetPlanTest`: `AppContainer.kt` kaynağındaki depo alanları planla
+  karşılaştırılır; eksik depo testi kırmızı yapar.
+- Onay kararı saf: `ResetPlan.decide(typed)` → `Confirmed` / `Refused`. Hem ekran hem
+  debug köprüsü (`op reset --es confirm SIFIRLA`) aynı kararı okuyor.
+- Sıfırlama sonrası süreç biter: defter/çıpa/önbellek bellekte kopya tutuyor, yaşasaydı
+  silinmiş veriyi geri yazabilirdi. Bir sonraki açılış `veri sıfırlandı` loglar (denetim
+  kaydı da silindiği için tek iz `filesDir` işareti).
+- `FailClosedScreen` de aynı yolu açıyor (bozuk PIN kaydı için tek çıkış artık uygulama içi).
+
+## Testler (`:app:testDebugUnitTest`)
+
+`sifirlama sekiz depoyu de temizler` · `yanlis onay yazisi reddedilir` ·
+`sifirlama sonrasi eski pin reddedilir` · `sifirlama profilsiz duruma doner` ·
+`sifirlama plani appcontainer daki butun depolari kapsar` — 5/5 yeşil.
+
+## Cihaz (2026-12-14, `localhost:5555`)
+
+```
+$ … --es op reset --es confirm sifirla
+{"op":"reset","deleted":false,"outcome":"reddedildi-onay","expected":"SIFIRLA"}   # veri duruyor
+$ … --es op reset --es confirm SIFIRLA
+{"op":"reset","deleted":true,"stores":8,"files":6,"failed":[]}                    # süreç bitti
+$ … --es op dump   →  profiles:[] allowlist:[] audit:0 downloads:0 watch:0 index:0
+$ logcat -s EytbApp | grep "veri sıfırlandı"
+I EytbApp: veri sıfırlandı (2026-12-14T01:41:35.680Z)
+```
+
+Öncesi: 1 profil "Deniz", 4 kanal, 600 dk, 121 dk kullanım, 6 denetim satırı,
+1 indirme (13 MB dizin). Sonrası: boş, `downloads/` dizini yok.
+Ekran: `reports/ticket-45/sifirlama-sonrasi-ilk-kurulum.png` (ilk kurulum).
+Cihaz sıfırlama sonrası yeniden tohumlandı (PIN `111111`, "Varsayılan" + "Deniz",
+3 kanal, 60 dk, 07:00–22:00).

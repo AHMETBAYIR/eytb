@@ -219,7 +219,7 @@ fun EytbRoot(container: AppContainer, onPinScreenVisible: (Boolean) -> Unit) {
 
     when (pinState) {
         PinState.NeedsSetup -> FirstRunScreen(container, onDone = { screen = Screen.Tab(EytbTab.Watch) })
-        PinState.Broken -> FailClosedScreen()
+        PinState.Broken -> FailClosedScreen(container)
         is PinState.Ready -> if (!profileChosen && profiles.size > 1) {
             ProfilePickerScreen(
                 profiles = profiles,

@@ -113,6 +113,12 @@ import java.util.UUID
  */
 class AppContainer(private val context: Context) {
 
+    init {
+        // Sıfırlama (ticket 45) denetim kaydına yazılamaz — kayıt da siliniyor. İz
+        // işaretten okunur; tek satır log burada düşer ve işaret silinir.
+        ResetMarker.logIfReset(context)
+    }
+
     /**
      * `:app` extractor'a değil, yalnızca `HttpFetcher` arayüzüne bağlı.
      *
@@ -140,7 +146,7 @@ class AppContainer(private val context: Context) {
     val feedVisits = FeedVisitStore(context)
 
     /** Defter + çıpa deposu. Açılışta bir kez okunur — **profil başına** satır kümesi. */
-    private val journal: BudgetJournal = SqliteBudgetJournal(context)
+    private val journal: SqliteBudgetJournal = SqliteBudgetJournal(context)
 
     /**
      * **İzleme geçmişi** deposu (ticket 12): devam konumu + "tekrar izle" satırları.
@@ -149,7 +155,7 @@ class AppContainer(private val context: Context) {
      * kaydıyla aynı tabloya girmek, birinin göçünü diğerine taşımak olurdu. Satır
      * `profile_id` taşıyor (ADR-0006): iki kardeş birbirinin geçmişini görmez.
      */
-    private val watchJournal: WatchJournal = SqliteWatchJournal(context)
+    private val watchJournal: SqliteWatchJournal = SqliteWatchJournal(context)
 
     /**
      * **Yerel oynatma listeleri** deposu (ticket 21) — ayrı dosya (`eytb_playlists.db`).
@@ -158,7 +164,7 @@ class AppContainer(private val context: Context) {
      * bütçe de bu yüzden ayrı dosyada: kullanıcı verisi kaybolabilecek bir dosyaya konmaz.
      * Satır `profile_id` taşıyor (ADR-0006): iki kardeş birbirinin listelerini görmez.
      */
-    private val playlistJournal: PlaylistStore = SqlitePlaylistStore(context)
+    private val playlistJournal: SqlitePlaylistStore = SqlitePlaylistStore(context)
 
     /**
      * **Denetim kaydı** deposu (ticket 18) — ayrı dosya (`eytb_audit.db`).
@@ -635,11 +641,99 @@ class AppContainer(private val context: Context) {
         }
     }
 
+    // ------------------------------------------------------------ veri sıfırlama (45)
+
+    /**
+     * **Tüm veriyi sıfırla** (ticket 45) — unutulan PIN'in tek çıkışı. Uygulama ilk
+     * kuruluma döner; ağ gerekmez.
+     *
+     * Sıra bilinçli ve tek yerde:
+     * 1. süren işler durur (oynatma, indirme, indeks, süre süpervizörü) — silinecek bir
+     *    dosyaya sonradan yazan bir iş kalmamalı;
+     * 2. [ResetStore] listesindeki **sekiz** depo silinir; silme `when` ile exhaustive,
+     *    dokuzuncu depo plana yazılmazsa derleme kırılır (`ResetPlanTest` ayrıca
+     *    `AppContainer` kaynağını planla karşılaştırır);
+     * 3. indirilen dosyalar silinir (bütün profiller, iki kök: harici + dahili);
+     * 4. bir sonraki açılışa tek satır log işareti bırakılır ([ResetMarker]).
+     *
+     * ## Çağıran süreci bitirmeli
+     *
+     * Defter, güvenilir saat çıpası, izleme önbelleği ve oynatma kütüphaneleri bellekte
+     * **kopya** tutuyor. Süreç yaşarsa bir sonraki yazma silinmiş veriyi geri getirirdi —
+     * yani sıfırlama "yarım" kalırdı. Bu yüzden sıfırlama sonrası süreç biter
+     * (`exitAfterReset`): sıfırlama *uygulamayı ilk kuruluma döndürmek*tir.
+     */
+    fun resetAllData(): ResetReport {
+        session.lock()
+        runCatching { stopPlaybackForReset() }
+        runCatching { cancelDownload() }
+        runCatching { cancelIndexing() }
+        runCatching { supervisor.shutdown() }
+
+        val outcomes = ResetRunner.run { target -> wipeStore(target) }
+
+        var files = 0
+        for (root in downloadRootsToWipe()) files += deleteTree(root)
+
+        val at = Instant.now()
+        ResetMarker.write(context, at)
+        revision++
+
+        return ResetReport(
+            stores = outcomes.count { it.wiped },
+            files = files,
+            failed = outcomes.filterNot { it.wiped }.map { it.store },
+            at = at,
+        )
+    }
+
+    /**
+     * **Exhaustive**: [ResetStore]'a bir satır eklenirse bu `when` derlenmez. Eksik depo =
+     * "sıfırlandı" diyen bir kurulumda hayatta kalan veri, yani gizlilik hatası.
+     */
+    private fun wipeStore(target: ResetStore): Boolean = when (target) {
+        ResetStore.PARENT -> store.wipeForGood()
+        ResetStore.BUDGET -> journal.wipeForGood()
+        ResetStore.WATCH -> watchJournal.wipeForGood()
+        ResetStore.PLAYLISTS -> playlistJournal.wipeForGood()
+        ResetStore.AUDIT -> denialLog.wipeForGood()
+        ResetStore.INDEX -> wipeIndex()
+        ResetStore.SNAPSHOTS -> channelSnapshots.wipeForGood()
+        ResetStore.FEED_VISITS -> feedVisits.wipeForGood()
+    }
+
+    /** İndeks `by lazy`: açılmamışsa kapatılacak bir şey yok, dosya yine gider. */
+    private fun wipeIndex(): Boolean {
+        if (indexDbDelegate.isInitialized()) runCatching { indexDbDelegate.value.close() }
+        return context.deleteDatabase(dev.eytb.index.room.EytbIndexDatabase.NAME)
+    }
+
+    /** İki yol da silinir: harici kök (`getExternalFilesDir`) ve dahili yedek (`filesDir`). */
+    private fun downloadRootsToWipe(): List<java.io.File> =
+        listOf(
+            AndroidDownloads.root(context, AndroidDownloads.Mode.EXTERNAL),
+            AndroidDownloads.internalRoot(context),
+        ).distinctBy { it.absolutePath }
+
+    private fun deleteTree(root: java.io.File): Int {
+        if (!root.exists()) return 0
+        var removed = 0
+        root.walkBottomUp().forEach { file -> if (file.delete()) removed++ }
+        return removed
+    }
+
+    /** Arka plan izninden **bağımsız** durdurma: sıfırlamada ses kalmamalı. */
+    private fun stopPlaybackForReset() {
+        context.startService(
+            android.content.Intent(context, dev.eytb.playback.PlaybackService::class.java)
+                .setAction(dev.eytb.playback.Playback.ACTION_STOP),
+        )
+    }
+
     // ------------------------------------------------------- yerel arama indeksi (06 · 26)
 
-    private val indexDb: dev.eytb.index.room.EytbIndexDatabase by lazy {
-        dev.eytb.index.room.EytbIndexDatabase.open(context)
-    }
+    private val indexDbDelegate = lazy { dev.eytb.index.room.EytbIndexDatabase.open(context) }
+    private val indexDb: dev.eytb.index.room.EytbIndexDatabase by indexDbDelegate
 
     val index: dev.eytb.index.room.RoomVideoSearchIndex by lazy {
         dev.eytb.index.room.RoomVideoSearchIndex(indexDb)

@@ -8,6 +8,8 @@ import dev.eytb.AppContainer
 import dev.eytb.EytbApplication
 import dev.eytb.Offline
 import dev.eytb.ParentStore
+import dev.eytb.ResetPlan
+import dev.eytb.ResetReport
 import dev.eytb.auth.PinChangeResult
 import dev.eytb.auth.PinHasher
 import dev.eytb.gate.ChannelSummary
@@ -17,6 +19,7 @@ import dev.eytb.policy.Minutes
 import dev.eytb.policy.PolicyDecision
 import dev.eytb.policy.ProfileDeletion
 import dev.eytb.policy.ProfileId
+import dev.eytb.exitAfterReset
 import java.io.File
 
 /** Debug köprüsünün "feed" op'u: sıralamanın ilk kaç satırı JSON'a yazılıyor. */
@@ -157,6 +160,29 @@ class DebugBridge : BroadcastReceiver() {
                     } else {
                         val result = container.changePin(current, next, again)
                         respondDump(context, container, note = "pin-change ${pinChangeNote(result)}")
+                    }
+                }
+                // **Tüm veriyi sıfırla** (ticket 45). `--es confirm SIFIRLA` **zorunlu**:
+                // yazılı onay kararı ürün yoluyla **aynı** ([ResetPlan.decide]); köprü onu
+                // atlamıyor. Fail-closed: onay yok/yanlışsa hiçbir şey silinmez.
+                //
+                // Yön bilinçli: bu op **izin vermiyor**, yalnız siliyor. Sıfırlama sonrası
+                // süreç biter ([exitAfterReset]): bellekteki kopyalar (defter, önbellek)
+                // silinmiş veriyi geri yazmasın diye.
+                "reset" -> {
+                    when (val decision = ResetPlan.decide(intent.getStringExtra("confirm").orEmpty())) {
+                        ResetPlan.Confirmation.Confirmed -> {
+                            val report = container.resetAllData()
+                            respond(context, container, resetJson(report))
+                            exitAfterReset(delayMillis = 700)
+                        }
+
+                        is ResetPlan.Confirmation.Refused -> respond(
+                            context,
+                            container,
+                            "{\"op\":\"reset\",\"deleted\":false,\"outcome\":\"reddedildi-onay\"," +
+                                "\"expected\":\"${ResetPlan.CONFIRM_TEXT}\"}",
+                        )
                     }
                 }
                 "window" -> {
@@ -826,7 +852,7 @@ class DebugBridge : BroadcastReceiver() {
                     container,
                     "{\"error\":\"bilinmeyen op\",\"ops\":[" +
                         "\"dump\",\"budget\",\"cap\",\"lock\",\"unallow\",\"allow\",\"pin\",\"pin-change\"," +
-                        "\"window\",\"profile\",\"profile-delete\",\"flush\",\"feed\",\"visit\",\"history-clear\",\"history-delete\"," +
+                        "\"window\",\"profile\",\"profile-delete\",\"reset\",\"flush\",\"feed\",\"visit\",\"history-clear\",\"history-delete\"," +
                         "\"playlists\",\"playlist-create\",\"playlist-rename\",\"playlist-delete\"," +
                         "\"playlist-move\",\"playlist-add\",\"playlist-remove\",\"playlist-queue\"," +
                         "\"channel-playlists\",\"saved-playlists\",\"saved-playlist-remove\"," +
@@ -1157,6 +1183,17 @@ class DebugBridge : BroadcastReceiver() {
             file.absolutePath
         }.getOrNull()
         Log.i(TAG, "yazıldı: ${wrote ?: "(dış depolama yok)"}")
+    }
+
+    /**
+     * **Sıfırlama makbuzu** (ticket 45). Sayılar kanıt: kaç depo, kaç dosya, hangisi
+     * silinemedi. Kullanıcı verisi (profil adı, PIN, geçmiş satırı) **yok**.
+     */
+    private fun resetJson(report: ResetReport): String {
+        val failed = report.failed.joinToString(",") { "\"${esc(it.name)}\"" }
+        return "{\"op\":\"reset\",\"deleted\":true,\"outcome\":\"silindi\"," +
+            "\"stores\":${report.stores},\"files\":${report.files}," +
+            "\"failed\":[$failed],\"at\":\"${report.at}\"}"
     }
 
     /**

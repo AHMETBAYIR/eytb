@@ -56,6 +56,20 @@ import dev.eytb.policy.ProfileId
 class SqliteBudgetJournal(context: Context) :
     SQLiteOpenHelper(context.applicationContext, DB_NAME, null, DB_VERSION), BudgetJournal {
 
+    private val appContext: Context = context.applicationContext
+
+    /**
+     * **Sıfırlama** (ticket 45): bağlantı kapanır **ve** dosya silinir.
+     *
+     * Sıra önemli: `close()` olmadan `deleteDatabase` açık bir tutamaç bırakır ve bir
+     * sonraki yazma silinmiş dosyaya değil, **yeniden yaratılmış** dosyaya giderdi — yani
+     * "sıfırlandı" diyen bir kurulumda kullanılan dakikalar geri gelirdi.
+     */
+    fun wipeForGood(): Boolean {
+        runCatching { close() }
+        return appContext.deleteDatabase(DB_NAME)
+    }
+
     override fun onCreate(db: SQLiteDatabase) {
         createUsageTable(db)
         db.execSQL(

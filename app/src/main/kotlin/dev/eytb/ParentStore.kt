@@ -215,6 +215,18 @@ class ParentStore(context: Context) : ParentPinStore {
             .commit()
     }
 
+    /**
+     * **Sıfırlama** (ticket 45): bu dosyadaki **her** anahtar gider — PIN kaydı,
+     * `setup_done`, profiller, allowlist, bütçe, pencere, tavanlar, tercihler ve deneme
+     * sayacı.
+     *
+     * `commit()` bilinçli, `apply()` değil: sıfırlamadan sonra süreç bitiyor ve "yarıda
+     * kalmış sıfırlama" diye bir hâl olmamalı. `setup_done` silindiği için bir sonraki
+     * açılış [PinState.NeedsSetup] — yani eski PIN **reddedilir**, çünkü doğrulanacak kayıt
+     * kalmamıştır.
+     */
+    fun wipeForGood(): Boolean = prefs.edit().clear().commit()
+
     // ---------------------------------------------------- PIN olay kaydı (ticket 41)
 
     /**

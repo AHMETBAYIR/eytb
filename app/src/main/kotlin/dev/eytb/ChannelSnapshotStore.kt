@@ -33,6 +33,9 @@ class ChannelSnapshotStore(context: Context) {
     private val prefs =
         context.applicationContext.getSharedPreferences(PREFS_FILE, Context.MODE_PRIVATE)
 
+    /** **Sıfırlama** (ticket 45): bu dosyadaki bütün kanal anları gider. */
+    fun wipeForGood(): Boolean = prefs.edit().clear().commit()
+
     /** Son videonun yayın anı; hiç görülmediyse `null`. */
     fun lastVideoAt(channel: ChannelId): Instant? = instantOf(LAST_PREFIX + channel.value)
 

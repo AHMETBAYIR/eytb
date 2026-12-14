@@ -57,6 +57,14 @@ class SqlitePlaylistStore(context: Context) :
     SQLiteOpenHelper(context.applicationContext, DB_NAME, null, DB_VERSION),
     PlaylistStore {
 
+    private val appContext: Context = context.applicationContext
+
+    /** **Sıfırlama** (ticket 45): bağlantı kapanır, `eytb_playlists.db` silinir. */
+    fun wipeForGood(): Boolean {
+        runCatching { close() }
+        return appContext.deleteDatabase(DB_NAME)
+    }
+
     override fun onConfigure(db: SQLiteDatabase) {
         super.onConfigure(db)
         // Yabancı anahtarlar bağlantı başına: Android varsayılanı KAPALI, `ON DELETE

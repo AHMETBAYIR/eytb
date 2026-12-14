@@ -49,6 +49,14 @@ import dev.eytb.policy.VideoId
 class SqliteWatchJournal(context: Context) :
     SQLiteOpenHelper(context.applicationContext, DB_NAME, null, DB_VERSION), WatchJournal {
 
+    private val appContext: Context = context.applicationContext
+
+    /** **Sıfırlama** (ticket 45): bağlantı kapanır, `eytb_watch.db` silinir. */
+    fun wipeForGood(): Boolean {
+        runCatching { close() }
+        return appContext.deleteDatabase(DB_NAME)
+    }
+
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL(
             "CREATE TABLE $TABLE_WATCH (" +

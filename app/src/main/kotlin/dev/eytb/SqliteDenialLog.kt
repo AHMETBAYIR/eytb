@@ -51,6 +51,21 @@ import java.util.concurrent.Executors
 class SqliteDenialLog(context: Context) :
     SQLiteOpenHelper(context.applicationContext, DB_NAME, null, DB_VERSION) {
 
+    private val appContext: Context = context.applicationContext
+
+    /**
+     * **Sıfırlama** (ticket 45): yazıcı iş parçacığı **önce** durur.
+     *
+     * Sırası tersine çevrilseydi: sıraya alınmış bir yazma, kapanmış yardımcıyı yeniden
+     * açıp silinmiş dosyayı boş şemayla geri yaratırdı. `cache` (bellek halkası) süreç
+     * bitince gidiyor; süreç yaşarsa sıfırlama zaten tamamlanmış sayılmaz.
+     */
+    fun wipeForGood(): Boolean {
+        runCatching { writer.shutdownNow() }
+        runCatching { close() }
+        return appContext.deleteDatabase(DB_NAME)
+    }
+
     private val cache = DenialCache(KEPT_PER_PROFILE)
 
     /** Tek yazıcı: sıra korunur (kırpma "son N" mantığı sıraya dayanıyor). */

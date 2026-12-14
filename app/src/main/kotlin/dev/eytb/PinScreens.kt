@@ -18,6 +18,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -93,7 +94,8 @@ fun FirstRunScreen(container: AppContainer, onDone: () -> Unit) {
                         text = when (step) {
                             Step.Set ->
                                 "Bu PIN ebeveyn modunu açar: kanal listesi, günlük süre ve izleme saati " +
-                                    "yalnızca buradan değişir. PIN kaybolursa kurtarma yolu yoktur."
+                                    "yalnızca buradan değişir. PIN'i unutursan giriş ekranındaki " +
+                                    "«PIN'i unuttum» tüm veriyi silip kurulumu geri alır."
                             Step.Confirm -> "İki giriş aynı olmalı."
                         },
                         style = MaterialTheme.typography.bodyMedium,
@@ -189,6 +191,7 @@ internal fun PinGateScreen(
     val session = container.session
 
     var pin by remember { mutableStateOf("") }
+    var resetting by remember { mutableStateOf(false) }
     var failedCount by remember { mutableStateOf(session.failedCount()) }
     var lockedUntil by remember { mutableStateOf(session.lockedUntil()) }
     var message by remember { mutableStateOf<String?>(null) }
@@ -211,6 +214,15 @@ internal fun PinGateScreen(
         ?.takeIf { clockTick.isBefore(it) }
         ?.let { Duration.between(clockTick, it) }
     val locked = remaining != null
+
+    if (resetting) {
+        ResetFlowScreen(
+            container = container,
+            onCancel = { resetting = false },
+            onSelectTab = onSelectTab,
+        )
+        return
+    }
 
     LaunchedEffect(Unit) {
         when (val gate = session.gate()) {
@@ -317,6 +329,22 @@ internal fun PinGateScreen(
                             onClick = onCancel,
                         ) { Text("Vazgeç") }
                     }
+
+                    // **Unutulan PIN** (ticket 45): PIN değiştirme eski PIN'i ister; bu yol
+                    // istemez ama bedeli bütün veridir. İkincil bağlantı bilinçli — giriş
+                    // düğmesiyle aynı görsel ağırlıkta olsaydı yanlışlıkla basılırdı.
+                    TextButton(
+                        modifier = Modifier.fillMaxWidth(),
+                        enabled = !locked,
+                        onClick = { resetting = true },
+                    ) { Text("PIN'i unuttum") }
+
+                    Text(
+                        text = "PIN değiştirmek eski PIN'i ister. Bu yol tüm veriyi silip " +
+                            "uygulamayı ilk kuruluma döndürür.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
             }
 
@@ -338,9 +366,20 @@ internal fun PinGateScreen(
 /**
  * `setup_done` var ama PIN kaydı yok/bozuk. Buradan **hiçbir** yol yok: "kurulum
  * yapılmamış" varsayımına düşmek, kaydı bozana yeni PIN kurma hakkı vermek olurdu.
+ *
+ * Tek meşru çıkış **sıfırlama** (ticket 45): kayıt okunamıyorsa doğrulanacak bir PIN de
+ * yoktur, yani eski PIN'i sormak anlamsız. Sıfırlama kurulumu geri alır — yeni PIN
+ * *vermez*; bu yüzden kapı açılmıyor, veri siliniyor.
  */
 @Composable
-fun FailClosedScreen() {
+fun FailClosedScreen(container: AppContainer) {
+    var resetting by remember { mutableStateOf(false) }
+
+    if (resetting) {
+        ResetFlowScreen(container = container, onCancel = { resetting = false })
+        return
+    }
+
     Column(
         modifier =
             Modifier
@@ -364,12 +403,15 @@ fun FailClosedScreen() {
                     style = MaterialTheme.typography.bodyMedium,
                 )
                 Text(
-                    text = "Tek çıkış: Ayarlar → Uygulamalar → eytb → Depolama → Verileri temizle. " +
-                        "Bu işlem PIN'i, kanal listesini ve günlük süreyi birlikte siler.",
+                    text = "Tek çıkış veriyi sıfırlamak: aşağıdaki düğme ya da Ayarlar → " +
+                        "Uygulamalar → eytb → Depolama → Verileri temizle. İkisi de PIN'i, kanal " +
+                        "listesini ve günlük süreyi birlikte siler.",
                     textAlign = TextAlign.Center,
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+
+                TextButton(onClick = { resetting = true }) { Text("Tüm veriyi sıfırla") }
             }
         }
     }

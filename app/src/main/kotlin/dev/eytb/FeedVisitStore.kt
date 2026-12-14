@@ -37,6 +37,9 @@ class FeedVisitStore(context: Context) {
     private val prefs =
         context.applicationContext.getSharedPreferences(PREFS_FILE, Context.MODE_PRIVATE)
 
+    /** **Sıfırlama** (ticket 45): bütün "son ziyaret" damgaları gider. */
+    fun wipeForGood(): Boolean = prefs.edit().clear().commit()
+
     /** Bu profilin son feed ziyareti; hiç girmediyse `null` (= ilk ziyaret). */
     fun lastVisit(profile: ProfileId): Instant? {
         val key = VISIT_PREFIX + profile.value
