@@ -463,6 +463,24 @@ kaydırma/paged source (ADR-0008: feed yerel indeksten, sayfalama yok), `Lifecyc
 ekran görünürlüğü olayı (eytb'de ekran geçişi `ChildFlow`'un `when`'i; dönüşte yükleme
 kararı `FeedLoadKey` ile veriliyor).
 
+**Ticket 52 — ilk açılış tanıtımı.** Kurallar ticket 51'de (`IntroFlow.kt`, saf durum
+makinesi); çizim `app/…/IntroScreens.kt`.
+
+| Kaynak (Flow) | Hedef (eytb) | Ne alındı |
+|---|---|---|
+| `ui/screens/onboarding/OnboardingScaffold.kt:76` | `IntroScreens.kt` (`introTopBarSpec`) | `Atla` üst barın **sağında**, metin düğmesi; 48 dp sarmalayıcı eklendi |
+| `ui/screens/onboarding/OnboardingScaffold.kt:133-143` | `IntroScreens.kt` (alt bar) | tek ağırlıklı birincil düğme + ikincil metin düğmesi düzeni |
+| `ui/screens/onboarding/OnboardingScreen.kt:59-60` | `IntroScreens.kt` (`BackHandler`) | geri tuşu ilk ekranda sisteme kalır |
+| `ui/screens/onboarding/OnboardingModels.kt:10-31` | `IntroFlow.kt` (ticket 51) | adım enum'u + ilerleme/geri kuralları (`labelRes` silindi) |
+| `ui/screens/onboarding/WelcomeStep.kt:114-138` | `IntroScreens.kt` (kaydırma) | kısa pencerede üst üste binmeme: içerik kaydırılır, birincil düğme altta sabit |
+
+Ticket 52'de **kopyalanmayanlar**: 6 adımlı sihirbaz (`ChannelsStep`/`ImportStep` — kanal ekleme
+ve içe aktarma eytb'de zaten `ParentScreen`'de, iki kaynak olurdu; `InterestsStep`/`ArtistsStep`/
+`AlertsStep` — öneri havuzu zaten allowlist, ADR-0008; `ReadyStep` — bizde son durak "izlemeye
+başla" değil Ebeveyn sekmesi), `Skip = next()` semantiği (`OnboardingScreen.kt:127`: tek adım
+ilerletiyor, WELCOME'da gizli) ve `OnboardingViewModel` (253 satır, Hilt/`SavedStateHandle`) —
+yerine ~140 satır çizim + `rememberSaveable` sıra.
+
 ### Lisans sonucu
 
 LibreTube ve Flow **GPL-3.0 (yalnız v3)** olduğu için eytb'nin lisansı **`GPL-3.0`**

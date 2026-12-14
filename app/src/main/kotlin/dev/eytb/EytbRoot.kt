@@ -254,6 +254,17 @@ internal fun backTarget(screen: Screen): Screen? =
         else -> null
     }
 
+/**
+ * **Kurulum bitince nereye** (ticket 52) — veli boş feed'e değil, kanal ekleyeceği yere insin.
+ *
+ * `Ebeveyn` sekmesinin kökü kapıdır (`PinGateScreen`): oturum kurulumda **açılmıyor**
+ * (`PinHolder.completeSetup` yalnız kaydı ve varsayılan bütçe/pencereyi yazıyor), yani veli
+ * demin belirlediği PIN'i bir kez daha girer — "PIN'siz ebeveyn modu yok" kuralı bozulmuyor.
+ * `Screen.Parent` yazsaydık aynı kapı açılırdı ama **seçili sekme** `Ebeveyn` olmazdı; alt
+ * çubukta nerede olduğunu görmek kurulumun son adımı.
+ */
+internal val AfterSetupScreen: Screen = Screen.Tab(EytbTab.Parent)
+
 @Composable
 fun EytbRoot(container: AppContainer, onPinScreenVisible: (Boolean) -> Unit) {
     // Sürümü oku: PIN kurulumu da ayar yazımı da buradan görünür.
@@ -295,7 +306,10 @@ fun EytbRoot(container: AppContainer, onPinScreenVisible: (Boolean) -> Unit) {
     // "feed'deyim" sanıp profil seçicide dokunmasın diye ad tek yerde burada hesaplanıyor.
     val probeScreen =
         when (pinState) {
-            PinState.NeedsSetup -> "ilk-kurulum"
+            // Tanıtım (ticket 52) ile PIN kurulumu ayrı kareler: ajan hangisinin çizildiğini
+            // addan görsün, ekrana bakıp tahmin etmesin.
+            PinState.NeedsSetup ->
+                if (showsIntro(pinState, container.introSeen())) "tanitim" else "ilk-kurulum"
             PinState.Broken -> "kapali"
             is PinState.Ready ->
                 if (!profileChosen && profiles.size > 1) "profiller" else screen.probeName()
@@ -309,7 +323,16 @@ fun EytbRoot(container: AppContainer, onPinScreenVisible: (Boolean) -> Unit) {
     LaunchedEffect(pinVisible) { onPinScreenVisible(pinVisible) }
 
     when (pinState) {
-        PinState.NeedsSetup -> FirstRunScreen(container, onDone = { screen = Screen.Tab(EytbTab.Watch) })
+        // **Tanıtım** (ticket 52) PIN kurulumunun **önünde** ve yalnız bu dalda: o dalda çocuk
+        // akışı, feed, allowlist yok — kuralı uygulayan bir kontrol değil, dalın kendisi
+        // (`docs/research/onboarding-first-run.md` §3.1). `showsIntro` tek karar yeri; bayrak
+        // `markIntroSeen()` ile yazılınca `bump()` aynı karede mevcut `FirstRunScreen`'e geçirir.
+        PinState.NeedsSetup ->
+            if (showsIntro(pinState, container.introSeen())) {
+                IntroScreens(onSeen = container::markIntroSeen)
+            } else {
+                FirstRunScreen(container, onDone = { screen = AfterSetupScreen })
+            }
         PinState.Broken -> FailClosedScreen(container)
         is PinState.Ready -> if (!profileChosen && profiles.size > 1) {
             ProfilePickerScreen(
