@@ -1,0 +1,101 @@
+#!/usr/bin/env bash
+# eytb — pre-commit kapısı (ticket 66). Kırmızı ağaçtan commit geçmez.
+#
+# Neden: iki ajanın yazma kümeleri ayrık olsa da **arayüz kayması** olabilir; metinsel
+# birleşme temiz geçer, ağaç semantik olarak kırmızı kalır
+# (docs/research/agent-concurrency.md §B, §D.2). Kilit ve worktree bunu görmez; gören tek
+# şey entegre ağaçta koşulan derleme + testtir.
+#
+# Davranış:
+#   - Staged dosyalarda Kotlin/Gradle yoksa ANINDA çıkar (<1 s): docs-only commit bedava.
+#   - Hızlı alt küme, --offline:  :policy:test :gate:test :app:assembleDebug
+#   - Stage'de <modül>/src/test/*.kt varsa  :<modül>:compileDebugUnitTestKotlin  eklenir
+#     (assembleDebug birim test kaynaklarını derlemez; kırık test dosyası sessizce geçerdi).
+#   - SKIP_GATE=1 → kapı atlanır (yalnız acil durum; commit gövdesinde yazılır).
+#   - Kırmızıysa Türkçe mesaj + son hata satırları basılır ve commit OLMAZ (exit 1).
+#
+# Kurulum: tools/install-hooks.sh   →  git config core.hooksPath .githooks
+#
+# Sınır: kapı **çalışma ağacını** derler, index'i değil. "Ajan çalışırken commit atılmaz"
+# kuralı (AGENTS.md) bu yüzden hâlâ geçerli. Cihaz davranışı/UI kapsam dışı.
+
+set -u -o pipefail
+
+if [ "${SKIP_GATE:-0}" = "1" ]; then
+    printf 'UYARI: pre-commit kapısı SKIP_GATE=1 ile ATLANDI (acil durum).\n' >&2
+    exit 0
+fi
+
+repo=$(git rev-parse --show-toplevel 2>/dev/null) || {
+    printf 'uyarı: git deposu bulunamadı; kapı atlandı.\n' >&2
+    exit 0
+}
+cd "$repo" || exit 0
+
+relevant=""
+unit_tasks=""
+while IFS= read -r f; do
+    [ -n "$f" ] || continue
+    case $f in
+        *.kt)
+            relevant=1
+            case $f in
+                */src/test/*)
+                    mod=${f%%/src/test/*}
+                    if [ -f "$mod/build.gradle.kts" ]; then
+                        case " $unit_tasks " in
+                            *" :$mod:compileDebugUnitTestKotlin "*) ;;
+                            *) unit_tasks="$unit_tasks :$mod:compileDebugUnitTestKotlin" ;;
+                        esac
+                    fi
+                    ;;
+            esac
+            ;;
+        *.kts | *.gradle | *.properties | *.toml | gradle/*)
+            relevant=1
+            ;;
+    esac
+done <<EOF
+$(git diff --cached --name-only --diff-filter=ACMR)
+EOF
+
+if [ -z "$relevant" ]; then
+    printf 'kapı: atlandı — staged değişikliklerde Kotlin/Gradle dosyası yok (0 sn).\n'
+    exit 0
+fi
+
+tasks=":policy:test :gate:test :app:assembleDebug$unit_tasks"
+export ANDROID_HOME="${ANDROID_HOME:-/data/data/com.termux/files/usr/opt/android-sdk}"
+
+tmpdir=${TMPDIR:-/data/data/com.termux/files/usr/tmp}
+log=$(mktemp "$tmpdir/eytb-gate.XXXXXX" 2>/dev/null) || log=${tmpdir}/eytb-gate.log
+
+printf 'kapı: %s (%s sn sürebilir; --offline)\n' "$tasks" "3-15"
+
+start_ns=$(date +%s%N 2>/dev/null || printf '0')
+./gradlew --offline --console=plain $tasks >"$log" 2>&1
+rc=$?
+if [ "$start_ns" != "0" ]; then
+    elapsed=$(awk -v a="$start_ns" -v b="$(date +%s%N)" 'BEGIN{printf "%.1f", (b-a)/1e9}')
+else
+    elapsed="?"
+fi
+
+if [ "$rc" -ne 0 ]; then
+    printf '\n\033[31mKAPI KIRMIZI — commit REDDEDİLDİ (%s sn).\033[0m\n' "$elapsed" >&2
+    printf 'Komut: ./gradlew --offline %s\n' "$tasks" >&2
+    printf 'Son hata satırları:\n' >&2
+    errs=$(grep -E '^(e: |error:|FAILURE|> Task .* FAILED)|error:|Caused by|Exception' "$log" | tail -n 20)
+    if [ -n "$errs" ]; then
+        printf '%s\n' "$errs" | sed 's/^/    /' >&2
+    else
+        tail -n 15 "$log" | sed 's/^/    /' >&2
+    fi
+    printf '\nDüzelt: ağacı yeşile getir, yeniden stage et, tekrar commit. Tam günlük: %s\n' "$log" >&2
+    printf 'Gerçekten acilse (ve commit gövdesinde yazacaksan): SKIP_GATE=1 git commit ...\n' >&2
+    exit 1
+fi
+
+printf 'kapı: YEŞİL (%s sn)\n' "$elapsed"
+rm -f "$log"
+exit 0

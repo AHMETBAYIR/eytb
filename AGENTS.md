@@ -109,6 +109,13 @@ adb install -r -t app/build/outputs/apk/debug/app-debug.apk
   doğrulanır.
 - Commit mesajı **ölçülen** şeyi yazar (test adı, cihaz çıktısı, sayı). "Düzeltildi" tek başına
   kanıt değildir.
+- **Kapı kurulu olmalı:** `tools/install-hooks.sh` → `git config core.hooksPath .githooks`.
+  `.githooks/pre-commit` staged Kotlin/Gradle varsa `:app:assembleDebug :policy:test :gate:test
+  --offline` koşar; kırmızıysa commit **reddedilir**. Ölçülen: docs-only ~0,03 s (atlar),
+  Kotlin değişikliği ~1,3 s. Acil atlama `SKIP_GATE=1 git commit ...` (commit gövdesine sebep yazılır).
+- **Sahiplik protokolü:** `docs/agents/ownership.md`. Her brief'e yazma kümesi beyanı girer
+  (`You own:` / `Do not touch:`); hub dosyaya (`AppContainer.kt`) yazacak ajan **worktree**'de koşar,
+  kilit `tools/locks.sh` (TTL 3 saat) yalnız *girdi*dir — zorlama değil.
 
 ## Agent skills
 
