@@ -241,6 +241,47 @@ object PlaybackRuntime {
         liveEndedListeners.remove(listener)
     }
 
+    /**
+     * **Oynatma arızası** (ticket 40) — oynatıcı doğduktan sonra gelen hata.
+     *
+     * Neden [LiveEnded] ile aynı desen (yayın + tek seferlik okuma): arıza, ekran
+     * açılmadan **önce** de olabilir (kuyruk sıradaki öğeye geçerken) ve oturum komutu
+     * bağlı bir `MediaController` ister. Köprü aynı süreçte; ikinci bir teslim yolu
+     * açmak aynı gerçeğin iki kaynağı olurdu.
+     *
+     * `null` yayını **arıza yok** demektir: başarılı bir hazırlama ya da durdurma, eski
+     * kartı temizler. Aksi hâlde düzelmiş bir oynatmanın üstünde "İnternet yok" kalırdı.
+     */
+    data class PlayerFailureNotice(val videoId: String, val failure: PlayerFailure)
+
+    private val playerFailureListeners = CopyOnWriteArrayList<(PlayerFailureNotice?) -> Unit>()
+
+    @Volatile
+    private var playerFailureNotice: PlayerFailureNotice? = null
+
+    /** `:playback` içi: servis arızayı (ya da `null` = arıza bitti) bildirir. */
+    internal fun publishPlayerFailure(notice: PlayerFailureNotice?) {
+        playerFailureNotice = notice
+        for (listener in playerFailureListeners) {
+            runCatching { listener(notice) }
+        }
+    }
+
+    /** Bir kez okur ve temizler: aynı kart iki ekranda iki kez görünmesin. */
+    fun consumePlayerFailure(): PlayerFailureNotice? {
+        val notice = playerFailureNotice
+        playerFailureNotice = null
+        return notice
+    }
+
+    fun addPlayerFailureListener(listener: (PlayerFailureNotice?) -> Unit) {
+        playerFailureListeners.add(listener)
+    }
+
+    fun removePlayerFailureListener(listener: (PlayerFailureNotice?) -> Unit) {
+        playerFailureListeners.remove(listener)
+    }
+
     fun addPlayingListener(listener: (Boolean) -> Unit) {
         playingListeners.add(listener)
     }

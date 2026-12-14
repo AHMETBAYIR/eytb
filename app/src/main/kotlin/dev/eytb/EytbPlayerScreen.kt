@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.systemGestures
 import androidx.compose.foundation.layout.WindowInsets as ComposeWindowInsets
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -56,9 +57,12 @@ import androidx.media3.common.Tracks
 import androidx.media3.session.MediaController
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
+import dev.eytb.playback.FailureAction
 import dev.eytb.playback.PlayAction
 import dev.eytb.playback.Playback
 import dev.eytb.playback.PlaybackOutcome
+import dev.eytb.playback.PlayerFailure
+import dev.eytb.playback.PlayerFailures
 import dev.eytb.playback.PlaybackRuntime
 import dev.eytb.playback.PlayerSeekPolicy
 import dev.eytb.playback.QualitySwitch
@@ -211,6 +215,11 @@ internal fun EytbPlayerScreen(
     var connectionError by remember { mutableStateOf<String?>(null) }
     var outcome by remember { mutableStateOf<PlaybackOutcome?>(null) }
     var attempt by remember { mutableIntStateOf(0) }
+    // **Tekrar hazırlama** (ticket 40) — hazırlamayı yeniden tetikleyen tek şey bu ikili.
+    //   `retryFromMs`: çocuk 10. dakikadayken kalite düşürünce başa dönmesin.
+    //   `retryOption`: "bir alt kalite dene" basamağın **kimliği** (adres değil).
+    var retryFromMs by remember { mutableLongStateOf(Playback.START_FROM_RESUME) }
+    var retryOption by remember { mutableStateOf<String?>(null) }
 
     // Bağlantı bir kez kurulur. Ekran kapanınca oynatma **durdurulur** (ürün kararı:
     // oynatıcıdan çıkınca arka planda ses çalmaz), sonra bağlantı bırakılır.
@@ -230,7 +239,8 @@ internal fun EytbPlayerScreen(
     // geçirir; atlanan öğe [PlaybackRuntime.lastSkip] + dinleyicilerle buraya düşer.
     LaunchedEffect(controller, videoId, attempt) {
         val ready = controller ?: return@LaunchedEffect
-        if (queue != null) {
+        val option = retryOption
+        if (queue != null && option == null) {
             Playback.prepareQueue(
                 controller = ready,
                 ids = queue.ids,
@@ -241,7 +251,9 @@ internal fun EytbPlayerScreen(
             Playback.prepare(
                 controller = ready,
                 videoId = videoId,
-                startPositionMs = Playback.START_FROM_RESUME,
+                // "Tekrar dene" videoyu başa almaz: konum o anki yerden geri gider.
+                startPositionMs = retryFromMs,
+                option = option,
                 onOutcome = { outcome = it },
             )
         }
@@ -308,6 +320,35 @@ internal fun EytbPlayerScreen(
         PlaybackRuntime.addLiveEndedListener(listener)
         onDispose { PlaybackRuntime.removeLiveEndedListener(listener) }
     }
+
+    /**
+     * **Oynatma arızası** (ticket 40) — servis yayınlar, ekran gösterir.
+     *
+     * İki yol var çünkü arıza her an gelebilir: `consumePlayerFailure` ekran **açılmadan**
+     * önce olanı yakalar (kuyruk sıradaki öğeye geçerken), dinleyici ekran açıkken olanı.
+     * Yalnız **bu videoya** ait arıza gösterilir: kuyrukta başka bir öğeye geçildiyse eski
+     * videonun cümlesi yenisinin üstüne düşmemeli (`LiveEnded` ile aynı kural).
+     */
+    var playerFailure by remember {
+        mutableStateOf(
+            PlaybackRuntime.consumePlayerFailure()?.takeIf { it.videoId == videoId }?.failure,
+        )
+    }
+    DisposableEffect(Unit) {
+        val listener: (PlaybackRuntime.PlayerFailureNotice?) -> Unit = { notice ->
+            // `null` = "arıza bitti": başarılı bir hazırlama ya da durdurma kartı kaldırır.
+            playerFailure = if (notice == null) {
+                null
+            } else if (notice.videoId == videoId || notice.videoId == currentMediaId()) {
+                notice.failure
+            } else {
+                playerFailure
+            }
+        }
+        PlaybackRuntime.addPlayerFailureListener(listener)
+        onDispose { PlaybackRuntime.removePlayerFailureListener(listener) }
+    }
+
     var isLooping by remember { mutableStateOf(false) }
     // Sessiz kısımları atla — oturum boyunca korunur, cihaz tercihine yazılır.
     var skipSilence by remember { mutableStateOf(container.store.skipSilence()) }
@@ -1091,22 +1132,45 @@ internal fun EytbPlayerScreen(
             }
         }
 
-        // Sonuç katmanı: iki durum, iki ayrı metin ama **tek** düğme. Ham hata metni ekranda yok.
+        // ------------------------------------------------------------------ sonuç katmanı
+        //
+        // **İki ayrı kart, iki ayrı dil** (ticket 40):
+        //  - Ret kartı: kapı "bu içerik izinli değil" dedi. Tek düğme: "Tamam".
+        //  - Hata kartı ([PlayerFailureCard]): oynatma **başarısız oldu**. Türkçe tek cümle
+        //    + çalışan tek düğme.
+        // Karışırlarsa ebeveyn kapının çalıştığını sanır, çocuk "yasak" sanır. Bu yüzden
+        // ayrı bileşen, ayrı başlık, ayrı etiket: `PlayerFailures.LABEL` yalnız bu kartta var.
         val current = outcome
         val refusal = (current as? PlaybackOutcome.Refused)?.reason
-        val message =
-            connectionError ?: when (current) {
-                is PlaybackOutcome.Refused -> refusalText(current.reason, container.window())
-                is PlaybackOutcome.Unavailable -> "Video şu an oynatılamıyor — tekrar dene"
-                PlaybackOutcome.NetworkUnavailable -> "İnternet yok — bağlantı gelince tekrar dene"
-                is PlaybackOutcome.Prepared -> null
-                null -> null
-            }
+        // Çevrimdışı ipucunun tek girdisi: indirilmiş video var mı? (bir kez okunur)
+        val hasDownloads = remember {
+            runCatching {
+                container.downloadCount(container.store.activeProfileId()) > 0
+            }.getOrDefault(false)
+        }
+        // "Bir alt kalite" adayı menüden okunuyor: liste hazırlamada üretildi, ikinci bir
+        // extraction yapılmıyor ve adres taşımıyor (yalnız seçenek kimliği).
+        val failureQuality = PlaybackRuntime.qualityOf(currentMediaId())
+        val lowerQuality = remember(failureQuality) {
+            PlayerFailures.nextLowerOption(
+                options = failureQuality?.options.orEmpty(),
+                selectedOption = failureQuality?.selectedOption,
+            )
+        }
+        // Arıza üç kaynaktan gelir: oynatıcı (servis yayınlar), oturum bağlantısı, hazırlama
+        // sonucu. Üçü de **aynı** karta düşer; ham metin ekranda görünmez.
+        val failure = playerFailure
+            ?: connectionError?.let { PlayerFailures.connectionFailed(it) }
+            ?: PlayerFailures.ofOutcome(current, lowerOption = lowerQuality, hasDownloads = hasDownloads)
+
         if (current is PlaybackOutcome.Unavailable) {
             Log.w(TAG, "oynatılamıyor: ${current.detail}")
         }
+        if (connectionError != null) {
+            Log.w(TAG, "oturum bağlantısı kurulamadı: $connectionError")
+        }
 
-        if (message != null) {
+        if (refusal != null) {
             Box(
                 modifier = Modifier.fillMaxSize().background(Color(0xCC000000)).padding(24.dp),
                 contentAlignment = Alignment.Center,
@@ -1123,7 +1187,7 @@ internal fun EytbPlayerScreen(
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
                         Text(
-                            text = message,
+                            text = refusalText(refusal, container.window()),
                             textAlign = TextAlign.Center,
                             style = MaterialTheme.typography.bodyLarge,
                         )
@@ -1135,9 +1199,91 @@ internal fun EytbPlayerScreen(
                                 connectionError = null
                                 attempt++
                             },
-                        ) { Text(if (refusal != null) "Tamam" else "Tekrar dene") }
+                        ) { Text("Tamam") }
                     }
                 }
+            }
+        }
+
+        // Ret her zaman kazanır: kapı reddi varken hata kartı çizilmez.
+        if (refusal == null && failure != null) {
+            PlayerFailureCard(
+                failure = failure,
+                onPrimary = {
+                    // **Gerçek yeniden hazırlama**: oynatıcı yeniden KURULMAZ (aynı
+                    // `MediaController`, aynı oturum); servis `PrepareGeneration.begin()`
+                    // ile yeni nesil açar, bayat sonuç düşer.
+                    retryOption = (failure.action as? FailureAction.TryLowerQuality)?.option?.id
+                    retryFromMs =
+                        if (positionMs > 0L) positionMs else Playback.START_FROM_RESUME
+                    playerFailure = null
+                    outcome = null
+                    connectionError = null
+                    attempt++
+                },
+            )
+        }
+    }
+}
+
+/**
+ * **Oynatma hatası kartı** (ticket 40) — ret kartından **ayrı** bileşen.
+ *
+ * Ret kartıyla (`Screen.Gate` / `refusalText`) karışmaması gereken üç somut fark:
+ *
+ * | | Ret kartı | Bu kart |
+ * |---|---|---|
+ * | Söylediği | "Bu video izinli kanallarda yok" | "Bu cihaz bu videoyu oynatamıyor" |
+ * | Etiket | yok | "Oynatma sorunu" |
+ * | Yüzey | ortada yuvarlak `Surface` (0xF2) | kart yok, doğrudan koyu zemin |
+ * | Düğme | `OutlinedButton` "Tamam" | dolu `Button` "Tekrar dene" |
+ *
+ * Bileşen ayrı olmasının sebebi bir hata sınıfı değil: bu ekran **teknik arıza** anlatır,
+ * orada **politika** konuşur. İkisini tek bileşende birleştirmek, iki ayrı gerekçeyi aynı
+ * görsel dile mahkûm etmek olurdu (`PlayerFailure` KDoc'u).
+ *
+ * Renk uydurulmadı: oynatıcının mevcut scrim/metin renkleri (`PlayerScrimContent`).
+ */
+@Composable
+private fun PlayerFailureCard(
+    failure: PlayerFailure,
+    onPrimary: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            // Oynatıcıyı kapatır (ret kartından daha koyu): arkada oynayan bir şey yok.
+            .background(Color(0xE6000000))
+            .padding(24.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Text(
+                text = PlayerFailures.LABEL,
+                style = MaterialTheme.typography.labelMedium,
+                color = PlayerScrimContent.copy(alpha = 0.7f),
+            )
+            Text(
+                text = failure.title,
+                textAlign = TextAlign.Center,
+                style = MaterialTheme.typography.titleMedium,
+                color = PlayerScrimContent,
+            )
+            failure.hint?.let { hint ->
+                Text(
+                    text = hint,
+                    textAlign = TextAlign.Center,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = PlayerScrimContent.copy(alpha = 0.8f),
+                )
+            }
+            Button(onClick = onPrimary, modifier = Modifier.padding(top = 6.dp)) {
+                Text(PlayerFailures.label(failure.action))
             }
         }
     }

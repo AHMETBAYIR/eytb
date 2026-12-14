@@ -260,6 +260,7 @@ class PlaybackService : MediaSessionService() {
         PlaybackRuntime.publishPlaying(isPlaying = false, channel = null)
         PlaybackRuntime.publishNowPlaying(null)
         PlaybackRuntime.publishPreparedQuality(null)
+        PlaybackRuntime.publishPlayerFailure(null)
 
         session?.release()
         session = null
@@ -451,6 +452,8 @@ class PlaybackService : MediaSessionService() {
         )
         // Yeni bir hazırlama = yeni bir umut: durdurma mandalı sıfırlanır.
         haltedFor = null
+        // Ve arıza kartı kalkar: düzelmiş oynatmanın üstünde "İnternet yok" kalmamalı.
+        PlaybackRuntime.publishPlayerFailure(null)
         PlaybackRuntime.publishPlaying(isPlayingNow, resolution.channelId)
         return true
     }
@@ -567,6 +570,10 @@ class PlaybackService : MediaSessionService() {
                     PlaybackOutcome.Unavailable("istek video kimliği taşımıyor"),
                 ),
             )
+        // Cihaz kanıtı (ticket 40): "Tekrar dene" gerçekten **yeniden hazırlıyor** mu?
+        // Kanıt bu satır: her hazırlama yeni bir nesil açar, art arda iki dokunuşta `nesil=`
+        // iki kez artar. Oynatıcı yeniden kurulmaz — yalnız kaynak yeniden çözülür.
+        Log.i(TAG, "hazırlama başladı video=$videoId nesil=$generation")
 
         // Kalite seçimi: kimlik, **yetki değil**; `streams()` içinde kapı yeniden karar verir.
         // `null` = kaynağın kendi seçimi (menü hiç açılmadı) — davranış eskisiyle aynı.
@@ -821,6 +828,8 @@ class PlaybackService : MediaSessionService() {
         advancing = false
         // Kalite listesi oynatmayla yaşar: duran oynatmanın menüsü olmaz.
         PlaybackRuntime.publishPreparedQuality(null)
+        // Arıza kartı da oynatmayla yaşar: çıkıştan sonra açılan ekranda eski hata görünmesin.
+        PlaybackRuntime.publishPlayerFailure(null)
         // 4. Bildirim foreground servisin malı: `STATE_NONE` ile oturum susar ama bildirim
         //    `stopForeground` olmadan kalır (cihazda ölçüldü, 2026-12-13).
         stopForeground(STOP_FOREGROUND_REMOVE)
@@ -962,7 +971,36 @@ class PlaybackService : MediaSessionService() {
                 httpStatusOf(error),
                 error.errorCodeName,
             )
-            Log.e(TAG, "oynatma hatası → $outcome (${error.errorCodeName})", error)
+
+            // **Sessiz hata yok** (ticket 40): kart için Türkçe metin + (kodek arızasında)
+            // denenecek bir alt basamak. Kalite listesi hazırlamada üretildi, burada
+            // yalnız okunuyor — ikinci bir extraction yok.
+            val quality = PlaybackRuntime.qualityOf(currentVideoId)
+            val failure = PlayerFailures.of(
+                errorCode = error.errorCode,
+                httpStatus = httpStatusOf(error),
+                errorCodeName = error.errorCodeName,
+                lowerOption = PlayerFailures.nextLowerOption(
+                    options = quality?.options.orEmpty(),
+                    selectedOption = quality?.selectedOption,
+                ),
+            )
+            // Log satırı cihaz kanıtının dayanağı: tür Türkçe metne değil, buraya yazılır.
+            Log.e(
+                TAG,
+                "OYNAMA HATASI: tur=${failure.kind} video=$currentVideoId " +
+                    "nesil=${prepareGeneration.current()} | $outcome (${error.errorCodeName})",
+                error,
+            )
+            PlaybackRuntime.publishPlayerFailure(
+                PlaybackRuntime.PlayerFailureNotice(
+                    videoId = currentVideoId.orEmpty(),
+                    failure = failure,
+                ),
+            )
+            // **Otomatik yeniden deneme YOK**: her deneme kullanıcı dokunuşuyla olur.
+            // Arka planda süren bir döngü günlük bütçeyi boşa yakardı (ticket 40 kuralı).
+            pausePlayer()
         }
     }
 
