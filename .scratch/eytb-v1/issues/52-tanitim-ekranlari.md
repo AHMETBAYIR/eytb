@@ -2,7 +2,7 @@
 
 **What to build:** `docs/research/onboarding-first-run.md` §3 ekranları.
 
-**Status:** ready-for-agent · **Blocked by:** 51
+**Status:** done
 
 ## Ekranlar
 

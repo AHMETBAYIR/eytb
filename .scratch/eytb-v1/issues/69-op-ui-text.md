@@ -1,6 +1,6 @@
 # 69: `op ui --text` — eylemli olmayan metin düğümleri de
 
-**Status:** ready-for-agent · küçük
+**Status:** done
 
 ## Neden (cihazda ölçüldü)
 

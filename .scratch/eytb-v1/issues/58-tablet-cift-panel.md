@@ -1,6 +1,6 @@
 # 58: Tablet — çift panel + okuma ölçüsü
 
-**Status:** ready-for-agent · **Blocked by:** 54
+**Status:** done
 
 ## Ne
 

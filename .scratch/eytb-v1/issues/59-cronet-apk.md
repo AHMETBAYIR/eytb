@@ -1,6 +1,6 @@
 # 59: `:net`/Cronet gerçekten APK'da mı? (ölçüm)
 
-**Status:** ready-for-agent · ölçüm işi, küçük
+**Status:** done
 
 ## Neden
 

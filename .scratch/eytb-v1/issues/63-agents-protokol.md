@@ -1,6 +1,6 @@
 # 63: Ajan cihaz-testi protokolü `AGENTS.md`'ye
 
-**Status:** ready-for-agent · doküman işi (kod yok)
+**Status:** done
 
 ## Ne (agent-ui-testing.md §5, beş kural)
 

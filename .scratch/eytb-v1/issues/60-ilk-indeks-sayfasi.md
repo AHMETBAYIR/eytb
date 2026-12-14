@@ -1,6 +1,6 @@
 # 60: İlk indeks sayfası 4,6 s — bileşenlerine ayır
 
-**Status:** ready-for-agent · ölçüm + küçük düzeltme
+**Status:** done
 
 ## Ölçülen
 

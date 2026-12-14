@@ -2,7 +2,7 @@
 
 **What to build:** Ebeveyn → **Tanıtımı yeniden gör**.
 
-**Status:** ready-for-agent · **Blocked by:** 52
+**Status:** done
 
 ## Neden
 

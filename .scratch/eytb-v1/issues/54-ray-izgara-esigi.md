@@ -1,6 +1,6 @@
 # 54: 600 dp'de ray açılıp ızgarayı **tek sütuna** düşürüyor
 
-**Status:** ready-for-agent · **KRİTİK değil ama ölçülmüş hata** (ticket 38'in soktuğu)
+**Status:** done
 
 ## Ölçülen (adaptive-tv.md §2.2)
 

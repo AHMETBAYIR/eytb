@@ -1,6 +1,6 @@
 # 64: `AppContainer.kt`'yi holder sınıflara böl (hub dosyayı fiziksel olarak kaldır)
 
-**Status:** ready-for-agent · **kod** · tek ajan, seri, davranış değişikliği yok
+**Status:** done
 **Ölçüm:** `docs/research/agent-concurrency.md` §C
 
 ## Neden

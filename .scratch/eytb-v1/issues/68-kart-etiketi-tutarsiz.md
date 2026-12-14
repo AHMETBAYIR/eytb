@@ -1,6 +1,6 @@
 # 68: Kart künyesi tutarsız — bazı kartlarda tarih/süre var, bazılarında yok
 
-**Status:** ready-for-agent · erişilebilirlik/okunabilirlik
+**Status:** done
 
 ## Cihazda görülen (`op ui`, kanal sayfası)
 

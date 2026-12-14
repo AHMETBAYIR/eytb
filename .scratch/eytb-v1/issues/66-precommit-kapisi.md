@@ -1,6 +1,6 @@
 # 66: Pre-commit kapısı — kırmızı ağaç commit edilemesin
 
-**Status:** ready-for-agent · **süreç** (uygulama kodu değişmez)
+**Status:** done
 **Ölçüm:** `docs/research/agent-concurrency.md` §D.2, §D.4
 
 ## Neden

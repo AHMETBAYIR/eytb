@@ -1,6 +1,6 @@
 # 70: Debug köprüsü **her uygulamaya açık** — gönderen uid'i doğrula
 
-**Status:** ready-for-agent · güvenlik (debug derlemesi) · küçük
+**Status:** done
 
 ## Ölçülen
 

@@ -2,7 +2,7 @@
 
 **What to build:** Tanıtımın **durumu**, arayüzden önce. `docs/research/onboarding-first-run.md` §4.
 
-**Status:** ready-for-agent · **Blocked by:** yok
+**Status:** done
 
 ## Neden ayrı ticket
 

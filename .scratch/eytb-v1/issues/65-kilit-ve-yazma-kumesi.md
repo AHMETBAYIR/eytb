@@ -1,6 +1,6 @@
 # 65: Paralel ajan protokolü — kilit + yazma kümesi beyanı
 
-**Status:** ready-for-agent · **süreç** (uygulama kodu değişmez)
+**Status:** done
 **Ölçüm:** `docs/research/agent-concurrency.md` §B, §D.1, §D.3
 
 ## Neden

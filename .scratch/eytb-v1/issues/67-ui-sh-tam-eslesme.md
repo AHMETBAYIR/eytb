@@ -1,6 +1,6 @@
 # 67: `ui.sh tap` alt dizgi eşleşmesi yanlış düğümü seçiyor
 
-**Status:** ready-for-agent · küçük, cihazda yakalandı
+**Status:** done
 
 ## Cihazda ölçülen (2026-12-14, kilit açıkken)
 
