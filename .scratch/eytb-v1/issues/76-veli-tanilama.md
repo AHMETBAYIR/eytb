@@ -1,6 +1,6 @@
 # 76: Veli ekranı "Tanılama" bölümü
 
-**Status:** ready-for-agent · **Blocked by:** 74 · Kaynak: `§8.4`
+**Status:** done
 
 ## Ne
 

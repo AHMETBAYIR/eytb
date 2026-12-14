@@ -1,6 +1,6 @@
 # 73: `:crash` modülü — kapalı alan listesi + redaktör (JVM)
 
-**Status:** ready-for-agent · **Blocked by:** yok · Kaynak: `docs/research/crash-reporting-privacy.md` §8.1
+**Status:** done
 
 ## Neden ayrı modül
 

@@ -1,6 +1,6 @@
 # 75: `ApplicationExitInfo` köprüsü (API 30+)
 
-**Status:** ready-for-agent · **Blocked by:** 73 · Kaynak: `§8.3`
+**Status:** done
 
 ## Neden
 

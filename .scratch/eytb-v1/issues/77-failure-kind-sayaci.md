@@ -1,6 +1,6 @@
 # 77: `FailureKind` yerel sayacı + **çelişen yorumun düzeltilmesi**
 
-**Status:** ready-for-agent · **Blocked by:** yok · Kaynak: `§6`
+**Status:** done
 
 ## Ne
 

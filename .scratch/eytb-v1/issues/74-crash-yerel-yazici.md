@@ -1,6 +1,6 @@
 # 74: Yerel yazıcı — parmak izi dedupe + boyut tavanı
 
-**Status:** ready-for-agent · **Blocked by:** 73 · Kaynak: `§8.2`
+**Status:** done
 
 ## Kural
 
