@@ -61,6 +61,16 @@ import dev.eytb.ui.flow.ui.components.shared.thumbnailGradientOverlay
 private val ShelfCardWidth: Dp = 350.dp
 
 /**
+ * Şerit başlığı — **tek kaynak** (`GLOSSARY.md`).
+ *
+ * Kavramın adı **yarıda kalan**'dır, UI etiketi **"Kaldığın yerden"**. "Tekrar izle" o
+ * kavramın *sözlükteki başlığı*, bitmiş bir videoyu yeniden izleme terimi — şerit başlığı
+ * olarak kullanılınca ekranda yanlış şeyi söylüyordu (cihazda görüldü 2026-12-14: şerit
+ * "Tekrar izle" yazıyordu). Başlığı buradan başka yerde yazmak bu kararı ikiye böler.
+ */
+internal const val CONTINUE_WATCHING_TITLE = "Kaldığın yerden"
+
+/**
  * Şerit kartı **kaydırdığı** genişlikten türetilir, sabitlenmez: telefonda bir kart + bir
  * sonrakinin ucu görünür, tablette aynı biçimde üç kart. Flow'un `feedStripCardWidth`'i;
  * `compactWidth` dalı çıkarıldı (eytb'de sabit genişlik isteyen bir şerit yok).
@@ -77,7 +87,8 @@ private val StripCardMinWidth = 260.dp
 private val StripCardMaxWidth = 380.dp
 
 /**
- * **"Tekrar izle"** — otomatik oynatmanın **yerine** geçen şerit (ticket 12).
+ * **"Kaldığın yerden"** (kavram: **yarıda kalan**) — otomatik oynatmanın **yerine** geçen şerit
+ * (ticket 12). Başlık [CONTINUE_WATCHING_TITLE]'dan gelir.
  *
  * Neden autoplay değil: "sıradaki video" üretmek, izin verilmeyen bir videoya giden en kolay
  * yol olurdu. Bu şerit yalnız **geriye** bakar: çocuğun kendi bıraktığı yerler, allowlist
@@ -100,7 +111,7 @@ internal fun ContinueWatchingShelf(
 
     Column(modifier = modifier.fillMaxWidth().padding(vertical = 4.dp)) {
         Text(
-            text = "Tekrar izle",
+            text = CONTINUE_WATCHING_TITLE,
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.Bold,
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),

@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.WindowInsets
@@ -15,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
@@ -42,6 +44,8 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -387,6 +391,36 @@ private fun DrawScope.drawLockGlyph(tint: Color) {
  * böylece tek tek ekranlar inset ekleyip çift boşluk üretmiyor. Ray kendi inset'ini
  * uygulamıyor (`WindowInsets(0)`), yoksa çift padler.
  */
+/*
+ * ## Geri tuşu: tek politika
+ *
+ * Cihazda görülen hata (2026-12-14): feed başlığından **arama** açıldı, klavye açıkken üst
+ * üste iki geri basıldı → uygulama arka plana düştü (Termux öne geldi). Sebep tek bir
+ * basışın **iki iş** yapması: IME'yi kapatan basış aynı anda sayfadan da çıkarınca ikinci
+ * basış **sekme köküne** düşüyor, orada dinleyici yok ve sistem etkinliği bitiriyor.
+ *
+ * Ayrım artık klavyenin görünürlüğünde ve tek yerde: [backDecision].
+ */
+
+/** Geri basışında ne yapılacağı — dört değil **iki** iş var; "çıkış" dinleyici yokken olur. */
+internal enum class BackDecision {
+    /** Klavye açık: yalnız IME kapanır, durak **değişmez**. */
+    HideKeyboard,
+
+    /** Klavye kapalı: iç sayfadan çıkılır; sekme kökünde dinleyici yok = uygulamadan çıkış. */
+    Leave,
+}
+
+/**
+ * Tek geri politikası: **klavye açıksa önce klavye kapanır**, sayfa yerinde kalır.
+ *
+ * Neden uygulama kararı: IME'nin geri tuşunu yutmasına güvenilmiyor — cihaz ölçümünde hızlı
+ * iki basışta basışın biri hem IME'yi kapatıp hem sayfadan çıkardı (yukarıdaki not).
+ */
+internal fun backDecision(imeVisible: Boolean): BackDecision =
+    if (imeVisible) BackDecision.HideKeyboard else BackDecision.Leave
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun EytbScreenScaffold(
     title: String,
@@ -399,7 +433,19 @@ internal fun EytbScreenScaffold(
     if (onBack != null) {
         // Sistem geri tuşu ve geri jesti de aynı yoldan çıksın: yoksa bir sekmenin **iç**
         // sayfası açıkken geri basmak etkinliği kapatır (uygulamadan çıkar).
-        BackHandler(onBack = onBack)
+        val imeVisible = WindowInsets.isImeVisible
+        val focusManager = LocalFocusManager.current
+        val keyboard = LocalSoftwareKeyboardController.current
+        BackHandler {
+            when (backDecision(imeVisible)) {
+                // Odağı da bırak: yoksa klavye bir sonraki dokunuşta kendiliğinden geri gelir.
+                BackDecision.HideKeyboard -> {
+                    focusManager.clearFocus(force = true)
+                    keyboard?.hide()
+                }
+                BackDecision.Leave -> onBack()
+            }
+        }
     }
     BoxWithConstraints(
         modifier =

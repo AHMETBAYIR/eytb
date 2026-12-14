@@ -194,6 +194,37 @@ private val Screen.isChild: Boolean
             this is Screen.Search ||
             this is Screen.Downloads
 
+/**
+ * **Geri hedefi — tek tablo.** Bir durağın geri tuşuyla döneceği yer.
+ *
+ * `null` = "daha geri gidilecek yer yok" — sekme kökü. Orada `EytbScreenScaffold` geri
+ * dinleyicisi **kurmaz**, yani geri basışını sistem etkinliği bitirir (uygulamadan çıkış;
+ * değişmedi).
+ *
+ * Tablo tek yerde: hedefi her ekranın içinde ayrı yazmak geri tuşunun ne yapacağını altı
+ * yere dağıtıyordu. Arama (ticket 26) bu yüzden cihazda yanlış yere düşüyordu (2026-12-14)
+ * ve tek bir test artık hepsini okuyor.
+ */
+internal fun backTarget(screen: Screen): Screen? =
+    when (screen) {
+        // **Arama** sekme değil, `İzle` başlığından açılıyor: geri feed'e döner.
+        Screen.Search -> Screen.Tab(EytbTab.Watch)
+        Screen.Downloads -> Screen.Tab(EytbTab.Watch)
+        Screen.Profiles -> Screen.Tab(EytbTab.Watch)
+        is Screen.Player -> screen.back
+        is Screen.PlaylistDetail -> Screen.Tab(EytbTab.Lists)
+        is Screen.ChannelVideos -> Screen.Tab(EytbTab.Channels)
+        // Kanal sayfası, **listeler sekmesi** açık: kullanıcı yukarı değil yana çıkar.
+        is Screen.ChannelPlaylist ->
+            Screen.ChannelVideos(
+                channelId = screen.channelId,
+                channelName = screen.channelName,
+                tab = ChannelScreenTab.Playlists,
+            )
+        // Sekme kökü ve kapı: geri gidilecek iç sayfa yok.
+        else -> null
+    }
+
 @Composable
 fun EytbRoot(container: AppContainer, onPinScreenVisible: (Boolean) -> Unit) {
     // Sürümü oku: PIN kurulumu da ayar yazımı da buradan görünür.
@@ -397,7 +428,7 @@ private fun ChildFlow(
             channelId = dev.eytb.policy.ChannelId(current.channelId),
             channelName = current.channelName,
             initialTab = current.tab,
-            onBack = { setScreen(Screen.Tab(EytbTab.Channels)) },
+            onBack = { backTarget(current)?.let(setScreen) },
             onSelectTab = selectTab,
             onOpenVideo = { video -> openPlayer(video, current) },
             // Liste **yeni bir oynatma yolu değil**: detay ekranı öğeleri yine kapıdan
@@ -422,15 +453,7 @@ private fun ChildFlow(
             channelName = current.channelName,
             expectedCount = current.expectedCount,
             // Geri: kanal sayfası, **listeler sekmesi** açık (kullanıcı yukarı değil yana çıkar).
-            onBack = {
-                setScreen(
-                    Screen.ChannelVideos(
-                        channelId = current.channelId,
-                        channelName = current.channelName,
-                        tab = ChannelScreenTab.Playlists,
-                    ),
-                )
-            },
+            onBack = { backTarget(current)?.let(setScreen) },
             onSelectTab = selectTab,
             onPlayQueue = { ids, startIndex, title ->
                 // Kuyruk yalnız **kimlik** taşır; her öğe oynatılırken kapıdan yeniden geçer
@@ -452,14 +475,14 @@ private fun ChildFlow(
             videoId = current.videoId,
             title = current.title,
             queue = current.queue,
-            onBack = { setScreen(current.back) },
+            onBack = { backTarget(current)?.let(setScreen) },
         )
 
         is Screen.PlaylistDetail -> PlaylistDetailRoute(
             container = container,
             playlistId = current.playlistId,
             fallbackTitle = current.title,
-            onBack = { setScreen(Screen.Tab(EytbTab.Lists)) },
+            onBack = { backTarget(current)?.let(setScreen) },
             onSelectTab = selectTab,
             onPlayQueue = { ids, startIndex, title ->
                 // Kuyruk **yalnız kimlik** taşır; oynatma yolu değişmiyor: aynı
@@ -481,7 +504,7 @@ private fun ChildFlow(
         // `Screen.Player` → kapı. Arama sonucu izin **değildir** (ADR-0001).
         Screen.Search -> EytbSearchScreen(
             container = container,
-            onBack = { setScreen(Screen.Tab(EytbTab.Watch)) },
+            onBack = { backTarget(current)?.let(setScreen) },
             onOpenVideo = { video ->
                 setScreen(Screen.Player(video.videoId.value, video.title, back = Screen.Search))
             },
@@ -495,7 +518,7 @@ private fun ChildFlow(
             onOpen = { videoId, title ->
                 setScreen(Screen.Player(videoId, title, back = Screen.Downloads))
             },
-            onBack = { setScreen(Screen.Tab(EytbTab.Watch)) },
+            onBack = { backTarget(current)?.let(setScreen) },
             onSelectTab = selectTab,
         )
 
@@ -532,7 +555,7 @@ private fun ChildFlow(
             title = "Profil",
             tab = EytbTab.Watch,
             onSelect = selectTab,
-            onBack = { setScreen(Screen.Tab(EytbTab.Watch)) },
+            onBack = { backTarget(current)?.let(setScreen) },
         ) {
             // Seçim sayfasında gösterge yok: göstergenin işi buraya getirmek, burada
             // tekrar etmesi gürültü olurdu.
@@ -1110,7 +1133,7 @@ private fun FeedVideoCard(
 /**
  * Feed'in bölüm başlığı: "Yeni videolar" / "Önceki videolar".
  *
- * Ölçü `ContinueWatchingShelf`'in "Tekrar izle" başlığıyla aynı (`titleMedium` bold,
+ * Ölçü `ContinueWatchingShelf`'in "Kaldığın yerden" başlığıyla aynı (`titleMedium` bold,
  * 12 dp yan boşluk): iki başlık aynı ekranda duruyor, farklı ağırlıkta olmaları bir hata
  * gibi okunurdu. Kart dokunma hedefleri büyütülmüyor (ürün kararı: normal yoğunluk).
  */
