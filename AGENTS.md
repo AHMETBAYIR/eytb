@@ -88,6 +88,9 @@ adb install -r -t app/build/outputs/apk/debug/app-debug.apk
   ardından "ağ bozuk" diye yanlış teşhis kondu).
 - Çevrimdışı davranışı test etmek için **uygulama içi bayrak** kullanılır:
   `op offline on|off` — `HttpFetcher` hata döndürür, radyo dokunulmaz.
+- **Ekran boyutu/yoğunluğu (`wm size`/`wm density`) istisnadır** — tablet/TV düzenini
+  telefonda denemek için ürün sahibi izin verdi. Kural: **önce mevcut değeri yaz**, iş bitince
+  `wm size reset` / `wm density reset`, ve commit'te önce/sonra değerleri görünsün.
 - Genel kural: cihazın **sistem ayarları** değiştirilmez (parlaklık, döndürme kilidi, ağ,
   pil). Yalnız uygulamanın kendi durumuyla oynanır. Döndürme testi için `user_rotation`
   istisnadır — sonunda **eski değere geri alınır**.
