@@ -246,6 +246,33 @@ internal val Screen.isChild: Boolean
             this is Screen.Intro
 
 /**
+ * **Ebeveyn oturumunun açık kalabildiği rotalar** — yalnız ikisi: ebeveyn ekranı ve
+ * ondan açılan tanıtım (ticket 53: geri dönüş PIN sormaz). Başka her rotaya geçiş oturumu
+ * kilitler (`EytbRoot`'taki tek efekt).
+ *
+ * Neden kapalı liste: açık oturum ön plan süresini **saydırmıyor**
+ * (`AppContainer.countsAsChildForeground`) ve `Ebeveyn` sekmesini PIN'siz bırakır.
+ * Ebeveyn ekranındaki sekme başlığından `İzle`'ye basan bir veli kilitlemeyi atlayınca
+ * çocuk bütçesiz izliyordu (kod denetimi bulgusu). `when` tam liste: yeni bir rota
+ * sınıflandırılmadan derlenmez.
+ */
+internal val Screen.isParentRoute: Boolean
+    get() =
+        when (this) {
+            is Screen.Parent, is Screen.Intro -> true
+            is Screen.Tab,
+            is Screen.ChannelVideos,
+            is Screen.ChannelPlaylist,
+            is Screen.Player,
+            is Screen.PlaylistDetail,
+            is Screen.Profiles,
+            is Screen.Search,
+            is Screen.Downloads,
+            is Screen.Gate,
+            -> false
+        }
+
+/**
  * **Geri hedefi — tek tablo.** Bir durağın geri tuşuyla döneceği yer.
  *
  * `null` = "daha geri gidilecek yer yok" — sekme kökü. Orada `EytbScreenScaffold` geri
@@ -360,7 +387,12 @@ fun EytbRoot(container: AppContainer, onPinScreenVisible: (Boolean) -> Unit) {
                 FirstRunScreen(container, onDone = { screen = AfterSetupScreen })
             }
         PinState.Broken -> FailClosedScreen(container)
-        is PinState.Ready -> if (!profileChosen && profiles.size > 1) {
+        // Seçici ebeveyn rotasında **açılmaz**. Profil ekleyip silmek `profiles.size`'ı
+        // değiştiriyor; `rememberSaveable(profiles.size)` bu nedenle seçimi sıfırlıyor ve
+        // seçici, veliyi ekranının ortasında yarım kalan düzenlemelerinden koparıp açık
+        // oturumun üstüne biniyordu (kod denetimi bulgusu). Yeni profil, veli bir çocuk
+        // rotasına geçtiğinde sorulur.
+        is PinState.Ready -> if (!profileChosen && profiles.size > 1 && !screen.isParentRoute) {
             ProfilePickerScreen(
                 profiles = profiles,
                 active = container.activeProfile().id,
@@ -402,12 +434,20 @@ private fun ChildFlow(
 ) {
     val session = container.session
     val unlocked = session.unlocked
+    val parentRoute = screen.isParentRoute
 
-    // Yeniden kilitlenme (arka plandan dönüş ya da "Kilitle") ebeveyn ekranını kapatır.
-    // Doğrudan çocuk moduna düşmek yerine kapı gösteriliyor: çocuk, ebeveynin yarım
+    // **Oturum tek yerden kilitlenir.** Ebeveyne ait olmayan her rotada oturum açık
+    // kalamaz: ebeveyn ekranındaki sekme başlığından bir sekmeye basmak, kapıya gitmek —
+    // hepsi buradan geçer. Açık kalan oturum ön plan süresini saydırmaz
+    // (`countsAsChildForeground`) ve `Ebeveyn` sekmesini PIN'siz bırakırdı. Efekt bir kare
+    // sonra oturur; bütçe tik'i saniyelik olduğundan en çok bir tik sayılmaz.
+    //
+    // Tersi: yeniden kilitlenme (arka plandan dönüş ya da "Kilitle") ebeveyn ekranını
+    // kapatır. Doğrudan çocuk moduna düşmek yerine kapı gösteriliyor: çocuk, ebeveynin yarım
     // bıraktığı ekranın üstüne düşmesin.
-    LaunchedEffect(unlocked) {
-        if (!unlocked && (screen is Screen.Parent || screen is Screen.Intro)) setScreen(Screen.Gate)
+    LaunchedEffect(unlocked, parentRoute) {
+        if (unlocked && !parentRoute) session.lock()
+        if (!unlocked && parentRoute) setScreen(Screen.Gate)
     }
 
     // **Uygulama kilidi**: bütçe bittiğinde ya da pencere kapandığında durdurulan şey
