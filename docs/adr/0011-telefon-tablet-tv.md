@@ -42,3 +42,20 @@ SmartTube | GPL-3.0 | **kod kopyalanmaz** (Java + Leanback/View); yalnız desen 
 - TV'de oynatıcının **dokunma/sürükleme katmanı eklenmez** (anlamsız, odağı çalar).
 - Ebeveyn ekranı TV'de **metin klavyesi açmaz**: bütçe stepper, pencere seçici, kanal için içe
   aktarma. Kumandayla girilemeyen bir ayar, kilitli bir kapıdır.
+
+## Doğrulama durumu (2026-12-14) — TV **şu an denenemiyor**
+
+Ürün sahibi kararı: *"şu anlık TV testi yok."* Ölçülen durum:
+
+```
+bağlı cihaz : tek fiziksel telefon (PJZ110/BKQ — Android 16, arm64)
+TV imajı    : yok (SDK'da yalnız android-googletv-license dosyası)
+emulator    : yok (binary yok, AVD yok)
+ABI         : arm64-v8a + armeabi-v7a  → x86/x86_64 TV imajı bu APK'yı ÇALIŞTIRAMAZ
+```
+
+**Sonuç:** TV kodu yazılabilir ve incelenebilir; ama **"TV'de çalışıyor" iddiası**, gerçek bir
+TV/box cihazında denenene kadar **hiçbir yerde yazılmaz** (README, release notes, ticket
+kapanışı). Bu, projenin genel kuralının doğrudan uygulamasıdır: kanıt yoksa "tamam" denmez.
+
+TV maddeleri bu yüzden **v1 çubuğuna blok değil**, ayrı bir kilometre taşıdır.
