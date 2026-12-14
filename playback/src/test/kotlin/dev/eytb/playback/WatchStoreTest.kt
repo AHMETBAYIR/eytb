@@ -308,4 +308,38 @@ class WatchStoreTest {
         assertEquals(1_000L, store.row(video)?.updatedAtMs, "geri alma zamanı tazelemez")
         assertEquals(1_000L, journal.stored[profilA to video]?.updatedAtMs)
     }
+
+    /**
+     * **Eski satır yeniyi ezmez** (denetim `library.md` #4 — veri kaybı).
+     *
+     * Senaryo ürünün kendi akışı: çocuk satırı siler, geri al şeridi ekranda beklerken
+     * videoyu yeniden açar (konum ilerler), sonra "Geri al"a basar. Koşulsuz yazmak o
+     * arada üretilen ilerlemeyi silerdi. Kural Flow'un `OnConflictStrategy.IGNORE`'u
+     * (`WatchHistoryDao.kt:16-21`): çakışmada **mevcut** satır kalır.
+     */
+    @Test
+    fun `eski gecmis satiri yeniyi ezmez`() {
+        val journal = FakeJournal()
+        val store = store(journal)
+        store.recordAt(10_000L)
+        val silinen = store.row(video)!!
+
+        store.delete(video)
+        simdi = 5_000L
+        store.recordAt(45_000L) // geri al beklerken izlendi: daha yeni damga
+        val yeni = store.row(video)!!
+
+        simdi = 9_000L
+        store.restore(silinen)
+
+        assertEquals(45_000L, store.row(video)?.positionMs, "bellek: yeni satır kalır")
+        assertEquals(yeni.updatedAtMs, store.row(video)?.updatedAtMs, "damga geri gitmez")
+        assertEquals(45_000L, journal.stored[profilA to video]?.positionMs, "disk de ezilmez")
+        assertEquals(2, journal.writes, "ezilen geri alma diske hiç yazılmaz")
+
+        // Arada izleme yoksa geri alma **çalışır**: kural "hiç yazma" değil, "yeniyi koru".
+        store.delete(video)
+        store.restore(silinen)
+        assertEquals(10_000L, store.row(video)?.positionMs)
+    }
 }

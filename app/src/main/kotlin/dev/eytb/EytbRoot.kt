@@ -29,12 +29,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -45,8 +46,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import dev.eytb.gate.VideoSummary
-import dev.eytb.gate.feedSections
-import dev.eytb.gate.feedSections
 import dev.eytb.gate.uploadedAtText
 import dev.eytb.playback.ContinueWatchingRule
 import dev.eytb.playback.PlaybackRuntime
@@ -206,6 +205,13 @@ fun EytbRoot(container: AppContainer, onPinScreenVisible: (Boolean) -> Unit) {
 
     var screen: Screen by remember { mutableStateOf<Screen>(Screen.Tab(EytbTab.Watch)) }
 
+    // **Akış oturumu** (denetim `feed-cards.md` #2): `Screen.Player` açılınca `ChildFeed`
+    // kompozisyondan çıkıyor; veri ve kaydırma çıpası burada, yani **ekran geçişinin
+    // üstünde** duruyor. Dönüşte liste yeniden çekilmiyor, başa da sarmıyor.
+    // Anahtar **profil**: profil değişince geçmiş ve allowlist başka, oturum da yeni.
+    val feedProfile = container.activeProfile().id
+    val feed = remember(feedProfile) { FeedSession(lastVisit = container.lastFeedVisit()) }
+
     // Açılış seçimi **süreç başına bir kez** ve yalnız birden fazla profil varsa.
     // `rememberSaveable`: döndürmede seçim ekranı geri gelmez; profil zaten diske yazıldı
     // (`active_profile`), burada tutulan şey yalnız "bu açılışta soruldu" bilgisi.
@@ -237,6 +243,7 @@ fun EytbRoot(container: AppContainer, onPinScreenVisible: (Boolean) -> Unit) {
         } else {
             ChildFlow(
                 container = container,
+                feed = feed,
                 screen = screen,
                 setScreen = { screen = it },
             )
@@ -247,6 +254,7 @@ fun EytbRoot(container: AppContainer, onPinScreenVisible: (Boolean) -> Unit) {
 @Composable
 private fun ChildFlow(
     container: AppContainer,
+    feed: FeedSession,
     screen: Screen,
     setScreen: (Screen) -> Unit,
 ) {
@@ -306,6 +314,7 @@ private fun ChildFlow(
         is Screen.Tab -> when (current.tab) {
             EytbTab.Watch -> ChildFeed(
                 container = container,
+                feed = feed,
                 onOpen = { video -> openPlayer(video, current) },
                 // Şeritten açılış da **aynı** oynatma durağına gider: depodan gelen alanlar
                 // (başlık) yolu değiştirmez, oynatma yine `Screen.Player` → kapı.
@@ -596,6 +605,7 @@ private class Loaded(
 @Composable
 private fun ChildFeed(
     container: AppContainer,
+    feed: FeedSession,
     onOpenSearch: () -> Unit,
     /** **İndirilenler** (ticket 27): İzle başlığındaki simge. */
     onOpenDownloads: () -> Unit,
@@ -615,16 +625,12 @@ private fun ChildFeed(
     // Şerit **hâlâ** ticket 12'nin `WatchRow` yolundan geliyor: sıralayıcı (kural 2) o
     // videoları ana sıradan çıkarır, ama şeridin kendisi ilerleme yüzdesini ve başlığı
     // satırdan çiziyor. İki yol, iki ayrı soru: "sırada ne var" ve "nerede kaldım".
-    var lanes by remember { mutableStateOf<dev.eytb.index.feed.FeedLanes?>(null) }
-    var error by remember { mutableStateOf<String?>(null) }
-    var denyReason by remember { mutableStateOf<DenyReason?>(null) }
-    var loading by remember { mutableStateOf(false) }
-    var refresh by remember { mutableIntStateOf(0) }
-    // Tarama satırları + indeksteki video sayısı: "kanallar hazırlanıyor" ile
-    // "gösterilecek video yok" ayrımı (ticket 29'un ayrımı, arama ekranıyla aynı).
-    var sweeps by remember { mutableStateOf<List<dev.eytb.index.room.ChannelSweep>>(emptyList()) }
-    var indexedVideos by remember { mutableIntStateOf(0) }
-    val watchShelf = remember(revision, refresh) { container.continueWatching() }
+    // **Akış durumu [feed]'te** (denetim `feed-cards.md` #2): `lanes`, `loading`, `error`,
+    // `denyReason`, tarama satırları ve "Yenile" sayacı ekran geçişinin **üstünde** yaşıyor.
+    // Burada `remember` olsalardı `Screen.Player` açılması hepsini siler, dönüşte liste hem
+    // baştan çekilir hem başa sarardı. Tarama satırları + indeks sayacı: "kanallar
+    // hazırlanıyor" ile "gösterilecek video yok" ayrımı (ticket 29, arama ekranıyla aynı).
+    val watchShelf = remember(revision, feed.refresh) { container.continueWatching() }
 
     // **İndeks taraması** (ticket 29 → 35): akışın kaynağı artık yerel indeks, yani
     // "son güncelleme" ve "tarıyor" bilgisi de oradan. `sweepRevision` bir Compose durumu
@@ -647,29 +653,29 @@ private fun ChildFeed(
         quickActionsFor = video
     }
 
-    // **Son ziyaret** damgası (ticket 13). Oturum başında **bir kez** okunur ve bu
-    // oturumun bölümlemesini belirler; yazılan yeni damga bir sonraki ziyaret içindir.
-    // `remember` anahtarsız: `revision` ile bağlansaydı ebeveynin her ayar değişikliği
-    // "yeni videolar" bölümünü yeniden doğururdu.
-    val lastVisit = remember { container.lastFeedVisit() }
+    // **Son ziyaret** damgası artık [FeedSession]'da: bölümleme oturum boyunca sabit, ama
+    // damga artık **ekran geçişinde de** kaybolmuyor (oynatıcıya gidip dönmek "yeni
+    // videolar" bölümünü yeniden doğurmuyor).
 
-    // "Son güncelleme: 12 dk önce" yaşlanmalı: şerit 30 sn'de bir yeniden çiziliyor.
-    // Saat **güvenilir** saatten (`container.now()`), cihaz saatinden değil — kanal
-    // satırındaki yaş ile aynı çıpa (`ChannelsTab.rememberNow`).
-    var now by remember { mutableStateOf(container.now()) }
-    LaunchedEffect(Unit) {
-        while (true) {
-            delay(30_000L)
-            now = container.now()
-        }
-    }
-
+    // **Kaydırma çıpası** ([FeedScroll]) kompozisyonun dışında yaşıyor: ızgara ondan
+    // kuruluyor, dönüşte liste baştan başlamıyor (denetim `feed-cards.md` #2).
+    //
     // **Tek** kaydırma durumu (ticket 34): dikeyde liste, yatayda ızgara ama ikisi de aynı
-    // `LazyVerticalGrid`. `LazyColumn` ↔ ızgara değiştirmek konumu sıfırlardı; ayrıca
-    // `rememberLazyGridState` kendi `Saver`'ıyla `rememberSaveable` tabanlı, yani döndürme
-    // (ve `configChanges` sayesinde yeniden kurulmayan aktivite) konumu koruyor. Öğe
+    // `LazyVerticalGrid`. `LazyColumn` ↔ ızgara değiştirmek konumu sıfırlardı. Öğe
     // anahtarları video kimliği, dolayısıyla sütun sayısı değişince de aynı video tepede kalır.
-    val gridState = rememberLazyGridState()
+    val gridState = rememberLazyGridState(
+        initialFirstVisibleItemIndex = feed.scroll.initialIndex(),
+        initialFirstVisibleItemScrollOffset = feed.scroll.initialOffset(),
+    )
+    // Çıpa **efektte** güncelleniyor, kompozisyonda değil (kopya: Flow `HomeFeedBody.kt:108-121`
+    // `snapshotFlow`): kompozisyonda okumak her öğe geçişinde bütün feed'i yeniden çizerdi.
+    LaunchedEffect(gridState) {
+        snapshotFlow { gridState.firstVisibleItemIndex to gridState.firstVisibleItemScrollOffset }
+            .collect { (index, offset) -> feed.scroll.onScrolled(index, offset) }
+    }
+    // "Yeni videolar" düğmesi yalnız "başta mıyız" sorusunu soruyor: türetilmiş durum, yani
+    // kaydırma feed gövdesini geçersizleştirmiyor (denetim `feed-cards.md` #5).
+    val atTop by remember(gridState) { derivedStateOf { gridState.firstVisibleItemIndex == 0 } }
     val scope = rememberCoroutineScope()
 
     // **Görünüm** (ticket 17 → ticket 34): `LIST` = genişliğe göre otomatik (dikeyde tek
@@ -689,25 +695,32 @@ private fun ChildFeed(
     // **Ağ yok** (ticket 35, ADR-0008): feed yerel indeksten kuruluyor. `refresh == 0`
     // (ekrana giriş) önbelleği kullanır, "Yenile" önbelleği **atlar** — yoksa düğme
     // hiçbir şey yapmıyormuş gibi görünürdü.
-    LaunchedEffect(channels, refresh, sweepRevision) {
-        error = null
-        denyReason = null
+    //
+    // **Aynı anahtar = yükleme yok** (denetim `feed-cards.md` #2): oynatıcıdan dönüş,
+    // geri tuşu, sekme değişimi anahtarı değiştirmiyor; yani dönüşte kanal turu **yok**.
+    val loadKey = feedLoadKey(channels, feed.refresh, sweepRevision)
+    LaunchedEffect(loadKey) {
+        if (!shouldReloadFeed(feed.loadedKey, loadKey)) return@LaunchedEffect
+
+        feed.error = null
+        feed.denyReason = null
 
         if (channels.isEmpty()) {
-            lanes = emptyLanes()
-            sweeps = emptyList()
-            indexedVideos = 0
+            feed.lanes = emptyLanes()
+            feed.sweeps = emptyList()
+            feed.indexedVideos = 0
+            feed.loadedKey = loadKey
             return@LaunchedEffect
         }
 
-        loading = true
+        feed.loading = true
         // **Hepsi IO'da**: Room ana thread'de açılmaz (cihazda ölçüldü, `IndexSweepSection`
         // de bu yüzden `withContext(IO)` kullanıyor). Tek tur: bölmeler + tarama satırları
         // + indeks sayacı — üçü de aynı anın fotoğrafı.
         val built = withContext(Dispatchers.IO) {
             runCatching {
                 Loaded(
-                    lanes = container.feedLanes(useCache = refresh == 0),
+                    lanes = container.feedLanes(useCache = feed.refresh == 0),
                     sweeps = container.indexSweeps(),
                     indexedVideos = container.indexStatus().videoCount,
                 )
@@ -715,18 +728,21 @@ private fun ChildFeed(
         }
         built.exceptionOrNull()?.let {
             Log.e(TAG, "feed kurulamadı", it)
-            error = "${it.javaClass.simpleName}: ${it.message}"
+            feed.error = "${it.javaClass.simpleName}: ${it.message}"
         }
         val result = built.getOrNull()
-        lanes = result?.lanes
-        sweeps = result?.sweeps.orEmpty()
-        indexedVideos = result?.indexedVideos ?: 0
-        loading = false
+        feed.lanes = result?.lanes
+        feed.sweeps = result?.sweeps.orEmpty()
+        feed.indexedVideos = result?.indexedVideos ?: 0
+        feed.loading = false
+        // Hata da "yüklendi" sayılıyor: mesaj ekranda, tekrar denemek "Yenile" (anahtar
+        // değişir). Aksi hâlde her yeniden kompozisyon aynı hatayı yeniden üretirdi.
+        feed.loadedKey = loadKey
 
         // Liste boş: gerekçeyi **kapıdan** sor, tahmin etme (bütçe/pencere). İndeks
         // boşluğu ayrı bir durumdur ve "kanallar hazırlanıyor" diye yazılır.
         if (result != null && result.lanes.ranked.isEmpty()) {
-            denyReason = channels
+            feed.denyReason = channels
                 .mapNotNull { channel -> container.decisionFor(channel) as? dev.eytb.policy.PolicyDecision.Denied }
                 .firstOrNull()
                 ?.reason
@@ -739,39 +755,42 @@ private fun ChildFeed(
     // Feed görüldü damgası — liste çizildiği an. Diske yazma IO'da: `commit()` fsync
     // yapar, arayüz thread'inde çağırmak kare düşürür (`ChannelsTab` anlık görüntüsü
     // aynı sebeple IO'da yazılıyor). Yazılan anın okunandan farklı olduğuna dikkat:
-    // bölümleme `lastVisit` ile, sonraki ziyaret bu damgayla karşılaştırılır.
-    LaunchedEffect(refresh, lanes) {
-        if (lanes?.ranked.isNullOrEmpty()) return@LaunchedEffect
+    // bölümleme `feed.visitedAt` ile, sonraki ziyaret bu damgayla karşılaştırılır.
+    LaunchedEffect(feed.refresh, feed.lanes) {
+        if (feed.lanes?.ranked.isNullOrEmpty()) return@LaunchedEffect
         val stamp = container.now()
         withContext(Dispatchers.IO) { container.markFeedVisited(stamp) }
     }
 
-    // **Bölümleme** (ticket 13) sıralamanın **üstüne** biniyor, yerine geçmiyor:
-    // `feedSections` sırayı korur, yalnız "son ziyaretten sonra yayınlanan" ile geri
-    // kalanı ayırır. `chronological` burada **kullanılmıyor** — zaman ekseni artık
-    // sıralayıcının kural 1'i; listeyi bir de tarihe göre dizmek sıralamayı yok ederdi.
-    val sections = remember(lanes, lastVisit) {
-        feedSections(lanes?.ranked.orEmpty(), lastVisit)
-    }
-
     // Kanal adı **tek** yerden: bölmelerin tek turda çözdüğü ad, canlı depoyla yedek.
-    val laneNames = remember(lanes) { lanes?.channelNames.orEmpty() }
+    val laneNames = remember(feed.lanes) { feed.lanes?.channelNames.orEmpty() }
     val channelNameOf: (ChannelId) -> String? = { id -> laneNames[id] ?: container.channelName(id) }
 
     // **Tazelik şeridi** (ticket 13 → 35): sayılar artık indeks taramasından geliyor,
     // çünkü akışın kaynağı yerel indeks. Yaş **epoch saniye** (`channel.last_refresh_at`)
     // — yazma tarafı da saniye (`IndexSweeper.nowSeconds`).
-    val lastUpdated = remember(sweeps) {
-        sweeps.mapNotNull { it.lastSweepAt }.maxOrNull()?.let { Instant.ofEpochSecond(it) }
+    val lastUpdated = remember(feed.sweeps) {
+        feed.sweeps.mapNotNull { it.lastSweepAt }.maxOrNull()?.let { Instant.ofEpochSecond(it) }
     }
     // "Çevrimdışı" iddiası **yalnız** gösterilecek bir şey yokken ve indeks turu hata
     // verdiyse yazılıyor: akış yerelden kurulduğu için internetin yokluğu tek başına
     // akışı durdurmaz, ama ilk kurulumda durdurur. `looksOffline` burada kullanılamıyor:
     // tarama hatayı **metin** olarak saklıyor (`ChannelSweep.error`).
-    val offline = lanes?.ranked.isNullOrEmpty() && sweeps.any { it.error != null }
-    // İndeks hiç dolu değil ve kanal var: "sonuç yok" değil, "kanallar hazırlanıyor".
-    val preparing = lanes?.ranked.isNullOrEmpty() && channels.isNotEmpty() && error == null &&
-        indexedVideos == 0
+    val offline = feed.lanes?.ranked.isNullOrEmpty() && feed.sweeps.any { it.error != null }
+
+    // **Gövde kararı tek saf fonksiyonda** (`feedFrame`, denetim `feed-cards.md` #1):
+    // "henüz yüklenmedi" ile "boş" ayrı durumlar, bölümleme (ticket 13) sıralamanın
+    // **üstüne** biniyor ve tekilleştirme çizimden **önce** yapılıyor (#15).
+    val frame = feedFrame(
+        videos = feed.lanes?.ranked,
+        channels = channels,
+        lastVisit = feed.visitedAt,
+        error = feed.error,
+        indexedVideos = feed.indexedVideos,
+        offline = offline,
+        lastUpdated = lastUpdated,
+    )
+    val sections = frame.sections
 
     // **Hızlı eylemler menüsü** (ticket 31): ekran başına bir tane. İndirme isteği burada
     // isteğe dönüşmüyor — menü kapanıyor, popup'ı kabuk (`QuickActionsHost`) açıyor.
@@ -813,27 +832,27 @@ private fun ChildFeed(
         Box(modifier = Modifier.fillMaxSize()) {
             Column(modifier = Modifier.fillMaxSize()) {
                 FreshnessStrip(
-                    channelCount = channels.size,
-                    lastUpdated = lastUpdated,
-                    now = now,
-                    loading = loading,
-                    offline = offline,
+                    strip = frame.strip,
+                    container = container,
+                    loading = feed.loading,
                     onRefresh = {
                         // "Yenile" = **indeks turu** (ağ tek kapıdan, `IndexSweeper` →
                         // `GatedContentSource`). Akış kendini bu tur bitince tazeler
                         // (`sweepRevision`).
                         container.startIndexing(force = true)
-                        refresh++
+                        feed.refresh++
                     },
                 )
 
-                when {
-                    loading && lanes == null -> Box(
+                when (frame.phase) {
+                    // Henüz **denenmedi**: "video yok" demek yalan olurdu (denetim
+                    // `feed-cards.md` #1). İlk kare bu dalda geçiyor.
+                    FeedPhase.Loading -> Box(
                         modifier = Modifier.fillMaxWidth().padding(top = 48.dp),
                         contentAlignment = Alignment.Center,
                     ) { CircularProgressIndicator() }
 
-                    channels.isEmpty() -> EmptyState(
+                    FeedPhase.NoChannels -> EmptyState(
                         title = "Henüz kanal eklenmedi",
                         body = "Çocuk modunda hiçbir video görünmez. Ebeveyn modunu açıp " +
                             "izlenecek kanalları ekle.",
@@ -843,20 +862,20 @@ private fun ChildFeed(
 
                     // İndeks boş ama kanallar var: "gösterilecek video yok" **değil** —
                     // ilk tarama sürüyor (ticket 29'un ayrımı, arama ekranıyla aynı).
-                    preparing -> EmptyState(
+                    FeedPhase.Preparing -> EmptyState(
                         title = "Kanallar hazırlanıyor",
                         body = "İlk tarama sürüyor. Videolar indekslendikçe akışta görünecek.",
                         action = "Ebeveyn modu",
                         onAction = { onSelectTab(EytbTab.Parent) },
                     )
 
-                    lanes?.ranked.isNullOrEmpty() -> EmptyState(
-                        title = denyReason?.let { refusalText(it, container.window()) }
+                    FeedPhase.Empty -> EmptyState(
+                        title = feed.denyReason?.let { refusalText(it, container.window()) }
                             ?: "Gösterilecek video yok",
-                        body = denyReason?.let {
+                        body = feed.denyReason?.let {
                             "Kanal listede; izleme şu an kapalı. Pencere ve günlük süre " +
                                 "ebeveyn modundan değiştirilir."
-                        } ?: error?.let { "Akış kurulamadı:\n$it" }
+                        } ?: feed.error?.let { "Akış kurulamadı:\n$it" }
                             ?: "Bu kanallarda indekslenmiş video yok.",
                         action = "Ebeveyn modu",
                         onAction = { onSelectTab(EytbTab.Parent) },
@@ -865,7 +884,7 @@ private fun ChildFeed(
                     // Karışık gövde (şerit + başlıklar + kartlar) artık **tek** `LazyVerticalGrid`
                     // (ticket 34). "Yeni videolar" düğmesi aynı katmanda yüzüyor: kaydırmayla
                     // kaymıyor (Flow `HomeFeedBody`: aynı Box).
-                    else -> BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                    FeedPhase.Content -> BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                         // Sütun sayısı **ölçülen genişlikten** (ticket 34), `Configuration
                         // .orientation`'dan değil: çoklu pencerede yarım ekran "yatay" olsa da dar
                         // kalır, katlanabilir cihazda pencere genişliği açıyla değişir — ikisi de doğru
@@ -914,7 +933,6 @@ private fun ChildFeed(
                                     FeedVideoCard(
                                         video = video,
                                         container = container,
-                                        now = now,
                                         onOpen = onOpen,
                                         onAddToPlaylist = { addToPlaylist = it },
                                         onLongClick = { longPress(video) },
@@ -934,7 +952,6 @@ private fun ChildFeed(
                                 FeedVideoCard(
                                     video = video,
                                     container = container,
-                                    now = now,
                                     onOpen = onOpen,
                                     onAddToPlaylist = { addToPlaylist = it },
                                     onLongClick = { longPress(video) },
@@ -951,9 +968,11 @@ private fun ChildFeed(
                         // başa dönüldüğü an kendiliğinden kaybolur (Flow'un yana kaydırıp kapatması
                         // bu yüzden kopyalanmadı). Izgarada da aynı düğme: iki düzen aynı davranışı
                         // paylaşır, ikinci bir "yeni öğe" yolu yok.
-                        val firstVisible = gridState.firstVisibleItemIndex
+                        //
+                        // Kaydırma **kompozisyonda** okunmuyor (`atTop` türetilmiş durum):
+                        // denetim `feed-cards.md` #5 — piksel başına tam feed yeniden çiziliyordu.
                         FlowNewItemsButton(
-                            visible = sections.newCount > 0 && firstVisible > 0,
+                            visible = sections.newCount > 0 && !atTop,
                             label = "Yeni videolar (${sections.newCount})",
                             onClick = { scope.launch { gridState.animateScrollToItem(0) } },
                             modifier = Modifier.align(Alignment.TopCenter),
@@ -1020,7 +1039,6 @@ private fun AddToPlaylistButton(onClick: () -> Unit) {
 private fun FeedVideoCard(
     video: VideoSummary,
     container: AppContainer,
-    now: Instant,
     onOpen: (VideoSummary) -> Unit,
     onAddToPlaylist: (VideoSummary) -> Unit,
     onLongClick: () -> Unit,
@@ -1039,6 +1057,10 @@ private fun FeedVideoCard(
     /** Öğe animasyonu: `LazyGridItemScope.animateMediaListItem()` (ızgara da liste de aynı). */
     modifier: Modifier = Modifier,
 ) {
+    // **Yaş etiketi kompozisyonda hesaplanıyor**, feed düzeyinde bir saat tiki yok (kopya:
+    // Flow `VideoCardStacked.kt:149-166`): tik bütün listeyi yeniden çiziyordu (denetim
+    // `feed-cards.md` #15). Kart zaten her yeniden çizildiğinde yaş tazelenir.
+    val now = container.now()
     MediaVideoCard(
         video = video,
         channelName = channelName(video.channelId),
@@ -1094,19 +1116,24 @@ private fun FeedSectionHeader(text: String) {
  */
 @Composable
 private fun FreshnessStrip(
-    channelCount: Int,
-    lastUpdated: Instant?,
-    now: Instant,
+    strip: FeedStrip,
+    container: AppContainer,
     loading: Boolean,
-    offline: Boolean,
     onRefresh: () -> Unit,
 ) {
-    val summary =
-        buildString {
-            append("${channelCount} kanal")
-            if (offline) append("${DOT}çevrimdışı")
-            uploadedAtText(lastUpdated, now)?.let { append("$DOT son güncelleme $it") }
+    // Saat **burada** yaşıyor: "son güncelleme 12 dk önce" yaşlanmalı, ama tiki feed
+    // gövdesini geçersizleştirmemeli (denetim `feed-cards.md` #15). State şeridin kendi
+    // kapsamında olduğu için 30 sn'lik tik yalnız bu satırı yeniden çiziyor.
+    // Saat **güvenilir** saatten (`container.now()`), cihaz saatinden değil — kanal
+    // satırındaki yaş ile aynı çıpa (`ChannelsTab.rememberNow`).
+    var now by remember { mutableStateOf(container.now()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(30_000L)
+            now = container.now()
         }
+    }
+    val summary = freshnessSummary(strip, now)
     Row(
         modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -1177,6 +1204,10 @@ private fun WatchRow.toSummary(): VideoSummary =
  */
 internal fun watchProgressOf(videoId: dev.eytb.policy.VideoId, durationSeconds: Long): Float? {
     if (durationSeconds <= 0L) return null
+    // **Snapshot state okuması** (denetim `feed-cards.md` #3): `WatchStore` bir `HashMap`,
+    // Compose yazımlarını göremez. Yazma sayacı okunduğu için bu kart, **yalnız kendi**
+    // satırı yazılınca yeniden çiziliyor — 30 sn'lik saati beklemiyor (`WatchProgressRevisions`).
+    WatchProgressRevisions.readsOf(videoId)
     val durationMs = durationSeconds * 1000L
     val position = PlaybackRuntime.watch.positionOf(videoId)
     if (position <= 0L) return null

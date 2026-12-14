@@ -100,6 +100,24 @@ object PlaylistRules {
      */
     fun closeGap(items: List<PlaylistItem>): List<PlaylistItem> = renumber(ordered(items))
 
+    /**
+     * **Geri alma**: çıkarılan satırı **eski yerine** koyar.
+     *
+     * Kaynak: Flow (GPL-3.0) `PlaylistDao.kt:183-189` `restorePlaylistVideos` — *"Puts entries
+     * back where they were, with their original position and date added"*. Sondaki `MAX+1`
+     * ile eklemek geri alma **değildir**: çocuk videoyu 3. sıradan çıkardıysa 3. sıraya dönmeli.
+     *
+     * [index] satırın **çıkarılmadan önceki** pozisyonu; liste o arada kısaldığı için
+     * `coerceIn` ile mevcut aralığa kırpılıyor (uçtan çıkarma = sona geri koyma). Zaten
+     * listede duran bir kimlik ikinci satır üretmez: kimlik önce süzülüyor.
+     */
+    fun insertAt(items: List<PlaylistItem>, item: PlaylistItem, index: Int): List<PlaylistItem> {
+        val without = ordered(items).filterNot { it.videoId == item.videoId }
+        val placed = without.toMutableList()
+        placed.add(index.coerceIn(0, placed.size), item)
+        return renumber(placed)
+    }
+
     /** Pozisyona göre sıralı kopya. `position` eşitse video kimliği kararlı bir sıra verir. */
     fun ordered(items: List<PlaylistItem>): List<PlaylistItem> =
         items.sortedWith(compareBy({ it.position }, { it.videoId.value }))

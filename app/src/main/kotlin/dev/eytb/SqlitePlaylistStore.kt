@@ -277,17 +277,7 @@ class SqlitePlaylistStore(context: Context) :
             val rowId = db.insertWithOnConflict(
                 TABLE_ITEMS,
                 null,
-                ContentValues().apply {
-                    put("playlist_id", item.playlistId.value)
-                    put("profile_id", item.profileId.value)
-                    put("video_id", item.videoId.value)
-                    put("channel_id", item.channelId.value)
-                    put("title", item.title)
-                    put("duration_seconds", item.durationSeconds)
-                    put("thumbnail_url", item.thumbnailUrl)
-                    put("position", position)
-                    put("added_at", item.addedAtMs)
-                },
+                item.values(position),
                 SQLiteDatabase.CONFLICT_IGNORE,
             )
             db.setTransactionSuccessful()
@@ -296,6 +286,52 @@ class SqlitePlaylistStore(context: Context) :
             db.endTransaction()
         }
     }
+
+    /**
+     * **Geri alma** — çıkarılan satır eski pozisyonuyla, tek işlemde.
+     *
+     * Kopya: Flow (GPL-3.0) `PlaylistDao.kt:140-157` + `:183-189`. İki adım (yaz + numarala)
+     * ayrı transaction'larda olsaydı, arada bir çökme satırı listenin **sonuna** düşürürdü:
+     * geri alma yapılmış görünüp sıra bozulurdu. `CONFLICT_IGNORE` ikinci satır üretmez —
+     * çocuk aynı videoyu geri almadan önce yeniden eklediyse iki satır olmaz.
+     */
+    override fun restore(item: PlaylistItem, ordered: List<PlaylistItem>) {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            db.insertWithOnConflict(
+                TABLE_ITEMS,
+                null,
+                item.values(item.position),
+                SQLiteDatabase.CONFLICT_IGNORE,
+            )
+            ordered.forEachIndexed { index, entry ->
+                db.update(
+                    TABLE_ITEMS,
+                    ContentValues().apply { put("position", index) },
+                    "profile_id = ? AND playlist_id = ? AND video_id = ?",
+                    arrayOf(item.profileId.value, item.playlistId.value, entry.videoId.value),
+                )
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    /** Satır → `ContentValues`; `insert` ve [restore] aynı alanları yazsın diye tek yerde. */
+    private fun PlaylistItem.values(position: Int): ContentValues =
+        ContentValues().apply {
+            put("playlist_id", playlistId.value)
+            put("profile_id", profileId.value)
+            put("video_id", videoId.value)
+            put("channel_id", channelId.value)
+            put("title", title)
+            put("duration_seconds", durationSeconds)
+            put("thumbnail_url", thumbnailUrl)
+            put("position", position)
+            put("added_at", addedAtMs)
+        }
 
     override fun remove(profile: ProfileId, id: PlaylistId, video: VideoId) {
         writableDatabase.delete(

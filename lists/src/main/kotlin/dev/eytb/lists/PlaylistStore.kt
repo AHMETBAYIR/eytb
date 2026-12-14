@@ -48,6 +48,19 @@ interface PlaylistStore {
     /** Sıra değişikliğini tek işlemde yazar (silme sonrası boşluk kapatma dahil). */
     fun rewritePositions(profile: ProfileId, id: PlaylistId, items: List<PlaylistItem>)
 
+    /**
+     * **Geri alma**: çıkarılan satırı **eski yerine** geri koyar.
+     *
+     * Kaynak: Flow (GPL-3.0) `PlaylistDao.kt:140-157` `takePlaylistVideos` (silineni döndürür,
+     * böylece geri alınabilir) + `:183-189` `restorePlaylistVideos` (satırı ilk pozisyonuyla
+     * yazar). İkisi **tek** işlemde olmalı: yazma ile numaralandırma arasında bir çökme,
+     * satırı listenin sonuna düşürürdü.
+     *
+     * [ordered] geri konulmuş hâliyle listenin **tam** sırası; pozisyonlar oradan yazılır.
+     * `(liste, video)` zaten varsa ikinci satır üretilmez (yapısal teklik).
+     */
+    fun restore(item: PlaylistItem, ordered: List<PlaylistItem>)
+
     /** Profil silme onayının sayısı (ADR-0006: sayıyla söylenir). */
     fun count(profile: ProfileId): Int
 

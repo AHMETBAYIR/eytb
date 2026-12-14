@@ -62,6 +62,12 @@ internal class InMemoryPlaylistStore : PlaylistStore {
         }
     }
 
+    override fun restore(item: PlaylistItem, ordered: List<PlaylistItem>) {
+        val slot = items.getOrPut(item.profileId to item.playlistId) { LinkedHashMap() }
+        slot.putIfAbsent(item.videoId, item)
+        rewritePositions(item.profileId, item.playlistId, ordered)
+    }
+
     override fun count(profile: ProfileId): Int = playlists.values.count { it.profileId == profile }
 
     override fun deleteProfile(profile: ProfileId) {

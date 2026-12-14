@@ -51,6 +51,33 @@ class WatchStore {
     private var active: ProfileId = ProfileId.DEFAULT
 
     /**
+     * **Yazma bildirimi** — arayüz türetilmiş durumunu buradan tazeler.
+     *
+     * Depo `HashMap` (bilinçli: okuma ucuz, kilit kısa). Ama Compose bir `HashMap`'i
+     * gözleyemez, yani ilerleme bandı yazılan konumu **kendiliğinden** görmüyordu;
+     * kart ancak başka bir sebeple yeniden çizilince tazeleniyordu (denetim
+     * `feed-cards.md` #3). Ters yönde abartmamak için bildirim **satır** taşıyor:
+     * bir video yazılınca yalnız o kart geçersizleşir, tüm feed değil.
+     *
+     * `:playback` Compose'a bağlanmıyor (modül sınırı): abone `:app`'te ve state orada.
+     * `null` satır = **toplu değişim** (hidratlama, profil silme, temizleme): o zaman
+     * okuyucuların hepsi yeniden okumalı.
+     */
+    @Volatile
+    private var onChanged: ((WatchRow?) -> Unit)? = null
+
+    /** Aboneyi bağlar; `null` çözer. Tek abone yeter (`:app` bir tane kurar). */
+    fun observeChanges(listener: ((WatchRow?) -> Unit)?) {
+        onChanged = listener
+        if (listener != null) listener(null)
+    }
+
+    /** Kilidin **dışında** çağrılmalı: abone depoyu yeniden okuyabilir. */
+    private fun notifyChanged(row: WatchRow?) {
+        runCatching { onChanged?.invoke(row) }
+    }
+
+    /**
      * Bağlar: depo (SQLite) ve **güvenilir saat**. `PlaybackRuntime.installWatch` çağırır.
      *
      * Defter kurulmadan çalışmak serbest: o zaman yalnız bellek vardır (testte ve henüz
@@ -84,6 +111,7 @@ class WatchStore {
             }
             active = profile
         }
+        notifyChanged(null)
     }
 
     /** Aktif profildeki videonun konumu; yoksa `0` (fail-closed). */
@@ -160,6 +188,7 @@ class WatchStore {
             written
         }
         runCatching { journal?.write(row) }
+        notifyChanged(row)
         return row
     }
 
@@ -178,12 +207,14 @@ class WatchStore {
             finished
         }
         runCatching { journal?.write(updated) }
+        notifyChanged(updated)
     }
 
     /** Profil silindi: satırlar diskten **ve** bellekten gider (ADR-0006). */
     fun deleteProfile(profile: ProfileId) {
         synchronized(lock) { byProfile.remove(profile) }
         runCatching { journal?.deleteProfile(profile) }
+        notifyChanged(null)
     }
 
     /**
@@ -198,6 +229,7 @@ class WatchStore {
     fun delete(profile: ProfileId, video: VideoId) {
         synchronized(lock) { byProfile[profile]?.remove(video) }
         runCatching { journal?.delete(profile, video) }
+        notifyChanged(null)
     }
 
     fun delete(video: VideoId) = delete(active, video)
@@ -213,6 +245,7 @@ class WatchStore {
     fun clear(profile: ProfileId) {
         synchronized(lock) { byProfile.remove(profile) }
         runCatching { journal?.clear(profile) }
+        notifyChanged(null)
     }
 
     fun clear() = clear(active)
@@ -224,7 +257,24 @@ class WatchStore {
      * listede en üste fırlardı. Geri alma **geri almaktır**, yeniden izleme değil.
      */
     fun restore(row: WatchRow) {
-        synchronized(lock) { byProfile.getOrPut(row.profile) { HashMap() }[row.video] = row }
-        runCatching { journal?.write(row) }
+        val written = synchronized(lock) {
+            val existing = byProfile[row.profile]?.get(row.video)
+            // **Yeni satır ezilmez** (denetim `library.md` #4): silme ile "geri al" arasında
+            // oynatma yeni bir konum yazmış olabilir. Koşulsuz yazmak çocuğun o arada
+            // ürettiği ilerlemeyi siler — geri alınan **daha yeni** satırın geri gitmesi
+            // demek. Eşitlikte de yazılmıyor: aynı damga "aynı an" demek, ikinci yazım
+            // konumu ileri geri oynatmanın anlamı yok.
+            //
+            // Kopya: Flow (GPL-3.0) `WatchHistoryDao.kt:16-21` `@Insert(onConflict =
+            // OnConflictStrategy.IGNORE)` — *"Uses IGNORE so that actual watch-progress
+            // records already in the DB are never overwritten by imported stubs"*.
+            if (existing != null && existing.updatedAtMs >= row.updatedAtMs) return
+            byProfile.getOrPut(row.profile) { HashMap() }[row.video] = row
+            true
+        }
+        if (written) {
+            runCatching { journal?.write(row) }
+            notifyChanged(row)
+        }
     }
 }

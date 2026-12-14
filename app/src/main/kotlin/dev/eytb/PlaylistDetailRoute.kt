@@ -17,13 +17,18 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.customActions
@@ -38,6 +43,7 @@ import dev.eytb.ui.flow.ui.components.shared.MediaRow
 import dev.eytb.ui.flow.ui.components.shared.animateMediaListItem
 import dev.eytb.ui.flow.ui.components.shared.card.VideoCardThumbnail
 import dev.eytb.ui.flow.ui.screens.playlists.PlaylistDetailHeader
+import kotlinx.coroutines.launch
 
 /*
  * Özellik çıkarımı (ADR-0005 kural 1) — Flow'un detay ekranından **çıkarılanlar**:
@@ -85,6 +91,30 @@ internal fun PlaylistDetailRoute(
     var renaming by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf(false) }
 
+    // **Geri al** (denetim `library.md` #5): listeden çıkarma, Geçmiş'teki aynı eylem gibi
+    // geri alınabilir. Yanlış dokunuş çocuğun listesini kalıcı olarak bozmamalı.
+    val snackbar = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
+
+    /**
+     * Çıkar, sonra **geri alınabilir** bildirim. Satır gerçekten silinmiş sayılır: geri alma
+     * onu **eski yerine** koyar ([AppContainer.restorePlaylistItem]), sona eklemez.
+     * Geri alma *içerik izni* değildir: satır yalnız kimlik + künye taşır, oynatma yine
+     * `Screen.Player` üzerinden kapıdan geçer (ADR-0001).
+     */
+    fun remove(item: PlaylistItem) {
+        val removed = container.removeFromPlaylist(playlistId, item.videoId) ?: return
+        scope.launch {
+            val result = snackbar.showSnackbar(
+                message = "\"${removed.title}\" listeden çıkarıldı",
+                actionLabel = "Geri al",
+            )
+            if (result == SnackbarResult.ActionPerformed) {
+                container.restorePlaylistItem(playlistId, removed)
+            }
+        }
+    }
+
     // Liste silinmişse (başka bir yerde silindi) ekran boş bir kabuk göstermesin: geri dön.
     if (playlist == null) {
         EytbScreenScaffold(
@@ -121,57 +151,66 @@ internal fun PlaylistDetailRoute(
             }
         },
     ) {
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(bottom = 8.dp),
-        ) {
-            item(key = "header") {
-                PlaylistDetailHeader(
-                    name = playlist.name,
-                    visibleCount = items.visible.size,
-                    hiddenCount = items.hiddenCount,
-                    coverUrl = items.visible.firstOrNull()?.thumbnailUrl,
-                    onPlayAll = if (items.visible.isEmpty()) null else ({ play(from = null) }),
-                )
-            }
+        // Snackbar içerik `Box`'ında, alt hizalı (HistoryTab ile aynı ritim): alt çubuğun
+        // üstünde duruyor, listeyi kaydırmıyor.
+        Box(modifier = Modifier.fillMaxSize()) {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(bottom = 8.dp),
+            ) {
+                item(key = "header") {
+                    PlaylistDetailHeader(
+                        name = playlist.name,
+                        visibleCount = items.visible.size,
+                        hiddenCount = items.hiddenCount,
+                        coverUrl = items.visible.firstOrNull()?.thumbnailUrl,
+                        onPlayAll = if (items.visible.isEmpty()) null else ({ play(from = null) }),
+                    )
+                }
 
-            if (items.visible.isEmpty()) {
-                item(key = "empty") {
-                    Box(modifier = Modifier.fillMaxWidth()) {
-                        FlowEmptyState(
-                            title = if (items.isFullyHidden) "Hiçbiri şu an izinli değil" else "Liste boş",
-                            subtitle =
-                                if (items.isFullyHidden) {
-                                    "Bu listedeki videoların kanalları izinli listede değil. Kanal " +
-                                        "geri eklenirse videolar burada yeniden görünür."
-                                } else {
-                                    "Bir videoyu oynatırken ya da akışta \"listeye ekle\" ile " +
-                                        "buraya video ekleyebilirsin."
-                                },
-                        )
+                if (items.visible.isEmpty()) {
+                    item(key = "empty") {
+                        Box(modifier = Modifier.fillMaxWidth()) {
+                            FlowEmptyState(
+                                title = if (items.isFullyHidden) "Hiçbiri şu an izinli değil" else "Liste boş",
+                                subtitle =
+                                    if (items.isFullyHidden) {
+                                        "Bu listedeki videoların kanalları izinli listede değil. Kanal " +
+                                            "geri eklenirse videolar burada yeniden görünür."
+                                    } else {
+                                        "Bir videoyu oynatırken ya da akışta \"listeye ekle\" ile " +
+                                            "buraya video ekleyebilirsin."
+                                    },
+                            )
+                        }
                     }
+                }
+
+                items(items.visible, key = { it.videoId.value }) { item ->
+                    val index = items.visible.indexOf(item)
+                    PlaylistVideoRow(
+                        item = item,
+                        channelName = container.channelName(item.channelId),
+                        hasProgress = watchProgressOf(item.videoId, item.durationSeconds),
+                        // Animasyon `LazyItemScope`'a bağlı: burada hesaplanıp satıra veriliyor.
+                        modifier = animateMediaListItem(),
+                        onOpen = { play(from = item.videoId) },
+                        onRemove = { remove(item) },
+                        onMoveUp = if (index > 0) ({ container.movePlaylistItem(playlistId, item.videoId, -1) }) else null,
+                        onMoveDown =
+                            if (index < items.visible.lastIndex) {
+                                ({ container.movePlaylistItem(playlistId, item.videoId, +1) })
+                            } else {
+                                null
+                            },
+                    )
                 }
             }
 
-            items(items.visible, key = { it.videoId.value }) { item ->
-                val index = items.visible.indexOf(item)
-                PlaylistVideoRow(
-                    item = item,
-                    channelName = container.channelName(item.channelId),
-                    hasProgress = watchProgressOf(item.videoId, item.durationSeconds),
-                    // Animasyon `LazyItemScope`'a bağlı: burada hesaplanıp satıra veriliyor.
-                    modifier = animateMediaListItem(),
-                    onOpen = { play(from = item.videoId) },
-                    onRemove = { container.removeFromPlaylist(playlistId, item.videoId) },
-                    onMoveUp = if (index > 0) ({ container.movePlaylistItem(playlistId, item.videoId, -1) }) else null,
-                    onMoveDown =
-                        if (index < items.visible.lastIndex) {
-                            ({ container.movePlaylistItem(playlistId, item.videoId, +1) })
-                        } else {
-                            null
-                        },
-                )
-            }
+            SnackbarHost(
+                hostState = snackbar,
+                modifier = Modifier.align(Alignment.BottomCenter),
+            )
         }
     }
 

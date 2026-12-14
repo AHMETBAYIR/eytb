@@ -150,6 +150,60 @@ class PlaylistRulesTest {
         assertEquals(listOf(0, 1, 2), moved.map { it.position })
     }
 
+    /**
+     * **Listeden çıkarma geri alınabilir ve sıra korunur** (denetim `library.md` #5).
+     *
+     * Adımlar `AppContainer.removeFromPlaylist` / `restorePlaylistItem` ile **aynı**: çıkar →
+     * boşluğu kapat → geri al. Kanıt iki şeyi kilitliyor:
+     * 1. çıkarma geri alınabilir (satır geri döner),
+     * 2. geri alma satırı **eski yerine** koyar — sona eklemez. Sona ekleme `[a, c, b]`
+     *    üretirdi; upstream de (`PlaylistDao.kt:183-189`) pozisyonu koruyor.
+     */
+    @Test
+    fun `listeden cikarma geri alinabilir ve sira korunur`() {
+        val store = InMemoryPlaylistStore()
+        store.create(
+            Playlist(
+                id = listId,
+                profileId = profile,
+                name = "Liste",
+                position = 0,
+                createdAtMs = 1_000L,
+            ),
+        )
+        listOf("a", "b", "c").forEachIndexed { index, id ->
+            store.insert(item(video = id, position = index))
+        }
+        val before = PlaylistRules.ordered(store.items(profile, listId))
+        assertEquals(listOf("a", "b", "c"), before.map { it.videoId.value })
+
+        // Çıkar (ortadaki): kural "boşluğu kapat", silme geri alınabilir olsun diye satır elde.
+        val cikarilan = before.first { it.videoId == VideoId("b") }
+        store.remove(profile, listId, cikarilan.videoId)
+        store.rewritePositions(
+            profile,
+            listId,
+            PlaylistRules.closeGap(before.filterNot { it.videoId == cikarilan.videoId }),
+        )
+        assertEquals(listOf("a", "c"), store.items(profile, listId).map { it.videoId.value })
+
+        // Geri al: satır **eski yerine** döner, pozisyonlar yeniden 0..n-1 olur.
+        store.restore(
+            cikarilan,
+            PlaylistRules.insertAt(store.items(profile, listId), cikarilan, cikarilan.position),
+        )
+        val sonra = store.items(profile, listId)
+        assertEquals(listOf("a", "b", "c"), sonra.map { it.videoId.value })
+        assertEquals(listOf(0, 1, 2), sonra.map { it.position })
+
+        // Geri alma ikinci satır üretmez: aynı video geri alınmadan önce yeniden eklenmişse satır tektir.
+        store.restore(
+            cikarilan,
+            PlaylistRules.insertAt(store.items(profile, listId), cikarilan, cikarilan.position),
+        )
+        assertEquals(3, store.items(profile, listId).size)
+    }
+
     @Test
     fun `liste sirasinda ucta no-op`() {
         val a = Playlist(PlaylistId("a"), profile, "A", position = 0, createdAtMs = 1)

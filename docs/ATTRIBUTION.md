@@ -438,6 +438,30 @@ Ticket 38'de **elle yazılanlar**: `EytbNavigationRail` (`app/…/EytbChrome.kt`
 zaten Canvasla çizilen `EytbTabIcon`'dan geliyor, yani `Ebeveyn` kilit rozeti ray üzerinde de
 aynı işaret. Kanıt: `reports/ticket-38/`.
 
+**Parite #8 — geri alma yolları** (bibliyografya: `docs/parity/library.md` #4, #5, #8).
+Kopyalanan bloklar fikir düzeyinde, imza değil:
+
+| Kaynak (Flow) | Hedef (eytb) | Ne alındı |
+|---|---|---|
+| `data/local/dao/PlaylistDao.kt:140-157` (`takePlaylistVideos`) | `lists/…/PlaylistStore.kt` (`restore` KDoc) | silinen satırı **döndürme**: geri alınabilirlik |
+| `data/local/dao/PlaylistDao.kt:183-189` (`restorePlaylistVideos`) | `lists/…/PlaylistRules.kt` (`insertAt`) + `app/…/SqlitePlaylistStore.kt` (`restore`) | satırı **ilk pozisyonuyla** geri koyma |
+| `data/local/dao/WatchHistoryDao.kt:16-21` (`@Insert(IGNORE)`) | `playback/…/WatchStore.kt` (`restore`) | çakışmada **yeni** satır kalır (geri al eskisini yazmaz) |
+
+**Parite #9 — feed** (bibliyografya: `docs/parity/feed-cards.md` #1-#3, #5, #15). Kopya
+**iki yeni dosyada** toplandı: `app/…/FeedFrame.kt` ve `app/…/WatchProgressRevisions.kt`.
+
+| Kaynak (Flow) | Hedef (eytb) | Ne alındı |
+|---|---|---|
+| `ui/screens/home/HomeFeedBody.kt:88-96,108-121,204-219` | `app/…/FeedFrame.kt` (+ `EytbRoot.ChildFeed`) | durumun kompozisyon dışında yaşaması, kaydırmanın `snapshotFlow` ile efektte okunması, "yüklenmedi" ile "boş"un ayrı dalları |
+| `ui/screens/home/HomeUiStateNormalization.kt:6-24` | `app/…/FeedFrame.kt` (`feedVideos`) | çizimden önce tekilleştirme + değişmemiş listeyi `===` ile koruma |
+| `ui/components/shared/card/VideoCardState.kt:76-110` | `app/…/WatchProgressRevisions.kt` | ilerleme: yazma **iter**, video başına türetilmiş state |
+
+Parite #9'da **kopyalanmayanlar**: `FlowGridStates`/`rememberHomeGridStates`
+(`SaveableStateHolder` + Hilt ViewModel'a bağlı; eytb'de durum `FeedSession`'da), sonsuz
+kaydırma/paged source (ADR-0008: feed yerel indeksten, sayfalama yok), `LifecycleStartEffect`
+ekran görünürlüğü olayı (eytb'de ekran geçişi `ChildFlow`'un `when`'i; dönüşte yükleme
+kararı `FeedLoadKey` ile veriliyor).
+
 ### Lisans sonucu
 
 LibreTube ve Flow **GPL-3.0 (yalnız v3)** olduğu için eytb'nin lisansı **`GPL-3.0`**

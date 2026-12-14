@@ -183,6 +183,19 @@ class AppContainer(private val context: Context) {
      */
     val watch = PlaybackRuntime.watch
 
+    init {
+        // **İlerleme bandı itmeli tazelensin** (denetim `feed-cards.md` #3): depo yazınca
+        // abone haber veriyor, kart 30 sn'lik saati beklemiyor. Toplu değişimde (`null`:
+        // hidratlama, profil silme, geçmişi temizleme) bütün sayaçlar artıyor.
+        watch.observeChanges { row ->
+            if (row == null) {
+                WatchProgressRevisions.reset()
+            } else {
+                WatchProgressRevisions.mark(row.video)
+            }
+        }
+    }
+
     private val restored: List<BudgetSnapshot> = runCatching { journal.read() }
         .onFailure { android.util.Log.e("EytbApp", "bütçe kaydı okunamadı", it) }
         .getOrDefault(emptyList())
@@ -1136,14 +1149,42 @@ class AppContainer(private val context: Context) {
         return outcome
     }
 
-    fun removeFromPlaylist(playlistId: PlaylistId, videoId: dev.eytb.policy.VideoId) {
+    /**
+     * **Listeden çıkar** — çıkarılan satırı **döndürür** (geri al onu eski yerine koyacak).
+     *
+     * Kaynak: Flow (GPL-3.0) `PlaylistDao.kt:140-157` `takePlaylistVideos` — *"Removes
+     * [videoIds] as one change **and returns their entries, so the removal can be undone**"*.
+     * Satır geri dönmezse geri alma yolu yoktur: geri yazılacak pozisyon ve künye kaybolur.
+     *
+     * **Kapı (ADR-0001):** dönen satır yalnız kimlik + künye taşır, adres taşımaz; geri
+     * almak onu "onaylanmış" yapmaz. Oynatma yine `Screen.Player` → `GatedContentSource`.
+     */
+    fun removeFromPlaylist(playlistId: PlaylistId, videoId: dev.eytb.policy.VideoId): PlaylistItem? {
         val profile = store.activeProfileId()
+        val before = PlaylistRules.ordered(playlistJournal.items(profile, playlistId))
+        val removed = before.firstOrNull { it.videoId == videoId } ?: return null
         playlistJournal.remove(profile, playlistId, videoId)
         playlistJournal.rewritePositions(
             profile,
             playlistId,
-            PlaylistRules.closeGap(playlistJournal.items(profile, playlistId)),
+            PlaylistRules.closeGap(before.filterNot { it.videoId == videoId }),
         )
+        bump()
+        return removed
+    }
+
+    /**
+     * **Geri al** — çıkarılan satırı **eski yerine** koyar (upstream `restorePlaylistVideos`).
+     *
+     * Sondan ekleme **değil**: pozisyon satırın kendi `position`'ından geliyor, kural
+     * `PlaylistRules.insertAt`'te (saf, testli). Profil değiştiyse yazılmaz — geri alma
+     * başka bir çocuğun listesine satır sokmamalı (ADR-0006).
+     */
+    fun restorePlaylistItem(playlistId: PlaylistId, item: PlaylistItem) {
+        val profile = store.activeProfileId()
+        if (item.profileId != profile || item.playlistId != playlistId) return
+        val ordered = PlaylistRules.ordered(playlistJournal.items(profile, playlistId))
+        playlistJournal.restore(item, PlaylistRules.insertAt(ordered, item, item.position))
         bump()
     }
 
