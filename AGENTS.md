@@ -63,6 +63,9 @@ Kapsam ve kararlar: `.scratch/eytb-v1/spec.md`, `docs/adr/`, `GLOSSARY.md`.
   yalnızca kopyalanacak bir şey yoksa (PIN, bütçe, allowlist, kapı) doğru cevaptır.
   Kaynak depo: `references/flow` (klonlu, commit `1ee128f`). **İçerik kapısını atlayan kod
   kopyalanmaz** (ADR-0001) ve lisans uyumu zaten çözülmüş durumda: Flow GPL-3, eytb GPL-3.
+- **Köprü yalnız kabuk/kendi uid'ini/kökü kabul eder** (ticket 70): receiver
+  `android:permission="android.permission.DUMP"` ister (kabuk taşır, sıradan uygulama taşımaz) ve
+  ayrıca gönderen uid'i doğrulanır (`getSentFromUid`); yabancı uid `Log.w` + hiçbir şey yapmadan döner.
 - **Cihazda kanıt: tap değil, debug köprüsü.** `adb shell am broadcast -a dev.eytb.DEBUG --es op dump`
   + `adb shell cat …/files/debug/state.json`. Ekran görüntüsü yalnız "nasıl görünüyor" için;
   sayısal doğrulama tap'le yapılmaz ve `am start` döngüsü yasak (cihazın sahibi onu kullanıyor).

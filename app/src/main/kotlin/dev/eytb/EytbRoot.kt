@@ -375,12 +375,20 @@ fun EytbRoot(container: AppContainer, onPinScreenVisible: (Boolean) -> Unit) {
                         .systemBarsPadding(),
             )
         } else {
-            ChildFlow(
-                container = container,
-                feed = feed,
-                screen = screen,
-                setScreen = { screen = it },
-            )
+            // **Tek ölçüm** (ticket 58): pencere genişliği burada bir kez okunuyor. Çift panel
+            // kararı ekranların **üstünde** verilmek zorunda — iki panel, iki ayrı `Screen`
+            // durağının gövdesi yan yana çiziliyor. `EytbScreenScaffold` de bu sayıyı okuyor
+            // (kendi ölçtüğünü değil): ray, ızgara ve çift panel aynı eşiğe bakıyor.
+            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                CompositionLocalProvider(LocalWindowWidth provides maxWidth) {
+                    ChildFlow(
+                        container = container,
+                        feed = feed,
+                        screen = screen,
+                        setScreen = { screen = it },
+                    )
+                }
+            }
         }
     }
 }
@@ -443,8 +451,122 @@ private fun ChildFlow(
         null
     }
 
+    // **Çift panel** (ticket 58). Karar burada, ekranların üstünde ve **tek** bir call
+    // site'ta: panel açılıp kapanınca aynı `LazyListState` yeniden kullanılsın (geri dönüşte
+    // liste başa sarmasın). Eşikler tek yerde: `EytbPaneScaffold.kt`
+    // (`ChannelsTwoPaneLowerBound` 900 dp, `WidthClassExpandedLowerBound` 840 dp —
+    // `docs/research/adaptive-tv.md` §2.3).
+    val windowWidth = LocalWindowWidth.current
+    val currentTab = (screen as? Screen.Tab)?.tab
+    val wideChannels =
+        channelsTwoPane(windowWidth) &&
+            (screen is Screen.ChannelVideos || currentTab == EytbTab.Channels)
+    val wideLists =
+        listsTwoPane(windowWidth) &&
+            (screen is Screen.PlaylistDetail || currentTab == EytbTab.Lists)
+    // Kaydırma çıpası `ChildFlow`'da: panel kapanıp açılınca da, oynatıcıya gidip dönünce de
+    // yaşıyor. Anahtar **sekme** (`paneScrollKey`), seçim değil: seçim anahtara girseydi her
+    // detay açılışında yeni bir çıpa doğar, geri dönüşte liste başa sarardı. Eşik altında bu
+    // iki state hiçbir şeyi değiştirmiyor (kullanılmıyorlar).
+    val channelsPaneList =
+        remember(paneScrollKey(EytbTab.Channels)) { androidx.compose.foundation.lazy.LazyListState() }
+    val listsPaneList =
+        remember(paneScrollKey(EytbTab.Lists)) { androidx.compose.foundation.lazy.LazyListState() }
+
     CompositionLocalProvider(LocalProfileChrome provides switcher) {
-    when (val current = screen) {
+    if (wideChannels) {
+        val selected = screen as? Screen.ChannelVideos
+        ChannelsTab(
+            container = container,
+            onOpenChannel = { id, name -> setScreen(Screen.ChannelVideos(id.value, name)) },
+            onSelectTab = selectTab,
+            listState = channelsPaneList,
+            detailTitle = selected?.channelName,
+            onBack = { setScreen(Screen.Tab(EytbTab.Channels)) },
+            detail = {
+                if (selected == null) {
+                    dev.eytb.ui.flow.ui.components.shared.FlowEmptyState(
+                        title = "Kanal seç",
+                        subtitle = "Soldan bir kanal seç; videoları hemen yanında açılsın.",
+                    )
+                } else {
+                    ChannelVideosRoute(
+                        container = container,
+                        channelId = dev.eytb.policy.ChannelId(selected.channelId),
+                        channelName = selected.channelName,
+                        initialTab = selected.tab,
+                        onBack = { setScreen(Screen.Tab(EytbTab.Channels)) },
+                        onSelectTab = selectTab,
+                        onOpenVideo = { video -> openPlayer(video, selected) },
+                        onOpenPlaylist = { playlist ->
+                            setScreen(
+                                Screen.ChannelPlaylist(
+                                    channelId = selected.channelId,
+                                    channelName = selected.channelName,
+                                    playlistId = playlist.id,
+                                    playlistName = playlist.name,
+                                    expectedCount = playlist.videoCount,
+                                ),
+                            )
+                        },
+                        embedded = true,
+                    )
+                }
+            },
+        )
+    } else if (wideLists) {
+        val selected = screen as? Screen.PlaylistDetail
+        PlaylistsTab(
+            container = container,
+            onOpenPlaylist = { id, name -> setScreen(Screen.PlaylistDetail(id, name)) },
+            onOpenChannelPlaylist = { saved ->
+                setScreen(
+                    Screen.ChannelPlaylist(
+                        channelId = saved.channelId.value,
+                        channelName = saved.channelName,
+                        playlistId = saved.playlistId,
+                        playlistName = saved.name,
+                        expectedCount = saved.videoCount,
+                    ),
+                )
+            },
+            onSelectTab = selectTab,
+            listState = listsPaneList,
+            detailTitle = selected?.title,
+            onBack = { setScreen(Screen.Tab(EytbTab.Lists)) },
+            detail = {
+                if (selected == null) {
+                    dev.eytb.ui.flow.ui.components.shared.FlowEmptyState(
+                        title = "Liste seç",
+                        subtitle = "Soldan bir liste seç; videoları burada, yanında görünsün.",
+                    )
+                } else {
+                    // **Okuma ölçüsü**: sağ panel geniş ekranda 720 dp'yi geçmiyor (§T5).
+                    ReadingMeasure {
+                        PlaylistDetailRoute(
+                            container = container,
+                            playlistId = selected.playlistId,
+                            fallbackTitle = selected.title,
+                            onBack = { setScreen(Screen.Tab(EytbTab.Lists)) },
+                            onSelectTab = selectTab,
+                            onPlayQueue = { ids, startIndex, title ->
+                                val first = ids.getOrNull(startIndex) ?: return@PlaylistDetailRoute
+                                setScreen(
+                                    Screen.Player(
+                                        videoId = first,
+                                        title = title,
+                                        back = selected,
+                                        queue = PlaylistQueue(ids, startIndex),
+                                    ),
+                                )
+                            },
+                            embedded = true,
+                        )
+                    }
+                }
+            },
+        )
+    } else when (val current = screen) {
         is Screen.Tab -> when (current.tab) {
             EytbTab.Watch -> ChildFeed(
                 container = container,

@@ -83,6 +83,14 @@ internal fun PlaylistDetailRoute(
     onBack: () -> Unit,
     onSelectTab: (EytbTab) -> Unit,
     onPlayQueue: (ids: List<String>, startIndex: Int, title: String) -> Unit,
+    /**
+     * eytb uyarlaması (ticket 58): gövde **bir panonun sağ yarısında** çiziliyor.
+     *
+     * O zaman kendi çerçevesini (ray + üst çubuk + geri) çizmiyor; çerçeveyi barındıran
+     * ekran (`PlaylistsTab`, çift panel) sağlıyor. Adlandır/sil eylemleri soldaki satır
+     * menüsünde duruyor — aynı diyaloglar, iki yerde iki düğme değil.
+     */
+    embedded: Boolean = false,
 ) {
     val revision = container.revision
     val playlist = remember(revision) { container.playlist(playlistId) }
@@ -117,17 +125,22 @@ internal fun PlaylistDetailRoute(
 
     // Liste silinmişse (başka bir yerde silindi) ekran boş bir kabuk göstermesin: geri dön.
     if (playlist == null) {
-        EytbScreenScaffold(
-            title = fallbackTitle,
-            tab = EytbTab.Lists,
-            onSelect = onSelectTab,
-            onBack = onBack,
-        ) {
+        val gone: @Composable () -> Unit = {
             FlowEmptyState(
                 title = "Bu liste artık yok",
                 subtitle = "Silinmiş olabilir.",
                 action = { OutlinedButton(onClick = onBack) { Text("Geri dön") } },
             )
+        }
+        if (embedded) {
+            gone()
+        } else {
+            EytbScreenScaffold(
+                title = fallbackTitle,
+                tab = EytbTab.Lists,
+                onSelect = onSelectTab,
+                onBack = onBack,
+            ) { gone() }
         }
         return
     }
@@ -139,18 +152,7 @@ internal fun PlaylistDetailRoute(
         onPlayQueue(plan.ids.map { it.value }, plan.startIndex, playlist.name)
     }
 
-    EytbScreenScaffold(
-        title = playlist.name,
-        tab = EytbTab.Lists,
-        onSelect = onSelectTab,
-        onBack = onBack,
-        actions = {
-            TextButton(onClick = { renaming = true }) { Text("Adlandır") }
-            IconButton(onClick = { deleting = true }) {
-                Icon(imageVector = FlowGlyphs.Close, contentDescription = "Listeyi sil")
-            }
-        },
-    ) {
+    val body: @Composable () -> Unit = {
         // Snackbar içerik `Box`'ında, alt hizalı (HistoryTab ile aynı ritim): alt çubuğun
         // üstünde duruyor, listeyi kaydırmıyor.
         Box(modifier = Modifier.fillMaxSize()) {
@@ -212,6 +214,25 @@ internal fun PlaylistDetailRoute(
                 modifier = Modifier.align(Alignment.BottomCenter),
             )
         }
+    }
+
+    if (embedded) {
+        body()
+    } else {
+        EytbScreenScaffold(
+            title = playlist.name,
+            tab = EytbTab.Lists,
+            onSelect = onSelectTab,
+            onBack = onBack,
+            // Satır listesi: geniş ekranda ölçüsüz kalmasın (ticket 58).
+            readingMeasure = true,
+            actions = {
+                TextButton(onClick = { renaming = true }) { Text("Adlandır") }
+                IconButton(onClick = { deleting = true }) {
+                    Icon(imageVector = FlowGlyphs.Close, contentDescription = "Listeyi sil")
+                }
+            },
+        ) { body() }
     }
 
     if (renaming) {

@@ -126,6 +126,8 @@ internal fun HistoryTab(
         title = "Geçmiş",
         tab = EytbTab.History,
         onSelect = onSelectTab,
+        // Satır listesi: geniş ekranda ölçüsüz kalmasın (ticket 58).
+        readingMeasure = true,
         actions = {
             EytbBudgetChip(remainingMinutes = container.usageToday().remaining?.value)
             if (!history.isEmpty) {

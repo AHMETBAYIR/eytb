@@ -16,6 +16,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -88,6 +90,14 @@ internal fun PlaylistsTab(
     onOpenPlaylist: (PlaylistId, String) -> Unit,
     onOpenChannelPlaylist: (SavedChannelPlaylist) -> Unit,
     onSelectTab: (EytbTab) -> Unit,
+    /** Kaydırma çıpası — çift panelde (ticket 58) üstte tutuluyor: panel açılıp kapanınca korunur. */
+    listState: LazyListState = rememberLazyListState(),
+    /** Çift panelde sağ panelin başlığı; `null` = tek panel (bugünkü düzen). */
+    detailTitle: String? = null,
+    /** Çift panelde geri: sağ paneldeki listeyi kapatır, sol listeyi bırakır. */
+    onBack: () -> Unit = {},
+    /** Çift panelde sağ panel — `null` ise ekran bugünkü gibi tek panel çiziliyor. */
+    detail: (@Composable () -> Unit)? = null,
 ) {
     val revision = container.revision
     // Sürüme bağlı: oluşturma/silme/taşıma ve kanal çıkarma aynı karede görünmeli.
@@ -112,9 +122,15 @@ internal fun PlaylistsTab(
     var deleting by remember { mutableStateOf<Playlist?>(null) }
 
     EytbScreenScaffold(
-        title = "Listeler",
+        title = detailTitle ?: "Listeler",
         tab = EytbTab.Lists,
         onSelect = onSelectTab,
+        onBack = detailTitle?.let { onBack },
+        // Satır listesi: geniş ekranda ölçüsüz kalmasın (ticket 58). Çift panelde ölçüyü
+        // panonun kendisi uyguluyor, burada bütün çerçeveye uygulanmaz.
+        readingMeasure = detail == null,
+        secondPane = detail,
+        paneStartWidth = PlaylistListPaneWidth,
         actions = {
             TextButton(onClick = { creating = true }) { Text("Yeni liste") }
         },
@@ -130,6 +146,7 @@ internal fun PlaylistsTab(
             )
         } else {
             LazyColumn(
+                state = listState,
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(bottom = 8.dp),
             ) {

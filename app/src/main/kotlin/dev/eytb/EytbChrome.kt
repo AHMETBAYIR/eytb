@@ -50,6 +50,7 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.eytb.ui.flow.ui.theme.PlayerScrimContent
 
@@ -429,6 +430,26 @@ internal fun EytbScreenScaffold(
     onSelect: (EytbTab) -> Unit,
     onBack: (() -> Unit)? = null,
     actions: @Composable RowScope.() -> Unit = {},
+    /**
+     * **Okuma ölçüsü** (ticket 58): gövde >840 dp'de 720 dp'yi geçmiyor, ortalanıyor.
+     *
+     * Eşik altında ve bilinmeyen genişlikte [ReadingMeasure] **hiçbir düğüm eklemiyor**; yani
+     * bugünkü telefon düzeni kompozisyon ağacı bakımından aynı (aynı composable'lar, aynı
+     * anahtarlar). Yalnız uzun metin/ayar ekranları (`Ebeveyn`, `Geçmiş`, `Listeler`) açıyor:
+     * ızgaralar ve oynatıcı geniş ekranda **geniş kalmalı**, satır listeleri kalmamalı.
+     */
+    readingMeasure: Boolean = false,
+    /**
+     * **İki panel** (ticket 58): doluysa `content` solda sabit genişlikte, bu sağda çiziliyor.
+     *
+     * Karar `EytbRoot`'ta veriliyor (pencere genişliği, `docs/research/adaptive-tv.md` §2.3),
+     * çerçeve burada: iki panel **tek** bir `EytbScreenScaffold`ın içinde, çünkü iki ayrı
+     * `Screen` durağına iki ayrı çerçeve çizmek çift ray/çift üst çubuk demek olurdu.
+     * `null` = tek panel: eşik altında ağaç bugünküyle aynı.
+     */
+    secondPane: (@Composable () -> Unit)? = null,
+    /** Sol panelin genişliği (çift panelde). */
+    paneStartWidth: Dp = ChannelListPaneWidth,
     content: @Composable () -> Unit,
 ) {
     if (onBack != null) {
@@ -455,14 +476,19 @@ internal fun EytbScreenScaffold(
                 .background(MaterialTheme.colorScheme.background)
                 .systemBarsPadding(),
     ) {
-        val rail = usesNavigationRail(maxWidth)
+        val windowWidth = windowWidthOr(maxWidth)
+        // **Tek ölçüm** (ticket 58): çift panel kararı `EytbRoot`'ta, ekranların **üstünde**
+        // veriliyor (iki panel iki ayrı `Screen` durağının gövdesi). Oradan gelen sayı varsa
+        // o kullanılıyor; yoksa (önizleme, izole test) kendi ölçtüğümüz genişlik. İki eşik
+        // ayrışmasın: ızgara, ray ve okuma ölçüsü hep aynı sayıya bakıyor.
+        val rail = usesNavigationRail(windowWidth)
         // **Tek karar** (ticket 54): aşağıdaki her ekran, ızgaralar dahil, gezinmenin baktığı
         // **aynı** pencere genişliğini ve rayın maliyetini buradan okuyor. Izgara kendi içerik
         // genişliğiyle karar verseydi ray açıldığı an eşiğin altına düşer ve 600 dp'de tek sütun +
         // marj 0 çıkardı (`docs/research/adaptive-tv.md` §2.2).
         val contentInsets =
             ContentInsets(
-                windowWidth = maxWidth,
+                windowWidth = windowWidth,
                 railWidth = if (rail) EytbMetrics.NavigationRailWidth else 0.dp,
             )
         CompositionLocalProvider(LocalContentInsets provides contentInsets) {
@@ -472,7 +498,20 @@ internal fun EytbScreenScaffold(
                 }
                 Column(modifier = Modifier.weight(1f).fillMaxHeight()) {
                     EytbTopBar(title = title, onBack = onBack, actions = actions)
-                    Box(modifier = Modifier.weight(1f).fillMaxWidth()) { content() }
+                    Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                        val second = secondPane
+                        if (second == null) {
+                            // Okuma ölçüsü (ticket 58): kapalıyken `ReadingMeasure` hiçbir düğüm
+                            // eklemiyor, yani eşik altında ağaç bugünküyle aynı.
+                            if (readingMeasure) ReadingMeasure { content() } else content()
+                        } else {
+                            TwoPaneLayout(
+                                startWidth = paneStartWidth,
+                                start = { if (readingMeasure) ReadingMeasure { content() } else content() },
+                                end = second,
+                            )
+                        }
+                    }
                     if (!rail) {
                         EytbBottomBar(selected = tab, onSelect = onSelect)
                     }

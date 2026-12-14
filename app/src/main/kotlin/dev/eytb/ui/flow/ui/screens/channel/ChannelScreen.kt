@@ -63,13 +63,16 @@ internal fun ChannelScreen(
     onTogglePlaylistSave: (ChannelPlaylist) -> Unit,
     watchProgress: (VideoSummary) -> Float?,
     accessibilityLabel: (VideoSummary) -> String,
+    /**
+     * eytb uyarlaması (ticket 58): ekran **bir panonun sağ yarısında** çiziliyor.
+     *
+     * Gövde aynı `ChannelContent`: yalnız kendi rayı, üst çubuğu ve alt çubuğu çizilmiyor —
+     * iki panel yan yana gelince iki gezinme rayı iki üst çubuk demek olurdu. Çerçeveyi
+     * barındıran ekran (`ChannelsTab`, çift panel) sağlıyor.
+     */
+    embedded: Boolean = false,
 ) {
-    EytbScreenScaffold(
-        title = "Kanallar",
-        tab = EytbTab.Channels,
-        onSelect = onSelectTab,
-        onBack = onBack,
-    ) {
+    val content: @Composable () -> Unit = {
         ChannelContent(
             uiState = uiState,
             controller = controller,
@@ -85,5 +88,16 @@ internal fun ChannelScreen(
             accessibilityLabel = accessibilityLabel,
             modifier = Modifier.fillMaxSize(),
         )
+    }
+
+    if (embedded) {
+        content()
+    } else {
+        EytbScreenScaffold(
+            title = "Kanallar",
+            tab = EytbTab.Channels,
+            onSelect = onSelectTab,
+            onBack = onBack,
+        ) { content() }
     }
 }

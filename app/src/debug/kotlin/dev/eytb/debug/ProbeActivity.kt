@@ -36,13 +36,15 @@ import dev.eytb.policy.VideoId
  * bu yasağın dışında. Aynı etkinlik **indirmeyi de oynatmayı da** tetikliyor, böylece
  * "ağ kapalıyken muxlanmış dosya oynuyor" kanıtı tek yerde görünüyor.
  *
- * Kullanım (adb):
+ * Kullanım (adb) — **`exported="false"` (ticket 70)**, doğrudan `am start` artık çalışmaz.
+ * Etkinliklerde güvenilir bir gönderen uid'i yoktur, o yüzden burada kapı değil **kapalı
+ * yüzey** seçildi: tek giriş köprünün `op probe` komutu (aynı uid, aynı süreç).
  * ```
- * am start -n dev.eytb/dev.eytb.debug.ProbeActivity --es cmd download --es video jNQXAC9IVRw --ez play true
- * am start -n dev.eytb/dev.eytb.debug.ProbeActivity --es cmd play     --es video jNQXAC9IVRw
- * am start -n dev.eytb/dev.eytb.debug.ProbeActivity --es cmd status   --es video jNQXAC9IVRw
- * am start -n dev.eytb/dev.eytb.debug.ProbeActivity --es cmd revoke
- * am start -n dev.eytb/dev.eytb.debug.ProbeActivity --es cmd allow
+ * am broadcast -n dev.eytb/.debug.DebugBridge -a dev.eytb.DEBUG --es op probe --es cmd download --es video jNQXAC9IVRw --ez play true
+ * am broadcast -n dev.eytb/.debug.DebugBridge -a dev.eytb.DEBUG --es op probe --es cmd play     --es video jNQXAC9IVRw
+ * am broadcast -n dev.eytb/.debug.DebugBridge -a dev.eytb.DEBUG --es op probe --es cmd status   --es video jNQXAC9IVRw
+ * am broadcast -n dev.eytb/.debug.DebugBridge -a dev.eytb.DEBUG --es op probe --es cmd revoke
+ * am broadcast -n dev.eytb/.debug.DebugBridge -a dev.eytb.DEBUG --es op probe --es cmd allow
  * ```
  */
 @UnstableApi

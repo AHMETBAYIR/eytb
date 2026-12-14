@@ -8,7 +8,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -101,6 +103,14 @@ internal fun ChannelsTab(
     container: AppContainer,
     onOpenChannel: (ChannelId, String) -> Unit,
     onSelectTab: (EytbTab) -> Unit,
+    /** Kaydırma çıpası — çift panelde (ticket 58) üstte tutuluyor ki panel açılıp kapanınca korunsun. */
+    listState: LazyListState = rememberLazyListState(),
+    /** Çift panelde sağ panelin başlığı; `null` = tek panel (bugünkü düzen). */
+    detailTitle: String? = null,
+    /** Çift panelde geri: sağ paneldeki kanalı kapatır, listeyi bırakır. */
+    onBack: () -> Unit = {},
+    /** Çift panelde sağ panel — yoksa ekran bugünkü gibi tek panel çiziliyor. */
+    detail: (@Composable () -> Unit)? = null,
 ) {
     val revision = container.revision
     val channels = remember(revision) { container.allowlist() }
@@ -193,47 +203,92 @@ internal fun ChannelsTab(
     }
 
     EytbScreenScaffold(
-        title = "Kanallar",
+        title = detailTitle ?: "Kanallar",
         tab = EytbTab.Channels,
         onSelect = onSelectTab,
+        // **Çift panelde geri** (ticket 58): sağ panelde bir kanal açıksa geri onu kapatıyor,
+        // liste solda **yerinde** kalıyor (kaydırma çıpası üstte: `listState`).
+        onBack = detailTitle?.let { onBack },
         actions = { EytbBudgetChip(remainingMinutes = container.usageToday().remaining?.value) },
+        // Sağ panel (çift panelde): kanal sayfası, çerçevesiz.
+        secondPane = detail,
+        paneStartWidth = ChannelListPaneWidth,
     ) {
-        Column(modifier = Modifier.fillMaxSize()) {
-            if (channels.isNotEmpty()) {
-                ChannelListStrip(
-                    channelCount = channels.size,
-                    stale = stale,
-                    lastFetchedAt = lastFetchedAt,
-                    now = now,
-                    loading = loading,
-                    onRefresh = { refresh++ },
-                )
-            }
+        ChannelsListContent(
+            channels = channels,
+            rows = rows,
+            loading = loading,
+            stale = stale,
+            lastFetchedAt = lastFetchedAt,
+            now = now,
+            listState = listState,
+            // 240 dp'lik panelde "3 kanal · son güncelleme 12 dk önce" sığmıyor:
+            // sayaç kalıyor, yaş metni düşüyor.
+            compactStrip = detail != null,
+            onRefresh = { refresh++ },
+            onOpenChannel = onOpenChannel,
+            onSelectTab = onSelectTab,
+        )
+    }
+}
 
-            when {
-                loading && rows.isEmpty() -> FlowLoadingIndicator()
+/**
+ * Kanal listesinin **gövdesi** — çerçevesiz (ticket 58).
+ *
+ * Tek panelde ve çift panelin sol kolonunda **aynı** composable: yapı, anahtarlar ve satır
+ * ritmi iki yerde ayrışmasın. Eşik altında (`<900 dp`) `detail` `null`, yani düğüm ağacı
+ * bugünküyle aynı.
+ */
+@Composable
+private fun ChannelsListContent(
+    channels: List<ChannelId>,
+    rows: List<ChannelRowState>,
+    loading: Boolean,
+    stale: Boolean,
+    lastFetchedAt: Instant?,
+    now: Instant,
+    listState: LazyListState,
+    compactStrip: Boolean,
+    onRefresh: () -> Unit,
+    onOpenChannel: (ChannelId, String) -> Unit,
+    onSelectTab: (EytbTab) -> Unit,
+) {
+    Column(modifier = Modifier.fillMaxSize()) {
+        if (channels.isNotEmpty()) {
+            ChannelListStrip(
+                channelCount = channels.size,
+                stale = stale,
+                lastFetchedAt = lastFetchedAt,
+                now = now,
+                loading = loading,
+                compact = compactStrip,
+                onRefresh = onRefresh,
+            )
+        }
 
-                channels.isEmpty() -> FlowEmptyState(
-                    title = "Henüz kanal yok",
-                    subtitle = "Çocuk modunda hiçbir video görünmez. Ebeveyn modunu açıp " +
-                        "izlenecek kanalları ekle.",
-                    action = {
-                        OutlinedButton(onClick = { onSelectTab(EytbTab.Parent) }) {
-                            Text("Ebeveyn modu")
-                        }
-                    },
-                )
+        when {
+            loading && rows.isEmpty() -> FlowLoadingIndicator()
 
-                else -> LazyColumn(modifier = Modifier.fillMaxSize()) {
-                    items(rows, key = { it.channelId.value }) { row ->
-                        ChannelRow(
-                            name = row.name,
-                            avatarUrl = null,
-                            supportingText = supportingTextOf(row, now),
-                            onClick = { onOpenChannel(row.channelId, row.name) },
-                            modifier = animateMediaListItem(),
-                        )
+            channels.isEmpty() -> FlowEmptyState(
+                title = "Henüz kanal yok",
+                subtitle = "Çocuk modunda hiçbir video görünmez. Ebeveyn modunu açıp " +
+                    "izlenecek kanalları ekle.",
+                action = {
+                    OutlinedButton(onClick = { onSelectTab(EytbTab.Parent) }) {
+                        Text("Ebeveyn modu")
                     }
+                },
+            )
+
+            else -> LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
+                items(rows, key = { it.channelId.value }) { row ->
+                    ChannelRow(
+                        name = row.name,
+                        avatarUrl = null,
+                        supportingText = supportingTextOf(row, now),
+                        onClick = { onOpenChannel(row.channelId, row.name) },
+                        modifier = animateMediaListItem(),
+                    )
                 }
             }
         }
@@ -256,6 +311,8 @@ private fun ChannelListStrip(
     lastFetchedAt: Instant?,
     now: Instant,
     loading: Boolean,
+    /** 240 dp'lik sol panelde yaş metni sığmıyor (ticket 58): sayaç + "Yenile" kalır. */
+    compact: Boolean = false,
     onRefresh: () -> Unit,
 ) {
     Row(
@@ -268,8 +325,10 @@ private fun ChannelListStrip(
                 buildString {
                     append("$channelCount kanal")
                     if (stale) append("$DOT son bilinen liste (çevrimdışı)")
-                    uploadedAtText(lastFetchedAt, now)?.let {
-                        append("$DOT son güncelleme $it")
+                    if (!compact) {
+                        uploadedAtText(lastFetchedAt, now)?.let {
+                            append("$DOT son güncelleme $it")
+                        }
                     }
                 },
             style = MaterialTheme.typography.bodySmall,
@@ -348,6 +407,8 @@ internal fun ChannelVideosRoute(
     onSelectTab: (EytbTab) -> Unit,
     onOpenVideo: (VideoSummary) -> Unit,
     onOpenPlaylist: (ChannelPlaylist) -> Unit,
+    /** Çift panelin sağ yarısında çiziliyor: kendi rayı/üst çubuğu yok (ticket 58). */
+    embedded: Boolean = false,
 ) {
     val revision = container.revision
     val allowed = remember(revision) { container.allowlist().contains(channelId) }
@@ -403,6 +464,7 @@ internal fun ChannelVideosRoute(
                 duration = formatDuration(video.durationSeconds),
             )
         },
+        embedded = embedded,
     )
 }
 

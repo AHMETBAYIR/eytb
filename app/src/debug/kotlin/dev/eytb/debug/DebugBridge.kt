@@ -4,6 +4,8 @@ import android.app.Activity
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.os.Build
+import android.os.Process
 import android.util.Log
 import android.view.View
 import android.view.ViewGroup
@@ -57,6 +59,13 @@ private const val UI_LABEL_MAX = 44
 private const val UI_MATCH_LIMIT = 12
 
 /**
+ * API < 34 uyarısı süreç başına **bir kez** loglanır (her dump'ta spam yapmaz).
+ * Uyarı herkese açık tek satır: "bu sürümde gönderen uid'i yok, kapı çalışamıyor".
+ */
+@Volatile
+private var unknownSenderWarned = false
+
+/**
  * **DEBUG ONLY — release'te yok.**
  *
  * Cihazda doğrulamayı tap'ten kurtaran köprü. Sorun şuydu: bir agent bir sayının doğru
@@ -84,6 +93,13 @@ private const val UI_MATCH_LIMIT = 12
  * Neden burada, `app/src/main`'da değil: bu dosya yalnız `debug` varyantında derlenir,
  * dolayısıyla release APK'sında **hiçbir dışa açık yüzey** kalmaz. `exported="true"`
  * yalnız debug manifestinde tanımlı.
+ *
+ * **Gönderen kapısı (ticket 70).** Dışa açık olmak tek başına yeterli değildi: izin yoktu ve
+ * cihazdaki her uygulama `op reset` / `op pin-change` / `op unallow` gönderebiliyordu. Artık
+ * [onReceive] ilk iş olarak gönderenin uid'ini doğrular — yalnız **kabuk (2000)**, **kendi
+ * uid'imiz** ve **kök (0)**. Reddedilen deneme tek satır loglanır ve **hiçbir şey yapılmaz**
+ * (depoya, denetim kaydına dokunulmaz). API 34+ `getSentFromUid()` verir; altında platform
+ * göndereni atfedemez → o sürümlerde köprü korumasızdır ve bu bir kez açıkça loglanır.
  */
 class DebugBridge : BroadcastReceiver() {
 
@@ -92,6 +108,9 @@ class DebugBridge : BroadcastReceiver() {
         // `debug` kaynak setinde derleniyor ve receiver yalnız `app/src/debug`
         // manifestinde tanımlı. Release APK'sında ne sınıf ne de niyet filtresi var.
         if (intent.action != ACTION) return
+
+        // Gönderen kapısı (ticket 70) — `op` dispatch'inden **önce**, depoya dokunmadan.
+        if (!senderAllowed(intent)) return
 
         val app = context.applicationContext as? EytbApplication ?: return
         val container = app.container
@@ -107,6 +126,8 @@ class DebugBridge : BroadcastReceiver() {
             when (intent.getStringExtra("op")?.lowercase()) {
                 "dump" -> respondDump(context, container)
                 "ui" -> respondUi(context, container, intent)
+                // ProbeActivity `exported="false"` (ticket 70): tek giriş bu op.
+                "probe" -> respondProbe(context, container, intent)
                 "budget" -> {
                     val raw = intent.getStringExtra("value")
                     val minutes = raw?.toLongOrNull()
@@ -1364,6 +1385,78 @@ class DebugBridge : BroadcastReceiver() {
     }
 
     /** JSON'u hem logcat'e hem dosyaya yazar; dosya `adb shell cat` ile tek komutta okunur. */
+    /**
+     * **Gönderen kapısı** (ticket 70). İki kat:
+     *
+     * 1. **Manifest — asıl sınır, tüm API seviyelerinde.** Receiver
+     *    `android:permission="android.permission.DUMP"` istiyor; `adb shell` DUMP taşır,
+     *    sıradan bir uygulama taşımaz → AMS broadcast'i alıcıya ulaştırmadan reddeder.
+     *    `minSdk 26` olduğu için API 26–33 de böylece korunur (orada gönderen uid'i hiç yok).
+     * 2. **Kod — derinleştirme.** uid atfedilebiliyorsa yalnız kabuk (2000), kendi uid'imiz ve
+     *    kök (0) geçer; [SenderGuard] yabancıyı **ve** bilinmeyeni reddeder.
+     *
+     * Ölçülen (Android 16): `adb shell am broadcast` için platform `getSentFromUid()` =
+     * `INVALID_UID` döndürüyor — kabuk atfedilmiyor ("receiver cannot access the identity").
+     * Bu yüzden uid yoksa isteği reddetmek köprüyü ve dolayısıyla tüm cihaz doğrulama
+     * zincirini kapatırdı: o dalda sınırı **DUMP izni** tutuyor. Yabancı bir uid
+     * atfedildiğinde ise hiçbir şey yapılmaz.
+     */
+    private fun senderAllowed(intent: Intent): Boolean {
+        val sentFromUid = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            getSentFromUid()
+        } else {
+            SenderGuard.UNKNOWN_UID
+        }
+
+        if (sentFromUid == SenderGuard.UNKNOWN_UID) {
+            if (!unknownSenderWarned) {
+                unknownSenderWarned = true
+                Log.w(
+                    TAG,
+                    "gönderen uid'i yok (API ${Build.VERSION.SDK_INT}); " +
+                        "sınır manifest izni: android.permission.DUMP",
+                )
+            }
+            return true
+        }
+
+        if (SenderGuard.allowedSender(sentFromUid, Process.myUid())) return true
+
+        // Tek satır, denetim kaydına **yazılmaz**: bu bir kapı kararı değil, kapının reddi.
+        Log.w(TAG, "uid=$sentFromUid op=${intent.getStringExtra("op")} reddedildi")
+        return false
+    }
+
+    /**
+     * `ProbeActivity`'yi **kendi uid'imizden** açar. Manifest'te `exported="false"` olduğu
+     * için dışarıdan `am start` ile açılamaz — eski komutun yerine geçen yol:
+     *
+     * ```
+     * adb shell am broadcast -n dev.eytb/.debug.DebugBridge -a dev.eytb.DEBUG \
+     *   --es op probe --es cmd download --es video <id> --ez play true
+     * ```
+     *
+     * `cmd` / `video` / `play` ekstraları aynen taşınır. Arka plandan etkinlik başlatma
+     * (API 29+) engellenebilir: o durumda sessizce yutulmaz, `probe.json`'a `engellendi`
+     * yazılır (kanıt okunurken "açıldı" sanılmasın).
+     */
+    private fun respondProbe(context: Context, container: AppContainer, intent: Intent) {
+        val target = Intent(context, ProbeActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        intent.getStringExtra("cmd")?.let { target.putExtra("cmd", it) }
+        intent.getStringExtra("video")?.let { target.putExtra("video", it) }
+        if (intent.hasExtra("play")) target.putExtra("play", intent.getBooleanExtra("play", false))
+
+        val how = try {
+            context.startActivity(target)
+            "acildi"
+        } catch (e: Exception) {
+            Log.w(TAG, "probe açılamadı: ${e.javaClass.simpleName}")
+            "engellendi"
+        }
+        respond(context, container, "{\"probe\":\"$how\"}", file = "probe.json")
+    }
+
     private fun respond(context: Context, container: AppContainer, json: String, file: String = "state.json") {
         Log.i(TAG, json)
         val dir = context.getExternalFilesDir("debug")

@@ -156,6 +156,8 @@ internal fun ParentScreen(
         title = "Ebeveyn modu",
         tab = EytbTab.Parent,
         onSelect = onSelectTab,
+        // Metin alanları ve kartlar: geniş ekranda ölçüsüz kalmasın (ticket 58).
+        readingMeasure = true,
         actions = { Button(onClick = onLock) { Text("Kilitle") } },
     ) {
         Column(

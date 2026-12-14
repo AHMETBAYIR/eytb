@@ -10,21 +10,37 @@
      DebugBridge.kt dosyasının başında yazılı (komut satırında çift tire geçtiği için
      XML yorumuna yazılamıyor).
 
-  `exported="true"`: `adb shell` farklı bir uid'den gelir. Release'te bu bileşenlerin
-  hiçbiri yok, dolayısıyla dışa açık bir yüzey de yok.
+  `DebugBridge` `exported="true"` kalmak zorunda: `adb shell` farklı bir uid'den (2000)
+  gelir. Dışa açıklığın karşılığı **iki kat** (ticket 70):
+
+  1. `android:permission="android.permission.DUMP"` — **asıl sınır, tüm API seviyelerinde**.
+     Kabuk (2000) DUMP taşır (`adb shell dumpsys` bu yüzden çalışır), sıradan bir uygulama
+     taşımaz: AMS broadcast'i alıcıya **ulaştırmadan** reddeder. Kullanıcı tarafından
+     verilebilir bir izin (`pm grant`) değildir.
+  2. `DebugBridge.onReceive` gönderen uid'ini de doğrular (yalnız kabuk/kendi uid'i/kök).
+     Ölçüldü (Android 16): `adb shell am broadcast` için platform `getSentFromUid()` =
+     `INVALID_UID` döndürüyor, yani uid **her zaman** atfedilmiyor; bu yüzden kod katı tek
+     başına sınır olamaz, kapanın kendisi DUMP izni.
+
+  `ProbeActivity` **`exported="false"`**: etkinliklerde güvenilir bir "gönderen uid" yoktur
+  (`getCallingActivity()` yalnız `startActivityForResult`'ta dolu), o yüzden kapı yerine
+  yüzeyi kapatmak seçildi. Tek girişi köprünün `op probe` komutudur (aynı uid → açılır).
+
+  Release'te bu bileşenlerin hiçbiri yok, dolayısıyla dışa açık bir yüzey de yok.
 -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <application>
         <activity
             android:name="dev.eytb.debug.ProbeActivity"
-            android:exported="true"
+            android:exported="false"
             android:label="eytb indirme probe (debug)"
             android:theme="@style/Theme.Eytb" />
 
         <receiver
             android:name="dev.eytb.debug.DebugBridge"
-            android:exported="true">
+            android:exported="true"
+            android:permission="android.permission.DUMP">
             <intent-filter>
                 <action android:name="dev.eytb.DEBUG" />
             </intent-filter>
