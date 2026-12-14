@@ -113,8 +113,14 @@ import java.util.UUID
  */
 class AppContainer(private val context: Context) {
 
-    /** `:app` extractor'a değil, yalnızca `HttpFetcher` arayüzüne bağlı. */
-    private val fetcher = HttpsFetcher()
+    /**
+     * `:app` extractor'a değil, yalnızca `HttpFetcher` arayüzüne bağlı.
+     *
+     * `Offline` sarmalayıcısı **varyanta göre** geliyor (`ParentSeed` ile aynı desen):
+     * debug'da `op offline on` bayrağını okuyup isteği anında düşürebilen bir kat,
+     * release'te hiçbir şey — delegasyonu aynen döner, ağ yolu tek kat kalır.
+     */
+    private val fetcher: dev.eytb.data.HttpFetcher = Offline.fetcher(HttpsFetcher())
 
     /** Ebeveynin yazdığı her şey; süreç ölürse buradan devam edilir. */
     val store = ParentStore(context)
@@ -463,7 +469,9 @@ class AppContainer(private val context: Context) {
                 content = content,
                 library = library,
                 gate = localGate(),
-                http = HttpUrlRangeHttp(),
+                // İndirme hattı da aynı bayrağın arkasında: çevrimdışı testte indirme
+                // dakikalarca beklemesin, ilk aralık isteğinde anında düşsün.
+                http = Offline.rangeHttp(HttpUrlRangeHttp()),
                 muxer = TransformerTrackMuxer(context),
                 freeBytes = { AndroidDownloads.freeBytes(library.root) },
                 progress = downloadProgress,

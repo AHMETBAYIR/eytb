@@ -6,6 +6,7 @@ import android.content.Intent
 import android.util.Log
 import dev.eytb.AppContainer
 import dev.eytb.EytbApplication
+import dev.eytb.Offline
 import dev.eytb.ParentStore
 import dev.eytb.auth.PinChangeResult
 import dev.eytb.auth.PinHasher
@@ -214,6 +215,36 @@ class DebugBridge : BroadcastReceiver() {
                 "flush" -> {
                     container.flushBudget("debug")
                     respondDump(context, container, note = "flushed")
+                }
+                // **Çevrimdışı bayrağı** (ticket 46) — `--es value on|off`.
+                //
+                // Neden köprüde: çevrimdışı davranışı test etmenin eski yolu **uçak
+                // moduydu** ve o yol kendi kendini vuruyor — ajanın model bağlantısı da
+                // ağdan geçtiği için radyo kapanınca ajan ölüyor, üstelik uçak modu açık
+                // kalıp "ağ bozuk" diye yanlış teşhis doğuruyordu.
+                //
+                // Yön bilinçli: bu op **içerik izni vermiyor** ve allowlist'i, bütçeyi,
+                // pencereyi değiştirmiyor; yalnız ağ katmanını **düşürüyor** (fail-closed
+                // yönü — `budget`/`appearance` ile aynı sınıf, kapıya dokunmuyor:
+                // ADR-0001).
+                //
+                // Kalıcı **değil** (bkz. `dev.eytb.Offline`): süreç ölünce bayrak ölür.
+                // Açık unutulan kalıcı bir bayrak, uçak modunun düştüğü tuzağın aynısı
+                // olurdu: "ağ bozuk" sanılır. Cevaba `offline` alanı yazılıyor ki bu
+                // tuzak bir bakışta okunsun.
+                "offline" -> {
+                    val raw = intent.getStringExtra("value")
+                    val want = offlineRequested(raw)
+                    if (want == null) {
+                        respond(context, container, "{\"error\":\"value on|off değil\"}")
+                    } else {
+                        Offline.enabled = want
+                        respondDump(
+                            context,
+                            container,
+                            note = "offline=" + if (want) "on" else "off",
+                        )
+                    }
                 }
                 // **Altyazı varsayılanı** (ticket 16). `--es value on|off`.
                 //
@@ -800,7 +831,8 @@ class DebugBridge : BroadcastReceiver() {
                         "\"playlist-move\",\"playlist-add\",\"playlist-remove\",\"playlist-queue\"," +
                         "\"channel-playlists\",\"saved-playlists\",\"saved-playlist-remove\"," +
                         "\"denial-probe\",\"denial-clear\",\"index\",\"index-reset\",\"tracks\"," +
-                        "\"download\",\"download-cancel\",\"download-delete\",\"download-delete-all\"]}",
+                        "\"download\",\"download-cancel\",\"download-delete\",\"download-delete-all\"," +
+                        "\"offline\"]}",
                 )
             }
         } catch (e: Throwable) {
@@ -1202,6 +1234,10 @@ class DebugBridge : BroadcastReceiver() {
         return buildString {
             append("{")
             append("\"app\":\"eytb\",\"debug\":true,")
+            // Çevrimdışı bayrağı (ticket 46): tek bakışta "bayrak açık mı" okunsun.
+            // `offline:true` görüldüğünde "ağ bozuk" teşhisi kurulmasın — bu bilinçli
+            // bir test bayrağı, süreç ölünce kendiliğinden `false`'a döner.
+            append("\"offline\":${Offline.enabled},")
             append("\"profile\":{")
             append("\"active\":\"${esc(activeProfile.id.value)}\",")
             append("\"name\":\"${esc(activeProfile.name)}\",")
@@ -1386,6 +1422,21 @@ class DebugBridge : BroadcastReceiver() {
         const val ACTION = "dev.eytb.DEBUG"
         const val TAG = "EytbDebug"
     }
+}
+
+/**
+ * `op offline` değerini çözer: `on|true|1` → `true`, `off|false|0` → `false`, gerisi
+ * `null` (hata).
+ *
+ * Ayrı duruyor çünkü `BroadcastReceiver.onReceive` bir `Context` istiyor, bu fonksiyon
+ * istemiyor — bayrağın sessizce yanlış değere dönmesi (ör. `"o"` yazıp `off` sanmak)
+ * test edilebilsin diye saf tutuldu. Tanınmayan değerde bayrak **değişmez**: `null`
+ * dönüyor ve çağıran hata yazıyor, yani yazım hatası ağ katmanını açık/kapalı bırakmıyor.
+ */
+internal fun offlineRequested(raw: String?): Boolean? = when (raw?.trim()?.lowercase()) {
+    "on", "true", "1" -> true
+    "off", "false", "0" -> false
+    else -> null
 }
 
 /**

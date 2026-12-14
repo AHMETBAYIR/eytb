@@ -753,6 +753,14 @@ internal fun ParentScreen(container: AppContainer, onLock: () -> Unit, onSelectT
                             },
                         ) { Text("Kaydet") }
                     }
+                    // Ticket 42: bütçenin **nasıl** sayıldığı alanın hemen altında.
+                    // Metin `ParentTexts` içinde tek yerde (iki ekran aynı olguyu iki
+                    // farklı cümleyle anlatmasın) ve ikincil renkte: bilgi, uyarı değil.
+                    Text(
+                        text = ParentTexts.BUDGET_COUNTING,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                     budgetStatus?.let {
                         Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
                     }
