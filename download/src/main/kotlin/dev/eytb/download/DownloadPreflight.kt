@@ -55,6 +55,12 @@ sealed interface TrackProbe {
  * (ölçülmüş [TrackProbe]) ve boş alanı **veriyor**. Yani "yer yok" reddi emülatörsüz, tek
  * satırlık bir testle kanıtlanabiliyor.
  *
+ * ## Neden **toplam**
+ *
+ * ADR-0010: indirme bir iz demetidir. Ön kontrol izlerin **toplamını** kullanır (mux payı
+ * yok — mux kaldırıldı). Kural aynı kalıyor: karar **ilk bayttan önce** verilir, çünkü
+ * sığmayan bir indirmeyi başlatıp yarıda durdurmak, diskte yeri olmayan bir dosya bırakır.
+ *
  * ## Neden fail-closed
  *
  * Boyut bilinmiyorsa `Proceed` **denmez** (`DownloadBudget.required` `null` → "ölçemiyorsan
@@ -98,7 +104,7 @@ object DownloadPreflight {
             return Verdict.Refused("indirme boyutu öğrenilemedi (sunucu boyut bildirmedi) — tekrar dene")
         }
 
-        // Mux tepe tüketimi (`DownloadBudget`: ham çift + çıktı = 2×).
+        // ADR-0010: gereken yer = izlerin **toplamı** (mux ikinci kopyası yok).
         val required = DownloadBudget.required(videoBytes, audioBytes)
             ?: return Verdict.Refused(
                 "indirme boyutu geçersiz (video ${formatBytes(videoBytes)}, " +
@@ -118,7 +124,7 @@ object DownloadPreflight {
         val needed = maxOf(required, DownloadBudget.MIN_FREE_BYTES)
         if (freeBytes < needed) {
             return Verdict.Refused(
-                "yer yok: gereken ~${formatBytes(needed)} (mux payı dahil), " +
+                "yer yok: gereken ~${formatBytes(needed)} (izlerin toplamı), " +
                     "boş ${formatBytes(freeBytes)} — yer açıp tekrar dene",
             )
         }

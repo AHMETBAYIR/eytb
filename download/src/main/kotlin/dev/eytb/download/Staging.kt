@@ -1,20 +1,19 @@
 package dev.eytb.download
 
 import java.io.File
-import java.io.FileOutputStream
 import java.io.RandomAccessFile
 
 /**
  * **Yarım dosya asla tamam görünmez.** İndirme hattının en küçük ve en önemli değişmezi.
  *
  * Uygulanışı tek cümle: geçici dosya `.tmp/` altında, adı `.part` ile biter; son ad
- * (`<videoId>.mp4`) yalnızca `fsync` + **atomik rename** ile, tek bir sistem çağrısında
- * doğar. Aynı dosya sisteminde `rename` atomiktir, yani okuyucu ya eski (yok) hâli ya da
- * tamamlanmış dosyayı görür — yarım dosyayı göremez.
+ * (`<videoId>.video.mp4` ya da `<videoId>.mp4`) yalnızca `fsync` + **atomik rename** ile,
+ * tek bir sistem çağrısında doğar. Aynı dosya sisteminde `rename` atomiktir, yani okuyucu ya
+ * eski (yok) hâli ya da tamamlanmış dosyayı görür — yarım dosyayı göremez.
  *
  * Ayrıntı kararları:
  *
- * - **`.tmp/` alt dizini** (araştırma §4.3 dosya düzeni). Kütüphane taraması `*.mp4`
+ * - **`.tmp/` alt dizini** (araştırma §4.3 dosya düzeni). Kütüphane taraması `*.mp4`/`*.webm`
  *   üzerinden yürürse yarım dosyalar listeye hiç girmez.
  * - **`attempt` numarası** dosya adında: aynı videoyu iki kez indirmeye çalışan iki iş
  *   birbirinin `.part`'ını ezmesin. (Tek worker var; bu yine de yeniden başlatmalarda
@@ -41,7 +40,12 @@ class StagingArea(val root: File) {
     fun part(videoId: String, kind: TrackKind, attempt: Int): File =
         File(tmp, "$videoId.$attempt${kind.partSuffix}")
 
-    /** Mux çıktısının tamamlanmamış hâli. */
+    /**
+     * Eski (mux'lı) hattın yarım çıktısı: `<id>.<n>.mp4.part`.
+     *
+     * ADR-0010 mux'u kaldırdı; bu ad **yalnız** önceki sürümden kalan artığı tanımak ve
+     * silmek için var ([LocalLibrary.recover]).
+     */
     fun muxPart(videoId: String, attempt: Int): File = File(tmp, "$videoId.$attempt.mp4.part")
 
     /**
@@ -56,18 +60,30 @@ class StagingArea(val root: File) {
             .orEmpty()
 
     /**
-     * Mux başarılı olduğunda hedef: `<videoId>.mp4`. Bu ad **yoksa oynatılabilir yerel
-     * kopya da yoktur** — tek yetki kaynağı budur.
+     * **Tek** izli indirmenin son adı: `<videoId>.mp4`.
+     *
+     * Yalnız eski (mux'lı) kayıtların ve tek izli MP4 indirmenin adı: bir iz demetinde
+     * dosyalar rol+konteyner taşır ([trackFile]).
      */
     fun final(videoId: String): File = File(root, "$videoId.mp4")
 
     /**
-     * Mux başarısız olduğunda B planı: iki ayrı dosya (sessiz MP4 + M4A). Oynatıcı bunları
-     * `MergingMediaSource` ile birleştirir; ürün açısından sonuç aynı, dosya düzeni farklı.
+     * Eski B planının (mux başarısız) iki dosyası: `<id>.video.mp4` + `<id>.audio.mp4`.
+     *
+     * Adlar bugünkü [trackFile] ile **aynı**: eski kayıtlar bu yüzden hiç taşınmadan okunur.
      */
     fun pair(videoId: String, kind: TrackKind): File = File(root, "$videoId.${kind.name.lowercase()}.mp4")
 
-    /** Bir kaydın diskteki oynatılabilir dosyaları — sırası önemli (video birincil). */
+    /**
+     * Bir **iz**in son dosyası: `<id>.video.webm`, `<id>.audio.webm`, `<id>.video.mp4` …
+     *
+     * Uzantı **konteynerdir** (`mp4`/`webm`), çünkü diskte duran şey mux'lanmış bir film
+     * değil, oynatıcının kendi ayrıştırıcısına verilecek ham bir iz parçasıdır (ADR-0010).
+     */
+    fun trackFile(videoId: String, role: TrackKind, container: TrackContainer): File =
+        File(root, "$videoId.${role.name.lowercase()}.${container.suffix}")
+
+    /** Eski kayıtların dosya adları — `MuxPath` → ad eşlemesi (migration). */
     fun playableFiles(videoId: String, path: MuxPath): List<File> = when (path) {
         MuxPath.MUXED -> listOf(final(videoId))
         MuxPath.PAIRED -> listOf(pair(videoId, TrackKind.VIDEO), pair(videoId, TrackKind.AUDIO))
@@ -100,7 +116,7 @@ class StagingArea(val root: File) {
      *
      * 1. Boş (0 bayt) `.part`'lar — yaşları ne olursa olsun işe yaramazlar.
      * 2. `isLive` **false** dönen ve `maxAgeMs`'ten eski dosyalar — sahibi ölmüş işler.
-     * 3. `.tmp/` içindeki diğer her şey (ör. mux artığı), aynı yaş kuralıyla.
+     * 3. `.tmp/` içindeki diğer her şey (ör. eski mux artığı), aynı yaş kuralıyla.
      *
      * `isLive` **true** dönen dosyalara dokunulmaz: yarıda kalmış ama sürdürülebilir bir
      * indirme olabilir. Bu yüzden `maxAgeMs` var; "bekleme süresi dolmadan sil" veri
@@ -141,18 +157,29 @@ class StagingArea(val root: File) {
     }
 }
 
-/** Ses ve video ayrımı. Ad, dosya uzantısına ve mux sırasına giriyor. */
+/**
+ * Bir izin **rolü**: ses ve video ayrımı.
+ *
+ * Ad, dosya adına ve iz demetinin sırasına giriyor. Video **her zaman birincil**:
+ * oynatıcı birleştirirken birincil kaynağın künyesini görünür yüzey olarak kullanıyor
+ * (`MergingMediaSource`).
+ */
 enum class TrackKind(val partSuffix: String) {
     VIDEO(".v.part"),
     AUDIO(".a.part"),
 }
 
+/** İz demetinin sırası: video önce. `MergingMediaSource` birincil kaynağı ilk sıradan alır. */
+internal val TrackKind.playbackOrder: Int get() = if (this == TrackKind.VIDEO) 0 else 1
+
 /**
  * İndirme kaydının durumu — **açık geçiş tablosu**, test edilebilir.
  *
- * `READY` ve `PAIRED` terminal: dosya artık oynatılabilir, geri dönüş yok (yeniden indirme
- * yeni bir kayıt/deneme açar). `FAILED` terminal *değil*: kullanıcı "yeniden dene" der ve
- * `QUEUED`'a döner.
+ * ADR-0010'dan sonra akış kısaldı: `QUEUED → DOWNLOADING → READY`. `MUXING` ve `PAIRED`
+ * **yalnız eski defter satırlarını** okumak için duruyor (mux kaldırıldı); yeni kayıtlar bu
+ * değerleri hiç yazmaz. `READY` ve `PAIRED` terminal: dosyalar artık oynatılabilir, geri
+ * dönüş yok (yeniden indirme yeni bir kayıt/deneme açar). `FAILED` terminal *değil*:
+ * kullanıcı "yeniden dene" der ve `QUEUED`'a döner.
  *
  * Neden burada: durum makinesi, `DownloadPipeline`'ın içine gömülü `if`'ler olarak
  * yaşarsa "yarım dosya READY oldu" türü hatalar test edilemez. Tablo hâlinde, her
@@ -161,8 +188,12 @@ enum class TrackKind(val partSuffix: String) {
 enum class DownloadState {
     QUEUED,
     DOWNLOADING,
+
+    /** **Yalnız eski kayıt**: mux aşamasındaydı (ADR-0010 mux'u kaldırdı). */
     MUXING,
     READY,
+
+    /** **Yalnız eski kayıt**: mux başarısız olmuş, çift saklanmıştı. */
     PAIRED,
     FAILED;
 
@@ -171,7 +202,8 @@ enum class DownloadState {
 
     fun canGoTo(next: DownloadState): Boolean = when (this) {
         QUEUED -> next == DOWNLOADING || next == FAILED
-        DOWNLOADING -> next == MUXING || next == FAILED || next == QUEUED
+        // `READY` doğrudan: mux aşaması yok, son ad `.part` → rename ile doğuyor.
+        DOWNLOADING -> next == READY || next == MUXING || next == FAILED || next == QUEUED
         MUXING -> next == READY || next == PAIRED || next == FAILED
         READY, PAIRED -> false
         // Yeniden deneme: hata kalıcı değil, aynı satır yeniden kuyruğa girebilir.
@@ -185,11 +217,18 @@ enum class DownloadState {
     }
 }
 
-/** Mux sonucu: tek dosya mı, yoksa B planı çift mi? Kayda yazılır (teşhis + oynatma yolu). */
+/**
+ * **Eski** kayıtların dosya düzeni — mux'lı tek dosya mı, B planı çifti mi?
+ *
+ * ADR-0010 ile indirme bir **iz demeti** oldu ([DownloadTrack]): yeni satırlarda bu alan
+ * yok. Bu enum yalnız eski defter satırını okurken dosya adlarını türetmek için duruyor;
+ * kod onu **yazmaz**. Silinmediyse tek sebep: kullanıcının diskindeki eski indirmeler
+ * kaybolmasın ("migration: tek elemanlı demet olarak okunur").
+ */
 enum class MuxPath {
-    /** `Transformer` transmux başarılı — tek oynatılabilir MP4. */
+    /** Eski `Transformer` transmux çıktısı: tek dosya `<id>.mp4`. */
     MUXED,
 
-    /** Mux başarısız; iki dosya `MergingMediaSource` ile çift olarak oynatılır. */
+    /** Eski B planı: `<id>.video.mp4` + `<id>.audio.mp4`. */
     PAIRED,
 }

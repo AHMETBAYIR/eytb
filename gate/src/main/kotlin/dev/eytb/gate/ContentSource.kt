@@ -77,10 +77,11 @@ data class StreamTrack(
     /**
      * Bu parça tek parça (bayt aralıklı) bir dosya mı?
      *
-     * `false` = segment tabanlı akış (canlı yayın, DVR, OTF): **indirilemez** — indirme hattı
-     * `Range` istekleriyle çalışıyor (`:download/RangeDownloader`) ve numaralı parçaları tek
-     * dosyaya çevirmek bu ticket'ın işi değil. Oynatma yolu bunu sormaz: manifest/HLS zaten
-     * parça listesini taşıyor.
+     * `false` = segment tabanlı akış (canlı yayın, DVR, OTF). **DVR indirilebilir** (ticket 43):
+     * indirme hattı numaralı parçaları `:download/SegmentDownloader` ile sırayla indiriyor.
+     * Canlı yayın hâlâ indirilemez (akış biter, yeni parça gelir); OTF'te parça sayısı
+     * manifestte yazmıyor → plan kurulamaz. Oynatma yolu bu bayrağı sormaz: manifest/HLS
+     * zaten parça listesini taşıyor.
      */
     val hasByteRanges: Boolean get() = initRange != null && indexRange != null
 }
@@ -267,25 +268,21 @@ data class VideoStreams(
      * İndirme sunulabilir mi? Canlı yayın **hayır** (ticket 37): akış bitmez, numaralı
      * parçalardan oluşur ve düğme sunulup hata vermek yasak.
      *
-     * **DVR evet** (ticket 43) — ama yalnız çift **mux'lanabilir**se. Segment akışı artık
-     * indirilebiliyor (`:download/SegmentDownloader`), fakat mux hattı MP4 ister
-     * ([dev.eytb.download.DownloadSpec.MP4_VIDEO]) ve YouTube DVR kayıtlarını **VP9/Opus
-     * (webm)** olarak sunuyor — ölçüldü, 5/5 bitmiş yayın: menüde hiç `avc1` seçeneği yok.
-     * Webm çiftini MP4'e mux'lamak bozuk dosya riski taşıdığı için düğme **çizilmiyor**:
-     * "sunulup hata veren düğme yasak" kuralı burada da geçerli. YouTube DVR'a MP4 temsil
-     * eklerse kural kendiliğinden açar (ve `:download/DownloadRuntime` avc1 seçeneğini ister).
+     * **DVR evet** (ticket 43), **kodek ayrımı olmadan**: indirme bir iz demetidir
+     * (ADR-0010), yani iki iz ayrı dosyaya yazılıp oynatmada birleştiriliyor. Mux hattı
+     * kalktığı için "mux'lanabilir çift" kısıtı da kalktı: YouTube DVR kayıtları VP9/Opus
+     * (webm) geliyor ve bu çift artık **indirilebilir** — konteyner/kodek seçimi indirme
+     * kararını etkilemiyor.
+     *
+     * Kalan tek ayrım **canlı** (bitmemiş): `sq` numaraları sabit değil, indirilecek dosya
+     * yok. Düğme çizilmiyor, `DownloadSpec` de ikinci savunma olarak reddediyor.
      */
     val downloadable: Boolean
         get() = !isLive &&
             (
                 (audio.hasByteRanges && video.hasByteRanges) ||
-                    (isDvr && !audio.hasByteRanges && !video.hasByteRanges && muxablePair)
+                    (isDvr && !audio.hasByteRanges && !video.hasByteRanges)
                 )
-
-    /** Mux hedefi MP4 olduğu için iki parça da MP4 olmalı — `:gate` extractor'sız kalıyor. */
-    private val muxablePair: Boolean
-        get() = video.mimeType.equals("video/mp4", ignoreCase = true) &&
-            audio.mimeType.equals("audio/mp4", ignoreCase = true)
     /**
      * Eski düz alanlar korunur: `:gate`'in dışındaki kod ve testler adresleri böyle okuyor.
      * Türetilmiş özellik oldukları için `audio`/`video` ile asla çelişemezler.

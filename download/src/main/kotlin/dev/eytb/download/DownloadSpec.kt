@@ -9,28 +9,20 @@ import dev.eytb.policy.VideoId
  * İndirilecek **çift**: bir ses, bir video parçası. Seçim yapılmaz, doğrulanır.
  *
  * Seçim (hangi itag) `:data-extractor`'da `TrackSelector` ile yapıldı ve `:gate`
- * DTO'sunda geldi. Burada yalnızca "bu çift mux'lanabilir mi" sorusu var: araştırma §1.0
- * seçim kuralını `(yükseklik, mime, codec)` üçlüsüne bağlıyor ve **webm çifti asla
- * karıştırılmamalı** — MP4 konteynerine VP9/Opus yazmak destekli ama VLC/eski cihaz
- * uyumu düşük, ve `Transformer`'ın MP4 muxer'ında kodek kapsamı daralır.
+ * DTO'sunda geldi. Burada yalnızca "bu çift **indirilebilir mi**" sorusu var.
  *
- * Kural fail-closed: uygun olmayan çift **indirilmez**, hata fırlatılır. Sessizce "en
- * iyi çaba" ile indirmek, mux aşamasında anlaşılmaz bir hata üretirdi.
+ * ## ADR-0010: mux yok, konteyner kısıtı yok
  *
- * ## yt-dlp ile karşılaştırma: `bestvideo*+bestaudio/best`
+ * Eskiden bu sınıf **MP4 çifti** istiyordu: mux hedefi MP4 olduğu için webm/VP9+Opus çifti
+ * reddediliyordu. Bu, YouTube'un DVR kayıtlarını hiç indirememek demekti (ölçüldü: 5 bitmiş
+ * yayında 5 `vp9`, 0 `avc1`). Artık indirme bir **iz demetidir**: iki iz iki dosyaya yazılır,
+ * oynatıcı onları `MergingMediaSource` ile birleştirir. Yani konteyner seçimi indirmeyi
+ * kısıtlamaz; mp4+mp4, webm+webm ya da karışık — hangisi gelirse.
  *
- * yt-dlp'nin varsayılan format seçimi tam olarak mux'u normal yol yapıyor
- * (`yt_dlp/YoutubeDL.py:2345-2347`): `bestvideo*+bestaudio/best`. Yıldızın anlamı
- * "video **ve** ses içeren bir format da olabilir" — varsa tek dosya tercih edilir,
- * yoksa ayrı iki iz indirilip birleştirilir. YouTube'da ayrı iki iz **zorunlu**
- * (ölçüldü: `getVideoStreams()` 0 döner, ticket-07 §1.1), yani yt-dlp de bu sitede
- * her zaman birleştirme yolundan gidiyor.
- *
- * Neden bu kuralı birebir almadık: `:gate`'in `VideoStreams` DTO'su **her zaman** bir
- * ses ve bir video parçası taşıyor (ticket 07, dondurulmuş arayüz). "Muxed format varsa
- * onu seç" dalı bu DTO'da ifade edilemez; eklemek `:gate`'i değiştirmek olurdu. Pratikte
- * kayıp yok: extractor bu videolarda muxed akış sunmuyor. Ekstrapolatör ileride muxed akış
- * vermeye başlarsa, doğru yer `DownloadSpec` değil `:gate` DTO'sudur.
+ * Kalan kontroller sözleşme kontrolleridir, format tercihi değil: video parçası video-only
+ * ve **video tipinde** (`video/…`), ses parçası ses tipinde (`audio/…`) olmalı. Yanlış
+ * etiketli bir çift, indirilip oynatılamayan bir dosya üretirdi; sessiz "en iyi çaba" yok,
+ * hata fırlatılır.
  */
 data class DownloadSpec(
     val videoId: VideoId,
@@ -39,6 +31,8 @@ data class DownloadSpec(
     val durationSeconds: Long,
     val video: StreamTrack,
     val audio: StreamTrack,
+    /** İndirme anında seçilmiş kalite seçeneğinin kimliği (`video-137`); `null` = bildirilmedi. */
+    val optionId: String? = null,
     /**
      * DVR kaydının **video** parça planı (ticket 43); normal videoda `null`.
      *
@@ -65,11 +59,22 @@ data class DownloadSpec(
             if (video.codecs.isNotBlank()) append(' ').append(video.codecs)
         }
 
+    /**
+     * İzin **konteyneri** — dosya uzantısını belirler ([TrackContainer]).
+     *
+     * `StreamTrack.mimeType`'tan türetiliyor: kayıtta ayrı bir alan tutmak, iki kaynağın
+     * (mime + konteyner) çelişebileceği yeni bir hata sınıfı açardı.
+     */
+    fun containerFor(kind: TrackKind): TrackContainer =
+        TrackContainer.ofMimeType(trackOf(kind).mimeType)
+
+    fun trackOf(kind: TrackKind): StreamTrack = when (kind) {
+        TrackKind.VIDEO -> video
+        TrackKind.AUDIO -> audio
+    }
+
     fun requestFor(kind: TrackKind): RangeDownloader.TrackRequest {
-        val track = when (kind) {
-            TrackKind.VIDEO -> video
-            TrackKind.AUDIO -> audio
-        }
+        val track = trackOf(kind)
         check(track.hasByteRanges) {
             "${videoId.value}: ${kind.name} parçası bayt aralığı taşımıyor — " +
                 "DVR'da parça planı kullanılır ([segmentsFor])"
@@ -86,7 +91,7 @@ data class DownloadSpec(
     }
 
     companion object {
-        /** `audio/mp4` ve `video/mp4` — mux hedefi MP4 olduğu için ikisi de MP4 olmalı. */
+        /** Sık kullanılan mime'lar — testler ve sözleşme kontrolleri tek yerden okur. */
         const val MP4_AUDIO = "audio/mp4"
         const val MP4_VIDEO = "video/mp4"
 
@@ -116,11 +121,14 @@ data class DownloadSpec(
 
             require(video.isVideoOnly) { "${streams.videoId.value}: video parçası video-only değil" }
             require(!audio.isVideoOnly) { "${streams.videoId.value}: ses parçası video-only" }
-            require(video.mimeType.equals(MP4_VIDEO, ignoreCase = true)) {
-                "${streams.videoId.value}: video mimeType ${video.mimeType} — mux için $MP4_VIDEO gerekli"
+            // ADR-0010: konteyner serbest (webm dahil), **tip** değil: rolü yanlış etiketlenmiş
+            // bir parça indirilir ama oynatılamazdı. (KDoc'lar iç içe yorum tuzağına düşmesin
+            // diye `video/…` yazılıyor, `video/*` değil: Kotlin yorumları iç içe geçer.)
+            require(video.mimeType.startsWith("video/", ignoreCase = true)) {
+                "${streams.videoId.value}: video mimeType ${video.mimeType} — `video/*` gerekli"
             }
-            require(audio.mimeType.equals(MP4_AUDIO, ignoreCase = true)) {
-                "${streams.videoId.value}: ses mimeType ${audio.mimeType} — mux için $MP4_AUDIO gerekli"
+            require(audio.mimeType.startsWith("audio/", ignoreCase = true)) {
+                "${streams.videoId.value}: ses mimeType ${audio.mimeType} — `audio/*` gerekli"
             }
 
             // ---- DVR: bayt aralığı yok, numaralı parçalar var (ticket 43) ------------------
@@ -147,6 +155,7 @@ data class DownloadSpec(
 
                 return DownloadSpec(
                     videoId = streams.videoId,
+                    optionId = streams.selectedVideoOption,
                     channelId = streams.channelId,
                     title = streams.title,
                     durationSeconds = streams.durationSeconds,
@@ -179,6 +188,7 @@ data class DownloadSpec(
 
             return DownloadSpec(
                 videoId = streams.videoId,
+                optionId = streams.selectedVideoOption,
                 channelId = streams.channelId,
                 title = streams.title,
                 durationSeconds = streams.durationSeconds,

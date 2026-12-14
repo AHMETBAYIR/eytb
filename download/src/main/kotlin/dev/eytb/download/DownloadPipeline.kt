@@ -3,40 +3,6 @@ package dev.eytb.download
 import dev.eytb.policy.VideoId
 import java.io.File
 
-/**
- * Mux isteği: iki dosya → bir dosya. `Transformer`'a Android tarafında bağlanır.
- *
- * Arayüz olmasının sebebi test: pipeline'ın "mux başarısız olursa çifti sakla" B planı,
- * cihaz olmadan, sahte bir muxer ile kanıtlanabiliyor.
- */
-data class MuxRequest(
-    val video: File,
-    val audio: File,
-    /**
-     * Çıktı **`.tmp/` içinde** bir `.part`'tır. `Transformer` tamamlandığında dosyayı
-     * kapatır/finalize eder; sonra [StagingArea.commit] onu son adına taşır.
-     */
-    val output: File,
-    /** `EditedMediaItem.setDurationUs` için; `sidx` varken de muxer'ın `mvhd`'sini garanti eder. */
-    val durationUs: Long,
-    val onProgress: (Float?) -> Unit = {},
-)
-
-sealed interface MuxOutcome {
-
-    /**
-     * @param facts `ExportResult`'tan gelen insan okur kanıt: `video=2 audio=2` (2=transmux,
-     *   1=transcode — Media3 `CONVERSION_PROCESS_*` sabitleri). Kayda yazılır.
-     */
-    data class Muxed(val elapsedMs: Long, val facts: String) : MuxOutcome
-
-    data class Failed(val reason: String) : MuxOutcome
-}
-
-fun interface TrackMuxer {
-    fun mux(request: MuxRequest): MuxOutcome
-}
-
 /** Pipeline'a verilen durdurma kararı. `Stop` kelimesi bilinçli: "iptal" bir karardır. */
 enum class Stop {
     /** Devam. */
@@ -63,7 +29,15 @@ data class DownloadProgress(
 }
 
 /**
- * İndirme hattı: iki izi indir → mux → atomik commit → kayıt.
+ * İndirme hattı: iki izi indir → her birini atomik commit et → iz demeti kaydı.
+ *
+ * ## ADR-0010: mux yok
+ *
+ * Izler **ayrı dosyalara** yazılır (`<id>.video.webm`, `<id>.audio.webm`); tek dosyaya
+ * birleştirme yok. Eski hat iki izi `Transformer`'a verip tek MP4 üretiyordu ve bu, MP4'e
+ * mux'lanamayan her çifti (YouTube DVR'i: VP9/Opus webm) indirilemez yapıyordu. Mux'u
+ * kaldırmak hem kodek kısıtını hem de "yarım mux" hata sınıfını ortadan kaldırdı; birleştirme
+ * oynatma anında ve bedava (`MergingMediaSource`).
  *
  * ## Sıra ve iptal
  *
@@ -72,16 +46,18 @@ data class DownloadProgress(
  * indirmede fark yaratmıyor (araştırma §"eytb için öneri": "iki `.part` dosyası sırayla
  * (veya iki paralel akışla)").
  *
- * ## Üç aşamalı akış (parite planı P4)
+ * ## İki aşamalı akış (parite planı P4)
  *
  * 1. **Ön kontrol** ([DownloadPreflight]): ilk bayttan önce iki izin toplam boyutu `0-0`
  *    aralık sorgusuyla öğrenilir ve boş alan/üst sınır karşılaştırılır. Sığmıyorsa hiç
  *    bayt inmez — eskiden 300 MB indirilip sonra "yer yok" deniyordu.
  * 2. **İndirme** ([DownloadRetryPolicy]): geçici hatalar (`NETWORK`, `5xx/429`) 3 denemeye
  *    kadar, artan beklemeyle ve **aynı `.part`** üzerinden tekrarlanır; kalıcı hatalar ve
- *    durdurma kararları (`CANCEL`/`REVOKE`) asla tekrarlanmaz.
- * 3. **Mux öncesi yeniden kontrol**: indirme sürerken disk dolmuş olabilir; mux tepe
- *    tüketimi (2×) bir kez daha sorulur.
+ *    durdurma kararları (`CANCEL`/`REVOKE`) asla tekrarlanmaz. Bittiğinde her iz tek tek
+ *    `commit` edilir (`fsync` + atomik rename), kayıt `READY` + iz demeti olur.
+ *
+ * Mux sonrası ikinci yer kontrolü **kalktı**: ikinci bir kopya üretilmiyor, `.part` → son ad
+ * bir rename. Yer hesabı tek yerde: ilk bayttan önce.
  *
  * ## `Stop` her parça başına sorulur
  *
@@ -92,12 +68,11 @@ data class DownloadProgress(
  *
  * ## Android yok
  *
- * `Context` yok, `Log` yok: tamamı JVM testinde çalışır. `Transformer` [TrackMuxer] olarak
- * enjekte edilir; `Context`'e ihtiyaç duyan tek yer orası.
+ * `Context` yok, `Log` yok: tamamı JVM testinde çalışır. Mux kaldırıldığı için `Context`'e
+ * ihtiyaç duyan hiçbir aşama kalmadı — modül Android'siz test edilebiliyor.
  */
 class DownloadPipeline(
     private val http: RangeHttp,
-    private val muxer: TrackMuxer,
     private val library: LocalLibrary,
     private val freeBytes: () -> Long,
     private val chunkBytes: Int = RangePlan.CHUNK_BYTES,
@@ -129,7 +104,8 @@ class DownloadPipeline(
             quality = spec.quality,
             bytes = 0,
             state = DownloadState.QUEUED,
-            muxPath = null,
+            tracks = emptyList(),
+            optionId = spec.optionId,
             attempt = attempt,
             createdAt = existingCreatedAt(spec.videoId) ?: now(),
             completedAt = 0,
@@ -303,101 +279,42 @@ class DownloadPipeline(
             }
         }
 
-        // ---- 2) yer kontrolü (mux tepe tüketimi 2×) ------------------------------------
-        // Ön kontrol ilk bayttan önce sordu; bu ikinci soru **indirme sürerken** disk
-        // dolmuş olabilir (başka bir uygulama, başka bir indirme). Reddedilirse `.part`'lar
-        // **korunur**: yer açıldıktan sonra "Yeniden dene" iki tam dosyayı 416 doğrulamasıyla
-        // geçip doğrudan mux'a gider — 600 MB'ı yeniden indirmez.
-        val required = DownloadBudget.required(videoTotal, audioTotal)
-        if (required == null || !library.hasRoomFor(required, freeBytes(), maxBytes)) {
-            val failed = record.copy(
-                state = DownloadState.FAILED,
-                error = "yer yok: mux için gereken ~${required ?: -1} B, boş ${freeBytes()} B, " +
-                    "kullanım ${library.usedBytes()} B / $maxBytes B — yer açıp yeniden dene",
-                completedAt = now(),
-            )
-            library.put(failed)
-            log("mux öncesi yer kontrolü: reddedildi — ${failed.error}")
-            report(onProgress, failed, DownloadProgress(DownloadState.FAILED, videoDone + audioDone, -1))
-            return failed
-        }
-
-        // ---- 3) mux -------------------------------------------------------------------
-        record = record.withState(DownloadState.MUXING, now())
-        library.put(record)
-        emit()
-
-        val muxPart = library.staging.muxPart(spec.videoId.value, attempt)
-        if (muxPart.exists()) muxPart.delete()
-
-        val outcome = runCatching {
-            muxer.mux(
-                MuxRequest(
-                    video = videoPart,
-                    audio = audioPart,
-                    output = muxPart,
-                    durationUs = spec.durationSeconds * 1_000_000L,
-                    onProgress = { fraction ->
-                        report(
-                            onProgress,
-                            record,
-                            DownloadProgress(
-                                state = DownloadState.MUXING,
-                                bytesDone = (fraction ?: 0f).times(100).toLong(),
-                                bytesTotal = if (fraction != null) 100 else -1,
-                            ),
-                        )
-                    },
-                ),
-            )
-        }.getOrElse { MuxOutcome.Failed("${it.javaClass.simpleName}: ${it.message}") }
-
-        val terminal = when (outcome) {
-            is MuxOutcome.Muxed -> {
-                // Tek dosya yolu: `.part` → `<id>.mp4`, atomik.
-                val finalFile = library.staging.final(spec.videoId.value)
-                val bytes = runCatching { library.staging.commit(muxPart, finalFile) }
-                    .getOrElse { error ->
-                        discard(videoPart, audioPart, muxPart)
-                        log("commit başarısız: ${error.message}")
-                        return fail(library, record, onProgress, "mux çıktısı taşınamadı: ${error.message}")
-                    }
-                discard(videoPart, audioPart)
-                log(
-                    "mux tamam: ${finalFile.name} ${bytes} B, " +
-                        "${outcome.elapsedMs} ms, ${outcome.facts}",
-                )
-                record.copy(
-                    state = DownloadState.READY,
-                    muxPath = MuxPath.MUXED,
-                    bytes = bytes,
-                    completedAt = now(),
-                    error = null,
-                    conversion = outcome.facts,
-                )
-            }
-
-            is MuxOutcome.Failed -> {
-                // B planı (araştırma §1.3): iki dosya ayrı saklanır, oynatıcı
-                // `MergingMediaSource` ile birleştirir. Sıfır CPU, sıfır ikinci aşama.
-                log("mux başarısız, çift olarak saklanıyor: ${outcome.reason}")
-                if (muxPart.exists()) muxPart.delete()
-                val bytes = runCatching {
-                    library.staging.commit(videoPart, library.staging.pair(spec.videoId.value, TrackKind.VIDEO)) +
-                        library.staging.commit(audioPart, library.staging.pair(spec.videoId.value, TrackKind.AUDIO))
-                }.getOrElse { error ->
-                    return fail(library, record, onProgress, "çift kaydedilemedi: ${error.message}")
+        // ---- 2) commit: her iz kendi son adına ----------------------------------------
+        // Mux **yok** (ADR-0010). İki `.part` sırayla son adına taşınıyor; taşıma atomik ve
+        // ikinci bir kopya üretmiyor, yani yer tepe tüketimi = indirilen baytlar.
+        val parts = mapOf(TrackKind.VIDEO to videoPart, TrackKind.AUDIO to audioPart)
+        val tracks = ArrayList<DownloadTrack>(2)
+        for (kind in listOf(TrackKind.VIDEO, TrackKind.AUDIO)) {
+            val part = parts.getValue(kind)
+            val container = spec.containerFor(kind)
+            val target = library.staging.trackFile(spec.videoId.value, kind, container)
+            val bytes = runCatching { library.staging.commit(part, target) }
+                .getOrElse { error ->
+                    discard(videoPart, audioPart)
+                    log("commit başarısız ($kind): ${error.message}")
+                    return fail(library, record, onProgress, "iz kaydedilemedi: ${error.message}")
                 }
-                record.copy(
-                    state = DownloadState.PAIRED,
-                    muxPath = MuxPath.PAIRED,
-                    bytes = bytes,
-                    completedAt = now(),
-                    error = "mux başarısız (çift olarak saklandı): ${outcome.reason}",
-                    conversion = "fallback: ${outcome.reason}",
-                )
-            }
+            tracks += DownloadTrack(
+                role = kind,
+                container = container,
+                path = target.name,
+                bytes = bytes,
+            )
         }
+
+        // İz demeti bitti: `READY`. `bytes` **toplamıdır** — tek dosya varsayımı yok.
+        val total = tracks.sumOf { it.bytes }
+        val terminal = record.copy(
+            state = DownloadState.READY,
+            tracks = tracks,
+            bytes = total,
+            completedAt = now(),
+            error = null,
+        )
+        log(
+            "indirme tamam: ${tracks.joinToString(" + ") { "${it.path} ${it.bytes} B" }} " +
+                "(toplam $total B, ${tracks.size} iz)",
+        )
 
         library.put(terminal)
         report(onProgress, terminal, DownloadProgress(terminal.state, terminal.bytes, terminal.bytes))

@@ -187,8 +187,16 @@ class DownloadStateTest {
 class DownloadBudgetTest {
 
     @Test
-    fun `tepe tuketim iki kat`() {
-        assertEquals(600_000L, DownloadBudget.required(250_000, 50_000))
+    fun `gereken yer izlerin toplamidir`() {
+        // ADR-0010: mux kaldırıldı, ikinci kopya yok → 250 000 + 50 000 (2× değil).
+        assertEquals(300_000L, DownloadBudget.required(250_000, 50_000))
+    }
+
+    @Test
+    fun `iz demetinin toplami`() {
+        assertEquals(300_000L, DownloadBudget.total(listOf(250_000L, 50_000L)))
+        assertNull(DownloadBudget.total(emptyList()))
+        assertNull(DownloadBudget.total(listOf(0L, 0L)))
     }
 
     @Test

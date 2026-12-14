@@ -1,7 +1,6 @@
 package dev.eytb.download
 
 import dev.eytb.gate.ContentSource
-import dev.eytb.gate.VideoStreams
 import dev.eytb.policy.VideoId
 import java.io.File
 
@@ -9,7 +8,7 @@ import java.io.File
  * Süreç ömürlü indirme bağı — [PlaybackRuntime]'ın indirme karşılığı.
  *
  * `DownloadService` sistem tarafından kurulur, ona kurucu argüman geçilemez; bu yüzden
- * bağımlılıklar (kapılı içerik kaynağı, kütüphane, oynatma kapısı, HTTP taşıyıcısı, muxer)
+ * bağımlılıklar (kapılı içerik kaynağı, kütüphane, oynatma kapısı, HTTP taşıyıcısı)
  * buradan okunur. Kurulmamışsa servis **hiçbir şey indirmez** (fail-closed): bu, "yanlış
  * kurulum sessizce bir dosya üretsin" riskini kapatır.
  *
@@ -25,7 +24,6 @@ object DownloadRuntime {
         val library: LocalLibrary,
         val gate: LocalPlaybackGate,
         val http: RangeHttp,
-        val muxer: TrackMuxer,
         val freeBytes: () -> Long,
         val maxBytes: Long = DownloadPipeline.DEFAULT_MAX_BYTES,
         /**
@@ -64,32 +62,7 @@ object DownloadRuntime {
     fun planWith(
         deps: Deps,
         video: VideoId,
-    ): DownloadSpec = DownloadSpec.from(muxable(deps, video, deps.content.streams(video)))
-
-    /**
-     * İndirme hattı mux için **MP4 (avc1)** ister: `Transformer`'ın MP4 muxer'ı webm
-     * çiftiyle çalışmaz (`DownloadSpec.MP4_VIDEO`). Oynatma ise cihazın çözebildiği
-     * kodeki seçiyor — çoğu zaman VP9, yani **webm**.
-     *
-     * Bu fark ticket 43'te gerçek bir DVR indirmesini durdurdu: DVR kaydında seçilen temsil
-     * `video/webm` geldi ve `DownloadSpec` doğru şekilde reddetti. Çözüm seçimi değiştirmek
-     * değil, **indirme için** MP4 bir temsil istemektir: aynı extraction'ın `videoOptions`
-     * listesinde avc1 ailesi varsa en yükseği istenir (ikinci extraction yalnız bu durumda;
-     * zaten MP4 olan akışta tek extraction).
-     *
-     * avc1 seçeneği yoksa akış olduğu gibi bırakılır ve `DownloadSpec` yine fail-closed
-     * reddeder: webm'i MP4'e mux'lamaya çalışıp bozuk dosya üretmek daha kötü olurdu.
-     */
-    private fun muxable(deps: Deps, video: VideoId, streams: VideoStreams): VideoStreams {
-        if (streams.video.mimeType.equals(DownloadSpec.MP4_VIDEO, ignoreCase = true)) return streams
-        if (streams.isLive) return streams
-
-        val mp4 = streams.videoOptions.firstOrNull { it.codec.equals(AVC1, ignoreCase = true) }
-            ?: return streams
-        return runCatching { deps.content.streams(video, mp4.id) }.getOrDefault(streams)
-    }
-
-    private const val AVC1 = "avc1"
+    ): DownloadSpec = DownloadSpec.from(deps.content.streams(video))
 
     private fun Deps?.require(): Deps =
         this ?: throw IllegalStateException(

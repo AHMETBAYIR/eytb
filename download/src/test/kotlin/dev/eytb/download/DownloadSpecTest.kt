@@ -7,6 +7,7 @@ import dev.eytb.policy.ChannelId
 import dev.eytb.policy.VideoId
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -14,9 +15,9 @@ import org.junit.jupiter.api.Test
 /**
  * İndirilecek çiftin doğrulanması.
  *
- * Seçim `:data-extractor`'da yapıldı; burada yalnızca **mux'lanabilir mi** sorusu var.
- * WebM çiftini MP4'e mux'lamak desteklenen ama istenmeyen bir yoldur (VLC/eski cihaz
- * uyumu) — bu yüzden fail-closed: indirilmez.
+ * Seçim `:data-extractor`'da yapıldı; burada yalnızca **indirilebilir mi** sorusu var.
+ * ADR-0010'dan sonra konteyner serbest: mp4 çifti de webm çifti de kabul edilir, çünkü
+ * mux yok — iki iz iki dosya, oynatmada `MergingMediaSource`.
  */
 class DownloadSpecTest {
 
@@ -65,24 +66,49 @@ class DownloadSpecTest {
         assertEquals(VideoId("vid1"), spec.videoId)
         assertEquals(ChannelId("kanal-1"), spec.channelId)
         assertEquals("720p avc1.4d401f", spec.quality)
+        assertNull(spec.optionId, "kaynak seçenek bildirmediyse uydurulmaz")
     }
 
     @Test
-    fun `webm video reddedilir`() {
-        val error = assertThrows(IllegalArgumentException::class.java) {
-            DownloadSpec.from(streams(video = track(mime = "video/webm")))
-        }
+    fun `secilen kalite seceneginin kimligi spec'e tasinir`() {
+        val spec = DownloadSpec.from(streams().copy(selectedVideoOption = "video-137"))
 
-        assertTrue(error.message!!.contains("video/webm"))
+        assertEquals("video-137", spec.optionId)
     }
 
     @Test
-    fun `opussuz webm ses reddedilir`() {
+    fun `webm cifti kabul edilir ve konteyner webm olur`() {
+        // YouTube DVR'i budur (VP9/Opus). Eski hat bunu mux'layamadığı için reddediyordu;
+        // ADR-0010 ile indirme bir iz demeti, yani konteyner engel değil.
+        val spec = DownloadSpec.from(
+            streams(
+                video = track(mime = "video/webm"),
+                audio = track(mime = "audio/webm", isVideo = false),
+            ),
+        )
+
+        assertEquals(TrackContainer.WEBM, spec.containerFor(TrackKind.VIDEO))
+        assertEquals(TrackContainer.WEBM, spec.containerFor(TrackKind.AUDIO))
+        assertEquals("720p avc1.4d401f", spec.quality)
+    }
+
+    @Test
+    fun `karisik konteyner de kabul edilir`() {
+        // webm video + m4a ses: ExoPlayer ikisini de ayrıştırıyor, mux yok.
+        val spec = DownloadSpec.from(streams(video = track(mime = "video/webm")))
+
+        assertEquals(TrackContainer.WEBM, spec.containerFor(TrackKind.VIDEO))
+        assertEquals(TrackContainer.MP4, spec.containerFor(TrackKind.AUDIO))
+    }
+
+    @Test
+    fun `rolu yanlis etiketlenen parca reddedilir`() {
+        // Video rolündeki parça `audio/*` diyorsa indirilir ama oynatılamazdı: fail-closed.
         val error = assertThrows(IllegalArgumentException::class.java) {
-            DownloadSpec.from(streams(audio = track(mime = "audio/webm", isVideo = false)))
+            DownloadSpec.from(streams(video = track(mime = "audio/mp4")))
         }
 
-        assertTrue(error.message!!.contains("audio/webm"))
+        assertTrue(error.message!!.contains("video/*"), error.message!!)
     }
 
     @Test
@@ -135,8 +161,8 @@ class DownloadSpecTest {
     }
 
     @Test
-    fun `segment tabanli kayit indirilemez`() {
-        // DVR/OTF: canlı değil ama bayt aralığı yok (`initRange`/`indexRange` null).
+    fun `dvr olmayan segment akisi hala reddedilir`() {
+        // OTF: canlı değil, DVR de değil, bayt aralığı yok (`initRange`/`indexRange` null).
         val segmentTrack = track().copy(initRange = null, indexRange = null)
         val error = assertThrows(IllegalArgumentException::class.java) {
             DownloadSpec.from(streams(video = segmentTrack))

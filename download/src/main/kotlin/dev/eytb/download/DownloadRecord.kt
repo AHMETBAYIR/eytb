@@ -5,6 +5,58 @@ import dev.eytb.policy.VideoId
 import java.io.File
 
 /**
+ * Konteyner — **dosya uzantısının** da kaynağı.
+ *
+ * ADR-0010: mux yok, yani diskte duran şey bir "film" değil, oynatıcının ayrıştırıcısına
+ * verilecek ham bir iz. Uzantı bu yüzden gerçek konteyner olmak zorunda: `webm` bir dosyaya
+ * `.mp4` demek, oynatıcıyı yanıltan sessiz bir hata sınıfıdır.
+ */
+enum class TrackContainer(val suffix: String) {
+    MP4("mp4"),
+    WEBM("webm"),
+    ;
+
+    companion object {
+        /**
+         * `video/webm` → [WEBM], `audio/mp4` → [MP4].
+         *
+         * Bilinmeyen bir mime'ı **fail-closed** reddetmiyoruz: indirici onu yine de
+         * indirebilir ve Media3 uzantıya değil içeriğe bakar. Konteyner burada yalnız dosya
+         * adı ve ebeveyne gösterilen etiket için; oynatma kararı değil.
+         */
+        fun ofMimeType(mimeType: String): TrackContainer {
+            val subtype = mimeType.substringAfter('/', "").substringBefore(';').trim()
+            return if (subtype.equals("webm", ignoreCase = true)) WEBM else MP4
+        }
+    }
+}
+
+/**
+ * Bir indirmenin **izi** — video ya da ses, kendi dosyasında (ADR-0010).
+ *
+ * @property role `VIDEO` ya da `AUDIO` ([TrackKind]).
+ * @property container dosya uzantısını belirleyen gerçek konteyner.
+ * @property path **kütüphane köküne göre** dosya adı (`<videoId>.video.webm`). Mutlak yol
+ *   değil: kütüphane kökü profille birlikte taşınabilir, ve bozuk bir defter satırı kökün
+ *   dışına işaret edemez.
+ * @property bytes `commit` sonrası ölçülen gerçek boyut.
+ */
+data class DownloadTrack(
+    val role: TrackKind,
+    val container: TrackContainer,
+    val path: String,
+    val bytes: Long,
+) {
+    init {
+        require(path.isNotBlank()) { "iz yolu boş olamaz" }
+        require(!path.contains('/') && !path.contains('\\')) {
+            "iz yolu dosya adı olmalı (kütüphane kökünün dışına çıkamaz): $path"
+        }
+        require(bytes >= 0) { "iz boyutu negatif olamaz: $bytes" }
+    }
+}
+
+/**
  * Diskteki bir **indirme**nin kaydı.
  *
  * ## `channelId` neden burada ve neden `NOT NULL`
@@ -18,12 +70,27 @@ import java.io.File
  * Sonuç: `channelId` **alanı olmayan** bir kayıt olamaz. Olsaydı o dosya oynatılabilir
  * sayılırdı ve "indirme = muafiyet" olurdu.
  *
- * ## `state` / `muxPath` / `conversion`
+ * ## `tracks` — indirme bir **iz demetidir** (ADR-0010)
  *
- * `muxPath` hangi yolun kullanıldığını söyler ([MuxPath.MUXED] tek MP4, [MuxPath.PAIRED]
- * iki dosya). `conversion` Media3'ün kendi raporudur (`ExportResult.videoConversionProcess`
- * / `audioConversionProcess`): `2` = transmux, `1` = transcode. Cihaz doğrulamasında
- * "transmux oldu, yeniden kodlanmadı" iddiasının kanıtı budur — log değil, kayıt.
+ * Kayıt tek bir dosya değil, **1..N iz** ve onları anlatan bu liste. Bugün N=2
+ * (video + ses): YouTube muxed akış sunmuyor. Tek izli (ses-only) indirme de aynı modelle
+ * ifade edilir — `tracks.size == 1` → oynatıcı dosyayı **doğrudan** açar, `> 1` → yerel
+ * dosyalar `MergingMediaSource` ile birleştirilir (`LocalPlaybackDecision.Playable`).
+ *
+ * Eski satırlar (tek MP4) okunurken **tek elemanlı demet** olarak çözülür
+ * ([DownloadRecords.decode]): migration dosya taşımaz, kullanıcının indirmeleri silinmez.
+ *
+ * ## `optionId`
+ *
+ * İndirme anında seçilmiş kalite seçeneğinin kimliği (`video-137`). Kapıdan geçmiş
+ * `VideoStreams.selectedVideoOption`'dan gelir; ebeveyne "ne indirildi" der ve sonraki
+ * sürümlerde "aynı seçenekle yeniden indir" için tutulur.
+ *
+ * ## `conversion`
+ *
+ * **Yalnız eski kayıtlar**: mux'lu hattın `ExportResult` kanıtı (`video=2 audio=2`).
+ * ADR-0010 mux'u kaldırdığı için yeni satırlar `null` yazar; alan, eski satırın teşhis
+ * bilgisi kaybolmasın diye duruyor.
  */
 data class DownloadRecord(
     val videoId: VideoId,
@@ -32,10 +99,13 @@ data class DownloadRecord(
     val durationSeconds: Long,
     /** Ör. `"720p avc1.4d401f"`; ebeveyne ne indirildiğini söyler. */
     val quality: String,
+    /** İzlerin **toplamı**. Tek dosya varsayımı yok (ADR-0010). */
     val bytes: Long,
     val state: DownloadState,
-    /** Terminal olmayan durumlarda `null`. */
-    val muxPath: MuxPath?,
+    /** İz demeti: 1..N. Terminal olmayan durumlarda boş. */
+    val tracks: List<DownloadTrack> = emptyList(),
+    /** Seçilen kalite seçeneğinin kimliği; `null` = kaynak seçenek bildirmedi. */
+    val optionId: String? = null,
     val attempt: Int,
     val createdAt: Long,
     val completedAt: Long,
@@ -45,6 +115,9 @@ data class DownloadRecord(
 
     /** Oynatılabilir mi? `READY`/`PAIRED` **ve** dosyası var — burada yalnızca durum kısmı. */
     val playableByState: Boolean get() = state.isPlayable
+
+    /** Oynatma için birden fazla dosya birleştirilecek mi? (`N > 1` → `MergingMediaSource`) */
+    val needsMerge: Boolean get() = tracks.size > 1
 
     fun withState(next: DownloadState, at: Long): DownloadRecord {
         val advanced = state.advance(next)
@@ -69,12 +142,22 @@ data class DownloadRecord(
  * tablo var ([DownloadRecords]) ve arayüzü sabit: `Room`'a geçiş, bu sınıfın
  * değiştirilmesiyle sınırlı kalır — hattın geri kalanı `DownloadRecords` tipini görüyor.
  *
- * ## Biçim
+ * ## Biçim ve sürümler
  *
  * Sekmeyle ayrılmış satırlar, ilk satır sürüm. Başlık ve hata metinleri YouTube'dan
  * geliyor; sekmeye/satır sonuna dönüşen karakterler boşluğa çevriliyor, aksi hâlde tek bir
  * başlık dosyayı bozardı. Her yazma **tüm dosyayı yeniden yazar** (indirme sayısı onlarca,
  * binlerce değil); bu, yarım yazma riskini geçici dosya + rename ile kapatmayı kolaylaştırır.
+ *
+ * | Sürüm | Ne taşır |
+ * |---|---|
+ * | `v1` (eski) | 13 alan, 7. alan `MuxPath` (`MUXED`/`PAIRED`) |
+ * | `v2` (bugün) | `MuxPath` yerine `optionId` + `tracks` (iz demeti) |
+ *
+ * **v1 satırı okunmaya devam eder** ve `tracks`'e çevrilir ([legacyTracks]): kullanıcının
+ * diskindeki tek MP4'lük indirme, tek elemanlı demettir. Yazma v2'dir; yani defter bir kez
+ * yazıldığında migration kendiliğinden tamamlanır — dosya **taşınmaz**, hiçbir indirme
+ * silinmez.
  */
 class DownloadRecords(private val file: File) {
 
@@ -103,17 +186,20 @@ class DownloadRecords(private val file: File) {
 
     private fun read(): List<DownloadRecord> {
         if (!file.isFile) return emptyList()
-        return file.readLines()
+        val lines = file.readLines()
+        // Sürüm dosya düzeyinde: yazma her zaman tüm dosyayı tek sürümde yeniden yazar.
+        val legacy = lines.any { it.startsWith(V1_HEADER) } && !lines.any { it.startsWith(V2_HEADER) }
+        return lines
             .filter { it.isNotBlank() }
-            .filterNot { it.startsWith(HEADER) }
-            .mapNotNull { decode(it) }
+            .filterNot { it.startsWith(HEADER_PREFIX) }
+            .mapNotNull { decode(it, legacy) }
     }
 
     private fun write(records: List<DownloadRecord>) {
         file.parentFile?.let { if (!it.isDirectory) check(it.mkdirs() || it.isDirectory) }
         val temp = File(file.parentFile, "${file.name}.tmp")
         temp.writeText(buildString {
-            appendLine(HEADER)
+            appendLine(V2_HEADER)
             records.forEach { appendLine(encode(it)) }
         })
         check(temp.renameTo(file)) { "indirme defteri yazılamadı: $file" }
@@ -127,18 +213,56 @@ class DownloadRecords(private val file: File) {
         record.quality,
         record.bytes.toString(),
         record.state.name,
-        record.muxPath?.name ?: "",
+        record.optionId ?: "",
         record.attempt.toString(),
         record.createdAt.toString(),
         record.completedAt.toString(),
         record.error ?: "",
         record.conversion ?: "",
+        record.tracks.joinToString(TRACK_SEPARATOR) { it.encode() },
     ).joinToString(SEPARATOR) { it.sanitize() }
 
-    private fun decode(line: String): DownloadRecord? {
+    private fun DownloadTrack.encode(): String =
+        listOf(role.name, container.name, path, bytes.toString()).joinToString(TRACK_FIELD)
+
+    private fun decode(line: String, legacy: Boolean): DownloadRecord? {
         val parts = line.split(SEPARATOR)
-        if (parts.size < FIELDS) return null
+        return if (legacy) decodeV1(parts) else decodeV2(parts)
+    }
+
+    /** v1: 7. alan `MuxPath`; iz demeti dosya adlarından **türetilir**. */
+    private fun decodeV1(parts: List<String>): DownloadRecord? {
+        if (parts.size < V1_FIELDS) return null
         return runCatching {
+            val videoId = VideoId(parts[0])
+            val muxPath = parts[7].takeIf { it.isNotEmpty() }?.let { MuxPath.valueOf(it) }
+            DownloadRecord(
+                videoId = videoId,
+                channelId = ChannelId(parts[1]),
+                title = parts[2],
+                durationSeconds = parts[3].toLong(),
+                quality = parts[4],
+                bytes = parts[5].toLong(),
+                state = DownloadState.valueOf(parts[6]),
+                tracks = legacyTracks(videoId, muxPath),
+                optionId = null,
+                attempt = parts[8].toInt(),
+                createdAt = parts[9].toLong(),
+                completedAt = parts[10].toLong(),
+                error = parts[11].takeIf { it.isNotEmpty() },
+                conversion = parts[12].takeIf { it.isNotEmpty() },
+            )
+        }.getOrNull()
+    }
+
+    private fun decodeV2(parts: List<String>): DownloadRecord? {
+        if (parts.size < V2_FIELDS) return null
+        return runCatching {
+            // Rol sırası kayıtta korunur; sıralama `LocalLibrary.files`'ta yapılıyor.
+            val tracks = parts[13].takeIf { it.isNotEmpty() }
+                ?.split(TRACK_SEPARATOR)
+                ?.mapNotNull { it.decodeTrack() }
+                .orEmpty()
             DownloadRecord(
                 videoId = VideoId(parts[0]),
                 channelId = ChannelId(parts[1]),
@@ -147,12 +271,26 @@ class DownloadRecords(private val file: File) {
                 quality = parts[4],
                 bytes = parts[5].toLong(),
                 state = DownloadState.valueOf(parts[6]),
-                muxPath = parts[7].takeIf { it.isNotEmpty() }?.let { MuxPath.valueOf(it) },
+                tracks = tracks,
+                optionId = parts[7].takeIf { it.isNotEmpty() },
                 attempt = parts[8].toInt(),
                 createdAt = parts[9].toLong(),
                 completedAt = parts[10].toLong(),
                 error = parts[11].takeIf { it.isNotEmpty() },
                 conversion = parts[12].takeIf { it.isNotEmpty() },
+            )
+        }.getOrNull()
+    }
+
+    private fun String.decodeTrack(): DownloadTrack? {
+        val fields = split(TRACK_FIELD)
+        if (fields.size != TRACK_FIELDS) return null
+        return runCatching {
+            DownloadTrack(
+                role = TrackKind.valueOf(fields[0]),
+                container = TrackContainer.valueOf(fields[1]),
+                path = fields[2],
+                bytes = fields[3].toLong(),
             )
         }.getOrNull()
     }
@@ -164,10 +302,37 @@ class DownloadRecords(private val file: File) {
         /** Depo kökünde yaşayan tek meta dosya. `.` ile başlıyor: video sanılmasın. */
         const val FILE_NAME = ".kitap.tsv"
 
-        private const val HEADER = "#eytb-download-v1"
+        private const val HEADER_PREFIX = "#eytb-download-v"
+        private const val V1_HEADER = "#eytb-download-v1"
+        private const val V2_HEADER = "#eytb-download-v2"
+
         private const val SEPARATOR = "\t"
-        private const val FIELDS = 13
+        private const val V1_FIELDS = 13
+        private const val V2_FIELDS = 14
+
+        private const val TRACK_SEPARATOR = "|"
+        private const val TRACK_FIELD = ":"
+        private const val TRACK_FIELDS = 4
 
         fun defaultFile(root: File): File = File(root, FILE_NAME)
+
+        /**
+         * Eski satırın dosya düzeni → iz demeti. **Dosya taşımaz**, yalnız adları söyler:
+         * `<id>.mp4` (mux'lı) ya da `<id>.video.mp4` + `<id>.audio.mp4` (B planı).
+         *
+         * `muxPath` boşsa (yarım kalmış eski satır) en olası tek dosya varsayılır: kayıt
+         * zaten oynatılamaz durumda ve `LocalPlaybackGate` dosyayı bulamayınca reddediyor.
+         */
+        private fun legacyTracks(videoId: VideoId, muxPath: MuxPath?): List<DownloadTrack> =
+            when (muxPath) {
+                MuxPath.PAIRED -> listOf(
+                    DownloadTrack(TrackKind.VIDEO, TrackContainer.MP4, "${videoId.value}.video.mp4", 0),
+                    DownloadTrack(TrackKind.AUDIO, TrackContainer.MP4, "${videoId.value}.audio.mp4", 0),
+                )
+
+                MuxPath.MUXED, null -> listOf(
+                    DownloadTrack(TrackKind.VIDEO, TrackContainer.MP4, "${videoId.value}.mp4", 0),
+                )
+            }
     }
 }

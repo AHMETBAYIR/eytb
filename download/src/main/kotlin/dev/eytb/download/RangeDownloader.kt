@@ -60,7 +60,7 @@ enum class DownloadFailure {
     /** Sunucu **kalıcı** bir ret verdi (404, 403 sonrası tazeleme tükendi, 451…). `.part` silinir. */
     HTTP_PERMANENT,
 
-    /** İnen baytlar MP4 değil (ftyp/moov/sidx yok) — mux'a gönderilmez. */
+    /** İnen baytlar tanınan bir konteyner değil (ne MP4 `ftyp` ne WebM `EBML`). */
     CONTAINER,
 
     /** Disk dolu. Yarım dosya **korunur**: yer açıldıktan sonra kaldığı yerden sürer. */
@@ -396,12 +396,18 @@ class RangeDownloader(
     }
 
     /**
-     * Mux'a girmeden önceki tek kapı: inen baytlar gerçekten fragmented MP4 mü?
+     * Son adı almadan önceki tek kapı: inen baytlar **tanınan** bir konteyner mi?
      *
-     * Kontrol edilenler (hepsi `initRange`/`indexRange` içinde, ek istek yok):
-     * - `ftyp` kutusu ve markası (ölçüm: `dash`),
-     * - `moov` başlatma segmentinin varlığı,
-     * - `indexRange` ile inen baytların `sidx` kutusuyla başlaması.
+     * ADR-0010'dan sonra iki konteyner de geçerli — mux yok, oynatıcı dosyayı kendi
+     * ayrıştırıcısıyla açıyor:
+     * - **MP4**: `ftyp` markası, `moov`, `sidx` (hepsi `initRange`/`indexRange` içinde, ek
+     *   istek yok),
+     * - **WebM/EBML**: başlık kimliği `0x1A45DFA3` yeterli; webm'de `sidx` yoktur, o yüzden
+     *   index **içeriği** doğrulanmaz (yalnız aralıkların tutarlılığı).
+     *
+     * Ölçüldü (ticket 43, cihaz): bu kontrol MP4 varsayımıyla yazıldığı için gerçek bir
+     * webm indirmesi `CONTAINER: ftyp yok — MP4 değil` diye reddediliyordu; yani mux
+     * kaldırılmış olsa da hattın bir yerinde hâlâ "MP4 olmalı" varsayımı vardı.
      *
      * @return `null` = sağlam; değilse insan okur bir açıklama.
      */
@@ -409,7 +415,18 @@ class RangeDownloader(
         if (part.length() < 16) return "dosya çok küçük: ${part.length()} B"
 
         val init = readSection(part, 0, track.initRange.length.toInt()) ?: return "init aralığı okunamadı"
-        val brand = Mp4Sniff.brand(init) ?: return "ftyp yok — MP4 değil"
+
+        if (EbmlSniff.isEbml(init)) {
+            // WebM: başlık yeter. `sidx`/`moov` yok; aralık tutarlılığı yine soruluyor.
+            if (total > 0 && !RangePlan.isPlausible(track.initRange, track.indexRange, total)) {
+                return "aralıklar dosyayla uyuşmuyor (init ${track.initRange}, " +
+                    "index ${track.indexRange}, toplam $total)"
+            }
+            return null
+        }
+
+        val brand = Mp4Sniff.brand(init)
+            ?: return "tanınmayan konteyner: ne ftyp (MP4) ne EBML (webm)"
         if (!Mp4Sniff.hasMoov(init)) return "moov yok — başlatma segmenti eksik"
 
         if (total <= 0) return null

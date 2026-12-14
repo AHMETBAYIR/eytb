@@ -5,55 +5,39 @@ package dev.eytb.debug
 // (`app/build.gradle.kts`: `debugImplementation(project(":download"))`).
 
 import android.content.Context
-import android.os.SystemClock
 import android.util.Log
 import dev.eytb.EytbApplication
-import dev.eytb.ParentSeed
-import dev.eytb.download.AndroidDownloads
+import java.io.File
 import dev.eytb.download.DownloadRuntime
 import dev.eytb.download.DownloadState
-import dev.eytb.download.HttpUrlRangeHttp
 import dev.eytb.download.LocalLibrary
 import dev.eytb.download.LocalPlaybackDecision
 import dev.eytb.download.LocalPlaybackGate
-import dev.eytb.download.TransformerTrackMuxer
-import dev.eytb.policy.AllowList
-import dev.eytb.policy.BudgetLedger
-import dev.eytb.policy.PolicyEngine
-import dev.eytb.policy.Profile
-import dev.eytb.policy.ProfileId
-import dev.eytb.policy.TrustedClock
 import dev.eytb.policy.VideoId
-import java.io.File
-import java.time.Duration
-import java.time.Instant
-import java.util.concurrent.atomic.AtomicReference
 
 /**
  * **GEÇİCİ — YALNIZCA DEBUG.** İndirme hattının cihazdaki kanıt noktası.
  *
  * Neden var: ticket 09'un kullanıcı arayüzü (indirme düğmesi, ilerleme ekranı) henüz
- * yazılı değil. Hat (Range indirici → Transformer mux → atomik commit → kapı) yazılı ve
+ * yazılı değil. Hat (Range/segment indirici → iz başına atomik commit → kapı) yazılı ve
  * test edildi; cihazda **gerçekten** çalıştığını göstermek için tek bir giriş noktası
  * gerekiyordu. Bu dosya o nokta; bir ürün yüzeyi değil.
  *
- * ## Tek `PolicyEngine`, tek defter
+ * ## Üretimin kendisi: aynı kütüphane, aynı kapı (ticket 43)
  *
- * Kapı ([LocalPlaybackGate]) motoru **her kararda** tedarikçiden okur: politika değişince
- * (kanal kaldırılınca) yeni bir motor kurulup buraya verilir ve iptal **anında** etkili olur.
- * `AppContainer.policyEngine`'in defteri `private` olduğu için bu probe kendi defterini
- * kuruyor: aynı probe içindeki bütün motorlar **aynı** `BudgetLedger`'ı paylaşır, yani
- * "motor yeniden kurulunca bütçe geri gelir" hatası burada yok. Üretimde defter
- * `AppContainer`'dan tek örnek olarak geçecek (ticket 08'in kuralı).
+ * Ekran artık **kendi** defterini/kütüphanesini kurmuyor: `AppContainer.downloadLibrary()`
+ * ve `AppContainer.localGate()` kullanılıyor. Sebep ölçüldü: probe kendi kökünü ve kendi
+ * (yalnızca tohum kanalı içeren) allowlist'ini kullandığı için gerçek bir indirmeyi
+ * "izin geri alındı" diye reddediyordu — yani ekranda görülen yeşil çizgi ürünün değil,
+ * probe'un kendi politika kopyasının kanıtıydı. Aynı kütüphane ve aynı motorla probe'un
+ * söylediği şey ürünün söylediği şey oluyor (ADR-0001: tek karar noktası).
+ *
+ * `revoke()`/`allow()` artık **kopya** politika kuramaz; iptal kanıtı üretim köprüsünden
+ * geçer (`--es op unallow` / `--es op allow`).
  */
 internal object DownloadProbe {
 
     private const val TAG = "EytbProbe"
-
-    /** Probe'un kendi defteri: motor yeniden kurulsa da tüketim korunur. */
-    private val ledger = BudgetLedger()
-
-    private val engine = AtomicReference<PolicyEngine>()
 
     private var installed = false
 
@@ -63,80 +47,33 @@ internal object DownloadProbe {
     lateinit var gate: LocalPlaybackGate
         private set
 
-    /** Debug allowlist'i — `revoke()`/`allow()` arasında değişir. */
-    private var allowList: AllowList = ParentSeed.allowList()
-
     @Synchronized
     fun wire(context: Context): DownloadRuntime.Deps {
         val app = context.applicationContext as EytbApplication
         if (!installed) {
-            val root = AndroidDownloads.root(context)
-            Log.i(TAG, "indirme kökü: $root")
-
-            library = LocalLibrary(root)
-            library.ensure()
-            val swept = library.sweep()
-            if (swept.isNotEmpty()) Log.i(TAG, "süpürülen artık dosya: ${swept.map { it.name }}")
-
-            rebuildEngine()
-            gate = LocalPlaybackGate(
-                engine = { engine.get() },
-                library = library,
-                log = { Log.i(TAG, it) },
-            )
-
-            DownloadRuntime.install(
-                DownloadRuntime.Deps(
-                    content = app.container.content,
-                    library = library,
-                    gate = gate,
-                    http = HttpUrlRangeHttp(),
-                    muxer = TransformerTrackMuxer(context),
-                    freeBytes = { AndroidDownloads.freeBytes(root) },
-                ),
-            )
+            // Üretimin kendisi: aktif profilin kökü (`AndroidDownloads.profileRoot`) ve
+            // `AppContainer`'ın kurduğu `DownloadRuntime` bağları. Probe hiçbir şey kurmuyor.
+            library = app.container.downloadLibrary()
+            gate = app.container.localGate()
+            Log.i(TAG, "indirme kökü (üretim): ${library.root}")
             installed = true
         }
-        return DownloadRuntime.depsOrNull()!!
+        return DownloadRuntime.depsOrNull()
+            ?: error("DownloadRuntime kurulmadı — AppContainer.installDownloads çalışmadı")
     }
 
     /**
-     * Kanalı **kanal allowlist**'ten çıkarır. Dosya silinmez — iptal bir yetki sorunudur,
-     * silme bir yer politikası (ADR-0001). Aynı kapı örneği, bir sonraki kararda reddeder.
+     * Kanalı **kanal allowlist**'ten çıkarmanın iptal kanıtı artık üretim köprüsünden
+     * geçiyor. Burada yalnız hatırlatma var: probe kendi politika kopyasını kurmuyor
+     * (yukarıdaki "tek karar noktası" notu), yoksa "iptal" iki farklı yerde farklı
+     * cevap verirdi.
      */
     fun revoke() {
-        allowList = AllowList.EMPTY
-        rebuildEngine()
-        Log.i(TAG, "kanal allowlist BOŞALTILDI (iptal)")
+        Log.i(TAG, "iptal kanıtı üretim köprüsünden: --es op unallow")
     }
 
     fun allow() {
-        allowList = ParentSeed.allowList()
-        rebuildEngine()
-        Log.i(TAG, "kanal allowlist geri yüklendi")
-    }
-
-    private fun rebuildEngine() {
-        engine.set(
-            PolicyEngine(
-                profile = Profile(
-                    id = ProfileId.DEFAULT,
-                    name = "Probe",
-                    position = 0,
-                    allowList = allowList,
-                    budget = ParentSeed.budget(),
-                    window = ParentSeed.window(),
-                ),
-                ledger = ledger,
-                // `bootNow` verilmiyor: bu probe yalnızca debug. Üretimde (AppContainer)
-                // `Settings.Global.BOOT_COUNT` geçiliyor; güvenilir saat aynı.
-                clock = TrustedClock.fresh(
-                    zone = java.time.ZoneId.systemDefault(),
-                    wallNow = { Instant.now() },
-                    elapsedNow = { Duration.ofMillis(SystemClock.elapsedRealtime()) },
-                ),
-            ),
-        )
+        Log.i(TAG, "izin kanıtı üretim köprüsünden: --es op allow")
     }
 
     /** `adb logcat` için tek satırlık durum: kayıt, dosya, karar. */
@@ -146,9 +83,10 @@ internal object DownloadProbe {
         library.all().forEach { r ->
             Log.i(
                 TAG,
-                "  ${r.videoId.value} ${r.state} ${r.bytes}B ${r.muxPath} " +
-                    "kanal=${r.channelId.value} dosya=${library.files(r).map { f -> "${f.name}:${f.length()}" }} " +
-                    "conv=${r.conversion} hata=${r.error}",
+                "  ${r.videoId.value} ${r.state} ${r.bytes}B izler=" +
+                    r.tracks.joinToString(",") { "${it.role}/${it.container}/${it.bytes}B" } +
+                    " kanal=${r.channelId.value} dosya=${library.files(r).map { f -> "${f.name}:${f.length()}" }} " +
+                    "seçenek=${r.optionId} hata=${r.error}",
             )
         }
         when (val decision = gate.decide(videoId)) {
@@ -170,11 +108,13 @@ internal object DownloadProbe {
         val decision = gate.decide(videoId)
         return buildString {
             appendLine("video: ${record.videoId.value}")
-            appendLine("durum: ${record.state} / ${record.muxPath}")
+            appendLine("durum: ${record.state} / ${if (record.needsMerge) "demet(${record.tracks.size})" else "tek iz"}")
             appendLine("boyut: ${record.bytes} B")
             appendLine("kanal: ${record.channelId.value}")
             appendLine("dosyalar: $files")
-            appendLine("dönüşüm: ${record.conversion}")
+            appendLine("izler: ${record.tracks.joinToString(", ") { "${it.role.name.lowercase()}/${it.container.suffix} ${it.bytes}B" }}")
+            appendLine("birlesme: ${if (record.needsMerge) "MergingMediaSource" else "tek dosya"}")
+            appendLine("seçenek: ${record.optionId}")
             appendLine("hata: ${record.error}")
             when (decision) {
                 is LocalPlaybackDecision.Playable -> append("KAPI: OYNATILABİLİR · kalan ${decision.remaining}")

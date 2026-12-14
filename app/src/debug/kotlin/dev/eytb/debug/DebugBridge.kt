@@ -639,9 +639,20 @@ class DebugBridge : BroadcastReceiver() {
                                         )
                                         append("],")
                                         // Oynayan temsilin kimliği: seçenek seçimi tuttu mu?
+                                        // `videoMime`/`audioMime` + `isDvr`/`ranges` burada çünkü
+                                        // **indirme** kararı bunlara bakıyor (ADR-0010: mux yok,
+                                        // webm çifti de indirilebilir): cihazda "bu video DVR mi,
+                                        // hangi konteynerle geliyor, indirilebilir mi" sorusunun
+                                        // tek sayısal cevabı bu satır.
                                         append("\"playing\":{\"itag\":${streams.video.itag},")
                                         append("\"res\":\"${streams.video.width}x${streams.video.height}\",")
-                                        append("\"codec\":\"${esc(streams.video.codecs)}\"},")
+                                        append("\"codec\":\"${esc(streams.video.codecs)}\",")
+                                        append("\"mime\":\"${esc(streams.video.mimeType)}\",")
+                                        append("\"audioMime\":\"${esc(streams.audio.mimeType)}\",")
+                                        append("\"ranges\":${streams.video.hasByteRanges},")
+                                        append("\"isLive\":${streams.isLive},")
+                                        append("\"isDvr\":${streams.isDvr},")
+                                        append("\"downloadable\":${streams.downloadable}},")
                                         append("\"subtitles\":${streams.subtitles.size},")
                                         append("\"subtitleList\":[")
                                         append(

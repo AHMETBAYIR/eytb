@@ -3,13 +3,12 @@ plugins {
     alias(libs.plugins.kotlin.android)
 }
 
-// İndirme hattı: Range indirici + DASH ses/video birleştirme (muxing).
+// İndirme hattı: Range indirici (progressive) + parça indirici (DVR), iz başına dosya.
 //
-// Android kütüphanesi çünkü muxing Media3 `Transformer`'a dayanıyor. Kararlar
-// `docs/research/ticket-09-10-downloads.md`: Media3 `DownloadManager` KULLANILMIYOR
-// (mux zorunlu olduğu için URL'ye bağlı geçici alan yığınına dönüşüyor), muxing
-// `Transformer` + `setTransmuxAudio/Video(true)` ile yapılıyor — o bayraklar
-// olmadan 1.11.1 her parçayı yeniden kodluyor.
+// ADR-0010 mux'u kaldırdı: modül artık Media3'e **hiç** bağlı değil (eski
+// `TransformerTrackMuxer` silindi). Kararlar `docs/research/ticket-09-10-downloads.md`.
+// Android kütüphanesi olması yalnız `Context`'e bakan dosya yolu yardımcıları yüzünden
+// (`AndroidDownloads`); hattın kendisi Android'siz, JVM testinde çalışıyor.
 android {
     namespace = "dev.eytb.download"
     compileSdk = 36
@@ -33,9 +32,6 @@ kotlin {
 
 dependencies {
     api(project(":gate"))
-    implementation(libs.androidx.media3.exoplayer)
-    implementation(libs.androidx.media3.transformer)
-    implementation(libs.androidx.media3.datasource)
 
     testImplementation(platform(libs.junit.bom))
     testImplementation(libs.junit.jupiter)

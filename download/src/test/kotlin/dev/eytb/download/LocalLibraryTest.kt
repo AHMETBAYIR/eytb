@@ -25,10 +25,20 @@ class LocalLibraryTest {
     private val video = VideoId("vid1")
     private val channel = ChannelId("UC4QobU6STFB0P71PMvOGN5A")
 
+    /** Eski (mux'lı) düzen: tek dosya `<id>.mp4` — iz demetine çevrilmiş hâli. */
+    private fun muxedTrack(id: String = "vid1") =
+        DownloadTrack(TrackKind.VIDEO, TrackContainer.MP4, "$id.mp4", 0)
+
+    /** Eski B planı: `<id>.video.mp4` + `<id>.audio.mp4`. */
+    private fun pairedTracks(id: String = "vid1") = listOf(
+        DownloadTrack(TrackKind.VIDEO, TrackContainer.MP4, "$id.video.mp4", 0),
+        DownloadTrack(TrackKind.AUDIO, TrackContainer.MP4, "$id.audio.mp4", 0),
+    )
+
     private fun record(
         id: String = "vid1",
         state: DownloadState = DownloadState.READY,
-        path: MuxPath? = MuxPath.MUXED,
+        tracks: List<DownloadTrack> = listOf(muxedTrack(id)),
         bytes: Long = 1000,
     ) = DownloadRecord(
         videoId = VideoId(id),
@@ -38,7 +48,7 @@ class LocalLibraryTest {
         quality = "720p avc1",
         bytes = bytes,
         state = state,
-        muxPath = path,
+        tracks = tracks,
         attempt = 1,
         createdAt = 1L,
         completedAt = 2L,
@@ -76,13 +86,56 @@ class LocalLibraryTest {
     @Test
     fun `cift yolundaki dosyalar da silinir`() {
         val library = LocalLibrary(root)
-        library.put(record(state = DownloadState.PAIRED, path = MuxPath.PAIRED))
+        library.put(record(state = DownloadState.PAIRED, tracks = pairedTracks()))
         library.staging.pair("vid1", TrackKind.VIDEO).writeBytes(ByteArray(100))
         library.staging.pair("vid1", TrackKind.AUDIO).writeBytes(ByteArray(50))
 
         assertEquals(150L, library.usedBytes())
         assertTrue(library.delete(video))
         assertEquals(0L, library.usedBytes())
+    }
+
+    @Test
+    fun `silme butun iz dosyalarini kaldirir`() {
+        // ADR-0010: indirme N dosya. Silme, kaydın **bütün** izlerini ve diskte kalmış
+        // ihtimalleri (eski adlar) birlikte temizlemeli — geride yetim bayt kalmamalı.
+        val library = LocalLibrary(root)
+        val tracks = listOf(
+            DownloadTrack(TrackKind.VIDEO, TrackContainer.WEBM, "vid1.video.webm", 0),
+            DownloadTrack(TrackKind.AUDIO, TrackContainer.WEBM, "vid1.audio.webm", 0),
+        )
+        library.put(record(tracks = tracks))
+        library.staging.trackFile("vid1", TrackKind.VIDEO, TrackContainer.WEBM).writeBytes(ByteArray(300))
+        library.staging.trackFile("vid1", TrackKind.AUDIO, TrackContainer.WEBM).writeBytes(ByteArray(120))
+        // Eski düzenin artığı da gitmeli (aynı video, önceki sürüm).
+        library.staging.final("vid1").writeBytes(ByteArray(50))
+
+        // `usedBytes` **kaydın izlerini** sayar (300 + 120); eski ad artığı kayıtta yok.
+        assertEquals(420L, library.usedBytes())
+        assertTrue(library.delete(video))
+
+        assertFalse(library.staging.trackFile("vid1", TrackKind.VIDEO, TrackContainer.WEBM).exists())
+        assertFalse(library.staging.trackFile("vid1", TrackKind.AUDIO, TrackContainer.WEBM).exists())
+        assertFalse(library.staging.final("vid1").exists(), "eski ad da temizlenmeli")
+        assertEquals(0L, library.usedBytes())
+        assertNull(library.get(video))
+    }
+
+    @Test
+    fun `iz demeti video once siralanir`() {
+        // `MergingMediaSource` birincil kaynağın künyesini kullanıyor: video listede önce
+        // olmalı, kayıt hangi sırayla yazılmış olursa olsun.
+        val library = LocalLibrary(root)
+        val tracks = listOf(
+            DownloadTrack(TrackKind.AUDIO, TrackContainer.WEBM, "vid1.audio.webm", 10),
+            DownloadTrack(TrackKind.VIDEO, TrackContainer.WEBM, "vid1.video.webm", 20),
+        )
+        library.put(record(tracks = tracks))
+
+        assertEquals(
+            listOf("vid1.video.webm", "vid1.audio.webm"),
+            library.files(library.get(video)!!).map { it.name },
+        )
     }
 
     @Test
@@ -115,7 +168,7 @@ class LocalLibraryTest {
         library.put(record(id = "vid1", bytes = 900))
         library.staging.final("vid1").writeBytes(ByteArray(900))
 
-        // Gerekli 2×900 = 1800; kullanım 900 + 1800 > 2000 üst sınır.
+        // Gerekli 1800 (ADR-0010: toplam); kullanım 900 + 1800 > 2000 üst sınır.
         assertFalse(library.hasRoomFor(1800, freeSpace = Long.MAX_VALUE, maxBytes = 2000))
         assertTrue(library.hasRoomFor(1800, freeSpace = Long.MAX_VALUE, maxBytes = 5000))
     }
@@ -131,7 +184,7 @@ class LocalLibraryTest {
     @Test
     fun `sweep sahibi olmayan partlari siler devam edeni korur`() {
         val library = LocalLibrary(root)
-        library.put(record(state = DownloadState.DOWNLOADING, path = null))
+        library.put(record(state = DownloadState.DOWNLOADING, tracks = emptyList()))
         val resumable = library.staging.part("vid1", TrackKind.VIDEO, 1).apply {
             writeBytes(ByteArray(10))
             setLastModified(1_000L)
@@ -153,7 +206,7 @@ class LocalLibraryTest {
         // Denetim `downloads.md` #3: süreç ölürse satır `DOWNLOADING` kalıyordu — ne devam
         // eden ne de "Yeniden dene" gösteren bir satır. Şimdi kurtarılabilir hata olur.
         val library = LocalLibrary(root)
-        library.put(record(state = DownloadState.DOWNLOADING, path = null))
+        library.put(record(state = DownloadState.DOWNLOADING, tracks = emptyList()))
         val part = library.staging.part("vid1", TrackKind.VIDEO, 1).apply { writeBytes(ByteArray(4096)) }
 
         val recovered = library.recover()
@@ -172,7 +225,7 @@ class LocalLibraryTest {
     @Test
     fun `acilista yarim dosya yoksa mux artigi da silinir`() {
         val library = LocalLibrary(root)
-        library.put(record(state = DownloadState.MUXING, path = null))
+        library.put(record(state = DownloadState.MUXING, tracks = emptyList()))
         val muxPart = library.staging.muxPart("vid1", 1).apply { writeBytes(ByteArray(1024)) }
 
         library.recover()
@@ -186,7 +239,7 @@ class LocalLibraryTest {
         // Kuyruk meşru bir bekleme (kullanıcı iptali / FGS zaman aşımı) ve `.part`
         // "Devam et" için duruyor; onu `FAILED` yapmak yanlış olurdu.
         val library = LocalLibrary(root)
-        library.put(record(state = DownloadState.QUEUED, path = null))
+        library.put(record(state = DownloadState.QUEUED, tracks = emptyList()))
         val part = library.staging.part("vid1", TrackKind.VIDEO, 1).apply { writeBytes(ByteArray(4096)) }
 
         assertTrue(library.recover().isEmpty())
@@ -199,7 +252,7 @@ class LocalLibraryTest {
         // "Ya sürdürülür ya süpürülür": iptal `.part`'ı **korur** (yeniden başlatmak 200 MB'ı
         // çöpe atmak olurdu), ama satır silinince geriye tek bayt kalmaz.
         val library = LocalLibrary(root)
-        library.put(record(state = DownloadState.QUEUED, path = null))
+        library.put(record(state = DownloadState.QUEUED, tracks = emptyList()))
         val part = library.staging.part("vid1", TrackKind.VIDEO, 1).apply { writeBytes(ByteArray(4096)) }
 
         assertTrue(part.exists(), "iptal sonrası devam edilebilmeli")
@@ -221,40 +274,107 @@ class DownloadRecordStoreTest {
 
     private fun store() = DownloadRecords(File(dir, "kayitlar.tsv"))
 
-    private fun record(id: String, title: String = "başlık") = DownloadRecord(
-        videoId = VideoId(id),
-        channelId = ChannelId("kanal-1"),
-        title = title,
-        durationSeconds = 19,
-        quality = "720p",
-        bytes = 42,
-        state = DownloadState.READY,
-        muxPath = MuxPath.MUXED,
-        attempt = 1,
-        createdAt = 1,
-        completedAt = 2,
-        error = null,
-        conversion = "video=transmux(2)",
+    private fun record(id: String, title: String = "başlık", tracks: List<DownloadTrack> = twoTracks(id)) =
+        DownloadRecord(
+            videoId = VideoId(id),
+            channelId = ChannelId("kanal-1"),
+            title = title,
+            durationSeconds = 19,
+            quality = "720p",
+            bytes = 42,
+            state = DownloadState.READY,
+            tracks = tracks,
+            optionId = "video-137",
+            attempt = 1,
+            createdAt = 1,
+            completedAt = 2,
+            error = null,
+            conversion = null,
+        )
+
+    private fun twoTracks(id: String) = listOf(
+        DownloadTrack(TrackKind.VIDEO, TrackContainer.WEBM, "$id.video.webm", 30),
+        DownloadTrack(TrackKind.AUDIO, TrackContainer.WEBM, "$id.audio.webm", 12),
     )
 
     @Test
-    fun `yazilan kayit yeniden okunur`() {
+    fun `indirme iz demeti olarak saklanir`() {
+        // ADR-0010: kayıt tek dosya değil, 1..N iz + seçenek kimliği taşır ve round-trip
+        // kayıpsızdır (rol, konteyner, yol, boyut).
         val store = store()
         store.put(record("vid1"))
 
-        val loaded = store.get(VideoId("vid1"))
+        val loaded = store.get(VideoId("vid1"))!!
 
-        assertEquals(DownloadState.READY, loaded?.state)
-        assertEquals(MuxPath.MUXED, loaded?.muxPath)
-        assertEquals("video=transmux(2)", loaded?.conversion)
-        assertEquals(ChannelId("kanal-1"), loaded?.channelId)
+        assertEquals(DownloadState.READY, loaded.state)
+        assertEquals("video-137", loaded.optionId)
+        assertEquals(
+            listOf(
+                DownloadTrack(TrackKind.VIDEO, TrackContainer.WEBM, "vid1.video.webm", 30),
+                DownloadTrack(TrackKind.AUDIO, TrackContainer.WEBM, "vid1.audio.webm", 12),
+            ),
+            loaded.tracks,
+        )
+        assertTrue(loaded.needsMerge, "iki iz → oynatmada birleştirilecek")
+        assertEquals(ChannelId("kanal-1"), loaded.channelId)
+    }
+
+    @Test
+    fun `tek izli indirme tek dosyadir`() {
+        // Ses-only (ticket 33) ve progressive tek dosya: N=1 → birleştirme yok.
+        val store = store()
+        store.put(
+            record(
+                "vid2",
+                tracks = listOf(
+                    DownloadTrack(TrackKind.AUDIO, TrackContainer.MP4, "vid2.audio.mp4", 64),
+                ),
+            ),
+        )
+
+        val loaded = store.get(VideoId("vid2"))!!
+
+        assertEquals(1, loaded.tracks.size)
+        assertFalse(loaded.needsMerge, "tek iz → doğrudan oynatılır")
+        assertEquals(TrackContainer.MP4, loaded.tracks.single().container)
+    }
+
+    @Test
+    fun `eski tek dosya indirmesi okunmaya devam eder`() {
+        // Migration: ADR-0010 öncesi defter (v1, `MuxPath` sütunu) tek elemanlı demet
+        // olarak okunur. Kullanıcının diskindeki indirmeler **silinmez**, dosya taşınmaz.
+        val file = File(dir, "kayitlar.tsv")
+        file.writeText(
+            "#eytb-download-v1\n" +
+                listOf(
+                    "vid1", "kanal-1", "başlık", "19", "720p", "1000", "READY",
+                    "MUXED", "1", "1", "2", "", "video=transmux(2)",
+                ).joinToString("\t") + "\n",
+        )
+        val store = DownloadRecords(file)
+
+        val loaded = store.get(VideoId("vid1"))!!
+
+        assertEquals(DownloadState.READY, loaded.state)
+        assertEquals(
+            listOf(DownloadTrack(TrackKind.VIDEO, TrackContainer.MP4, "vid1.mp4", 0)),
+            loaded.tracks,
+            "eski tek dosya → tek elemanlı demet",
+        )
+        assertFalse(loaded.needsMerge)
+        assertEquals("video=transmux(2)", loaded.conversion, "eski teşhis bilgisi korunur")
+
+        // Bir kez yazıldığında defter v2 olur; satır yine aynı demeti okur.
+        store.put(loaded)
+        assertEquals(loaded.tracks, store().get(VideoId("vid1"))!!.tracks)
+        assertTrue(store().get(VideoId("vid1"))!!.conversion == "video=transmux(2)")
     }
 
     @Test
     fun `ayni video ikinci kez yazilirsa satir tekil kalir`() {
         val store = store()
         store.put(record("vid1"))
-        store.put(record("vid1").copy(state = DownloadState.PAIRED, muxPath = MuxPath.PAIRED))
+        store.put(record("vid1").copy(state = DownloadState.PAIRED))
 
         assertEquals(1, store.all().size)
         assertEquals(DownloadState.PAIRED, store.get(VideoId("vid1"))?.state)

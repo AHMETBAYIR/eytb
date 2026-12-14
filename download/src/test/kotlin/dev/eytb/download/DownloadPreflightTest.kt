@@ -71,23 +71,26 @@ class DownloadPreflightTest {
         val error = (verdict as DownloadPreflight.Verdict.Refused).error
         assertTrue(error.contains("yer yok"), "reddin adı 'yer yok' olmalı: $error")
         assertTrue(error.contains("MB"), "gerekçe sayı taşımalı: $error")
-        assertTrue(error.contains("620"), "mux payı dahil gereken (2×310 MB) yazılmalı: $error")
+        assertTrue(error.contains("310"), "gereken = izlerin toplamı (300 + 10 MB) yazılmalı: $error")
     }
 
     @Test
-    fun `mux tepe tuketimi iki kat sayilir`() {
-        // 2 × (300 + 10) MB = 620 MB; boş alan tam 619 MB → reddet.
-        val tight = decide(video = 300 * mb, audio = 10 * mb, free = 620 * mb - mb / 2)
-        assertTrue(tight is DownloadPreflight.Verdict.Refused, "mux payı hesaba katılmalı: $tight")
+    fun `on kontrol izlerin toplamini kullanir`() {
+        // ADR-0010: mux kaldırıldı, ikinci kopya yok → gereken = 300 + 10 = 310 MB (2× değil).
+        assertEquals(310 * mb, DownloadBudget.required(300 * mb, 10 * mb)!!)
 
-        // Tam gereken kadar boş alan → geç.
-        val exact = decide(video = 300 * mb, audio = 10 * mb, free = 620 * mb)
+        // Toplamın bir bayt altı → reddet (mux payı uydurulmuyor, tam sınır).
+        val tight = decide(video = 300 * mb, audio = 10 * mb, free = 310 * mb - 1)
+        assertTrue(tight is DownloadPreflight.Verdict.Refused, "toplam tam sınır olmalı: $tight")
+
+        // Tam gereken kadar boş alan → geç. (2× istenseydi 310 MB'lık bir indirme reddedilirdi.)
+        val exact = decide(video = 300 * mb, audio = 10 * mb, free = 310 * mb)
         assertEquals(DownloadPreflight.Verdict.Proceed, exact)
     }
 
     @Test
     fun `alt sinir altinda bos alan reddedilir`() {
-        // Küçük video: gereken 2 × (1 MB + 1 MB) = 4 MB, ama alt sınır 32 MB.
+        // Küçük video: gereken 1 MB + 1 MB = 2 MB, ama alt sınır 32 MB.
         val verdict = decide(
             video = 1 * mb,
             audio = 1 * mb,

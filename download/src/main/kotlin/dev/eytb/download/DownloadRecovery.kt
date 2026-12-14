@@ -56,7 +56,7 @@ object DownloadRecovery {
      * | `READY` / `PAIRED` | dokunma (dosyalar zaten son adında) |
      * | `FAILED` | dokunma (kendi hatası var, kullanıcı yeniden deneyebilir) |
      * | `QUEUED` | dokunma (kullanıcı iptali ya da FGS zaman aşımı: meşru bekleme) |
-     * | `DOWNLOADING` / `MUXING` | `FAILED` + [INTERRUPTED_ERROR]; parçalar varsa korunur |
+     * | `DOWNLOADING` / `MUXING` | `FAILED` + [INTERRUPTED_ERROR], iz demeti temizlenir; parçalar varsa korunur |
      */
     fun plan(
         record: DownloadRecord,
@@ -68,7 +68,9 @@ object DownloadRecovery {
             DownloadState.DOWNLOADING, DownloadState.MUXING -> Recovered(
                 record = record.copy(
                     state = DownloadState.FAILED,
-                    muxPath = null,
+                    // İz demeti **temizlenir**: yarım bir satırın yarım listesi oynatılabilir
+                    // yol sayılamaz (ADR-0010; eskiden `muxPath = null` aynı işi yapıyordu).
+                    tracks = emptyList(),
                     error = INTERRUPTED_ERROR,
                     completedAt = now,
                 ),

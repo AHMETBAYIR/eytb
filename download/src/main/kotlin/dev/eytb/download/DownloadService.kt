@@ -185,12 +185,10 @@ class DownloadService : Service() {
             return
         }
 
-        val muxer = deps.muxer
         val library = deps.library
 
         val pipeline = DownloadPipeline(
             http = deps.http,
-            muxer = muxer,
             library = library,
             freeBytes = deps.freeBytes,
             maxBytes = deps.maxBytes,
@@ -231,7 +229,7 @@ class DownloadService : Service() {
         Log.i(
             TAG,
             "indirme bitti: ${record.videoId.value} ${record.state} ${record.bytes} B " +
-                "(${record.muxPath}, ${record.conversion})",
+                "(izler: ${record.tracks.size}, seçenek ${record.optionId})",
         )
         postTerminal(record)
     }

@@ -24,14 +24,15 @@ import java.io.File
  * Bu yüzden `StreamTrack.initRange`/`indexRange` **yoktur** ve ticket 37'nin "indirilemiyor"
  * bulgusu tam olarak oradan geliyordu.
  *
- * Buradaki kanıt zinciri üç halka:
+ * Buradaki kanıt zinciri dört halka:
  * 1. DVR manifesti **parça planı** veriyor ([DvrSegments]) ve `downloadable = true`.
- * 2. Parçalar **sırayla** iniyor; mux'a giden iki dosya, parçaların bayt-bayt birleşimi.
- * 3. Canlı (bitmemiş) yayında indirme **hâlâ yok**; ön kontrol DVR'da **atlanmıyor**.
+ * 2. Parçalar **sırayla** iniyor; iz dosyası parçaların bayt-bayt birleşimi.
+ * 3. **webm (VP9/Opus) çifti** indirilebilir: ADR-0010 mux'u kaldırdı, konteyner serbest.
+ * 4. Canlı (bitmemiş) yayında indirme **hâlâ yok**; ön kontrol DVR'da **atlanmıyor**.
  *
- * Not (dürüstlük): `Transformer`/Media3 mux'u burada sahte — JVM'de gerçek muxer yok.
- * Test, mux' **girdisinin** eksiksiz ve sıralı olduğunu kanıtlıyor; cihazda yapılan gerçek
- * mux kanıtı ayrı (`.scratch/eytb-v1/issues/43-dvr-indirilebilir.md`).
+ * Not (dürüstlük): birleştirme `MergingMediaSource` ile **oynatma anında** yapılıyor; JVM
+ * testi dosyaların ve birleştirme kararının üretildiğini kanıtlıyor, sesin gerçekten
+ * çıktığını cihaz kanıtlıyor (`.scratch/eytb-v1/issues/43-dvr-indirilebilir.md`).
  */
 class DvrDownloadTest {
 
@@ -148,16 +149,47 @@ class DvrDownloadTest {
     }
 
     @Test
-    fun `dvr webm cifti indirilemez`() {
-        // **Bugünün gerçeği** (ölçüldü, 2026-12-14): YouTube DVR kayıtlarını VP9/Opus
-        // (webm) sunuyor — beş bitmiş yayında menüde tek bir `avc1` seçeneği yok.
-        // Mux hattı MP4 ister; webm çiftini MP4'e mux'lamak bozuk dosya riski demek.
-        // Bu yüzden düğme **çizilmiyor** (hata veren düğme yasak) ve spec fail-closed.
+    fun `dvr webm cifti indirilebilir ve oynatilir`() {
+        // **Ölçülen gerçek** (2026-12-14): YouTube DVR kayıtlarını VP9/Opus (webm) sunuyor —
+        // beş bitmiş yayında tek bir `avc1` seçeneği yok. ADR-0010 mux'u kaldırdığı için bu
+        // çift artık indirilebilir: iki dosya iner, oynatmada `MergingMediaSource` birleştirir.
         val webm = streams(mp4 = false)
 
-        assertFalse(webm.downloadable, "webm DVR çifti indirilebilir görünmemeli")
-        val error = assertThrows(IllegalArgumentException::class.java) { DownloadSpec.from(webm) }
-        assertTrue(error.message!!.contains("mimeType"), error.message!!)
+        assertTrue(webm.downloadable, "webm DVR çifti artık indirilebilir (ADR-0010)")
+
+        val spec = DownloadSpec.from(webm)
+
+        assertTrue(spec.segmented, "DVR: parça planı var")
+        assertEquals(TrackContainer.WEBM, spec.containerFor(TrackKind.VIDEO))
+        assertEquals(TrackContainer.WEBM, spec.containerFor(TrackKind.AUDIO))
+
+        // **Hat uçtan uca**: iki webm dosyası, rol+konteyner kayıtta, birleştirme isteniyor.
+        val library = LocalLibrary(root)
+        val record = pipeline(SegmentServer(), library, free = Long.MAX_VALUE).run(spec)
+
+        assertEquals(DownloadState.READY, record.state, "gerekçe: ${record.error}")
+        assertEquals(
+            listOf("dvr-vid.video.webm", "dvr-vid.audio.webm"),
+            record.tracks.map { it.path },
+            "iki iz → iki dosya: video.webm + audio.webm",
+        )
+        assertTrue(record.tracks.all { it.container == TrackContainer.WEBM })
+        assertTrue(record.needsMerge, "oynatma N>1 → MergingMediaSource")
+        assertTrue(record.tracks.all { it.bytes > 0L })
+
+        val video = File(root, "dvr-vid.video.webm")
+        val audio = File(root, "dvr-vid.audio.webm")
+        assertTrue(video.isFile && audio.isFile, "iki dosya da diskte olmalı")
+        assertArrayEquals(
+            (0 until 3).flatMap { segmentBytes("v", it).toList() }.toByteArray(),
+            video.readBytes(),
+            "video parçaları sırayla ve eksiksiz birleşmeli",
+        )
+        assertArrayEquals(
+            (0 until 2).flatMap { segmentBytes("a", it).toList() }.toByteArray(),
+            audio.readBytes(),
+            "ses parçaları sırayla ve eksiksiz birleşmeli",
+        )
     }
 
     @Test
@@ -206,48 +238,33 @@ class DvrDownloadTest {
         }
     }
 
-    private fun pipeline(http: RangeHttp, muxer: TrackMuxer, library: LocalLibrary, free: Long) =
+    private fun pipeline(http: RangeHttp, library: LocalLibrary, free: Long) =
         DownloadPipeline(
             http = http,
-            muxer = muxer,
             library = library,
             freeBytes = { free },
             sleep = {},
         )
 
     @Test
-    fun `dvr indirmesi mux sonrasi oynatilabilir dosya uretir`() {
+    fun `dvr indirmesi iki iz dosyasi uretir`() {
         val library = LocalLibrary(root)
         val server = SegmentServer()
-        var muxInputs: Pair<ByteArray, ByteArray>? = null
 
-        val muxer = TrackMuxer { request ->
-            // Mux'a giden **girdinin** kendisini yakala: iddia "dosya üretildi" değil,
-            // "parçalar eksiksiz ve sıralı olarak mux'a ulaştı".
-            muxInputs = request.video.readBytes() to request.audio.readBytes()
-            request.output.writeBytes(request.video.readBytes())
-            MuxOutcome.Muxed(elapsedMs = 3, facts = "video=transmux(2) audio=transmux(2)")
-        }
-
-        val record = pipeline(server, muxer, library, free = Long.MAX_VALUE)
+        val record = pipeline(server, library, free = Long.MAX_VALUE)
             .run(spec = DownloadSpec.from(streams()))
 
         assertEquals(DownloadState.READY, record.state, "gerekçe: ${record.error}")
-        assertEquals(MuxPath.MUXED, record.muxPath)
+        assertEquals(2, record.tracks.size, "mp4 DVR çifti de iki dosya (mux yok)")
 
-        val inputs = muxInputs
-        assertNotNull(inputs, "mux çağrılmadı")
-        val (videoIn, audioIn) = inputs!!
         val expectedVideo = (0 until 3).flatMap { segmentBytes("v", it).toList() }.toByteArray()
         val expectedAudio = (0 until 2).flatMap { segmentBytes("a", it).toList() }.toByteArray()
 
-        assertArrayEquals(expectedVideo, videoIn, "video parçaları sırayla ve eksiksiz birleşmeli")
-        assertArrayEquals(expectedAudio, audioIn, "ses parçaları sırayla ve eksiksiz birleşmeli")
-
-        val finalFile = File(root, "${videoId.value}.mp4")
-        assertTrue(finalFile.isFile, "mux çıktısı son adını almalı")
-        assertTrue(finalFile.length() > 0L)
-        assertEquals(expectedVideo.size.toLong(), finalFile.length())
+        val videoFile = File(root, "${videoId.value}.video.mp4")
+        assertTrue(videoFile.isFile, "video izi son adını almalı")
+        assertArrayEquals(expectedVideo, videoFile.readBytes())
+        assertArrayEquals(expectedAudio, File(root, "${videoId.value}.audio.mp4").readBytes())
+        assertEquals((expectedVideo.size + expectedAudio.size).toLong(), record.bytes)
 
         // Devam dosyası ve `.part` artıkları temizlenmiş olmalı.
         assertTrue(
@@ -267,12 +284,13 @@ class DvrDownloadTest {
         val library = LocalLibrary(root)
         val server = SegmentServer()
 
-        val record = pipeline(server, TrackMuxer { MuxOutcome.Failed("çağrılmamalı") }, library, free = 0L)
+        val record = pipeline(server, library, free = 0L)
             .run(spec = DownloadSpec.from(streams()))
 
         assertEquals(DownloadState.FAILED, record.state)
         assertTrue(record.error!!.contains("yer yok"), "gerekçe Türkçe: ${record.error}")
         assertTrue(server.urls.isEmpty(), "hiçbir parça istenmemeli: ${server.urls}")
-        assertFalse(File(root, "${videoId.value}.mp4").exists())
+        assertFalse(File(root, "${videoId.value}.video.mp4").exists())
+        assertFalse(File(root, "${videoId.value}.audio.mp4").exists())
     }
 }

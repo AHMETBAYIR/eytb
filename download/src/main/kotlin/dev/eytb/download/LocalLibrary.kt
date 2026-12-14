@@ -10,15 +10,20 @@ import java.io.File
  * çalışır ve "silinen dosya kütüphaneden de düşer" iddiası cihazsız kanıtlanır.
  * Android'e bakan tek şey kökün nerede olduğu ([AndroidDownloads]).
  *
- * ## Dosya düzeni
+ * ## Dosya düzeni (ADR-0010: iz demeti, mux yok)
  *
  * ```
- * <kök>/<videoId>.mp4            muxlanmış, tek, oynatılabilir
- * <kök>/<videoId>.video.mp4      B planı: sessiz video
- * <kök>/<videoId>.audio.mp4      B planı: ses
+ * <kök>/<videoId>.video.webm     iz: video (kendi konteynerinde)
+ * <kök>/<videoId>.audio.webm     iz: ses
+ * <kök>/<videoId>.video.mp4      mp4 çifti hâli
+ * <kök>/<videoId>.mp4            ESKİ tek dosya (mux'lı) — yalnız okunur, silinir
  * <kök>/.kitap.tsv               kayıt defteri ([DownloadRecords])
  * <kök>/.tmp/<videoId>.<n>*.part yarım dosyalar — asla son ad almaz
  * ```
+ *
+ * Dosya adları **kayıtta** (`DownloadTrack.path`); buradaki tek iş onları çözmek. Eski
+ * kayıtların adları ([DownloadRecords] migration) bugünkü adlarla aynı çıktığı için dosya
+ * hiç taşınmıyor.
  *
  * Dosya adı **video kimliğidir**: başlık dosya adına yazılmaz (ebeveyn/çocuk dosya
  * adından içerik çıkaramaz; araştırma §4.3).
@@ -45,14 +50,15 @@ class LocalLibrary(
         records.put(record)
     }
 
-    /** Bir kaydın diskteki oynatılabilir dosyaları; `PAIRED` ise iki tane. */
-    fun files(record: DownloadRecord): List<File> {
-        val path = record.muxPath ?: return emptyList()
-        return staging.playableFiles(record.videoId.value, path)
-    }
-    /** Kaydın oynatılabilir **tek** dosyası (yalnızca `MUXED` için); yoksa `null`. */
-    fun muxedFile(record: DownloadRecord): File? =
-        if (record.muxPath == MuxPath.MUXED) staging.final(record.videoId.value) else null
+    /**
+     * Bir kaydın diskteki oynatılabilir dosyaları — **video önce** (iz demetinin sırası).
+     *
+     * Sıra `MergingMediaSource` için anlamlı: birincil kaynağın künyesi görünür yüzey olur.
+     * `tracks` boşsa (terminal olmayan satır) liste boş: oynatma yolu kurulmaz.
+     */
+    fun files(record: DownloadRecord): List<File> = record.tracks
+        .sortedWith(compareBy { it.role.playbackOrder })
+        .map { File(root, it.path) }
 
     /**
      * Dosyaları ve kaydı siler. **Yetki değil, yer politikası** (ADR-0001: silme bir
@@ -64,19 +70,34 @@ class LocalLibrary(
         val record = records.get(videoId)
         var deleted = false
 
-        // Kayıt ne derse desin, bu videoya ait **bütün** adları dene: muxPath değişmiş
-        // ya da yarım kalmış olabilir.
-        staging.playableFiles(videoId.value, MuxPath.MUXED).forEach { if (it.delete()) deleted = true }
-        TrackKind.entries.forEach { kind ->
-            if (staging.pair(videoId.value, kind).delete()) deleted = true
-            // Yarım dosyalar: `.part` ve mux artığı.
-            staging.tmp.listFiles()
-                ?.filter { it.name.startsWith("${videoId.value}.") }
-                ?.forEach { if (it.delete()) deleted = true }
+        // 1) Kaydın **bütün** izleri: N dosya, tek tek (ADR-0010).
+        record?.tracks?.forEach { track ->
+            if (File(root, track.path).delete()) deleted = true
         }
+
+        // 2) Kayıt ne derse desin, bu videoya ait bilinen **bütün** adları da dene: satır
+        //    yarım kalmış, konteyner değişmiş ya da eski (mux'lı) düzen olabilir.
+        legacyNames(videoId.value).forEach { if (it.delete()) deleted = true }
+        TrackContainer.entries.forEach { container ->
+            TrackKind.entries.forEach { kind ->
+                if (staging.trackFile(videoId.value, kind, container).delete()) deleted = true
+            }
+        }
+
+        // 3) Yarım dosyalar: `.part`, DVR devam dosyası, eski mux artığı.
+        staging.tmp.listFiles()
+            ?.filter { it.name.startsWith("${videoId.value}.") }
+            ?.forEach { if (it.delete()) deleted = true }
+
         if (record != null && records.remove(videoId)) deleted = true
         return deleted
     }
+
+    /** Eski düzenin adları — silme "kayıt ne derse desin" çalışsın diye. */
+    private fun legacyNames(videoId: String): List<File> =
+        staging.playableFiles(videoId, MuxPath.MUXED) +
+            staging.playableFiles(videoId, MuxPath.PAIRED)
+
 
     /**
      * Diskte **gerçekten** duran indirme boyutu.
@@ -115,8 +136,8 @@ class LocalLibrary(
      * yerden sürer) ya da **hemen** silinir — "yarım dosya + devam edilemez satır" yan yana
      * kalmaz (7 gün beklemek anlamsız: o satırı kimse sürdürmeyecek).
      *
-     * Mux artığı (`.mp4.part`) her iki hâlde de silinir: `Transformer` yarım çıktıyı
-     * sürdüremez, mux her zaman baştan çalışır.
+     * **Eski** mux artığı (`.mp4.part`) her iki hâlde de silinir: ADR-0010'dan önceki
+     * sürümden kalmış yarım bir çıktı hiçbir işe yaramaz (mux artık yok).
      *
      * @return kurtarılan satırlar (çağıran log'lar).
      */
@@ -160,7 +181,7 @@ class LocalLibrary(
     }
 
     private companion object {
-        /** Mux artığının son eki — [StagingArea.muxPart] ile aynı (`<id>.<n>.mp4.part`). */
+        /** Eski mux artığının son eki — [StagingArea.muxPart] ile aynı (`<id>.<n>.mp4.part`). */
         const val MUX_PART_SUFFIX = ".mp4.part"
     }
 }

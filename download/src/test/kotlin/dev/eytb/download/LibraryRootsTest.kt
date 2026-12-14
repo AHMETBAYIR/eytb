@@ -33,7 +33,9 @@ class LibraryRootsTest {
         quality = "720p",
         bytes = 1_024,
         state = DownloadState.READY,
-        muxPath = MuxPath.MUXED,
+        tracks = listOf(
+            DownloadTrack(TrackKind.VIDEO, TrackContainer.MP4, "$videoId.mp4", 0),
+        ),
         attempt = 1,
         createdAt = 1L,
         completedAt = 2L,

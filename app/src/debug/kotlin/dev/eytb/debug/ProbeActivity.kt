@@ -26,7 +26,6 @@ import androidx.media3.exoplayer.util.EventLogger
 import androidx.media3.ui.PlayerView
 import dev.eytb.download.DownloadService
 import dev.eytb.download.LocalPlaybackDecision
-import dev.eytb.download.MuxPath
 import dev.eytb.policy.VideoId
 
 /**
@@ -39,7 +38,7 @@ import dev.eytb.policy.VideoId
  *
  * Kullanım (adb):
  * ```
- * am start -n dev.eytb/dev.eytb.debug.ProbeActivity --es cmd download --es video jNQXAC9IVRw
+ * am start -n dev.eytb/dev.eytb.debug.ProbeActivity --es cmd download --es video jNQXAC9IVRw --ez play true
  * am start -n dev.eytb/dev.eytb.debug.ProbeActivity --es cmd play     --es video jNQXAC9IVRw
  * am start -n dev.eytb/dev.eytb.debug.ProbeActivity --es cmd status   --es video jNQXAC9IVRw
  * am start -n dev.eytb/dev.eytb.debug.ProbeActivity --es cmd revoke
@@ -134,6 +133,12 @@ class ProbeActivity : Activity() {
             "download" -> {
                 refreshStatus()
                 startDownload()
+                // `--ez play true`: indirme bitince **aynı komutta** yerel oynatma başlar.
+                // Neden: cihaz kanıtı iki ayrı `am start` gerektirmesin — bir indirme
+                // 178 MB ve arada etkinliği yeniden açmak, "indirme + oynatma" kanıtını
+                // iki bağımsız adım gibi gösteriyordu. Oynatma yolu **kapıdan** geçiyor
+                // (`startPlayback` → `LocalPlaybackGate`), burada kısayol yok.
+                if (intent?.getBooleanExtra("play", false) == true) awaitDownloadThenPlay()
             }
             "play" -> startPlayback()
             "revoke" -> { DownloadProbe.revoke(); refreshStatus() }
@@ -164,6 +169,34 @@ class ProbeActivity : Activity() {
 
     // ------------------------------------------------------------------ indirme
 
+    /**
+     * İndirme terminal duruma gelene kadar (en fazla [PLAY_WAIT_MS]) bekler, sonra oynatır.
+     * Karar **kapının**: `startPlayback()` dosya yoksa hiç oynatmıyor.
+     */
+    private fun awaitDownloadThenPlay() {
+        val deadline = System.currentTimeMillis() + PLAY_WAIT_MS
+        handler.postDelayed(object : Runnable {
+            override fun run() {
+                val record = DownloadProbe.library.get(videoId)
+                when {
+                    record == null || !record.state.isTerminal -> {
+                        if (System.currentTimeMillis() < deadline) {
+                            handler.postDelayed(this, PLAY_POLL_MS)
+                        } else {
+                            append("indirme bekleme süresi doldu (${record?.state})")
+                        }
+                    }
+
+                    else -> {
+                        append("indirme bitti: ${record.state}, izler=${record.tracks.size}")
+                        refreshStatus()
+                        startPlayback()
+                    }
+                }
+            }
+        }, PLAY_POLL_MS)
+    }
+
     private fun startDownload() {
         DownloadProbe.wire(this)
         append("indirme başlatılıyor: ${videoId.value}")
@@ -189,7 +222,7 @@ class ProbeActivity : Activity() {
                     "KAPI: izin verdi (kalan ${decision.remaining}) — " +
                         decision.files.joinToString(", ") { "${it.name} ${it.length()}B" },
                 )
-                playLocal(decision.files, decision.record.muxPath)
+                playLocal(decision.files)
             }
 
             is LocalPlaybackDecision.Refused -> {
@@ -206,13 +239,20 @@ class ProbeActivity : Activity() {
         }
     }
 
-    private fun playLocal(files: List<java.io.File>, muxPath: MuxPath?) {
+    /**
+     * ADR-0010: **N=1 → dosyayı doğrudan, N>1 → `MergingMediaSource`**.
+     *
+     * Karar `files.size`'tan: iz demeti kendini anlatıyor, eski `MuxPath` alanına bakmak
+     * gerekmiyor (o alan kaldırıldı). webm çifti burada birleşiyor — cihazda `vp9`/`opus`
+     * çözücüleri var, yani DVR kaydı iki dosyadan tek akış gibi oynuyor.
+     */
+    private fun playLocal(files: List<java.io.File>) {
         stopPlayback()
 
         val dataSource = DefaultDataSource.Factory(this)
         val factory = ProgressiveMediaSource.Factory(dataSource)
         val source: MediaSource = when {
-            muxPath == MuxPath.PAIRED && files.size == 2 -> MergingMediaSource(
+            files.size > 1 -> MergingMediaSource(
                 /* adjustPeriodTimeOffsets = */ true,
                 /* clipDurations = */ true,
                 factory.createMediaSource(MediaItem.fromUri(android.net.Uri.fromFile(files[0]))),
@@ -353,6 +393,12 @@ class ProbeActivity : Activity() {
 
         /** "Me at the zoo" — 19 s, silinmesi pratikte imkânsız (ParentSeed ile aynı). */
         const val DEFAULT_VIDEO = "jNQXAC9IVRw"
+
+        /** `--ez play true` bekleme temposu. */
+        const val PLAY_POLL_MS = 3_000L
+
+        /** 178 MB'lık bir indirme için bol; üst sınır yalnız testi asılı bırakmamak için. */
+        const val PLAY_WAIT_MS = 20 * 60_000L
 
     }
 }

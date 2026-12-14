@@ -24,7 +24,6 @@ import dev.eytb.download.HttpUrlRangeHttp
 import dev.eytb.download.LocalLibrary
 import dev.eytb.download.LocalPlaybackDecision
 import dev.eytb.download.LocalPlaybackGate
-import dev.eytb.download.TransformerTrackMuxer
 import dev.eytb.gate.ChannelPlaylist
 import dev.eytb.gate.ChannelSummary
 import dev.eytb.gate.ContentSource
@@ -478,7 +477,6 @@ class AppContainer(private val context: Context) {
                 // İndirme hattı da aynı bayrağın arkasında: çevrimdışı testte indirme
                 // dakikalarca beklemesin, ilk aralık isteğinde anında düşsün.
                 http = Offline.rangeHttp(HttpUrlRangeHttp()),
-                muxer = TransformerTrackMuxer(context),
                 freeBytes = { AndroidDownloads.freeBytes(library.root) },
                 progress = downloadProgress,
             ),

@@ -162,6 +162,26 @@ object RangePlan {
  * sniff ediyor, ama marka bizim için **teşhis** bilgisi: yanlış parça (webm, ses yerine
  * video) indirdiğimizi burada, 200 MB'lık mux denemesinden önce görürüz.
  */
+/**
+ * WebM/Matroska (EBML) tanıma — **MP4 değil** demek "bozuk" demek değil (ADR-0010).
+ *
+ * Eski hat mux hedefi MP4 olduğu için `ftyp` istiyordu; artık indirme bir iz demetidir ve
+ * webm de geçerli bir izdir. Tek aradığımız şey **konteyner imzası**: EBML başlık kimliği
+ * `0x1A 0x45 0xDF 0xA3` (Matroska/WebM belgelerinin ilk dört baytı). Yanlış içerik (HTML
+ * hata sayfası, ses yerine video) burada, indirme bittikten sonra ve oynatmadan **önce**
+ * yakalanır.
+ */
+object EbmlSniff {
+
+    /** Matroska/WebM başlık kimliği. */
+    fun isEbml(bytes: ByteArray): Boolean =
+        bytes.size >= 4 &&
+            bytes[0] == 0x1A.toByte() &&
+            bytes[1] == 0x45.toByte() &&
+            bytes[2] == 0xDF.toByte() &&
+            bytes[3] == 0xA3.toByte()
+}
+
 object Mp4Sniff {
 
     /** `ftyp` kutusundaki major brand (`dash`, `iso6`, `mp41` …); kutu yoksa `null`. */

@@ -165,7 +165,32 @@ class RangeDownloaderTest {
     }
 
     @Test
-    fun `mp4 olmayan govde mux'a gonderilmez`() {
+    fun `webm izi kabul edilir`() {
+        // ADR-0010: webm (VP9/Opus) de geçerli bir iz. Cihazda ölçüldü: mux kaldırıldıktan
+        // sonra bile indirici `ftyp` aradığı için gerçek bir webm indirmesi reddediliyordu.
+        // EBML başlığı yeterli, `sidx` aranmaz (webm'de yok).
+        val payload = ByteArray(6 * 1024) { (it % 251).toByte() }.also {
+            it[0] = 0x1A
+            it[1] = 0x45
+            it[2] = 0xDF.toByte()
+            it[3] = 0xA3.toByte()
+        }
+        val http = FakeRangeHttp(payload)
+        val track = RangeDownloader.TrackRequest(
+            url = "https://media.example/v",
+            initRange = dev.eytb.gate.ByteRange(0, 63),
+            indexRange = dev.eytb.gate.ByteRange(64, 127),
+            kind = TrackKind.VIDEO,
+        )
+
+        val result = downloader(http).download(track, File(dir, "v.part"))
+
+        assertTrue(result is TrackDownload.Done, "webm kabul edilmeliydi: $result")
+        assertEquals(payload.size.toLong(), File(dir, "v.part").length())
+    }
+
+    @Test
+    fun `taninmayan konteyner son ad almaz`() {
         val html = "<!DOCTYPE html><html><body>403 Forbidden</body></html>".toByteArray()
         val http = FakeRangeHttp(html)
         val track = RangeDownloader.TrackRequest(
@@ -179,7 +204,7 @@ class RangeDownloaderTest {
 
         assertTrue(result is TrackDownload.Stopped)
         assertEquals(DownloadFailure.CONTAINER, (result as TrackDownload.Stopped).failure)
-        assertTrue(result.detail.contains("ftyp"))
+        assertTrue(result.detail.contains("ftyp"), result.detail)
     }
 
     @Test

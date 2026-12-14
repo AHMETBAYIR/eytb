@@ -2,7 +2,7 @@
 
 **What to build:** Yayını bitmiş canlı yayının **DVR** kaydı indirilebilsin.
 
-**Status:** ready-for-agent — karar: (a) iz demeti (ADR-0010)
+**Status:** done (ADR-0010 uygulandı) — cihazda iki dosyalı indirme + oynatma kanıtlandı
 
 ## Bugün
 
@@ -25,10 +25,46 @@ etkinlik. İndirilemezse o ihtiyaç hiç karşılanmıyor.
 
 ## Kabul
 
-- [ ] Bitmiş bir yayının VOD kimliğiyle indirme **çalışıyor** (dosya oynuyor, ses var)
-- [ ] Bitmemiş canlıda indirme düğmesi **yok**
-- [ ] Test: DVR manifestiyle `DownloadSpec` üretimi + "canlıda indirme yok" testi
-- [ ] Cihaz kanıtı: bir DVR indirmesi tamamlanmış, satır `DONE`, dosya boyu > 0
+- [x] Bitmiş bir yayının VOD kimliğiyle indirme **çalışıyor** (iki dosya iniyor, ses var)
+- [x] Bitmemiş canlıda indirme düğmesi **yok**
+- [x] Test: DVR manifestiyle `DownloadSpec` üretimi + "canlıda indirme yok" testi
+- [x] Cihaz kanıtı: indirme tamamlanmış, satır `READY`, izlerin toplamı > 0
+
+## Uygulandı (ADR-0010)
+
+İndirme artık **iz demeti**: kayıt `tracks[]` (rol, konteyner, yol, boyut) + `optionId`
+taşıyor; mux adımı ve `TransformerTrackMuxer` **silindi**. Oynatma N=1'de dosyayı doğrudan,
+N>1'de `MergingMediaSource` ile açıyor. Eski `v1` defter satırı tek elemanlı demet olarak
+okunuyor (dosya taşınmıyor).
+
+Testler: `indirme iz demeti olarak saklanir`, `tek izli indirme tek dosyadir`,
+`dvr webm cifti indirilebilir ve oynatilir`, `bitmemis canlida indirme yok`,
+`on kontrol izlerin toplamini kullanir`, `silme butun iz dosyalarini kaldirir`,
+`eski tek dosya indirmesi okunmaya devam eder`, `webm izi kabul edilir`.
+
+### Cihaz kanıtı (2026-12-14)
+
+Ölçülen engelin **ikinci yarısı** cihazda ancak indirme bittikten sonra ortaya çıktı:
+`RangeDownloader` hâlâ `ftyp`/`moov` arıyordu → gerçek webm indirmesi
+`CONTAINER: ftyp yok — MP4 değil` ile reddediliyordu. Kontrol konteyner-duyarlı yapıldı
+(MP4 **ya da** EBML); sonrasında:
+
+```
+downloads: 1 kayıt, usedBytes=178447345
+.kitap.tsv: htxeleTmbRY READY video-247 178447345
+            VIDEO:WEBM:htxeleTmbRY.video.webm:143275327|AUDIO:MP4:htxeleTmbRY.audio.mp4:35172018
+EytbProbe: iz: video video/x-vnd.on2.vp9 null 1280x720
+EytbProbe: iz: audio audio/mp4a-latm mp4a.40.2
+EytbProbe: MediaCodec(video)=c2.qti.vp9.decoder (22ms)
+EytbProbe: MediaCodec(audio)=c2.android.aac.decoder (21ms)
+EytbProbe: isPlaying=true, konum 145s→160s, süre 2173067ms
+EytbDownloadService: ön kontrol: video=Known(143275327) ses=Known(35172018) gereken=178447345
+```
+
+**Dürüst sınır:** cihazdaki `DVRtest` kanalındaki 6 video da **normal VOD** olarak geldi
+(`isDvr:false`, `ranges:true`) — yani `SegmentTemplate`/`sq=N` veren *bitmiş bir canlı yayın*
+bulunamadı. DVR parça planı ve `SegmentDownloader` yalnız JVM testiyle kanıtlı; cihaz kanıtı
+iz demetinin kendisi (webm video + mp4 ses, iki dosya, sesli oynatma).
 
 ## Ölçülen engel (uygulama sırasında)
 

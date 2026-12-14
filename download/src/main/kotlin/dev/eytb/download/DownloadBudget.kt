@@ -3,37 +3,41 @@ package dev.eytb.download
 /**
  * Yer ayı hesabı — saf aritmetik, `StatFs` yok (o `:app`/servis tarafında ölçülüp enjekte edilir).
  *
- * ## Neden 2×
+ * ## Neden **toplam**, neden 2× değil
  *
- * Mux, ham çift ile çıktıyı **aynı anda** diskte tutar (araştırma §1.2/§4.2): indirme
- * bittiğinde `<id>.mp4.part` yazılırken `.v.part` + `.a.part` hâlâ duruyor. Yani 300 MB'lık
- * bir video için tepe tüketim ~600 MB. Bunu hesaba katmayan bir "yer var mı" kontrolü,
- * dolduğu anda yarıda kalan ve **silinemeyen** (çünkü önce yer açmak gerekir) bir indirme
- * üretir.
+ * Eski hat 2× istiyordu çünkü mux ham çift ile çıktıyı aynı anda diskte tutuyordu. ADR-0010
+ * mux'u kaldırdı: izler son adlarına **rename** ile taşınıyor, ikinci kopya hiç doğmuyor.
+ * Yani gereken yer **izlerin toplamı** kadardır ([required]); 2× istemek, sığan bir indirmeyi
+ * gereksiz yere reddetmek olurdu (300 MB'lık bir video için 300 MB fazla).
  *
  * ## Neden alt sınır
  *
- * 32 MB: mux'un kendi geçici ihtiyaçları ve Android'in "disk neredeyse dolu" davranışı
- * (yazma hataları, sistem günlüğü) için pay. Araştırma §4.2: 5 GB üst sınır + 1 GB pay
- * öneriyor; buradaki sabit tek bir indirmenin *başlaması* için gereken en az alan.
+ * 32 MB: Android'in "disk neredeyse dolu" davranışı (yazma hataları, sistem günlüğü) ve
+ * parça hâlinde (DVR) indirmenin ara ihtiyaçları için pay. Araştırma §4.2: 5 GB üst sınır +
+ * 1 GB pay öneriyor; buradaki sabit tek bir indirmenin *başlaması* için gereken en az alan.
  */
 object DownloadBudget {
 
     /** Tek indirme için gereken en az boş alan (bayt). */
     const val MIN_FREE_BYTES: Long = 32L * 1024 * 1024
 
-    /** Mux tepe tüketimi: ham çift + çıktı + biraz pay. */
-    const val PEAK_FACTOR: Long = 2
-
     /**
-     * `videoBytes + audioBytes` bilindiğinde gereken boş alan.
+     * İzlerin **toplamı** bilindiğinde gereken boş alan.
      *
      * Bilinmiyorsa (henüz `Content-Range` gelmedi) `null` → "karar verilemiyor" ve
      * çağıran **başlatmaz** (fail-closed).
      */
     fun required(videoBytes: Long, audioBytes: Long): Long? {
         if (videoBytes <= 0 || audioBytes < 0) return null
-        return (videoBytes + audioBytes) * PEAK_FACTOR
+        return videoBytes + audioBytes
+    }
+
+    /** İz demetinin toplamı — N izli modelin tek hesabı. */
+    fun total(trackBytes: List<Long>): Long? {
+        if (trackBytes.isEmpty()) return null
+        if (trackBytes.any { it < 0 }) return null
+        val sum = trackBytes.sum()
+        return if (sum <= 0L) null else sum
     }
 
     /**

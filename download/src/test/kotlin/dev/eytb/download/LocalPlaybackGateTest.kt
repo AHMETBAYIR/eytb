@@ -81,7 +81,9 @@ class LocalPlaybackGateTest {
                 quality = "720p avc1",
                 bytes = 100,
                 state = DownloadState.READY,
-                muxPath = MuxPath.MUXED,
+                tracks = listOf(
+                    DownloadTrack(TrackKind.VIDEO, TrackContainer.MP4, "${video.value}.mp4", 100),
+                ),
                 attempt = 1,
                 createdAt = 1,
                 completedAt = 2,
@@ -104,6 +106,44 @@ class LocalPlaybackGateTest {
         assertTrue(decision is LocalPlaybackDecision.Playable)
         assertEquals(Minutes(120), (decision as LocalPlaybackDecision.Playable).remaining)
         assertEquals(1, decision.files.size)
+    }
+
+    @Test
+    fun `iki izli indirme birlesme ister tek izli istemez`() {
+        // ADR-0010: N=1 → doğrudan, N>1 → `MergingMediaSource`. Karar kapının çıktısında:
+        // oynatıcı dosya sayısına göre yol kurar, eski `MuxPath` alanına bakmaz.
+        val library = LocalLibrary(root)
+        library.put(
+            DownloadRecord(
+                videoId = video,
+                channelId = izinli,
+                title = "dvr",
+                durationSeconds = 60,
+                quality = "720p vp9",
+                bytes = 220,
+                state = DownloadState.READY,
+                tracks = listOf(
+                    DownloadTrack(TrackKind.VIDEO, TrackContainer.WEBM, "${video.value}.video.webm", 200),
+                    DownloadTrack(TrackKind.AUDIO, TrackContainer.WEBM, "${video.value}.audio.webm", 20),
+                ),
+                attempt = 1,
+                createdAt = 1,
+                completedAt = 2,
+            ),
+        )
+        library.staging.trackFile(video.value, TrackKind.VIDEO, TrackContainer.WEBM).writeBytes(ByteArray(200))
+        library.staging.trackFile(video.value, TrackKind.AUDIO, TrackContainer.WEBM).writeBytes(ByteArray(20))
+        val holder = EngineHolder(engine(AllowList(setOf(izinli))))
+
+        val playable = gate(holder, library).decide(video) as LocalPlaybackDecision.Playable
+
+        assertTrue(playable.merge, "iki iz → birleştirilecek")
+        assertEquals(listOf("${video.value}.video.webm", "${video.value}.audio.webm"), playable.files.map { it.name })
+        assertEquals(2, playable.record.tracks.size)
+        assertTrue(playable.files.all { it.length() > 0L })
+
+        val single = gate(holder, libraryWithReadyFile()).decide(video) as LocalPlaybackDecision.Playable
+        assertFalse(single.merge, "tek iz → doğrudan oynatılır")
     }
 
     @Test
@@ -189,7 +229,7 @@ class LocalPlaybackGateTest {
                 quality = "720p",
                 bytes = 10,
                 state = DownloadState.DOWNLOADING,
-                muxPath = null,
+                tracks = emptyList(),
                 attempt = 1,
                 createdAt = 1,
                 completedAt = 0,
@@ -216,7 +256,9 @@ class LocalPlaybackGateTest {
                 quality = "720p",
                 bytes = 100,
                 state = DownloadState.READY,
-                muxPath = MuxPath.MUXED,
+                tracks = listOf(
+                    DownloadTrack(TrackKind.VIDEO, TrackContainer.MP4, "${video.value}.mp4", 100),
+                ),
                 attempt = 1,
                 createdAt = 1,
                 completedAt = 2,
@@ -287,7 +329,9 @@ class LocalPlaybackGateTest {
                 quality = "480p",
                 bytes = 10,
                 state = DownloadState.READY,
-                muxPath = MuxPath.MUXED,
+                tracks = listOf(
+                    DownloadTrack(TrackKind.VIDEO, TrackContainer.MP4, "diger.mp4", 10),
+                ),
                 attempt = 1,
                 createdAt = 1,
                 completedAt = 2,

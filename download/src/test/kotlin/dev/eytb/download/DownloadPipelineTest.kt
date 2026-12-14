@@ -7,7 +7,6 @@ import dev.eytb.policy.VideoId
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
-import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -16,11 +15,11 @@ import java.io.File
 import java.io.IOException
 
 /**
- * Hat uçtan uca — sahte HTTP + sahte muxer, gerçek dosya sistemi.
+ * Hat uçtan uca — sahte HTTP, gerçek dosya sistemi.
  *
- * Odak: **mux'tan önceki ve sonraki üç değişmez**.
+ * Odak: **iz demetinin üç değişmezi** (ADR-0010).
  * 1. Bir dosya `.part` iken hiçbir son ad yoktur (yarım dosya oynatılabilir görünmez).
- * 2. Mux patlarsa çift saklanır ve bu durum **kayda** yazılır.
+ * 2. İndirme bittiğinde **N iz N dosyadır**; tek dosyaya mux yok, kayıt `tracks` taşır.
  * 3. **Ön kontrol ilk bayttan önce** (parite planı P4): sığmayan indirme hiç başlamaz,
  *    geçici hata 3 denemede emilir, izin geri alma hiç yeniden denenmez.
  */
@@ -59,6 +58,7 @@ class DownloadPipelineTest {
         durationSeconds = 19,
         video = track("https://media.example/video", videoMp4, isVideo = true),
         audio = track("https://media.example/audio", audioMp4, isVideo = false),
+        optionId = "video-136",
     )
 
     /**
@@ -107,19 +107,12 @@ class DownloadPipelineTest {
 
     private fun status(code: Int) = RangeHttpResponse(code, null, 0, ByteArrayInputStream(ByteArray(0)))
 
-    private fun muxerThatSucceeds(): TrackMuxer = TrackMuxer { request ->
-        request.output.writeBytes(ByteArray(70_000) { (it % 97).toByte() })
-        MuxOutcome.Muxed(elapsedMs = 12, facts = "video=transmux(2) audio=transmux(2)")
-    }
-
     private fun pipeline(
         http: RangeHttp,
-        muxer: TrackMuxer,
         library: LocalLibrary = library(),
         free: Long = Long.MAX_VALUE,
     ) = DownloadPipeline(
         http = http,
-        muxer = muxer,
         library = library,
         freeBytes = { free },
         chunkBytes = 8 * 1024,
@@ -127,31 +120,52 @@ class DownloadPipelineTest {
         sleep = {},
     )
 
+    private fun videoFile() = File(root, "jNQXAC9IVRw.video.mp4")
+    private fun audioFile() = File(root, "jNQXAC9IVRw.audio.mp4")
+
     @Test
-    fun `iki parca iner muxlanir tek dosya READY olur`() {
+    fun `iki iz iki dosyaya iner READY olur`() {
         val library = library()
         val states = mutableListOf<DownloadState>()
         val server = Server()
 
-        val record = pipeline(server, muxerThatSucceeds(), library).run(
+        val record = pipeline(server, library).run(
             spec = spec(),
             onProgress = { states += it.state },
         )
 
-        assertEquals(DownloadState.READY, record.state)
-        assertEquals(MuxPath.MUXED, record.muxPath)
-        assertTrue(record.conversion!!.contains("transmux"), "transmux kanıtı kayda yazılmalı")
-        assertEquals(70_000L, record.bytes)
+        assertEquals(DownloadState.READY, record.state, "gerekçe: ${record.error}")
+        assertEquals(2, record.tracks.size, "iki iz → iki dosya (mux yok)")
 
-        val finalFile = File(root, "jNQXAC9IVRw.mp4")
-        assertTrue(finalFile.isFile)
-        assertEquals(70_000L, finalFile.length())
+        // Kayıt: rol + konteyner + yol + boyut.
+        assertEquals(
+            listOf(TrackKind.VIDEO, TrackKind.AUDIO),
+            record.tracks.map { it.role },
+        )
+        assertEquals(
+            listOf(TrackContainer.MP4, TrackContainer.MP4),
+            record.tracks.map { it.container },
+        )
+        assertEquals(listOf("jNQXAC9IVRw.video.mp4", "jNQXAC9IVRw.audio.mp4"), record.tracks.map { it.path })
+        assertEquals(videoMp4.bytes.size.toLong(), record.tracks[0].bytes)
+        assertEquals(audioMp4.bytes.size.toLong(), record.tracks[1].bytes)
+        assertEquals(record.tracks.sumOf { it.bytes }, record.bytes, "kayıttaki boyut izlerin toplamı")
+        assertEquals("video-136", record.optionId, "seçilen seçenek kimliği kayda geçmeli")
+        assertTrue(record.needsMerge)
 
-        // `.part` artıkları temizlenmiş olmalı: mux sonrası diskte yalnızca son ürün var.
+        // Diskte gerçekten iki dosya var, içerikleri indirilen baytlar.
+        assertTrue(videoFile().isFile && audioFile().isFile)
+        assertEquals(videoMp4.bytes.size.toLong(), videoFile().length())
+        assertEquals(audioMp4.bytes.size.toLong(), audioFile().length())
+        assertTrue(record.tracks.all { track -> File(root, track.path).isFile })
+
+        // `.part` artıkları temizlenmiş olmalı: diskte yalnızca izler var.
         assertTrue(library.staging.tmp.listFiles()!!.isEmpty(), "geçici dosya kalmamalı")
-
-        assertEquals(DownloadState.READY, library.get(VideoId("jNQXAC9IVRw"))?.state)
-        assertTrue(states.containsAll(listOf(DownloadState.QUEUED, DownloadState.DOWNLOADING, DownloadState.MUXING)))
+        assertEquals(
+            listOf(DownloadState.QUEUED, DownloadState.DOWNLOADING, DownloadState.READY),
+            states.distinct(),
+            "mux aşaması yok: QUEUED → DOWNLOADING → READY",
+        )
 
         // **Ön kontrol ilk bayttan önce**: ilk iki istek 1 baytlık boyut sorgusu, veri sonra.
         assertEquals(2, server.probes, "iki iz için iki boyut sorgusu")
@@ -165,14 +179,15 @@ class DownloadPipelineTest {
         val library = library()
         val server = Server()
 
-        val record = pipeline(server, muxerThatSucceeds(), library, free = 0L).run(spec())
+        val record = pipeline(server, library, free = 0L).run(spec())
 
         assertEquals(DownloadState.FAILED, record.state)
         assertTrue(record.error!!.contains("yer yok"), "gerekçe Türkçe: ${record.error}")
         assertEquals(0, server.dataCalls, "tek bayt bile istenmemeli")
         assertEquals(2, server.probes, "karar iki boyut sorgusundan sonra")
         assertFalse(library.staging.part("jNQXAC9IVRw", TrackKind.VIDEO, 1).exists())
-        assertFalse(File(root, "jNQXAC9IVRw.mp4").exists())
+        assertFalse(videoFile().exists())
+        assertFalse(audioFile().exists())
     }
 
     @Test
@@ -182,7 +197,7 @@ class DownloadPipelineTest {
             override = { _, _, _ -> status(200) } // Range yok sayıldı, Content-Length de yok
         }
 
-        val record = pipeline(server, muxerThatSucceeds(), library).run(spec())
+        val record = pipeline(server, library).run(spec())
 
         assertEquals(DownloadState.FAILED, record.state)
         assertTrue(record.error!!.contains("boyut"), "gerekçe 'boyut öğrenilemedi': ${record.error}")
@@ -199,12 +214,12 @@ class DownloadPipelineTest {
             }
         }
 
-        val record = pipeline(server, muxerThatSucceeds(), library).run(spec())
+        val record = pipeline(server, library).run(spec())
 
         assertEquals(DownloadState.FAILED, record.state)
         assertTrue(record.error!!.contains("NETWORK"))
-        assertNull(record.muxPath)
-        assertFalse(File(root, "jNQXAC9IVRw.mp4").exists())
+        assertTrue(record.tracks.isEmpty(), "iz demeti yarım: kayıt oynatılabilir yol göstermez")
+        assertFalse(videoFile().exists())
         assertFalse(library.files(record).any { it.isFile })
         // `.part` duruyor: devam edilebilir.
         assertTrue(library.staging.part("jNQXAC9IVRw", TrackKind.VIDEO, 1).length() > 0)
@@ -219,12 +234,12 @@ class DownloadPipelineTest {
             override = { _, index, _ -> if (index > 2) status(404) else null }
         }
 
-        val record = pipeline(server, muxerThatSucceeds(), library).run(spec())
+        val record = pipeline(server, library).run(spec())
 
         assertEquals(DownloadState.FAILED, record.state)
         assertTrue(record.error!!.contains("HTTP_PERMANENT"))
         assertFalse(library.staging.part("jNQXAC9IVRw", TrackKind.VIDEO, 1).exists())
-        assertFalse(File(root, "jNQXAC9IVRw.mp4").exists())
+        assertFalse(videoFile().exists())
     }
 
     @Test
@@ -237,7 +252,6 @@ class DownloadPipelineTest {
 
         val record = DownloadPipeline(
             http = server,
-            muxer = muxerThatSucceeds(),
             library = library,
             freeBytes = { Long.MAX_VALUE },
             chunkBytes = 8 * 1024,
@@ -267,7 +281,7 @@ class DownloadPipelineTest {
             }
         }
 
-        val record = pipeline(server, muxerThatSucceeds(), library).run(spec())
+        val record = pipeline(server, library).run(spec())
 
         assertEquals(DownloadState.READY, record.state)
         assertTrue(server.dataCalls > 2, "hatadan sonra devam etmeli")
@@ -282,7 +296,7 @@ class DownloadPipelineTest {
             .writeBytes(videoMp4.bytes.copyOfRange(0, 20_000))
         val server = Server()
 
-        val record = pipeline(server, muxerThatSucceeds(), library).run(spec())
+        val record = pipeline(server, library).run(spec())
 
         assertEquals(DownloadState.READY, record.state)
         val firstVideoData = server.calls.first { it.first.contains("video") && it.second.length > 1L }
@@ -299,14 +313,14 @@ class DownloadPipelineTest {
             null
         }
 
-        val record = pipeline(server, muxerThatSucceeds(), library).run(
+        val record = pipeline(server, library).run(
             spec = spec(),
             stop = { if (allow) Stop.CONTINUE else Stop.CANCEL },
         )
 
         assertEquals(DownloadState.QUEUED, record.state)
-        assertNull(record.muxPath)
-        assertFalse(File(root, "jNQXAC9IVRw.mp4").exists())
+        assertTrue(record.tracks.isEmpty())
+        assertFalse(videoFile().exists())
         assertTrue(library.staging.part("jNQXAC9IVRw", TrackKind.VIDEO, 1).length() > 0)
     }
 
@@ -320,14 +334,14 @@ class DownloadPipelineTest {
             null
         }
 
-        val record = pipeline(server, muxerThatSucceeds(), library).run(
+        val record = pipeline(server, library).run(
             spec = spec(),
             stop = { if (revoked) Stop.REVOKE else Stop.CONTINUE },
         )
 
         assertEquals(DownloadState.FAILED, record.state)
         assertTrue(record.error!!.contains("izin geri alındı"))
-        assertFalse(File(root, "jNQXAC9IVRw.mp4").exists())
+        assertFalse(videoFile().exists())
         assertFalse(library.staging.part("jNQXAC9IVRw", TrackKind.VIDEO, 1).exists())
         assertFalse(library.staging.part("jNQXAC9IVRw", TrackKind.AUDIO, 1).exists())
         assertFalse(record.state.isPlayable)
@@ -349,7 +363,7 @@ class DownloadPipelineTest {
             }
         }
 
-        val record = pipeline(server, muxerThatSucceeds(), library).run(
+        val record = pipeline(server, library).run(
             spec = spec(),
             stop = { if (revoked) Stop.REVOKE else Stop.CONTINUE },
         )
@@ -360,28 +374,30 @@ class DownloadPipelineTest {
     }
 
     @Test
-    fun `konteyner bozuksa mux hic denenmez`() {
+    fun `konteyner bozuksa dosya son ad almaz`() {
+        // Bozuk gövde (403 HTML) indirilip `.part`'a yazılmaz. Mux kalmadığı için "mux'a
+        // gitmemeli" yerine "son ad almamalı" kanıtlanıyor: oynatılabilir dosya doğmuyor.
         val library = library()
-        var muxCalled = false
-        val muxer = TrackMuxer { muxCalled = true; MuxOutcome.Muxed(1, "olmaz") }
         val html = "<html>403</html>".toByteArray()
         val server = Server(videoPayload = html, audioPayload = audioMp4.bytes)
 
-        val record = pipeline(server, muxer, library).run(spec())
+        val record = pipeline(server, library).run(spec())
 
-        assertFalse(muxCalled, "bozuk konteyner mux'a gitmemeli")
         assertEquals(DownloadState.FAILED, record.state)
-        assertTrue(record.error!!.contains("CONTAINER"))
+        assertTrue(record.error!!.contains("CONTAINER"), "gerekçe: ${record.error}")
+        assertFalse(videoFile().exists())
+        assertFalse(audioFile().exists())
     }
 
     @Test
-    fun `yarim indirme kayitta terminal degil`() {
+    fun `indirme kayitta terminal olur ve dosyalari gosterir`() {
         val library = library()
-        val record = pipeline(Server(), muxerThatSucceeds(), library).run(spec())
+        val record = pipeline(Server(), library).run(spec())
 
         assertNotNull(library.get(record.videoId))
         assertTrue(record.state.isTerminal)
-        // Ve kapıya sorulduğunda bu kayıt artık bir dosya gösterir.
+        // Ve kapıya sorulduğunda bu kayıt artık dosyaları gösterir.
+        assertEquals(2, library.files(record).size)
         assertTrue(library.files(record).all { it.isFile })
     }
 }

@@ -19,7 +19,7 @@ class DownloadRecoveryTest {
 
     private fun record(
         state: DownloadState,
-        path: MuxPath? = null,
+        tracks: List<DownloadTrack> = emptyList(),
         error: String? = null,
     ) = DownloadRecord(
         videoId = VideoId("vid1"),
@@ -29,7 +29,7 @@ class DownloadRecoveryTest {
         quality = "720p avc1",
         bytes = 0,
         state = state,
-        muxPath = path,
+        tracks = tracks,
         attempt = 1,
         createdAt = 1L,
         completedAt = 0L,
@@ -57,7 +57,7 @@ class DownloadRecoveryTest {
     }
 
     @Test
-    fun `mux sirasinda olen satir yeniden denenebilir`() {
+    fun `birlesme sirasinda olen eski satir yeniden denenebilir`() {
         val plan = DownloadRecovery.plan(
             record(DownloadState.MUXING),
             hasResumablePart = true,
@@ -65,8 +65,8 @@ class DownloadRecoveryTest {
         )!!
 
         assertEquals(DownloadState.FAILED, plan.record.state)
-        assertNull(plan.record.muxPath, "yarım mux çıktısı oynatılabilir yol sayılmamalı")
-        assertTrue(plan.keepParts, "iki iz de tamamsa yeniden deneme mux'a gitmeli (416 doğrulaması)")
+        assertTrue(plan.record.tracks.isEmpty(), "yarım iz demeti oynatılabilir yol sayılmamalı")
+        assertTrue(plan.keepParts, "iki iz de tamamsa yeniden deneme kaldığı yerden sürmeli (416 doğrulaması)")
     }
 
     @Test
@@ -79,8 +79,9 @@ class DownloadRecoveryTest {
 
     @Test
     fun `terminal satir dokunulmaz`() {
-        assertNull(DownloadRecovery.plan(record(DownloadState.READY, MuxPath.MUXED), false, 42L))
-        assertNull(DownloadRecovery.plan(record(DownloadState.PAIRED, MuxPath.PAIRED), false, 42L))
+        val tracks = listOf(DownloadTrack(TrackKind.VIDEO, TrackContainer.MP4, "vid1.video.mp4", 1))
+        assertNull(DownloadRecovery.plan(record(DownloadState.READY, tracks), false, 42L))
+        assertNull(DownloadRecovery.plan(record(DownloadState.PAIRED, tracks), false, 42L))
     }
 
     @Test

@@ -8,7 +8,7 @@ import java.util.concurrent.ConcurrentHashMap
  *
  * ## Neden defter (.kitap.tsv) yeterli değil
  *
- * Defter *durumu* tutuyor (`QUEUED → DOWNLOADING → MUXING → READY`), *ilerlemeyi* değil:
+ * Defter *durumu* tutuyor (`QUEUED → DOWNLOADING → READY`, ADR-0010: mux yok), *ilerlemeyi* değil:
  * her 100 ms'de bir TSV dosyasının tamamını yeniden yazmak, indirme sayısı ne olursa olsun
  * gereksiz yazma ve yarım yazma riski demekti. Bu yüzden ilerleme, tıpkı bildirimin
  * gösterdiği sayı gibi, **bellekte** durur: kanalı `DownloadService` besler

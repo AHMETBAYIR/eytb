@@ -78,6 +78,7 @@ internal object DownloadRowText {
             DownloadStatus.FAILED -> row.error?.let { "Hata · $it" } ?: "Hata"
             DownloadStatus.NONE -> "Sırada"
             DownloadStatus.ACTIVE -> when {
+                // Yalnız eski (mux'lı) satırlar; ADR-0010'dan sonra mux aşaması yok.
                 row.progress?.state == DownloadState.MUXING -> "Birleştiriliyor…"
                 row.running -> {
                     val fraction = row.progress?.fraction

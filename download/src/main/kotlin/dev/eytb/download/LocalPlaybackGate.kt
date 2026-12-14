@@ -173,10 +173,21 @@ sealed interface LocalPlaybackDecision {
     /** Oynatılabilir: dosyalar **ve** içerik kapısı izni birlikte var. */
     data class Playable(
         val record: DownloadRecord,
+        /** İz demeti: video **önce** ([LocalLibrary.files] sıralıyor). */
         val files: List<File>,
         /** Bu döngüde kalan **günlük bütçe**. */
         val remaining: Minutes,
-    ) : LocalPlaybackDecision
+    ) : LocalPlaybackDecision {
+
+        /**
+         * ADR-0010'un oynatma kuralı: **N=1 → dosyayı doğrudan aç, N>1 → `MergingMediaSource`**.
+         *
+         * Karar burada, çağıranın (oynatıcı) elinde tek bayrak olarak duruyor: iki dosyayı
+         * hangi sırayla birleştireceğini bilmesi için `MuxPath` gibi bir alana bakması
+         * gerekmiyor — demetin kendisi söylüyor.
+         */
+        val merge: Boolean get() = files.size > 1
+    }
 
     /**
      * Kesin ret. `channelId` `null` olabilir: kaydı olmayan bir dosya için kanal da yok.
