@@ -149,7 +149,7 @@ Bu repoda önceki örnek yok — proje sıfırdan. En yakın referans, araştır
 - Yorumlar, canlı sohbet, trending ve allowlist dışına taşan abonelik akışı.
 - Google hesabıyla giriş, YouTube aboneliklerini senkronize etme.
 - SponsorBlock, DeArrow, sadece-ses modu. (**Oynatma hızı artık kapsam İÇİ** — ticket 16.)
-- Chromecast, Android TV, çoklu kullanıcılı tablet, Wear, iOS.
+- Chromecast, çoklu kullanıcılı tablet, Wear, iOS. (**Android TV artık kapsam İÇİ** — ADR-0011.)
 - Play Store dağıtımı.
 - Sunucu bileşeni: eytb yalnızca yerel çalışan bir istemcidir.
 
