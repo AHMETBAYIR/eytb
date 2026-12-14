@@ -127,7 +127,10 @@ internal fun ChannelContent(
 
     // Sekme yalnız **tam oturduğunda** yükleniyor: yarım kalan kaydırma, iki sekmenin aynı
     // anda istek yapması demek olurdu (Flow'un `settledPage` gerekçesi).
-    LaunchedEffect(settledTab) {
+    // Anahtarda `controller` da var: iki panelde (ticket 58, ≥900 dp) kanal değişince
+    // denetleyici yeniden kuruluyor (`remember(channelId)`), `settledTab` aynı kalıyor.
+    // Yalnız sekmeye anahtarlıysa efekt yeniden koşmaz ve yeni kanalın verisi hiç yüklenmez.
+    LaunchedEffect(controller, settledTab) {
         onTabSelected(settledTab)
         controller.ensureLoaded(settledTab)
     }

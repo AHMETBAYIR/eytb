@@ -530,27 +530,34 @@ private fun ChildFlow(
                         subtitle = "Soldan bir kanal seç; videoları hemen yanında açılsın.",
                     )
                 } else {
-                    ChannelVideosRoute(
-                        container = container,
-                        channelId = dev.eytb.policy.ChannelId(selected.channelId),
-                        channelName = selected.channelName,
-                        initialTab = selected.tab,
-                        onBack = { setScreen(Screen.Tab(EytbTab.Channels)) },
-                        onSelectTab = selectTab,
-                        onOpenVideo = { video -> openPlayer(video, selected) },
-                        onOpenPlaylist = { playlist ->
-                            setScreen(
-                                Screen.ChannelPlaylist(
-                                    channelId = selected.channelId,
-                                    channelName = selected.channelName,
-                                    playlistId = playlist.id,
-                                    playlistName = playlist.name,
-                                    expectedCount = playlist.videoCount,
-                                ),
-                            )
-                        },
-                        embedded = true,
-                    )
+                    // **Seçim anahtara giriyor** (iki panel düzeltmesi): sağ panel yerinden
+                    // kalkmadan A'dan B'ye geçilir. `key` olmadan A'nın kaydırma konumu ve
+                    // `remember` durumları B'ye taşınıyordu — cihazda ölçüldü: ikinci kanal
+                    // sonsuz "yükleniyor"da kalıyordu (denetleyici yenileniyor, efekt yeniden
+                    // koşmuyordu). Anahtarla sağ panel her seçimde sıfırdan kurulur.
+                    androidx.compose.runtime.key(selected.channelId) {
+                        ChannelVideosRoute(
+                            container = container,
+                            channelId = dev.eytb.policy.ChannelId(selected.channelId),
+                            channelName = selected.channelName,
+                            initialTab = selected.tab,
+                            onBack = { setScreen(Screen.Tab(EytbTab.Channels)) },
+                            onSelectTab = selectTab,
+                            onOpenVideo = { video -> openPlayer(video, selected) },
+                            onOpenPlaylist = { playlist ->
+                                setScreen(
+                                    Screen.ChannelPlaylist(
+                                        channelId = selected.channelId,
+                                        channelName = selected.channelName,
+                                        playlistId = playlist.id,
+                                        playlistName = playlist.name,
+                                        expectedCount = playlist.videoCount,
+                                    ),
+                                )
+                            },
+                            embedded = true,
+                        )
+                    }
                 }
             },
         )
@@ -582,26 +589,31 @@ private fun ChildFlow(
                     )
                 } else {
                     // **Okuma ölçüsü**: sağ panel geniş ekranda 720 dp'yi geçmiyor (§T5).
-                    ReadingMeasure {
-                        PlaylistDetailRoute(
-                            container = container,
-                            playlistId = selected.playlistId,
-                            fallbackTitle = selected.title,
-                            onBack = { setScreen(Screen.Tab(EytbTab.Lists)) },
-                            onSelectTab = selectTab,
-                            onPlayQueue = { ids, startIndex, title ->
-                                val first = ids.getOrNull(startIndex) ?: return@PlaylistDetailRoute
-                                setScreen(
-                                    Screen.Player(
-                                        videoId = first,
-                                        title = title,
-                                        back = selected,
-                                        queue = PlaylistQueue(ids, startIndex),
-                                    ),
-                                )
-                            },
-                            embedded = true,
-                        )
+                    // **Seçim anahtara giriyor** (Kanallar panelindeki gerekçeyle aynı):
+                    // sağ panel yerinden kalkmadan A'dan B'ye geçilir; `key` olmadan A'nın
+                    // kaydırma konumu ve `remember` durumları B'ye taşınırdı.
+                    androidx.compose.runtime.key(selected.playlistId) {
+                        ReadingMeasure {
+                            PlaylistDetailRoute(
+                                container = container,
+                                playlistId = selected.playlistId,
+                                fallbackTitle = selected.title,
+                                onBack = { setScreen(Screen.Tab(EytbTab.Lists)) },
+                                onSelectTab = selectTab,
+                                onPlayQueue = { ids, startIndex, title ->
+                                    val first = ids.getOrNull(startIndex) ?: return@PlaylistDetailRoute
+                                    setScreen(
+                                        Screen.Player(
+                                            videoId = first,
+                                            title = title,
+                                            back = selected,
+                                            queue = PlaylistQueue(ids, startIndex),
+                                        ),
+                                    )
+                                },
+                                embedded = true,
+                            )
+                        }
                     }
                 }
             },

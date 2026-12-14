@@ -93,8 +93,11 @@ internal fun PlaylistDetailRoute(
     embedded: Boolean = false,
 ) {
     val revision = container.revision
-    val playlist = remember(revision) { container.playlist(playlistId) }
-    val items = remember(revision) { container.playlistItems(playlistId) }
+    // Anahtar `playlistId`'yi de taşıyor. İki panelde (ticket 58, ≥840 dp) bu composable
+    // yerinden kalkmadan A'dan B'ye geçilir; yalnız `revision` anahtarlıysa B seçiliyken
+    // A'nın satırları ekranda kalır, `remove`/`move` ise B'ye işler (yanlış listeden silme).
+    val playlist = remember(playlistId, revision) { container.playlist(playlistId) }
+    val items = remember(playlistId, revision) { container.playlistItems(playlistId) }
 
     var renaming by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf(false) }

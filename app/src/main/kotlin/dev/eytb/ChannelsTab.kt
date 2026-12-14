@@ -411,7 +411,7 @@ internal fun ChannelVideosRoute(
     embedded: Boolean = false,
 ) {
     val revision = container.revision
-    val allowed = remember(revision) { container.allowlist().contains(channelId) }
+    val allowed = remember(channelId, revision) { container.allowlist().contains(channelId) }
     // Ad **canlı** okunuyor (ticket 71): ad sonradan gelirse (ticket 47 + `revision`) başlık
     // ve kart künyesi aynı karede tazelenir; gezinme anında yakalanmış ham kimlik ekranda kalmaz.
     val displayName =
