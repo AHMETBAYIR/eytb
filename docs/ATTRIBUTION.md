@@ -481,6 +481,29 @@ başla" değil Ebeveyn sekmesi), `Skip = next()` semantiği (`OnboardingScreen.k
 ilerletiyor, WELCOME'da gizli) ve `OnboardingViewModel` (253 satır, Hilt/`SavedStateHandle`) —
 yerine ~140 satır çizim + `rememberSaveable` sıra.
 
+### Ticket 73 · 74 — çökme raporu (`:crash`)
+
+**Kaynak: Flow (GPL-3.0), commit `1ee128f`.** `:crash` modülü Flow'un çökme raporlayıcısından
+kopyalanmıştır; **redaksiyon ve dosya düzeni kopyalanmadı**, onlar bu depoda yazıldı (Flow
+ham `throwable.message`'ı yazıyor, `×N` sayacı ve dosya tavanı yok).
+
+| Kaynak (Flow) | Hedef (eytb) | Ne alındı |
+|---|---|---|
+| `utils/FlowCrashReportFormatter.kt:44-62` | `crash/…/CrashReportText.kt` (`render`) | başlık + ayırıcı çizgi düzeni; `Thread/Exception/Message` üçlüsü; `Device Info` bölümü sırası |
+| `utils/FlowCrashReportFormatter.kt:70-79` | `crash/…/CrashRedactor.kt` (`frames`) | `topStackFrames` fikri — kare süzme/biçim; kırpma `… N more` ile |
+| `utils/FlowCrashReportFormatter.kt:98` | `crash/…/CrashReportText.kt` (`count: ×N`) | tekrar sayacının `×N` gösterimi |
+| `utils/FlowCrashHandler.kt:128-158` | `app/…/CrashRecorder.kt` (`Handler`) | `install()` deseni + `try/catch/finally` → varsayılan handler'a **her hâlükârda** devir |
+| `utils/FlowCrashHandler.kt:213-231` | `app/…/CrashRecorder.kt` (`environment`) | `buildDeviceInfo`'nun `Build.*` alan seçimi (model, üretici, SDK, sürüm) |
+| `utils/FlowCrashHandler.kt:169-197` | `crash/…/CrashStore.kt` (`writeAtomically`) | `use`/`try-finally` disiplini, tek dosyaya senkron yazma |
+| `utils/FlowCrashReportFormatter.kt:10-20` | `crash/…/CrashReport.kt` (`CauseLine`) | `causes` listesi fikri (sınıf + mesaj, en fazla 8) |
+
+Ticket 73'te **kopyalanmayanlar**: serbest metin breadcrumb (`recordPhase(phase, detail)` — bir
+`String` parametresi var, yani bir çağıran video başlığı yazarsa hiçbir şey engellemez; §8.4 #4),
+`MAX_CRASH_LOG_SIZE = 500_000` tek günlük + `.old` rotasyonu (aynı çökme 100 kez saklanır;
+yerine parmak izi başına tek dosya, `×N`), `SharedPreferences`'a ikinci kopya (`last_crash` —
+ikinci sızıntı yüzeyi), `Log.e` ile **tam mesaj + yığın** logcat'e (§8.2 logcat tamponunu yasaklar),
+ve GitHub issue URL'i (`&logs=<çökme metni>` — log bir URL'in **içine** girer, §8.4 #7).
+
 ### Lisans sonucu
 
 LibreTube ve Flow **GPL-3.0 (yalnız v3)** olduğu için eytb'nin lisansı **`GPL-3.0`**

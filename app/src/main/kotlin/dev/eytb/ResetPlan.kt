@@ -52,6 +52,15 @@ enum class ResetStore(
 
     /** "Yeni videolar" karşılaştırma noktası. */
     FEED_VISITS("FeedVisitStore", "yeni video işaretleri"),
+
+    /**
+     * Oynatma arızası sayacı (ticket 77): son 7 günün tür başına sayısı.
+     *
+     * Sıfırlamada gider çünkü "bu hafta 3 kez kodek hatası" cümlesi **bu cihazın**
+     * geçmişidir; `op reset` yeni bir cihaz gibi davranmalı. Kimlik taşımadığı için
+     * sızması bir gizlilik sorunu değil, yalnız yanlış bir cümle olurdu.
+     */
+    FAILURE_COUNTS("PrefsFailureCountStore", "oynatma arıza sayacı"),
 }
 
 /** Bir deponun sıfırlama sonucu — [ResetReport.failed] için. */

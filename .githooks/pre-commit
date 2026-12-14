@@ -43,9 +43,24 @@ while IFS= read -r f; do
                 */src/test/*)
                     mod=${f%%/src/test/*}
                     if [ -f "$mod/build.gradle.kts" ]; then
+                        # Görev adı **modül tipine** bağlı: saf JVM modülünde (policy, gate,
+                        # auth, data-index, data-extractor, lists, playback, crash)
+                        # `compileDebugUnitTestKotlin` YOKTUR — Android modüllerinin görevi.
+                        # Yanlış görev adı = "BUILD FAILED" = doğru commit reddedilir.
+                        # (Bir kez oldu: `:crash` modülü eklenince kapı kendi hatasıyla kırmızı
+                        # yandı; hata kodda değil, bu satırdaydı.)
+                        # Android eklentisi iki biçimde gelebilir: doğrudan `id("com.android.X")`
+                        # ya da sürüm kataloğu üzerinden `alias(libs.plugins.android.X)`.
+                        # İkincisi bu repoda kullanılıyor — yalnız birincisini arayan sürüm
+                        # `:app`'i saf JVM sandı ve kapı kendi hatasıyla kırmızı yandı.
+                        if grep -qE 'com\.android\.(application|library)|libs\.plugins\.android' "$mod/build.gradle.kts"; then
+                            task=":$mod:compileDebugUnitTestKotlin"
+                        else
+                            task=":$mod:compileTestKotlin"
+                        fi
                         case " $unit_tasks " in
-                            *" :$mod:compileDebugUnitTestKotlin "*) ;;
-                            *) unit_tasks="$unit_tasks :$mod:compileDebugUnitTestKotlin" ;;
+                            *" $task "*) ;;
+                            *) unit_tasks="$unit_tasks $task" ;;
                         esac
                     fi
                     ;;

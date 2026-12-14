@@ -72,7 +72,7 @@ class ResetPlanTest {
         }
 
         assertEquals(ResetStore.entries.toList(), outcomes.map { it.store }, "plan sırası korunmalı")
-        assertEquals(8, ResetStore.entries.size, "sekiz depo: yeni depo eklendiyse sıfırlama planına da eklenmeli")
+        assertEquals(9, ResetStore.entries.size, "dokuz depo: yeni depo eklendiyse sıfırlama planına da eklenmeli")
         assertEquals(ResetStore.entries.toSet(), visited.keys.toSet(), "kapsanmayan depo kalmamalı")
         assertTrue(outcomes.all { it.wiped }, "hepsi başarılı olmalı: ${outcomes.filterNot { it.wiped }}")
     }
@@ -127,7 +127,7 @@ class ResetPlanTest {
             }
             true
         }
-        assertEquals(8, outcomes.size)
+        assertEquals(9, outcomes.size)
 
         assertTrue(profileIds.isEmpty(), "sıfırlama profilsiz duruma döner")
         assertNull(store.pinRecord(), "sıfırlama PIN kaydını da götürür")
@@ -156,7 +156,7 @@ class ResetPlanTest {
             "AppContainer'daki depolar sıfırlama planıyla aynı olmalı. " +
                 "Plana eklenmemiş: ${found - planned} · AppContainer'da olmayan: ${planned - found}",
         )
-        assertEquals(8, found.size, "sıfırlama sekiz depo kapsar; dokuzuncu depo plana eklenmeli")
+        assertEquals(9, found.size, "sıfırlama dokuz depo kapsar; onuncu depo plana eklenmeli")
 
         // Onay ekranı ticket'ın saydığı satırları **gerçekten** gösteriyor mu?
         val labels = ResetPlan.labels().joinToString(" | ")

@@ -157,6 +157,15 @@ class AppContainer(internal val context: Context) {
      */
     val feedVisits = FeedVisitStore(context)
 
+    /**
+     * **Oynatma arızası sayacı** (ticket 77): son 7 günün tür başına toplamı.
+     *
+     * Ayrı dosya (`eytb_failures`) ve ayrı ömür: bu bir **kapı kararı** değil, cihazın
+     * o anki hâlinin sayısıdır — denetim kaydına ([denialLog]) karışmaz
+     * (`PlayerFailure` KDoc'undaki sınır). Video kimliği/kanal yok, yalnız üç tür.
+     */
+    internal val failureCounts = PrefsFailureCountStore(context)
+
     /** Defter + çıpa deposu. Açılışta bir kez okunur — **profil başına** satır kümesi. */
     internal val journal: SqliteBudgetJournal = SqliteBudgetJournal(context)
 
@@ -447,6 +456,10 @@ class AppContainer(internal val context: Context) {
         // "en son yarıda kalan" sırası cihaz saatiyle oynanarak bozulmamalı.
         PlaybackRuntime.installWatch(watchJournal, nowMs = { now().toEpochMilli() })
 
+        // Arıza sayacı (ticket 77): diskten geri yüklenir, saat **güvenilir** saat. Böylece
+        // `op reset` sonrası sıfır, ve cihaz saati geri alınınca kova penceresi kaymaz.
+        dev.eytb.playback.PlayerFailureCounts.install(failureCounts) { now() }
+
         // Açılışta **aktif** profil hidratlanır: feed'in ilk karesinde "tekrar izle"
         // satırları hazır olmalı. Disk okuması yalnız burada, profil değişiminde ve
         // servisin hazırlama anında yapılır — UI asla diske gitmez.
@@ -573,6 +586,15 @@ class AppContainer(internal val context: Context) {
 
     /** Bugünün kullanımı: **aktif** profilin toplamı + **kanal başına kullanım**. Veli okur. */
     fun usageToday(): Usage = settings.usageToday()
+
+    /**
+     * Son **7 günün** oynatma arıza sayıları: tür → kaç kez (ticket 77).
+     *
+     * Boş harita "hiç arıza yok" demektir; tür adı ekran metni değil enum adıdır, yani
+     * ebeveyn satırı (ticket 76) ile ölçüm arasında tek bir çeviri katmanı kalır.
+     */
+    fun failureSummary(): Map<dev.eytb.playback.FailureKind, Int> =
+        dev.eytb.playback.PlayerFailureCounts.weekly()
 
     /** Verilen profilin kullanımı — silme onayı ve "hangi çocuk ne kadar" için. */
     fun usageOf(profile: ProfileId): Usage = settings.usageOf(profile)

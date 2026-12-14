@@ -69,6 +69,7 @@ internal class ResetHolder(private val c: AppContainer) {
         ResetStore.INDEX -> c.wipeIndexDatabase()
         ResetStore.SNAPSHOTS -> c.channelSnapshots.wipeForGood()
         ResetStore.FEED_VISITS -> c.feedVisits.wipeForGood()
+        ResetStore.FAILURE_COUNTS -> c.failureCounts.wipe()
     }
 
     /** İki yol da silinir: harici kök (`getExternalFilesDir`) ve dahili yedek (`filesDir`). */

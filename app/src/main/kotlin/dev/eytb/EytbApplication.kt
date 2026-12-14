@@ -91,6 +91,11 @@ class EytbApplication : Application() {
         // Release'te bu nesnenin gövdesi boş (`app/src/release/.../DebugStrictMode.kt`).
         DebugStrictMode.enable()
 
+        // Çökme kaydı (ticket 73 · 74) — `onCreate`'in **en başında**: geç yüklenirse süreç
+        // açılışta çökerse hiç dosya olmaz. Hiçbir şey yüklemez, hiçbir şeye bağlanmaz;
+        // yalnız varsayılan handler'ı sarar. Yazma diske senkron, tek seferlik (§8.5).
+        CrashRecorder.install(this)
+
         val startedAtMs = android.os.SystemClock.uptimeMillis()
 
         startup.start(

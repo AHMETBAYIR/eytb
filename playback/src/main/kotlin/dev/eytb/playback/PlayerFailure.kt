@@ -32,8 +32,22 @@ import dev.eytb.gate.VideoOption
  *    kendisinden okunur (elle yazılmış sayı yok). Kural JVM testinde kanıtlanır
  *    (`PlayerFailureTest`).
  *
- * Oynatıcı hatası **geçmişe de denetim kaydına da yazılmaz**: bu bir kapı kararı değil,
- * cihazın o anki hâlidir. Log satırı yeter.
+ * ## Sayaç (ticket 77) — eski cümlenin yerine geçen kural
+ *
+ * Eskiden burada "oynatıcı hatası geçmişe de denetim kaydına da yazılmaz, log satırı yeter"
+ * yazıyordu. Artık **yalnız tür sayılıyor**: [FailureKindCounter] üç değerin
+ * ([FailureKind.NO_NETWORK], [FailureKind.STREAM_UNRESOLVED], [FailureKind.CODEC_UNSUPPORTED])
+ * kaç kez olduğunu **yerel** olarak, **kayan 7 günlük** pencerede tutar (`:app` tarafında
+ * `SharedPreferences`'a yazılır; süreç ölürse sayı kaybolmaz). Video kimliği, kanal, başlık,
+ * serbest metin **yok**: sayaç "bu hafta 3 kez kodek hatası" cümlesini kurar, "hangi video"
+ * sorusunu kurmaz.
+ *
+ * **Hâlâ denetim kaydı değil.** Denetim kaydı ([dev.eytb.gate.DenialRecorder]) bir **kapı
+ * kararını** yazar: kim, hangi video, hangi gerekçe. Buradaki tür ise kapı kararı değil,
+ * **cihazın o anki hâli**dir (ağ yok, akış gelmedi, kodek yetersiz) — kapı hiç konuşmadı.
+ * İkisini aynı kayda koymak, "izin verilmeyen deneme" ile "kodek çözemedi"yi aynı listeye
+ * yazar ve veliye yalan söylerdi; bu yüzden sayaç ayrı ve dar bir depoda yaşar.
+ * Geçmişe de yazılmaz: geçmiş "ne izlendi"dir, bu "ne bozuldu"dur.
  */
 enum class FailureKind {
     /** Ağ yok / zaman aşımı. Yeniden denemek anlamlı. */

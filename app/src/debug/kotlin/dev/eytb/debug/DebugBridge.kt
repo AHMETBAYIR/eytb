@@ -133,6 +133,69 @@ class DebugBridge : BroadcastReceiver() {
         try {
             when (intent.getStringExtra("op")?.lowercase()) {
                 "dump" -> respondDump(context, container)
+                // **Kasıtlı çökme** (ticket 74 cihaz kanıtı). Bu sınıf yalnız `debug` kaynak
+                // setinde derleniyor ve receiver yalnız `app/src/debug` manifestinde tanımlı,
+                // yani release APK'sinda bu kod **hiç yok** — ayrıca bir kapıya gerek yok.
+                //
+                // Arka plan thread'inde fırlatılır: ana thread'i kilitlemeden varsayılan
+                // handler'a düşsün, `CrashRecorder` dosyayı yazsın, süreç ölsün. Mesajdaki
+                // her sır ayrı bir biçimde: URL, video kimliği, kanal kimliği, e-posta, yol.
+                // Cihaz kanıtı bunları **ayrı ayrı** grep'ler.
+                "crash" -> {
+                    val dir = dev.eytb.CrashRecorder.store(context).dir
+                    respond(
+                        context,
+                        container,
+                        "{\"op\":\"crash\",\"dir\":\"${esc(dir.absolutePath)}\"," +
+                            "\"thread\":\"eytb-crash-probe\"}",
+                    )
+                    Thread(
+                        {
+                            throw IllegalStateException(
+                                "kasıtlı çökme: https://rr3---sn-4g5e6nsl.googlevideo.com/videoplayback" +
+                                    "?expire=1735689600&id=SENTINEL-ID&sig=SENTINEL-SIG44&pot=SENTINEL-POT" +
+                                    " dQw4w9WgXcQ UC7f3aQqKANAL9c1bXyZ2mNx" +
+                                    " SENTINEL@example.com /data/data/dev.eytb/files/SENTINEL.db",
+                            )
+                        },
+                        "eytb-crash-probe",
+                    ).start()
+                }
+                // **Dosya makbuzu** (ticket 74 cihaz kanıtı). `run-as` bu cihazda SELinux'a
+                // takıldığı için sayılar **sürecin içinden** okunup dış depoya yazılıyor:
+                // dosya boyutu, `×N` sayacı, kare sayısı ve her sırrın dosyada **kaç kez**
+                // geçtiği. Raporun kendisi `/sdcard`'a kopyalanmaz — makbuz yalnız sayı ve
+                // ilk okunur kareyi taşır.
+                "crash-dump" -> {
+                    val store = dev.eytb.CrashRecorder.store(context)
+                    val needles =
+                        listOf(
+                            "SENTINEL",
+                            "googlevideo",
+                            "dQw4w9WgXcQ",
+                            "UC7f3aQqKANAL9c1bXyZ2mNx",
+                            "/data/data",
+                            "@example.com",
+                        )
+                    val files =
+                        store.files().joinToString(",") { f ->
+                            val text = runCatching { f.readText() }.getOrDefault("")
+                            val header = dev.eytb.crash.CrashReportText.readHeader(text)
+                            val frames = text.lines().filter { it.trimStart().startsWith("at ") }
+                            val leaks = needles.joinToString(",") { n -> "\"${esc(n)}\":${occurrences(text, n)}" }
+                            val sample = frames.firstOrNull { it.contains(".kt:") }?.let { "\"sample\":\"${esc(it.take(90))}\"" } ?: "\"sample\":\"-\""
+                            "{\"name\":\"${esc(f.name)}\",\"bytes\":${f.length()}," +
+                                "\"count\":${header?.count ?: 0},\"leaks\":{$leaks}," +
+                                "\"frames\":${frames.size},$sample}"
+                        }
+                    respond(
+                        context,
+                        container,
+                        "{\"op\":\"crash-dump\",\"dir\":\"${esc(store.dir.absolutePath)}\"," +
+                            "\"fileCount\":${store.files().size},\"files\":[$files]}",
+                        file = "crash.json",
+                    )
+                }
                 "ui" -> respondUi(context, container, intent)
                 // ProbeActivity `exported="false"` (ticket 70): tek giriş bu op.
                 "probe" -> respondProbe(context, container, intent)
@@ -1379,6 +1442,21 @@ class DebugBridge : BroadcastReceiver() {
      * yüzünden ana thread'de erişimi reddediyor ("Cannot access database on the main thread"
      * — cihazda ölçüldü). Bu yüzden `dump` üreten her yol `goAsync()` + thread kullanıyor.
      */
+    /** `needle` metinde kaç kez geçiyor — kanıt grep'inin süreç içi karşılığı. */
+    private fun occurrences(
+        text: String,
+        needle: String,
+    ): Int {
+        if (needle.isEmpty()) return 0
+        var count = 0
+        var index = text.indexOf(needle)
+        while (index >= 0) {
+            count++
+            index = text.indexOf(needle, index + 1)
+        }
+        return count
+    }
+
     private fun respondDump(context: Context, container: AppContainer, note: String? = null) {
         val pending = goAsync()
         Thread {
@@ -1567,6 +1645,19 @@ class DebugBridge : BroadcastReceiver() {
             // `offline:true` görüldüğünde "ağ bozuk" teşhisi kurulmasın — bu bilinçli
             // bir test bayrağı, süreç ölünce kendiliğinden `false`'a döner.
             append("\"offline\":${Offline.enabled},")
+            // **Oynatma arızası sayacı** (ticket 77): son 7 günün tür başına sayısı. Üç türün
+            // **hepsi** yazılıyor (`0` dahil), yani "sayaç kurulmadı" ile "hiç arıza yok"
+            // ayrılabiliyor. Kimlik yok: yalnız enum adı ve tamsayı.
+            run {
+                val counts = container.failureSummary()
+                append("\"failures\":{")
+                append(
+                    dev.eytb.playback.FailureKind.entries.joinToString(",") { kind ->
+                        "\"${kind.name}\":${counts[kind] ?: 0}"
+                    },
+                )
+                append("},")
+            }
             // Tanıtım bayrağı (ticket 51): "tanıtım neden çıktı / neden çıkmadı" sorusunun
             // tek bakışta cevabı. `PinState.Ready` iken bayrak false olsa bile tanıtım
             // gösterilmez — o karar `introVisible()` ayrı alanıdır.

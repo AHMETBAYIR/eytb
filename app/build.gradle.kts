@@ -104,6 +104,12 @@ dependencies {
     // `:auth` Android'siz saf Kotlin; buradaki tek işi SharedPreferences adaptörü.
     implementation(project(":auth"))
 
+    // Çökme raporu (ticket 73 · 74): kapalı alan listesi, redaktör ve dosya yazıcısı.
+    // Bağımlılık yönü tek: `:app` → `:crash`. Modül Android görmez, bu yüzden redaksiyon
+    // ve disk kuralları emülatörsüz test edilir; buradaki tek iş `Build.*` künyesini
+    // toplamak (`CrashRecorder`) ve handler'ı kurmak.
+    implementation(project(":crash"))
+
     // **Yerel arama indeksi** (ticket 06 · 26, ADR-0003): Room/FTS4 deposu ve arama sorgusu.
     // Kotlin tarafındaki arayüz `:data-index`'te (Android'siz test edilir), Room uyarlaması
     // burada. `:index-room` ağ modüllerine bağlı **değil**, yani arama yolu ağa çıkamaz.

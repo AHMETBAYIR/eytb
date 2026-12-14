@@ -1025,6 +1025,9 @@ class PlaybackService : MediaSessionService() {
                     selectedOption = quality?.selectedOption,
                 ),
             )
+            // Haftalık sayaç (ticket 77): **tür** sayılır, video kimliği sayılmaz. Eşleme
+            // yukarıda yapıldı; burada yalnız hazır sonucu yazıyoruz (ikinci sınıflandırma yok).
+            PlayerFailureCounts.record(failure.kind)
             // Log satırı cihaz kanıtının dayanağı: tür Türkçe metne değil, buraya yazılır.
             Log.e(
                 TAG,
@@ -1062,6 +1065,10 @@ class PlaybackService : MediaSessionService() {
         }
 
         haltedFor = outcome
+        // Hazırlama arızası da sayılır (ticket 77): tür, hazır `PlayerFailures.ofOutcome`
+        // eşlemesinden okunur — yeni bir sınıflandırma tablosu açılmıyor. Politika reddi
+        // (`Refused`) `null` döner, yani reddin sayacı **yok**: o bir kapı kararı, arıza değil.
+        PlayerFailures.ofOutcome(outcome)?.let { PlayerFailureCounts.record(it.kind) }
         // Log satırı cihaz kanıtının dayanağı: gerekçe adı burada yazılı.
         Log.w(TAG, "KAPI: oynatma durduruluyor → $outcome")
         pausePlayer()

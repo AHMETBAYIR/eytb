@@ -36,3 +36,8 @@ include(":canary")
 
 // Yerel oynatma listeleri (ticket 21): veri modeli + saf kurallar, Android'siz.
 include(":lists")
+
+// Çökme raporu: kapalı alan listesi + redaktör + yerel yazıcı (ticket 73 · 74).
+// **Bağımlılıksız**: `:policy`/`:lists`/`:data-index`/`:gate` bu modüle bağlanamaz,
+// `:app` ona bağlanır. Sızıntı bir inceleme sorusu değil, derleme hatası olsun diye.
+include(":crash")
