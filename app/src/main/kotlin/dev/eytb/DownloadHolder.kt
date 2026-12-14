@@ -247,7 +247,8 @@ internal class DownloadHolder(private val c: AppContainer) {
 
                 downloadRowOf(
                     record = record,
-                    channelName = c.channelName(record.channelId),
+                    channelName =
+                        channelDisplayName(c.channelName(record.channelId), record.channelId.value),
                     progress = progress.get(record.videoId),
                 )
             }.sortedByDescending { it.dateMillis }

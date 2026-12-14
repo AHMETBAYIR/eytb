@@ -19,7 +19,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
-import java.util.Locale
+import dev.eytb.channelInitials
 
 /*
  * Özellik çıkarımı:
@@ -93,16 +93,9 @@ private fun ChannelInitials(
     name: String,
     modifier: Modifier = Modifier,
 ) {
-    val initials =
-        remember(name) {
-            name.trim()
-                .split(' ', '\u00A0')
-                .filter { it.isNotBlank() }
-                .take(2)
-                .map { it.first().uppercase(Locale.forLanguageTag("tr")) }
-                .joinToString("")
-                .ifEmpty { "?" }
-        }
+    // Baş harf **tek** yerden (ticket 71): ad bilinmiyorsa `Kanal` → `K`; eskiden ham
+    // `UC…` kimliğinin ilk harfi (`U`) gösteriliyordu. Ayrıntı: `ChannelDisplay.kt`.
+    val initials = remember(name) { channelInitials(name) }
     Box(modifier = modifier, contentAlignment = Alignment.Center) {
         Text(
             text = initials,

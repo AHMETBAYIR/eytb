@@ -584,7 +584,11 @@ private fun ChildFlow(
                     setScreen(
                         Screen.ChannelVideos(
                             channelId = video.channelId.value,
-                            channelName = container.channelName(video.channelId) ?: "Kanal",
+                            channelName =
+                                channelDisplayName(
+                                    container.channelName(video.channelId),
+                                    video.channelId.value,
+                                ),
                         ),
                     )
                 },
@@ -1035,7 +1039,10 @@ private fun ChildFeed(
 
     // Kanal adı **tek** yerden: bölmelerin tek turda çözdüğü ad, canlı depoyla yedek.
     val laneNames = remember(feed.lanes) { feed.lanes?.channelNames.orEmpty() }
-    val channelNameOf: (ChannelId) -> String? = { id -> laneNames[id] ?: container.channelName(id) }
+    // Yedek **tek** yerden (ticket 71): ad yoksa `Kanal`, ham kimlik değil.
+    val channelNameOf: (ChannelId) -> String = { id ->
+        channelDisplayName(laneNames[id] ?: container.channelName(id), id.value)
+    }
 
     // **Tazelik şeridi** (ticket 13 → 35): sayılar artık indeks taramasından geliyor,
     // çünkü akışın kaynağı yerel indeks. Yaş **epoch saniye** (`channel.last_refresh_at`)
@@ -1068,7 +1075,10 @@ private fun ChildFeed(
     quickActionsFor?.let { video ->
         VideoQuickActionsBottomSheet(
             video = video,
-            channelName = container.channelName(video.channelId),
+            channelName = channelDisplayName(
+                container.channelName(video.channelId),
+                video.channelId.value,
+            ),
             state = quickActions,
             onDismiss = { quickActionsFor = null },
             // Kanalın kendi sayfası yok: hedef Kanallar sekmesinin **aynı** iç sayfası.
@@ -1084,7 +1094,9 @@ private fun ChildFeed(
         snackbarHostState = snackbar,
         container = container,
         state = quickActions,
-        channelName = { video -> container.channelName(video.channelId) },
+        channelName = { video ->
+            channelDisplayName(container.channelName(video.channelId), video.channelId.value)
+        },
     )
 
     EytbScreenScaffold(
@@ -1199,7 +1211,7 @@ private fun ChildFeed(
                             ) {
                                 ContinueWatchingShelf(
                                     rows = watchShelf,
-                                    channelName = { id -> container.channelName(id) },
+                                    channelName = { id -> container.channelLabel(id) },
                                     onOpen = onOpenVideo,
                                     onLongClick = { row -> longPress(row.toSummary()) },
                                 )

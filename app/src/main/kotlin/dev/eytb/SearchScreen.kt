@@ -259,7 +259,7 @@ internal fun EytbSearchScreen(
                         items(videos, key = { it.videoId.value }) { video ->
                             SearchVideoCard(
                                 video = video,
-                                channelName = container.channelName(video.channelId),
+                                channelName = channelDisplayName(container.channelName(video.channelId), video.channelId.value),
                                 onClick = { onOpenVideo(video) },
                             )
                         }

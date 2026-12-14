@@ -739,6 +739,16 @@ class AppContainer(internal val context: Context) {
 
     fun channelName(id: ChannelId): String? = channels.channelName(id)
 
+    /**
+     * Kanalın **ekranda yazılacak** adı (ticket 71): ad bilinmiyorsa [UNKNOWN_CHANNEL_NAME],
+     * asla ham `UC…` kimliği.
+     *
+     * Yüzeyler `:? id.value` gibi kendi yedeğini üretmesin diye tek kapı burası ve
+     * [channelDisplayName]. Depoda adı olmayan kanal "bilinmiyor"dur — son videonun
+     * başlığından ad çıkarmak uydurma olurdu (spec: "tahmin etmeyiz").
+     */
+    fun channelLabel(id: ChannelId): String = channelDisplayName(channels.channelName(id), id.value)
+
     // ------------------------------------------------------- feed sıralaması (35)
 
     fun watchSignals(): List<dev.eytb.index.feed.WatchSignal> = feed.watchSignals()

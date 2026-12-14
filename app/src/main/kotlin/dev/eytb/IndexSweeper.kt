@@ -163,7 +163,10 @@ class IndexSweeper(
                 // Kanalı izlemeye al: allowlist'te yeni bir kanal varsa satır burada doğar.
                 val progress = index.track(
                     channel = channel,
-                    name = nameOf(channel) ?: channel.value,
+                    // Ad bilinmiyorsa **boş** yazılır, kimlik değil (ticket 71): indekse
+                    // ham `UC…` ad olarak girmesi, o adı okuyan yüzeye kimliği taşıyordu.
+                    // Ad sonradan gelince ticket 47'nin yeniden adlandırması tazeler.
+                    name = nameOf(channel).orEmpty(),
                     target = BOUND_PER_CHANNEL,
                 )
 

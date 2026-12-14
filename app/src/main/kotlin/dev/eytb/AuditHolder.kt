@@ -27,7 +27,7 @@ internal class AuditHolder(private val c: AppContainer) {
                 at = row.at,
                 video = row.video,
                 channel = row.channel,
-                channelName = c.store.channelName(row.channel),
+                channelName = channelDisplayName(c.store.channelName(row.channel), row.channel.value),
                 title = c.watch.row(profile, row.video)?.title,
                 reason = row.reason,
             )

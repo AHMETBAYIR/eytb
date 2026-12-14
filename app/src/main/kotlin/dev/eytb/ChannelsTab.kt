@@ -190,7 +190,7 @@ internal fun ChannelsTab(
         rows = channels.map { id ->
             ChannelRowState(
                 channelId = id,
-                name = container.channelName(id) ?: id.value,
+                name = container.channelLabel(id),
                 // Tazeleme başarısız olduysa **anlık görüntüye düşülür**: satır künyesini
                 // kaybetmez, yalnızca "ne zaman görüldü" bilgisi eskide kalır.
                 lastVideoAt = fresh[id] ?: container.channelSnapshots.lastVideoAt(id),
@@ -355,7 +355,7 @@ private fun supportingTextOf(row: ChannelRowState, now: Instant): String? {
 private fun snapshotRow(container: AppContainer, id: ChannelId): ChannelRowState =
     ChannelRowState(
         channelId = id,
-        name = container.channelName(id) ?: id.value,
+        name = container.channelLabel(id),
         lastVideoAt = container.channelSnapshots.lastVideoAt(id),
         watchedToday = container.usageToday().perChannel[id],
     )
@@ -412,6 +412,12 @@ internal fun ChannelVideosRoute(
 ) {
     val revision = container.revision
     val allowed = remember(revision) { container.allowlist().contains(channelId) }
+    // Ad **canlı** okunuyor (ticket 71): ad sonradan gelirse (ticket 47 + `revision`) başlık
+    // ve kart künyesi aynı karede tazelenir; gezinme anında yakalanmış ham kimlik ekranda kalmaz.
+    val displayName =
+        remember(revision, channelId) {
+            channelDisplayName(container.channelName(channelId) ?: channelName, channelId.value)
+        }
     LaunchedEffect(allowed) { if (!allowed) onBack() }
 
     val scope = rememberCoroutineScope()
@@ -438,7 +444,7 @@ internal fun ChannelVideosRoute(
     }
 
     ChannelScreen(
-        uiState = ChannelUiState(channelId = channelId, name = channelName, selectedTab = selectedTab),
+        uiState = ChannelUiState(channelId = channelId, name = displayName, selectedTab = selectedTab),
         controller = controller,
         now = now,
         feedLayout = container.feedLayout(),
@@ -451,7 +457,7 @@ internal fun ChannelVideosRoute(
         // Yer imi durumu `revision`'dan okunuyor: kaydet/kaldır aynı karede ikona yansımalı.
         isPlaylistSaved = { playlistId -> playlistId in savedPlaylistIds },
         onTogglePlaylistSave = { playlist ->
-            container.toggleSavedChannelPlaylist(channelId, channelName, playlist)
+            container.toggleSavedChannelPlaylist(channelId, displayName, playlist)
         },
         watchProgress = { video -> watchProgressOf(video) },
         accessibilityLabel = { video ->
@@ -459,7 +465,7 @@ internal fun ChannelVideosRoute(
             // yoktu, feed'de tarih yoktu — aynı listede iki komşu kart farklı okunuyordu.
             cardCaption(
                 title = video.title,
-                channel = channelName,
+                channel = displayName,
                 date = uploadedAtText(video.uploadedAt, now, ZoneId.systemDefault()),
                 duration = formatDuration(video.durationSeconds),
             )

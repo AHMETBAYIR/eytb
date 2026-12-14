@@ -161,7 +161,11 @@ internal fun HistoryTab(
                             HistoryRowItem(
                                 row = row,
                                 now = now,
-                                channelName = container.channelName(row.channel),
+                                channelName =
+                                    channelDisplayName(
+                                        container.channelName(row.channel),
+                                        row.channel.value,
+                                    ),
                                 onOpen = onOpen,
                                 onDelete = { delete(row) },
                                 modifier = animateMediaListItem(),
@@ -180,7 +184,11 @@ internal fun HistoryTab(
                             HistoryRowItem(
                                 row = row,
                                 now = now,
-                                channelName = container.channelName(row.channel),
+                                channelName =
+                                    channelDisplayName(
+                                        container.channelName(row.channel),
+                                        row.channel.value,
+                                    ),
                                 onOpen = onOpen,
                                 onDelete = { delete(row) },
                                 // Bitmişler soluk; %3'ün altında bırakılanlar normal —

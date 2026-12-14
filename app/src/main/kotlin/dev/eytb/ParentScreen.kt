@@ -411,7 +411,7 @@ internal fun ParentScreen(
                     }
 
                     for (id in channels) {
-                        val channelName = container.channelName(id) ?: id.value
+                        val channelName = container.channelLabel(id)
                         // `key(id)`: satır kimliği **kanala** bağlı. Sıra değişince ya da bir
                         // kanal çıkınca alandaki yazı komşu satıra kaymaz.
                         key(id) {
@@ -593,7 +593,7 @@ internal fun ParentScreen(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             Text(
-                                text = container.channelName(channel) ?: channel.value,
+                                text = channelDisplayName(container.channelName(channel), channel.value),
                                 style = MaterialTheme.typography.bodyMedium,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
@@ -677,7 +677,8 @@ internal fun ParentScreen(
                                     overflow = TextOverflow.Ellipsis,
                                 )
                                 Text(
-                                    text = denial.channelName ?: denial.channel.value,
+                                    text =
+                                        channelDisplayName(denial.channelName, denial.channel.value),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 1,
@@ -1172,7 +1173,7 @@ internal fun ChannelAvatar(url: String?, name: String, size: Int = 40) {
             contentAlignment = Alignment.Center,
         ) {
             Text(
-                text = name.trim().take(1).uppercase(),
+                text = channelInitials(name),
                 style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.onSecondaryContainer,
             )
