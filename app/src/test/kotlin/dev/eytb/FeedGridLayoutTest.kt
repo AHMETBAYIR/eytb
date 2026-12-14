@@ -99,4 +99,55 @@ class FeedGridLayoutTest {
         assertEquals(1, feedGridLayoutFor(0.dp).columns)
         assertEquals(1, feedGridLayoutFor(100.dp).columns)
     }
+
+    /**
+     * **Regresyon (ticket 54)**: 600 dp'de ray **açık** ve ızgara **iki** sütun. Hata tam
+     * buradaydı — gezinme pencereye (600), ızgara içeriğe (600 − 80 = 520) bakıyordu, yani ray
+     * açılınca ızgara eşiğin altına düşüp tek sütuna ve marj 0'a iniyordu. Şimdi ikisi de
+     * pencere genişliğini ölçüyor; rayın 80 dp'si yalnız hücreyi daraltıyor.
+     */
+    @Test
+    fun `ray acik 600 dp iki sutun ve 16 dp marj`() {
+        val layout = feedGridLayoutFor(600.dp, railWidth = 80.dp)
+
+        assertTrue(usesNavigationRail(600.dp))
+        assertEquals(2, layout.columns)
+        assertFalse(layout.isCompact)
+        // Izgara 4 dp boşluk + kartın 12 dp iç boşluğu = 16 dp marj (marj sıfıra düşmüyor).
+        assertEquals(16.dp, layout.contentPadding + layout.cardInset)
+        // `Fixed`: `Adaptive` dar içerikte (520 dp) sütunu yeniden türetip 1'e indirirdi.
+        assertTrue(layout.cells is GridCells.Fixed)
+        assertFalse(layout.dense)
+    }
+
+    /** Eşiğin **hemen** altı hâlâ tek sütun — sınır 600'de, 599'da değil. */
+    @Test
+    fun `alt sinirin hemen altinda tek sutun`() {
+        assertEquals(1, feedGridLayoutFor(590.dp).columns)
+        assertFalse(usesNavigationRail(590.dp))
+        // Ray maliyeti verilse bile sütun artmıyor: sayı pencere genişliğinden.
+        assertEquals(1, feedGridLayoutFor(590.dp, railWidth = 80.dp).columns)
+    }
+
+    /** Üç sütun (tavan) 932 dp'de geliyor — ray 80 dp ödedikten sonra da üç sütun çiziliyor. */
+    @Test
+    fun `uc sutun tavani 932 dp`() {
+        assertEquals(3, feedGridLayoutFor(932.dp, railWidth = 80.dp).columns)
+        assertTrue(feedGridLayoutFor(932.dp, railWidth = 80.dp).cells is GridCells.Fixed)
+    }
+
+    /**
+     * **Tek karar**: rayın açık olması sütun sayısını değiştirmez — iki eşik artık aynı ölçüyü
+     * (pencere genişliği) okuyor. Değişirse bu test kırılır ve 600–680 dp bandı geri gelir.
+     */
+    @Test
+    fun `ray maliyeti sutun sayisini degistirmez`() {
+        for (width in listOf(600.dp, 700.dp, 840.dp, 932.dp, 1280.dp)) {
+            assertEquals(
+                feedGridLayoutFor(width).columns,
+                feedGridLayoutFor(width, railWidth = 80.dp).columns,
+                "ray açıkken sütun sayısı $width dp'de değişmemeli",
+            )
+        }
+    }
 }

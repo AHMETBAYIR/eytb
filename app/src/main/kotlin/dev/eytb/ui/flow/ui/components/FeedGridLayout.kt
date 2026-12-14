@@ -24,8 +24,10 @@ import dev.eytb.ui.flow.ui.components.shared.card.VideoCardDefaults
  *
  * Karar **ölçülen genişliğe** göre verilir, `Configuration.orientation`'a göre değil: çoklu
  * pencerede yarım ekran bir telefon "yatay" sayılır ama genişliği dikey bir telefon kadardır,
- * katlanabilir cihazda da pencere genişliği açıya bağlı değil. Bu yüzden çağıran, ızgaranın
- * **kendi** genişliğini veriyor (`BoxWithConstraints.maxWidth`).
+ * katlanabilir cihazda da pencere genişliği açıya bağlı değil. Bu yüzden çağıran, **pencere**
+ * genişliğini veriyor (ticket 54): ızgaranın kendi ölçtüğü genişlik ray açıkken 80 dp dardır, o
+ * sayıyla karar vermek iki eşiği ayrıştırıyordu (`docs/research/adaptive-tv.md` §2.2). Rayın
+ * maliyeti ayrı geliyor (`railWidth`) ve yalnızca hücreyi daraltır.
  *
  * Sayılar Flow'dan: 272 dp hücre alt sınırı, 460 dp üst sınır, otomatik sütun tavanı 3 ve
  * Flow'un `WindowSizeClass`'tan okuduğu iki eşik (600 = medium alt sınırı, 840 = large alt
@@ -125,12 +127,18 @@ internal data class FeedGridLayout(
 /**
  * [columnPreference] kullanıcının ayarlarda seçtiği sütun sayısını sabitler; [maxAutoColumns]
  * yalnız otomatik türetmeyi tavanlar. [minCellWidth], sütun düşmeden önceki en dar hücre.
+ *
+ * [maxWidth] **pencere** genişliğidir (ticket 54): marj, sınıf ve sütun sayısı hep bu sayıdan
+ * çıkar — gezinme rayı da aynı sayıyla karar veriyor, yani iki eşik artık tek ölçü. [railWidth]
+ * ray açıkken içerikten çalınan genişliktir; sütun sayısını **değiştirmez**, yalnız çizim modunu
+ * ve hücre aritmetiğini belirler.
  */
 internal fun feedGridLayoutFor(
     maxWidth: Dp,
     columnPreference: FeedLayout = FeedLayout.LIST,
     maxAutoColumns: Int = FEED_MAX_AUTO_COLUMNS,
     minCellWidth: Dp = FeedCardMinWidth,
+    railWidth: Dp = 0.dp,
 ): FeedGridLayout {
     val isCompact = maxWidth < WidthClassMediumLowerBound
     val spacing =
@@ -144,12 +152,23 @@ internal fun feedGridLayoutFor(
     val autoColumns = if (isCompact) 1 else adaptiveColumnsFor(availableWidth, minCellWidth)
     val automaticColumns = cappedColumns(availableWidth, autoColumns, maxAutoColumns)
     val columns = columnPreference.fixedColumns ?: automaticColumns
+    // `Adaptive` yalnızca ızgaranın ölçtüğü genişlik ile kararın dayanağı **aynı** sayıyken
+    // doğrudur. Ray açıkken ızgara 80 dp dar bir alanda ölçer, `Adaptive` sütunu oradan yeniden
+    // türetir ve 600 dp'de verilen 2 sütun kararını 1'e geri alırdı — ticket 54'ün ta kendisi.
+    // Sütun sayısı burada kesinleştiği için ızgara `Fixed` çiziyor.
     val cells =
-        if (columnPreference.fixedColumns != null || isCompact || columns < autoColumns) {
+        if (railWidth > 0.dp ||
+            columnPreference.fixedColumns != null ||
+            isCompact ||
+            columns < autoColumns
+        ) {
             GridCells.Fixed(columns)
         } else {
             GridCells.Adaptive(minCellWidth)
         }
+    // Hücre genişliği **pencere** aritmetiğinden: rayın 80 dp'si hücreyi fiziksel olarak daraltır
+    // (600 dp'de 296 değil 256 dp) ama sınıfı ve kartın iç boşluğunu değiştirmez — marj 16 dp
+    // kalır, hücre daraldığı için iki sütun "yoğun" sayılmaz.
     val cardWidth = availableWidth / columns
     val dense = cardWidth < minCellWidth
     return FeedGridLayout(
@@ -194,7 +213,8 @@ internal fun rememberFeedGridLayout(
     columnPreference: FeedLayout = FeedLayout.LIST,
     maxAutoColumns: Int = FEED_MAX_AUTO_COLUMNS,
     minCellWidth: Dp = FeedCardMinWidth,
+    railWidth: Dp = 0.dp,
 ): FeedGridLayout =
-    remember(maxWidth, columnPreference, maxAutoColumns, minCellWidth) {
-        feedGridLayoutFor(maxWidth, columnPreference, maxAutoColumns, minCellWidth)
+    remember(maxWidth, columnPreference, maxAutoColumns, minCellWidth, railWidth) {
+        feedGridLayoutFor(maxWidth, columnPreference, maxAutoColumns, minCellWidth, railWidth)
     }

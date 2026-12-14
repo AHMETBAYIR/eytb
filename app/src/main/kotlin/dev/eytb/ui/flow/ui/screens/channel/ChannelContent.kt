@@ -52,6 +52,7 @@ import dev.eytb.ui.flow.ui.components.channel.ChannelHeaderSection
 import dev.eytb.ui.flow.ui.components.channel.ChannelPlaylistRow
 import dev.eytb.ui.flow.ui.components.channel.ChannelReadingPane
 import dev.eytb.ui.flow.ui.components.channel.ChannelTabRow
+import dev.eytb.LocalContentInsets
 import dev.eytb.ui.flow.ui.components.rememberFeedGridLayout
 import dev.eytb.ui.flow.ui.components.shared.FlowEmptyState
 import dev.eytb.ui.flow.ui.components.shared.FlowLoadingIndicator
@@ -372,7 +373,15 @@ private fun ChannelVideosPane(
 
         else ->
             BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-                val gridLayout = rememberFeedGridLayout(maxWidth = maxWidth, columnPreference = feedLayout)
+                // Pencere genişliği + rayın maliyeti çerçeveden (ticket 54); ızgaranın kendi
+                // ölçtüğü genişlik ray açıkken eşiğin altında kalıyordu.
+                val contentInsets = LocalContentInsets.current
+                val gridLayout =
+                    rememberFeedGridLayout(
+                        maxWidth = contentInsets.windowWidthOr(maxWidth),
+                        columnPreference = feedLayout,
+                        railWidth = contentInsets.railWidth,
+                    )
                 LazyVerticalGrid(
                     state = gridState,
                     columns = gridLayout.cells,

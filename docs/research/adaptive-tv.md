@@ -64,6 +64,14 @@ Kritik ayrıntı: **iki eşik farklı şeyleri ölçüyor.** Gezinme kararı **p
 - `W ≈ 680` → `C = 600` → ilk kez 2 sütun. Yani rayın gerçekten karşılık verdiği ilk genişlik **680 dp**, ticket 38'in yazdığı 600 değil.
 - 3 sütun (tavan) ancak `C` iki hücre + olukları geçince geliyor: `C ≥ ~852` → **`W ≈ 920–936`** (`VideoCardDefaults.Inset` değerine bağlı; 24 dp geniş marj + 272 dp hücre aritmetiği). 840 dp'lik "large" sınırında hâlâ **2 sütun** var.
 
+**Durum: ticket 54'te düzeltildi.** Karar (tek yer, `EytbPaneScaffold.kt` → `ContentInsets` +
+`LocalContentInsets`): **sınıf, marj ve sütun sayısı pencere genişliğinde verilir; rayın 80 dp'si
+(`railWidth`) yalnızca hücreyi daraltır.** Öteki seçenek — rayın maliyetini gezinme eşiğine eklemek
+(ray ilk kez 680 dp'de) — 600 dp'de rayı kapatıyordu, oysa 600 dp "ray + iki sütun"un sığdığı yer:
+600 − 80 − 8 = 512 dp içerik, iki 256 dp hücre, 16 dp marj. `Adaptive` yerine `Fixed` çiziliyor
+çünkü `Adaptive` sütunu dar içerikten (520 dp) yeniden türetip kararı 1'e geri alıyordu. Kilit:
+`FeedGridLayoutTest` (590 → 1, 600 → 2 + 16 dp marj, 932 → 3).
+
 ### >840 dp: tek sütun genişliyor, satır sayısı artmıyor
 
 - Izgara tavanı 3 (`FeedGridLayout.kt:59`). 1280 dp'lik bir pencerede kart ~400 dp: thumbnail 16:9 olarak 225 dp yüksekliğinde dev bir pul. **Satır içi yoğunluk kazanılmıyor**, sadece kart büyüyor.

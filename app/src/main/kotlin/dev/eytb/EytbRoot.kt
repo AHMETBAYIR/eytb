@@ -918,12 +918,20 @@ private fun ChildFeed(
                     // (ticket 34). "Yeni videolar" düğmesi aynı katmanda yüzüyor: kaydırmayla
                     // kaymıyor (Flow `HomeFeedBody`: aynı Box).
                     FeedPhase.Content -> BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-                        // Sütun sayısı **ölçülen genişlikten** (ticket 34), `Configuration
+                        // Sütun sayısı **pencere** genişliğinden (ticket 34 → ticket 54), `Configuration
                         // .orientation`'dan değil: çoklu pencerede yarım ekran "yatay" olsa da dar
-                        // kalır, katlanabilir cihazda pencere genişliği açıyla değişir — ikisi de doğru
-                        // davranır, çünkü buradaki sayı ızgaranın **kendi** genişliği. Kural tek
-                        // yerde: `feedGridLayoutFor` (Flow kopyası).
-                        val gridLayout = rememberFeedGridLayout(maxWidth = maxWidth, columnPreference = feedLayout)
+                        // kalır, katlanabilir cihazda pencere genişliği açıyla değişir. Ölçü **pencere**
+                        // çünkü gezinme rayı da o sayıyla karar veriyor; rayın 80 dp'si ayrı geçiyor
+                        // (`railWidth`) ve yalnız hücreyi daraltıyor — kendi ölçtüğü içerik genişliği
+                        // 600 dp'de eşiğin altına düşüp tek sütuna geri çeviriyordu (§2.2, ticket 54).
+                        // Kural tek yerde: `feedGridLayoutFor` (Flow kopyası).
+                        val contentInsets = LocalContentInsets.current
+                        val gridLayout =
+                            rememberFeedGridLayout(
+                                maxWidth = contentInsets.windowWidthOr(maxWidth),
+                                columnPreference = feedLayout,
+                                railWidth = contentInsets.railWidth,
+                            )
 
                         // **Tek** kapsayıcı, tek `LazyGridState`: dikeyde `GridCells.Fixed(1)` =
                         // bugünkü liste, yatayda 2–3 sütun. Liste ayrı bir `LazyColumn` kalsaydı

@@ -34,6 +34,7 @@ import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
@@ -455,15 +456,26 @@ internal fun EytbScreenScaffold(
                 .systemBarsPadding(),
     ) {
         val rail = usesNavigationRail(maxWidth)
-        Row(modifier = Modifier.fillMaxSize()) {
-            if (rail) {
-                EytbNavigationRail(selected = tab, onSelect = onSelect)
-            }
-            Column(modifier = Modifier.weight(1f).fillMaxHeight()) {
-                EytbTopBar(title = title, onBack = onBack, actions = actions)
-                Box(modifier = Modifier.weight(1f).fillMaxWidth()) { content() }
-                if (!rail) {
-                    EytbBottomBar(selected = tab, onSelect = onSelect)
+        // **Tek karar** (ticket 54): aşağıdaki her ekran, ızgaralar dahil, gezinmenin baktığı
+        // **aynı** pencere genişliğini ve rayın maliyetini buradan okuyor. Izgara kendi içerik
+        // genişliğiyle karar verseydi ray açıldığı an eşiğin altına düşer ve 600 dp'de tek sütun +
+        // marj 0 çıkardı (`docs/research/adaptive-tv.md` §2.2).
+        val contentInsets =
+            ContentInsets(
+                windowWidth = maxWidth,
+                railWidth = if (rail) EytbMetrics.NavigationRailWidth else 0.dp,
+            )
+        CompositionLocalProvider(LocalContentInsets provides contentInsets) {
+            Row(modifier = Modifier.fillMaxSize()) {
+                if (rail) {
+                    EytbNavigationRail(selected = tab, onSelect = onSelect)
+                }
+                Column(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                    EytbTopBar(title = title, onBack = onBack, actions = actions)
+                    Box(modifier = Modifier.weight(1f).fillMaxWidth()) { content() }
+                    if (!rail) {
+                        EytbBottomBar(selected = tab, onSelect = onSelect)
+                    }
                 }
             }
         }
