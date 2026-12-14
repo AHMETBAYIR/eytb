@@ -9,8 +9,8 @@
 #
 # Kullanım (6 satır — tools/README.md ile aynı):
 #   tools/ui.sh dump                        # ekranın kompakt düğüm listesi (JSON)
-#   tools/ui.sh dump --match "indir"        # yalnız eşleşen düğümler (Türkçe katlamalı)
-#   tools/ui.sh find "Geçmiş"               # ilk eşleşmenin merkezi → "540 2273"
+#   tools/ui.sh dump --text                 # + düz metin düğümleri (başlık/kopya doğrulaması)
+#   tools/ui.sh find "Geçmiş"               # çözülen düğümün merkezi → "540 2273"
 #   tools/ui.sh wait "Henüz indirme yok" 10  # görünene kadar bekle; yoksa çıkış 1
 #   tools/ui.sh tap "İndirilenler"           # dokun + ekranın değiştiğini doğrula
 #   tools/ui.sh text "Ara" "kedi"            # alanı odakla, klavyeyi kapat, yaz
@@ -93,25 +93,47 @@ compact_xml() {
     END { printf "]}" }'
 }
 
-# Köprü varsa onu, yoksa uiautomator'ı kullanır. stdout: JSON; exit != 0 → ikisi de olmadı.
-read_ui() {
-    local match="${1:-}" json
+# Köprüye sorar (`op ui`); cevap yoksa boş döner. `text=1` → `--es text true` (ticket 69).
+bridge_json() {
+    local match="${1:-}" text="${2:-}"
     local cmd="rm -f $UI_FILE; am broadcast -n $PKG/.debug.DebugBridge -a dev.eytb.DEBUG --es op ui"
     [ -n "$match" ] && cmd="$cmd --es match '$match'"
+    [ -n "$text" ] && cmd="$cmd --es text true"
     cmd="$cmd >/dev/null; cat $UI_FILE 2>/dev/null"
-    json=$(adb_ shell "$cmd" 2>/dev/null | tr -d '\r')
-    case "$json" in
-        '{"screen"'*) printf '%s' "$json"; return 0 ;;
-    esac
-    note "köprü yok (uygulama kapalı ya da eski build) — uiautomator dump'a düşülüyor"
-    adb_ shell uiautomator dump "$XML_FILE" >/dev/null 2>&1
-    json=$(adb_ shell cat "$XML_FILE" 2>/dev/null | tr -d '\r' | compact_xml)
-    case "$json" in
-        '{"screen"'*) [ -n "$match" ] && json=$(filter_json "$json" "$match"); printf '%s' "$json"; return 0 ;;
-    esac
-    return 1
+    adb_ shell "$cmd" 2>/dev/null | tr -d '\r'
 }
 
+# uiautomator yedeği: XML → aynı JSON biçimi.
+dump_xml_json() {
+    adb_ shell uiautomator dump "$XML_FILE" >/dev/null 2>&1
+    adb_ shell cat "$XML_FILE" 2>/dev/null | tr -d '\r' | compact_xml
+}
+
+error_of() { printf '%s' "$1" | sed -n 's/.*"error":"\([^"]*\)".*/\1/p'; }
+
+# Köprü varsa onu, yoksa uiautomator'ı kullanır. stdout: JSON; exit != 0 → ikisi de olmadı.
+# `text=1` modunda bütçe aşılırsa (köprü **kırpmak yerine hata** döner) eylemli düğümlere
+# düşülür: "kopya görünüyor mu" sorusu cevaplanamaz ama dokunma yolu çalışmaya devam eder.
+read_ui() {
+    local match="${1:-}" text="${2:-}" json reason
+    json=$(bridge_json "$match" "$text")
+    case "$json" in '{"screen"'*) : ;; *) json="" ;; esac
+    if [ -z "$json" ]; then
+        note "köprü yok (uygulama kapalı ya da eski build) — uiautomator dump'a düşülüyor"
+        json=$(dump_xml_json)
+        case "$json" in '{"screen"'*) : ;; *) return 1 ;; esac
+        [ -n "$match" ] && json=$(filter_json "$json" "$match")
+        printf '%s' "$json"
+        return 0
+    fi
+    reason=$(error_of "$json")
+    if [ -n "$text" ] && [ -n "$reason" ]; then
+        note "--text: $reason — eylemli düğümlere düşülüyor"
+        json=$(bridge_json "$match" "") || return 1
+        case "$json" in '{"screen"'*) : ;; *) return 1 ;; esac
+    fi
+    printf '%s' "$json"
+}
 # Yedek yol için kabuk tarafı süzgeç: düğüm nesnelerini ayır, katlanmış etiketi ara.
 filter_json() {
     printf '%s' "$1" | sed 's/},{/}\n{/g' | while IFS= read -r line; do
@@ -142,6 +164,82 @@ centre_of() {
     # shellcheck disable=SC2086
     set -- $bounds
     printf '%s %s\n' "$(( ($1 + $3) / 2 ))" "$(( ($2 + $4) / 2 ))"
+}
+
+# ── hangi düğüm? (ticket 67) ────────────────────────────────────────────────
+# Cihazda ölçülen kusur: `tap "İçe aktar"` **kart başlığını** (`Liste içe aktar`,
+# role=text) tutuyordu — alt metin + ilk eşleşme düğmeyi hiç görmüyordu, içe aktarma
+# çalışmıyordu. Çözüm sırası (katlama `--match` ile aynı: diyakritikler yazıldığı gibi,
+# yalnız büyük/küçük harf katlanır):
+#   1. **tam** etiket eşleşmesi;
+#   2. tam eşleşmede **eylemli rol** yeğlenir (button/tab/field/checkbox… düz `text`'e karşı);
+#   3. tam eşleşme yoksa **alt metin**;
+#   4. aynı derecede iyi iki+ aday → **belirsiz**: çıkış 2, **dokunma yok**.
+# Alt metinde rol yeğlemesi **bilerek yok**: "aktar" hem "İçe aktar" düğmesini hem
+# "Liste içe aktar" başlığını tutar; hangisi olduğunu tahmin etmek 67'nin ta kendisiydi.
+# `wait` yalnız **varlık** sorduğu için `first_node`'u kullanmaya devam eder.
+split_nodes() { nodes_of "$1" | sed 's/},{/}\n{/g' | grep -v '^[[:space:]]*$'; }
+node_label() { printf '%s' "$1" | sed -n 's/.*"label":"\([^"]*\)".*/\1/p'; }
+node_role() { printf '%s' "$1" | sed -n 's/.*"role":"\([^"]*\)".*/\1/p'; }
+dedupe_nodes() { awk '!seen[$0]++'; }
+actionable() { grep -E '"role":"(button|tab|checkbox|switch|radio|dropdown|field)"' || true; }
+
+# Başarılıysa seçilen düğümü yazar (çıkış 0).
+# Belirsizse **mesajı stdout'a** yazar ve çıkış 2: `node=$(resolve_node …)` bir alt kabuk
+# olduğu için global değişkenle taşınamaz — mesaj çıktının kendisidir, çağıran stderr'e basar.
+resolve_node() {
+    local json="$1" q node folded set preferred n labels exact sub
+    q=$(printf '%s' "$2" | fold)
+    [ -z "$q" ] && return 3
+    exact=""
+    sub=""
+    while IFS= read -r node; do
+        [ -z "$node" ] && continue
+        folded=$(node_label "$node" | fold)
+        [ -z "$folded" ] && continue
+        if [ "$folded" = "$q" ]; then
+            exact="$exact$node"$'\n'
+        elif printf '%s' "$folded" | grep -Fq -- "$q"; then
+            sub="$sub$node"$'\n'
+        fi
+    done <<EOF
+$(split_nodes "$json")
+EOF
+    if [ -n "$exact" ]; then
+        set=$(printf '%s' "$exact" | dedupe_nodes)
+        preferred=$(printf '%s\n' "$set" | actionable)
+        [ -n "$preferred" ] && set=$preferred
+    elif [ -n "$sub" ]; then
+        set=$(printf '%s' "$sub" | dedupe_nodes)
+    else
+        return 3
+    fi
+    n=$(printf '%s\n' "$set" | grep -c .)
+    if [ "$n" -ne 1 ]; then
+        labels=$(printf '%s\n' "$set" | sed -n 's/.*"label":"\([^"]*\)".*/\1/p' | tr '\n' ',')
+        printf 'belirsiz: %s eşleşme: %s\n' "$n" "${labels%,}"
+        return 2
+    fi
+    printf '%s\n' "$set"
+}
+
+# Çözümü tek yerde uygular: düğüm `NODE`'a, ağaç `TREE`'ye yazılır.
+# **`$(…)` içinde çağrılmaz**: globaller alt kabukta kaybolur (cihazda ısırdı: `TARGET_JSON:
+# unbound variable`) ve `exit 2` yalnız alt kabuğu kapatır. Belirsizse çıkış 2 (**dokunma yok**),
+# bulunamazsa çıkış 1; ikisinde de çağıran dokunmaya hiç ulaşmaz.
+resolve_into() {
+    local label="$1" json out rc
+    json=$(read_ui "" 1) || die "arayüz okunamadı"
+    out=$(resolve_node "$json" "$label")
+    rc=$?
+    if [ "$rc" = 2 ]; then
+        printf '%s\n' "$out" >&2
+        note "dokunulmadı (belirsiz hedef: '$label')"
+        exit 2
+    fi
+    if [ "$rc" != 0 ] || [ -z "$out" ]; then die "bulunamadı: $label"; fi
+    TREE=$json
+    NODE=$out
 }
 
 ime_open() {
@@ -190,26 +288,25 @@ dismiss_ime() {
 
 # ── komutlar ─────────────────────────────────────────────────────────────────
 cmd_dump() {
-    local match=""
+    local match="" text=""
     while [ $# -gt 0 ]; do
         case "$1" in
             --match | -m) match="${2:-}"; shift 2 ;;
+            --text | -t) text=1; shift ;;
             *) die "bilinmeyen argüman: $1" ;;
         esac
     done
     local json
-    json=$(read_ui "$match") || die "arayüz okunamadı (köprü ve uiautomator ikisi de boş)"
+    json=$(read_ui "$match" "$text") || die "arayüz okunamadı (köprü ve uiautomator ikisi de boş)"
     printf '%s\n' "$json"
-    note "bytes=$(printf '%s' "$json" | wc -c | tr -d ' ') nodes=$(printf '%s' "$json" | grep -o '"label":' | wc -l | tr -d ' ') steps=$(steps)"
+    note "bytes=$(printf '%s' "$json" | wc -c | tr -d ' ') nodes=$(printf '%s' "$json" | grep -o '"label":' | wc -l | tr -d ' ') text=$([ -n "$text" ] && printf on || printf off) steps=$(steps)"
 }
 
 cmd_find() {
     [ $# -ge 1 ] || die "kullanım: ui.sh find \"<etiket>\""
-    local json node
-    json=$(read_ui "$1") || die "arayüz okunamadı"
-    node=$(first_node "$json") || die "bulunamadı: $1"
-    centre_of "$node" || die "bulunamadı: $1"
-    note "found=$(printf '%s' "$node" | sed -n 's/.*"label":"\([^"]*\)".*/\1/p') role=$(printf '%s' "$node" | sed -n 's/.*"role":"\([^"]*\)".*/\1/p') steps=$(steps)"
+    resolve_into "$1"
+    centre_of "$NODE" || die "bulunamadı: $1"
+    note "found=$(node_label "$NODE") role=$(node_role "$NODE") steps=$(steps)"
 }
 
 cmd_wait() {
@@ -230,16 +327,21 @@ cmd_wait() {
 cmd_tap() {
     [ $# -ge 1 ] || die "kullanım: ui.sh tap \"<etiket>\""
     local label="$1" before after node centre cx cy ok=0
-    before=$(read_ui) || die "arayüz okunamadı"
-    node=$(first_node "$(read_ui "$label")") || die "bulunamadı: $label"
+    # **Klavye çözümden ÖNCE kapanır**: açık klavye düzeni kaydırıyor, koordinat eski ağaçtan
+    # hesaplanırsa dokunuş yanlış düğüme gidiyor (cihazda ölçüldü: alan odaklandıktan sonra
+    # `tap "İçe aktar"` bölüm **başlığına** düştü — çözüm düğmeyi doğru bulmuştu, adres bayattı).
+    ime_open && { dismiss_ime || note "klavye kapanmadı, yine de deneniyor"; }
+    resolve_into "$label"
+    node=$NODE
+    before=$TREE
     centre=$(centre_of "$node") || die "bulunamadı: $label"
     # shellcheck disable=SC2086
     set -- $centre
     cx=$1 cy=$2
 
     # Klavye açıkken dokunmak **tehlikeli**: hedef klavyenin altında kalırsa dokunuş
-    # klavyeye gider ve alanı olmayan bir yere yazabilir. Önce klavye kapatılır.
-    ime_open && { dismiss_ime || note "klavye kapanmadı, yine de deneniyor"; }
+    # klavyeye gider ve alanı olmayan bir yere yazabilir. Çözümden **önce** kapatılır ki
+    # koordinat, dokunuşun gerçekten gideceği düzenden hesaplansın.
     app_focused || refocus_app || die "uygulama önde değil (tap yapılmadı): $PKG"
 
     adb_ shell input tap "$cx" "$cy" >/dev/null 2>&1
@@ -262,12 +364,13 @@ cmd_tap() {
 cmd_text() {
     [ $# -ge 2 ] || die "kullanım: ui.sh text \"<etiket>\" \"<metin>\""
     local label="$1" value="$2" node centre cx cy
-    node=$(first_node "$(read_ui "$label")") || die "bulunamadı: $label"
+    ime_open && { dismiss_ime || die "klavye kapanmadı, yazılmadı"; }
+    resolve_into "$label"
+    node=$NODE
     centre=$(centre_of "$node") || die "bulunamadı: $label"
     # shellcheck disable=SC2086
     set -- $centre
     cx=$1 cy=$2
-    ime_open && { dismiss_ime || die "klavye kapanmadı, yazılmadı"; }
     app_focused || refocus_app || die "uygulama önde değil (yazılmadı): $PKG"
     adb_ shell input tap "$cx" "$cy" >/dev/null 2>&1
     # Odak = klavye açıldı; sabit uyku yerine koşul (en çok 2 s).
@@ -287,6 +390,12 @@ cmd_text() {
     note "steps=$(steps)"
 }
 
+# Kütüphane modu: fonksiyonlar kaynak olarak yüklenip **cihazsız** test edilsin
+# (`tools/ui.test.sh` — çözüm sırası orada kanıtlanıyor). Normal çağrıda değişen yok.
+if [ -n "${EYTB_UI_LIB:-}" ]; then
+    return 0 2>/dev/null || exit 0
+fi
+
 case "${1:-}" in
     dump) shift; cmd_dump "$@" ;;
     find) shift; cmd_find "$@" ;;
@@ -297,13 +406,16 @@ case "${1:-}" in
         cat >&2 <<'USAGE'
 tools/ui.sh — etiketle sürülen arayüz (koordinat tahmini yok)
 
-  ui.sh dump [--match X]         ekranın kompakt düğüm listesi (JSON)
-  ui.sh find "<etiket>"          ilk eşleşmenin merkezi ("x y")
-  ui.sh wait "<etiket>" [secs]   görünene kadar bekle (sabit uyku yok)
-  ui.sh tap "<etiket>"           dokun + ekranın değiştiğini doğrula
-  ui.sh text "<etiket>" "<metin>" alanı odakla, klavyeyi kapat, yaz
+  ui.sh dump [--text] [--match X]   ekranın kompakt düğüm listesi (JSON)
+  ui.sh find "<etiket>"             çözülen düğümün merkezi ("x y")
+  ui.sh wait "<etiket>" [secs]      görünene kadar bekle (sabit uyku yok)
+  ui.sh tap "<etiket>"              dokun + ekranın değiştiğini doğrula
+  ui.sh text "<etiket>" "<metin>"    alanı odakla, klavyeyi kapat, yaz
 
-  Eşleşme: Türkçe katlamalı, büyük/küçük harf duyarsız **alt metin**.
+  Çözüm sırası: tam eşleşme → tam eşleşmede eylemli rol (button/tab/field) → alt metin.
+  İki+ eşit aday → `belirsiz: N eşleşme: ...`, **çıkış 2**, dokunma yok.
+  Eşleşme: Türkçe katlamalı (İ/ı/I→i), diyakritikler yazıldığı gibi; büyük/küçük harf duyarsız.
+  --text: düz metin düğümleri de (`role:text`) — başlık/kopya doğrulaması (≤3500 B, kırpma yok).
   Veri kaynağı: önce `op ui` (Compose semantik ağacı, ~1 KB), yoksa uiautomator dump.
   Cihaz: EYTB_SERIAL (varsayılan localhost:5555), ADB, EYTB_PKG ile değişir.
 USAGE

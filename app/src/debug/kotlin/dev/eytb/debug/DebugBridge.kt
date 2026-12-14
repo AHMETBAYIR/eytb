@@ -43,6 +43,13 @@ private const val FEED_PROOF_ROWS = 30
 /** `op ui` çıktısının bayt bütçesi (ticket 61): ekran görüntüsünün metin karşılığı. */
 private const val UI_JSON_BUDGET = 1200
 
+/**
+ * `--es text true` bütçesi (ticket 69): düz metin düğümleri de yazılınca ağaç büyür.
+ * Varsayılan modun sözleşmesi (≤1200 B) **değişmez** — ve bu modda kırpma **yok**: sınır
+ * aşılırsa eksik liste yerine hata dönülür (sessiz kırpma "başlık yok" diye yanlış kanı üretir).
+ */
+private const val UI_TEXT_BUDGET = 3500
+
 /** Etiket kırpma sınırı: feed kartları tek satırda 60+ karakter olabiliyor. */
 private const val UI_LABEL_MAX = 44
 
@@ -1650,7 +1657,10 @@ class DebugBridge : BroadcastReceiver() {
      */
     private fun respondUi(context: Context, container: AppContainer, intent: Intent) {
         val match = intent.getStringExtra("match")?.trim()?.takeIf { it.isNotEmpty() }
-        val json = runCatching { uiJson(match) }.getOrElse { t ->
+        // Bayrak **metin** olarak okunuyor: `getBooleanExtra` bir String değerde tür uyarısını
+        // yutup `false` döner, yani `--es text true` sessizce hiçbir şey yapmazdı.
+        val withText = textFlagRequested(intent.getStringExtra("text"))
+        val json = runCatching { uiJson(match, withText) }.getOrElse { t ->
             "{\"screen\":\"${esc(UiSink.screen())}\",\"nodes\":[],\"error\":\"${esc(t.javaClass.simpleName)}\"}"
         }
         // Ana thread: semantik ağaç yalnız orada tutarlı okunur ve `onReceive` zaten ana
@@ -1658,7 +1668,7 @@ class DebugBridge : BroadcastReceiver() {
         respond(context, container, json, file = "ui.json")
     }
 
-    private fun uiJson(match: String?): String {
+    private fun uiJson(match: String?, withText: Boolean): String {
         val screen = UiSink.screen()
         val activity = UiSink.activity()
             ?: return "{\"screen\":\"$screen\",\"nodes\":[],\"error\":\"arayuz yok\"}"
@@ -1674,11 +1684,11 @@ class DebugBridge : BroadcastReceiver() {
 
         val query = match?.let { TurkishFold.fold(it) }?.takeIf { it.isNotEmpty() }
         val nodes =
-            when {
-                query == null -> all.filter { it.own }
+            (when {
+                query == null -> all.filter { uiInclude(it.own, it.role, withText) }
                 else -> all.filter { TurkishFold.fold(it.label).contains(query) }.take(UI_MATCH_LIMIT)
-            }
-        return fit(screen, nodes)
+            }).distinctBy { uiKey(it.label, it.role, it.bounds.toString()) }
+        return fit(screen, nodes, withText)
     }
 
     /** Etiketli + eylemli düğümleri ağaç sırasında toplar ([depth] yalnız taşkın ağaç freni). */
@@ -1773,8 +1783,23 @@ class DebugBridge : BroadcastReceiver() {
         return null
     }
 
-    /** Bütçeyi (`UI_JSON_BUDGET`) tutan kırpma: sondaki kartlar düşer, **sekmeler kalır**. */
-    private fun fit(screen: String, nodes: List<Probe>): String {
+    /**
+     * Bütçeyi tutan kırpma: sondaki kartlar düşer, **sekmeler kalır**.
+     *
+     * `withText` (ticket 69) ise kırpma **yok**: metin modu "kopya görünüyor mu" sorusunu
+     * cevaplamak için var, yarım liste o soruyu yanlış cevaplar. Sınır aşılırsa düğüm yerine
+     * çağıranı **daraltmaya** yönlendiren bir hata yazılır ([uiTooBigJson]).
+     */
+    private fun fit(screen: String, nodes: List<Probe>, withText: Boolean = false): String {
+        if (withText) {
+            val json = encodeUi(screen, nodes)
+            val bytes = json.toByteArray(Charsets.UTF_8).size
+            return if (bytes > UI_TEXT_BUDGET) {
+                uiTooBigJson(screen, bytes, nodes.size, UI_TEXT_BUDGET)
+            } else {
+                json
+            }
+        }
         val kept = ArrayList(nodes)
         var json = encodeUi(screen, kept)
         while (kept.size > 6 && json.toByteArray(Charsets.UTF_8).size > UI_JSON_BUDGET) {
@@ -1822,6 +1847,39 @@ class DebugBridge : BroadcastReceiver() {
         const val ACTION = "dev.eytb.DEBUG"
         const val TAG = "EytbDebug"
     }
+}
+
+/**
+ * `--es text true` bayrağı (ticket 69).
+ *
+ * Neden `getBooleanExtra` değil: `am broadcast --es text true` değeri **String** olarak
+ * yollar, `Bundle.getBoolean` de tür uyuşmazlığını yutup varsayılana (`false`) düşer —
+ * bayrak hiç çalışmazdı. Saf tutuldu ki "true yazınca metin de gelir" iddiası testte kanıtlansın.
+ */
+internal fun textFlagRequested(raw: String?): Boolean = when (raw?.trim()?.lowercase()) {
+    "on", "true", "1" -> true
+    else -> false
+}
+
+/**
+ * Düğüm süzgeci: her zaman **kendi eylemi** olan düğümler; `--text` ile düz metin (`role=text`)
+ * de dâhil — "Kaldığın yerden" gibi bir başlığın **kopyasını** doğrulamak için (ticket 69).
+ */
+internal fun uiInclude(own: Boolean, role: String, withText: Boolean): Boolean =
+    own || (withText && role == "text")
+
+/** Düğüm kimliği: aynı düğüm iki kez yazılmasın (aynı etiket + rol + kutu = aynı düğüm). */
+internal fun uiKey(label: String, role: String, bounds: String): String =
+    label + "\u0000" + role + "\u0000" + bounds
+
+/**
+ * `--text` bütçesi aşıldığında dönen gövde: **sessiz kırpma yok**, çağıran `--es match` ile
+ * daraltmaya yönlendirilir (`tools/ui.sh` bu hatayı görüp eylemli düğümlere düşer).
+ */
+internal fun uiTooBigJson(screen: String, bytes: Int, nodes: Int, limit: Int): String {
+    fun q(s: String): String = s.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", " ")
+    return "{\"screen\":\"" + q(screen) + "\",\"nodes\":[],\"error\":\"cok buyuk: " +
+        "$bytes bayt > $limit (nodes=$nodes) -- --es match ile daraltin\"}"
 }
 
 /**

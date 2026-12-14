@@ -6,18 +6,49 @@ katmanı yok.
 ## `ui.sh` — arayüzü **etiketle** sür (ticket 62)
 
 ```bash
-tools/ui.sh dump [--match X]            # ekranın kompakt düğüm listesi (JSON, ≤1200 B)
-tools/ui.sh find "Geçmiş"               # ilk eşleşmenin merkezi → "540 2273"
+tools/ui.sh dump [--text] [--match X]   # ekranın kompakt düğüm listesi (JSON, eylemli-only ≤1200 B)
+tools/ui.sh dump --text                 # + düz metin düğümleri (kopya doğrulaması, ≤3500 B)
+tools/ui.sh find "Geçmiş"               # çözülen düğümün merkezi → "540 2273"
 tools/ui.sh wait "Henüz indirme yok" 10  # görünene kadar koşul bekle (sabit uyku yok)
 tools/ui.sh tap "İndirilenler"          # dokun → ekranın değiştiğini doğrula
 tools/ui.sh text "Ara" "kedi"           # alanı odakla, klavyeyi kapat, yaz
 tools/ui.sh dump --match indir          # Türkçe katlamalı alt metin süzgeci (İ/ı/I → i)
+tools/ui.test.sh                        # çözüm sırası + bayraklar, **cihazsız** (9 iddia)
 ```
 
 Veri kaynağı **önce uygulamanın kendi köprüsü**: `op ui`, Compose semantik ağacından
 **eylemli** düğümleri okur (`label` = `contentDescription`, yoksa `text`; etiket çocuktaysa
 `bounds` **tıklanabilir atanın** kutusu). Köprü yoksa (uygulama kapalı / eski build)
 `uiautomator dump`'a düşer ve aynı JSON biçimini `awk` ile üretir.
+
+### Hangi düğüm seçilir (ticket 67)
+
+Cihazda ölçülen kusur: `ui.sh tap "İçe aktar"` **kart başlığını** (`Liste içe aktar`,
+`role=text`) tutuyordu — eski kural "alt metin + ilk eşleşme"ydi, düğme (`role=button`) hiç
+çözülmüyordu ve içe aktarma **çalışmıyordu**. Yeni sıra:
+
+1. **tam** etiket eşleşmesi (Türkçe katlamalı: `İ/ı/I→i`; diyakritikler **yazıldığı gibi**,
+   `ç≠c`). Katlama `--match` ile aynı — ikisi tek kuralı paylaşıyor;
+2. tam eşleşenler arasında **eylemli rol** yeğlenir: `button`/`tab`/`field`/`checkbox`… düz
+   `text`'e karşı (aynı etiket hem başlıkta hem düğmede geçebiliyor);
+3. tam eşleşme yoksa **alt metin** — tek eşleşme çözülür;
+4. **iki ya da daha çok eşit aday ⇒ `belirsiz: N eşleşme: <etiketler>`, çıkış 2, dokunma
+   yok.** Aynı düğümün iki kez yazılması belirsizlik sayılmaz (etiket+rol+kutu ile dedupe).
+
+Alt metinde rol yeğlemesi **bilerek yok**: `"aktar"` hem `İçe aktar` düğmesini hem `Liste içe
+aktar` başlığını tutar; hangisi olduğunu tahmin etmek 67'nin ta kendisiydi — dar bir etiket
+yazmak çağıranın işi. Hedef ağacı **metin düğümleriyle** okunur (`op ui --es text true`),
+yoksa başlıklar hiç görünmez ve rol yeğlemesi tersine dönerdi.
+
+### `--text`: kopyayı doğrulamak (ticket 69)
+
+`op ui` varsayılan olarak **eylemli** düğümleri yazar; "Kaldığın yerden" gibi bir **başlığın**
+ekranda olduğunu kanıtlamak için ajan `uiautomator dump`'a (28 KB, ~2 s) düşüyordu. Artık
+`--es text true` düz metin düğümlerini (`role:text`) de yazar, tekrarsız. `ui.sh dump --text`
+bunu kullanır. Varsayılan modun sözleşmesi (≤1200 B) **değişmedi**; metin modu 3500 B'ye
+kadar çıkar ve sınırı aşarsa **kırpmaz** — `cok buyuk: N bayt > 3500 … --es match ile daraltin`
+hata döner (yarım liste "kopya yok" diye yanlış kanı üretirdi). `ui.sh` bu hatayı görüp
+eylemli düğümlere düşer, yani dokunma yolu çalışmaya devam eder.
 
 ### Neden koordinat yazılmıyor
 
@@ -31,6 +62,8 @@ uyku yok** (en çok N dump, aralarda 0.2–0.4 s).
 | Durum | Davranış |
 |---|---|
 | Etiket bulunamadı | `bulunamadı: X` (stderr), **çıkış 1**, dokunma yapılmaz |
+| **Belirsiz hedef** (2+ eşit aday) | `belirsiz: N eşleşme: <etiketler>` (stderr), **çıkış 2**, **dokunma yapılmaz** |
+| `--text` bütçesi (3500 B) aşıldı | köprü `cok buyuk…--es match ile daraltin` döner; `ui.sh` eylemli düğümlere düşer, kırpma yok |
 | `tap` sonrası ekran aynı | `FAIL: state unchanged`, **çıkış 1** (6 kez yeniden dump) |
 | Uygulama önde değil | `uygulama önde değil (tap yapılmadı)`, **çıkış 1** — köprü arka planda da okur, dokunuş **başka** uygulamaya giderdi |
 | Bildirim gölgesi odakta | gölge kapatılır (`cmd statusbar collapse`), sonra yeniden denenir |
@@ -46,10 +79,18 @@ değil). Cihaz/hedef `ADB`, `EYTB_SERIAL` (varsayılan `localhost:5555`), `EYTB_
 
 | Artefakt | Bayt | Süre | Adb adımı |
 |---|---:|---:|---:|
-| `ui.sh dump` (feed, eylemli-only) | **1 038** (14 düğüm) | ~90 ms | 2 |
+| `ui.sh dump` (feed, eylemli-only) | **978** (13 düğüm) | ~90 ms | 1 |
+| `ui.sh dump --text` (feed) | **1 255** (17 düğüm) | ~120 ms | 1 |
 | `ui.sh find "Varsayılan"` | 46 (koordinat) | ~60 ms | 1 |
 | `uiautomator dump` (aynı ekran) | 28 118 | 2 050 ms | 2 |
 | `screencap` PNG | 76 614 | 408 ms | 1 |
+
+**Metin modunun sınırı** 3500 B: feed 1 255 B (17 düğüm) — yani sınır rahat; aşılırsa köprü
+kırpmaz, `cok buyuk: … --es match ile daraltin` döner. Varsayılan mod 978 B (13 düğüm) ile
+1200 B sözleşmesinin altında kaldı.
+
+**Çözüm ölçümü (ticket 67, cihazda):** `tap "İçe aktar"` → `role=button`; `tap "aktar"` →
+`belirsiz: 2 eşleşme: Liste içe aktar,İçe aktar`, **çıkış 2**, ekran `cksum`'ı değişmedi.
 
 `am start` gerekmez: köprü uygulama arka plandayken de okur (ama **dokunmaz**, bkz. yukarıdaki
 odak kuralı). Bitirişte `am force-stop dev.eytb` alışkanlığı korunur.
