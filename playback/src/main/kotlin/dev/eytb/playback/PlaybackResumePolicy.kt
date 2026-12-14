@@ -93,6 +93,38 @@ object PlaybackResumePolicy {
     }
 
     /**
+     * **Hata anındaki** yazma kararı — [write]'ın ta kendisi, tek fark oynatıcı durumu.
+     *
+     * media3'te `ExoPlayer` bir arızadan sonra **IDLE**'a düşer
+     * (`PlaybackException` + `STATE_IDLE`). [write] doğrudan çağrılsaydı kural "IDLE = oynatıcı
+     * boş, yazma" diye okunur ve **her hata** `Skip` üretirdi: çocuk 14. dakikada ağ koptuğu
+     * için yerini kaybederdi (parity #10). Bu yüzden karar, hatadan **önceki son sağlam**
+     * durumla ([lastPlaybackState]) verilir.
+     *
+     * **Politika atlanmıyor**: konum 0 ise yine [ResumeWrite.Skip] (başarısız bir hazırlama
+     * sahte bir 0 yazmaz), sonun toleransı yine [ResumeWrite.Finished] üretir, süre
+     * bilinmiyorsa yine yalnız konum yazılır. Yalnızca "hangi durum" sorusunun cevabı
+     * değişiyor; "hangi değer" sorusunun cevabı aynı yerden geliyor.
+     *
+     * Kopya (fikir, kod değil): NewPipe `Player.java:1555-1560` — `onPlayerError`'ın **ilk**
+     * işi `saveStreamProgressState()`, hata gösterimi ondan sonra.
+     *
+     * @param lastPlaybackState hatadan **önce** görülen `Player.STATE_*`; IDLE ise oynatıcının
+     *   hatadan sonraki durumudur ve [lastPlaybackState] yerine "oynatıyordu" kabul edilir.
+     */
+    fun writeOnError(
+        positionMs: Long,
+        durationMs: Long,
+        lastPlaybackState: Int,
+    ): ResumeWrite {
+        // Yalnız **IDLE** yeniden yorumlanıyor. ENDED bilinçli olarak dokunulmuyor:
+        // bitmiş bir videonun ardından gelen hata "kaldığı yer" üretmez (konum süreye eşit
+        // yazılsa video yine baştan açılırdı, `WatchStore.positionOf`).
+        val state = if (lastPlaybackState == Player.STATE_IDLE) Player.STATE_READY else lastPlaybackState
+        return write(positionMs, durationMs, state)
+    }
+
+    /**
      * Videonun **başlangıç** konumu — yazma politikasının okuma tarafı.
      *
      * - konum ≤ [MIN_RESUME_MS] → `0` (bir saniyelik bakış "kaldığı yer" değil),

@@ -137,6 +137,19 @@ class PlaybackService : MediaSessionService() {
     private var isPlayingNow = false
 
     /**
+     * **Hata anındaki son sağlam kare** (parity #10).
+     *
+     * `onPlayerError` çalıştığında media3 oynatıcıyı zaten **IDLE**'a düşürmüştür: ne konum
+     * ne `playbackState` o anda "çocuk nerede bıraktı" sorusunun cevabı. Bu iki alan, her
+     * [recordResume] turunda (oynatma başlangıcı, duraklama, arama, 10 sn'lik yazma) IDLE
+     * dışı bir durumdan tazelenir; hata yolu kararı bunlardan verir.
+     *
+     * Ana thread'de yazılıp ana thread'de okunuyor (`ExoPlayer` erişimi zaten öyle).
+     */
+    private var lastGoodPositionMs: Long = 0L
+    private var lastGoodPlaybackState: Int = Player.STATE_IDLE
+
+    /**
      * Etkin **kuyruk** (ticket 21) — yalnız kimlikler + imleç.
      *
      * `null` = tek video. Dolu olduğunda `STATE_ENDED` sıradaki kimliğe geçer ve o kimlik
@@ -986,6 +999,12 @@ class PlaybackService : MediaSessionService() {
         }
 
         override fun onPlayerError(error: PlaybackException) {
+            // **Önce kaydet, sonra bildir** (parity #10). Sıra tersine dönerse hata kartı
+            // "tekrar dene" der ama konum yazılmamıştır: çocuk 14. dakikadan 0'a döner.
+            // Kopya (fikir): NewPipe `Player.java:1555-1560` — `saveStreamProgressState()`
+            // `onPlayerError`'ın ilk işi. Karar [PlaybackResumePolicy.writeOnError]'da.
+            recordResumeOnError()
+
             // Buradan `Refused` üretilemez: eşleyici yalnızca iki teknik sonuç bilir.
             val outcome = PlaybackErrorClassifier.classify(
                 error.errorCode,
@@ -1123,12 +1142,77 @@ class PlaybackService : MediaSessionService() {
         // değere düşülür; ikisi de yoksa "bilinmiyor" kalır ve depo sakladığı süreyi korur.
         val durationMs = currentDurationMs.takeIf { it > 0L } ?: exoPlayer.duration
 
-        val write = PlaybackResumePolicy.write(
-            positionMs = exoPlayer.currentPosition,
-            durationMs = durationMs,
-            playbackState = exoPlayer.playbackState,
-        )
+        // Sonraki olası hataya "kaldığı yer" bırak (parity #10).
+        rememberLastGood(exoPlayer)
 
+        persistResume(
+            profile = profile,
+            videoId = videoId,
+            channel = channel,
+            durationMs = durationMs,
+            write = PlaybackResumePolicy.write(
+                positionMs = exoPlayer.currentPosition,
+                durationMs = durationMs,
+                playbackState = exoPlayer.playbackState,
+            ),
+        )
+    }
+
+    /**
+     * **Hata anında** yazım (parity #10) — [recordResume]'ün hata ikizi.
+     *
+     * Üç farkı var, üçü de aynı sebepten (oynatıcı o an IDLE ve konumu güvenilmez):
+     * - konum/durum **son sağlam kare**den ([lastGoodPositionMs], [lastGoodPlaybackState]),
+     * - karar [PlaybackResumePolicy.writeOnError]'dan (politika atlanmıyor),
+     * - yazımdan sonra [flushResume]: hata çoğu zaman "bağlantı gitti" demek, süreç
+     *   arkasından ölebilir; kuyruktaki satır uçarsa kayıt hiç yapılmamış sayılır.
+     */
+    private fun recordResumeOnError() {
+        // Canlı yayında geçmiş yazılmaz ([recordResume] ile aynı gerekçe, ticket 37).
+        if (currentIsLive) return
+        val videoId = currentVideoId ?: return
+        val channel = currentChannel ?: return
+        val profile = currentProfile ?: return
+
+        val durationMs = currentDurationMs.takeIf { it > 0L }
+            ?: player?.duration?.takeIf { it > 0L }
+            ?: 0L
+
+        persistResume(
+            profile = profile,
+            videoId = videoId,
+            channel = channel,
+            durationMs = durationMs,
+            write = PlaybackResumePolicy.writeOnError(
+                positionMs = lastGoodPositionMs,
+                durationMs = durationMs,
+                lastPlaybackState = lastGoodPlaybackState,
+            ),
+        )
+        flushResume()
+    }
+
+    /**
+     * Son sağlam kareyi tazeler — yalnız IDLE **dışı** durumdan.
+     *
+     * IDLE'ı atlamak şart: `stop()`/hazırlama sonrası `currentPosition` 0'dır ve onu
+     * "son bilinen konum" diye saklamak hata yolunu baştan başlatırdı.
+     */
+    private fun rememberLastGood(exoPlayer: ExoPlayer) {
+        val state = exoPlayer.playbackState
+        if (state == Player.STATE_IDLE) return
+        lastGoodPositionMs = exoPlayer.currentPosition
+        lastGoodPlaybackState = state
+    }
+
+    /** Kararı uygular: `Skip` ise **hiç yazmaz** (0 yazmak "sildim" demek olurdu). */
+    private fun persistResume(
+        profile: ProfileId,
+        videoId: String,
+        channel: ChannelId,
+        durationMs: Long,
+        write: ResumeWrite,
+    ) {
         val positionMs = when (write) {
             // 0 / IDLE / ENDED: **hiç yazma**. "Konumu 0 yap" değil, "dokunma".
             ResumeWrite.Skip -> return

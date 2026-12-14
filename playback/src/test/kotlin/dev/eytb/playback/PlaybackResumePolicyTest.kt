@@ -192,4 +192,76 @@ class PlaybackResumePolicyTest {
         assertEquals(55_000L, PlaybackResumePolicy.resumeStart(55_000L, sure))
         assertEquals(0L, PlaybackResumePolicy.resumeStart(sure + 5_000L, sure), "aşan konum = bitmiş")
     }
+
+    // ---------------------------------------------------------------- hata anı (parity #10)
+
+    /**
+     * media3 `onPlayerError` sırasında `playbackState` **IDLE**'dır. Eski yol `write(..., IDLE)`
+     * çağırdığı için `Skip` üretiyordu: ağ 14. dakikada kopunca çocuk yerini kaybediyordu.
+     */
+    @Test
+    fun `hata aninda konum kaydedilir`() {
+        val konum = 240_000L
+
+        // Hatanın gördüğü durum IDLE; son sağlam durum READY'di.
+        assertEquals(
+            ResumeWrite.Position(konum),
+            PlaybackResumePolicy.writeOnError(konum, sure, Player.STATE_IDLE),
+            "hata sırasında IDLE 'oynatıcı boş' değil, 'arızadan sonra' demektir",
+        )
+        // Tampon boşalırken kopan ağ: aynı karar.
+        assertEquals(
+            ResumeWrite.Position(konum),
+            PlaybackResumePolicy.writeOnError(konum, sure, Player.STATE_BUFFERING),
+        )
+        // 14. dakika, 20 dakikalık videoda (840 000 ms) — tolerans dışı, olağan ilerleme.
+        assertEquals(
+            ResumeWrite.Position(840_000L),
+            PlaybackResumePolicy.writeOnError(840_000L, 1_200_000L, Player.STATE_IDLE),
+        )
+    }
+
+    /** Başarısız bir hazırlama (henüz 0 ms) sahte bir 0 yazmamalı — satır silinirdi. */
+    @Test
+    fun `hata sonrasi konum 0 yazilmaz`() {
+        assertEquals(
+            ResumeWrite.Skip,
+            PlaybackResumePolicy.writeOnError(0L, sure, Player.STATE_IDLE),
+            "hazırlama hatası konum değil, hata üretir",
+        )
+        assertEquals(ResumeWrite.Skip, PlaybackResumePolicy.writeOnError(0L, sure, Player.STATE_READY))
+        // Süre hiç çözülemediyse de 0 yazılmaz: "bilinmiyor" ≠ "başlangıç".
+        assertEquals(ResumeWrite.Skip, PlaybackResumePolicy.writeOnError(0L, 0L, Player.STATE_IDLE))
+    }
+
+    /**
+     * Hata dalı kendi kuralını yazmıyor: sonun toleransı ve bilinmeyen süre kuralı aynen
+     * işliyor ([ResumeWrite.Finished] / yalnız konum).
+     */
+    @Test
+    fun `hata kaydi devam politikasini atlamaz`() {
+        // Sonun toleransı: bitmeye 1 sn kala kopan ağ "bitmiş" yazar, yoksa açılışta anında biter.
+        assertEquals(
+            ResumeWrite.Finished(sure),
+            PlaybackResumePolicy.writeOnError(sure - 1_000L, sure, Player.STATE_IDLE),
+        )
+        // Süre bilinmiyor: konum yazılır, süre depodan korunur.
+        assertEquals(
+            ResumeWrite.Position(8_000L),
+            PlaybackResumePolicy.writeOnError(8_000L, 0L, Player.STATE_IDLE),
+        )
+        // Süreyi aşan konum süreye kırpılır.
+        assertEquals(
+            ResumeWrite.Finished(sure),
+            PlaybackResumePolicy.writeOnError(sure + 5_000L, sure, Player.STATE_IDLE),
+        )
+        // IDLE dışındaki durumlar **birebir** `write` ile aynı: hata dalı politika değil, kapı.
+        for (state in listOf(Player.STATE_BUFFERING, Player.STATE_READY, Player.STATE_ENDED)) {
+            assertEquals(
+                PlaybackResumePolicy.write(90_000L, sure, state),
+                PlaybackResumePolicy.writeOnError(90_000L, sure, state),
+                "state=$state",
+            )
+        }
+    }
 }
