@@ -76,6 +76,17 @@ adb install -r -t app/build/outputs/apk/debug/app-debug.apk
 
 `/tmp` yazılamaz — `$TMPDIR` kullan. AGP'nin Maven `aapt2`'si x86_64 olduğu için bu cihazda `~/.gradle/gradle.properties` içinde `android.aapt2FromMavenOverride` gerekir (commit edilmez, CI'de gerekmez).
 
+## Cihaz ayarları — uçak modu YASAK
+
+- **Uçak modu açmak yasak.** Ajan kendi model bağlantısını uçak modundan kurar: radyoyu
+  kapatınca ajanın kendisi ölür ve uçak modu **açık kalır** (bir kez oldu: iki ajan öldü,
+  ardından "ağ bozuk" diye yanlış teşhis kondu).
+- Çevrimdışı davranışı test etmek için **uygulama içi bayrak** kullanılır:
+  `op offline on|off` — `HttpFetcher` hata döndürür, radyo dokunulmaz.
+- Genel kural: cihazın **sistem ayarları** değiştirilmez (parlaklık, döndürme kilidi, ağ,
+  pil). Yalnız uygulamanın kendi durumuyla oynanır. Döndürme testi için `user_rotation`
+  istisnadır — sonunda **eski değere geri alınır**.
+
 ## Commit disiplini
 
 - **Ajan çalışırken `git add -A` YASAK.** Paralel ajan dosya yazar; `-A` onun *yarım* işini

@@ -34,4 +34,5 @@ Kurallar:
 - [ ] "Tekrar dene" gerçekten yeniden hazırlıyor (log: `nesil=` artıyor)
 - [ ] Politika reddi ekranıyla **karışmıyor** (iki ayrı bileşen, iki ayrı metin)
 - [ ] Test: hata haritalaması saf fonksiyon + Türkçe metin tablosu
-- [ ] Cihaz kanıtı: uçak modunda oynatıcı ekran görüntüsü
+- [ ] Cihaz kanıtı: **uygulama içi `op offline on`** ile oynatıcı ekran görüntüsü —
+      **uçak modu yasak** (bkz. AGENTS.md: radyoyu kapatmak ajanın kendi bağlantısını öldürür)
