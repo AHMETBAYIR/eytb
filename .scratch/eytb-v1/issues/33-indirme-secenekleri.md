@@ -6,7 +6,7 @@
 
 **Blocked by:** 27 (indirilenler sayfası), 31 (popup)
 
-**Status:** ready-for-agent
+**Status:** ready-for-agent — ADR-0010 (iz demeti) ile birlikte
 
 ## Neden "sadece UI" değil
 

@@ -2,7 +2,7 @@
 
 **What to build:** Yayını bitmiş canlı yayının **DVR** kaydı indirilebilsin.
 
-**Status:** blocked (karar bekliyor)
+**Status:** ready-for-agent — karar: (a) iz demeti (ADR-0010)
 
 ## Bugün
 
@@ -52,3 +52,9 @@ Düğme bu yüzden dürüst: muxlanabilir çift yoksa indirme **sunulmuyor**.
 
 Öneri: **(a)** — yeniden kodlama yok, yeni yerel bağımlılık yok, ExoPlayer webm'i zaten oynatıyor
 (cihazda `vp9` var). Ve geleceğe de doğru: her format çifti çalışır.
+
+## Karar (ürün sahibi): (a) + webm
+
+**ADR-0010 uygulanacak: mux tamamen kalkıyor.** İndirme = iz demeti (video + ses ayrı dosya),
+oynatma `MergingMediaSource` ile birleştirir. webm çifti böylece indirilebilir; yeniden kodlama yok,
+yeni yerel kütüphane yok.
