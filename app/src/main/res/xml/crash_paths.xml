@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  eytb — GPL-3.0. `FileProvider` yolu (ticket 76).
+
+  **Yalnız dışa aktarma dizini paylaşıma açık**: `crash/` dizini burada **yok**, yani
+  "veli paylaştı" ile "ham kayıt yolu sızdı" karışamaz. Tek dosya adı
+  `Diagnostics.EXPORT_NAME` (`eytb-tanilama.txt`) — veli ne gönderdiğini bilir.
+-->
+<paths>
+    <files-path name="tanilama" path="crash-exports/" />
+</paths>

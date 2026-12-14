@@ -100,6 +100,12 @@ class EytbApplication : Application() {
 
         startup.start(
             build = {
+                // **`ApplicationExitInfo`** (ticket 75) — native çökme, ANR ve OOM kendi
+                // handler'ımıza hiç uğramaz. Okuma **burada**: `eytb-startup` thread'i, yani
+                // ana thread'de disk/`ActivityManager` yok. API < 30'da yol kapalı
+                // (`ExitInfoPath`) — ne okuma ne uydurma var.
+                Log.i(TAG, ExitInfoReader.importOnStartup(this))
+
                 // **Ana thread'de disk yok**: göç, defter, denetim kaydı, geçmiş ve indirme
                 // kütüphanesi bu tek iş parçacığında kurulur.
                 val built = AppContainer(this)

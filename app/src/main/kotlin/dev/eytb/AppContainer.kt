@@ -596,6 +596,29 @@ class AppContainer(internal val context: Context) {
     fun failureSummary(): Map<dev.eytb.playback.FailureKind, Int> =
         dev.eytb.playback.PlayerFailureCounts.weekly()
 
+    // ------------------------------------------------------------- tanılama (76)
+
+    /**
+     * Veli kartının tek arka ucu: çökme kayıtları (`crash/`) + dışa aktarma dizini.
+     * Kart kendi dosya yolunu **kurmuyor**; iki dizin de buradan geçiyor ki "veli ne
+     * sildi" ile "program nereye yazdı" aynı yer olsun.
+     */
+    private val diagnostics by lazy {
+        dev.eytb.crash.Diagnostics(
+            store = CrashRecorder.store(context),
+            exportDir = java.io.File(context.filesDir, dev.eytb.crash.Diagnostics.EXPORT_DIR),
+        )
+    }
+
+    /** Kartın satırı: kayıt sayısı, toplam görülme, en son ne zaman (ticket 76). */
+    fun diagnosticsSummary(): dev.eytb.crash.CrashDigest = diagnostics.digest()
+
+    /** Tek **redakte** dosya üretir; kayıt yoksa `null`. `FileProvider` bunu paylaşır. */
+    fun exportDiagnostics(): java.io.File? = diagnostics.write()
+
+    /** "Sil": çökme dosyaları + dışa aktarma kopyaları. Silinen dosya sayısı döner. */
+    fun deleteDiagnostics(): Int = diagnostics.clear()
+
     /** Verilen profilin kullanımı — silme onayı ve "hangi çocuk ne kadar" için. */
     fun usageOf(profile: ProfileId): Usage = settings.usageOf(profile)
 

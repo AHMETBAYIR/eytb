@@ -115,6 +115,13 @@ dependencies {
     // burada. `:index-room` ağ modüllerine bağlı **değil**, yani arama yolu ağa çıkamaz.
     implementation(project(":index-room"))
 
+    // **`FileProvider`** (ticket 76) — tanılama dosyasını `ACTION_SEND` ile paylaşmak için.
+    // **Yeni bağımlılık yok**: `androidx.core` zaten `activity-compose` üzerinden grafikte ve
+    // `api` kapsamıyla görünür (`activity` → `core-ktx` → `core`), `gradle/verification-metadata.xml`
+    // de onu zaten doğruluyor. Buraya açık bir satır yazmak grafiği yeniden çözdürüyor ve
+    // doğrulamayı düşürüyor (ölçüldü: `lifecycle-runtime-2.6.2.module` doğrulanamadı), o yüzden
+    // bağımlılık **eklenmiyor**. Ağ izni, servis, WorkManager yok.
+
     // `ProcessLifecycleOwner` — **ebeveyn modu**'nun arka plandan dönüşte kilitlenmesi
     // (ticket-04 §4). Etkinliklerin bileşimi sayıldığı için arka plan oynatma servisi
     // ebeveyn modunu açık tutamaz. Katalogda alias yok (libs.versions.toml bu ticket'ın

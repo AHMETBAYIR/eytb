@@ -133,6 +133,41 @@ class DebugBridge : BroadcastReceiver() {
         try {
             when (intent.getStringExtra("op")?.lowercase()) {
                 "dump" -> respondDump(context, container)
+                // **Tanılama makbuzu** (ticket 76 cihaz kanıtı). "Dışa aktar" düğmesinin
+                // yaptığı işin **aynısını** yapar (tek üretici: `AppContainer.exportDiagnostics`)
+                // ve sonucu sayıyla raporlar: kaç kayıt, kaç bayt, her sentinel dosyada kaç kez
+                // geçiyor (hepsi 0 olmalı) ve redaksiyon raporu çöpe çevirmedi mi
+                // (`producerAlive`). Tap gerekmez; sayı okunur.
+                "diagnostics" -> {
+                    val pending = goAsync()
+                    Thread {
+                        try {
+                            val file = container.exportDiagnostics()
+                            val digest = container.diagnosticsSummary()
+                            val text = runCatching { file?.readText() }.getOrNull().orEmpty()
+                            val needles =
+                                listOf("SENTINEL", "googlevideo", "dQw4w9WgXcQ", "7f3aQqKANAL9c1b", "@example.com")
+                            respond(
+                                context,
+                                container,
+                                "{\"op\":\"diagnostics\",\"files\":${digest.fileCount}," +
+                                    "\"seen\":${digest.totalSeen},\"export\":\"${esc(file?.name ?: "none")}\"," +
+                                    "\"exportBytes\":${text.length},\"needles\":{" +
+                                    needles.joinToString(",") { "\"${esc(it)}\":${text.split(it).size - 1}" } +
+                                    "},\"producerAlive\":${text.contains("java.io.IOException")}," +
+                                    "\"urlMask\":${text.contains("<url>")}}",
+                            )
+                        } catch (t: Throwable) {
+                            respond(
+                                context,
+                                container,
+                                "{\"op\":\"diagnostics\",\"error\":\"${esc(t.message ?: t.javaClass.simpleName)}\"}",
+                            )
+                        } finally {
+                            pending.finish()
+                        }
+                    }.start()
+                }
                 // **Kasıtlı çökme** (ticket 74 cihaz kanıtı). Bu sınıf yalnız `debug` kaynak
                 // setinde derleniyor ve receiver yalnız `app/src/debug` manifestinde tanımlı,
                 // yani release APK'sinda bu kod **hiç yok** — ayrıca bir kapıya gerek yok.

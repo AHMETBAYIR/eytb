@@ -43,6 +43,26 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <!--
+          **Tanılama dışa aktarma** (ticket 76). `FileProvider`, `exported="false"`,
+          yalnız URI izniyle okunur (`FLAG_GRANT_READ_URI_PERMISSION`). Yetki `applicationId`
+          ile kuruluyor ve `DiagnosticsSection.AUTHORITY_SUFFIX` onunla eşleşiyor.
+
+          Verilen tek yol `crash-exports/` (`res/xml/crash_paths.xml`): `crash/` dizini
+          paylaşıma **kapalı**. Yani veli "Dışa aktar"a bastığında giden şey redakte
+          edilmiş tek dosyadır, ham kayıt değil. Hiçbir şey kendiliğinden gitmiyor: bu
+          provider'ı çağıran tek yer, ebeveyn ekranındaki düğme.
+        -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.files.crash"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/crash_paths" />
+        </provider>
+
     </application>
 
 </manifest>

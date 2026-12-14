@@ -999,6 +999,12 @@ internal fun ParentScreen(
                 }
             }
 
+            // ------------------------------------------------------------ tanılama (76)
+            // **Tek çağrı yeri.** Çocuk modunda bu kart yoktur — çünkü bu ekran (`ParentScreen`)
+            // yalnız `Screen.Parent -> if (unlocked)` dalında çağrılıyor. Ayrı bir "gizle"
+            // bayrağı bilinçli olarak yok: bayrak unutulabilir, olmayan kod unutulmaz.
+            DiagnosticsCard(container = container)
+
             // ------------------------------------------------------------ güvenlik
             // **PIN değiştir** (ticket 41). Başarılı değişimde oturum `changePin` içinde
             // kapanıyor; `onLock` bunun **rotası**: ebeveyn ekranından çocuk moduna.
