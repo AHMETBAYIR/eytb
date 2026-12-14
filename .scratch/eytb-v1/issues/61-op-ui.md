@@ -1,6 +1,6 @@
 # 61: `op ui` — köprüden kompakt, eylemli düğüm listesi
 
-**Status:** ready-for-agent · ölçümle gerekçeli
+**Status:** done · ölçümle gerekçeli
 
 ## Ölçülen (agent-ui-testing.md)
 

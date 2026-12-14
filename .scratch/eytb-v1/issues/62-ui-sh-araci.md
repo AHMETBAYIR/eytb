@@ -1,6 +1,6 @@
 # 62: `tools/ui.sh` — etiketle dokun, koşul bekle
 
-**Status:** ready-for-agent · kanıtı zaten var
+**Status:** done (cihaz kanıtının bir kısmı kilit yüzünden beklemede) · kanıtı zaten var
 
 ## Neden
 
