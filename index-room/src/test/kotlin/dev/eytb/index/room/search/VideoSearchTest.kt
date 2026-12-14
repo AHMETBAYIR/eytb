@@ -2,11 +2,15 @@ package dev.eytb.index.room.search
 
 import dev.eytb.gate.VideoSummary
 import dev.eytb.index.TurkishFold
+import dev.eytb.index.room.IndexDigest
 import dev.eytb.index.room.IndexStatus
 import dev.eytb.index.room.SearchPage
 import dev.eytb.index.room.SearchState
 import dev.eytb.index.room.SearchStore
+import dev.eytb.index.room.SearchView
 import dev.eytb.index.room.VideoSearch
+import dev.eytb.index.room.searchNote
+import dev.eytb.index.room.searchView
 import dev.eytb.index.room.toEntity
 import dev.eytb.policy.ChannelId
 import dev.eytb.policy.VideoId
@@ -272,7 +276,8 @@ class VideoSearchTest {
         ).search("kilic")
 
         // Sınırın kendisi `VideoSearch`'te: arayüz `take(n)` ile ikinci bir sınır yazmıyor.
-        assertEquals(12, store.lastLimit)
+        // Depodan **bir fazlası** isteniyor: kesmeyi görmenin tek yolu (`LIMIT+1`).
+        assertEquals(13, store.lastLimit)
     }
 
     private fun readyStatus(rows: Int, channels: Int) = IndexStatus(
@@ -289,6 +294,108 @@ class VideoSearchTest {
             { assertNull(TurkishFold.toMatchQuery("k")) },
             { assertNull(TurkishFold.toMatchQuery(" »» ")) },
             { assertEquals("ab*", TurkishFold.toMatchQuery("ab")) },
+        )
+    }
+
+    // -----------------------------------------------------------------------------
+    // 6. Kanal adıyla arama (ikinci FTS sütunu)
+    // -----------------------------------------------------------------------------
+
+    @Test
+    fun `kanal adiyla arama bulur`() {
+        // Kanal adı indekse giren **ikinci** sütun: çocuk "lezzet" yazınca videonun adı
+        // "Ev Yapımı Pasta" olsa da bulmalı (kopya: `SubscriptionDAO.kt:27-33`, ad üzerinden
+        // süzme). Katlama yazma yolunda (`toEntity`), yani bu test turu da kilitliyor.
+        val rows = indexRows(alpha, listOf("Ev Yapımı Pasta"), channelName = "Lezzet Okulu") +
+            indexRows(beta, listOf("Kılıç Ustası"), channelName = "Tarih Kanalı")
+        val search = searchOf(rows = rows, allowList = setOf(alpha, beta))
+
+        assertAll(
+            { assertEquals(listOf("Ev Yapımı Pasta"), titlesOf(search, "lezzet")) },
+            // Başlık ve kanal adı aynı `MATCH` içinde birlikte aranıyor.
+            { assertEquals(listOf("Ev Yapımı Pasta"), titlesOf(search, "lezzet pasta")) },
+            { assertEquals(listOf("Kılıç Ustası"), titlesOf(search, "tarih")) },
+            // Terimlerin hepsi bir yerde geçmeli: iki kanal karışmıyor.
+            { assertEquals(emptyList<String>(), titlesOf(search, "lezzet kilic")) },
+        )
+    }
+
+    @Test
+    fun `allowlist disi satir donmez`() {
+        // İki kanalın adı da "Lezzet Okulu": ad eşleşmesi kapsamı **genişletmez**, süzgeç
+        // SQL'de kalır (`channel_id IN`) — allowlist dışındaki kanalın satırı gelmez.
+        val rows = indexRows(alpha, listOf("Kılıç Ustası"), channelName = "Lezzet Okulu") +
+            indexRows(beta, listOf("Pasta"), channelName = "Lezzet Okulu")
+        val store = RecordingStore(rows)
+        val search = VideoSearch(
+            store = store,
+            allowList = { setOf(alpha) },
+            status = { readyStatus(rows = 2, channels = 2) },
+        )
+
+        val videos = (search.search("lezzet").state as SearchState.Results).videos
+
+        assertEquals(listOf(alpha.value), videos.map { it.channelId.value })
+        // Süzme Kotlin'de değil: depoya yalnız izinli kanal kimliği gidiyor.
+        assertEquals(listOf(alpha.value), store.lastChannelIds)
+    }
+
+    // -----------------------------------------------------------------------------
+    // 7. Kesme görünür (LIMIT+1) ve hata durumu
+    // -----------------------------------------------------------------------------
+
+    @Test
+    fun `kesme gorunur`() {
+        val rows = indexRows(alpha, listOf("Kılıç Ustası", "Kılıçlar Vadisi", "Kılıç ve Balık"))
+        val store = RecordingStore(rows)
+        val search = VideoSearch(
+            store = store,
+            allowList = { setOf(alpha) },
+            status = { readyStatus(rows = 3, channels = 1) },
+            limit = 2,
+        )
+
+        val state = search.search("kilic").state as SearchState.Results
+
+        assertAll(
+            { assertEquals(3, store.lastLimit, "depodan limit + 1 istenmeli") },
+            { assertTrue(state.truncated, "kesme işaretlenmeli") },
+            { assertEquals(2, state.videos.size, "gösterilen satır sınırı aşmaz") },
+            // Ekranın alt satırı kesmeyi **söyler**: sessiz kesme yok.
+            {
+                assertTrue(
+                    searchNote(IndexDigest(videoCount = 3, partial = false), truncated = state.truncated, limit = 100)
+                        .contains("ilk 100 sonuç"),
+                    "kesme alt satırda görünmeli",
+                )
+            },
+            // Sığan sonuç kümesinde kesme iddiası yok.
+            { assertFalse((search.search("vadisi").state as SearchState.Results).truncated) },
+        )
+    }
+
+    @Test
+    fun `hata durumu gosterilir`() {
+        // Bozuk/kilitli indeks dosyası, bağlı parametre sınırı… Depo ne atarsa atsın istisna
+        // `VideoSearch`'ten **kaçmaz**: eskiden `LaunchedEffect`'ten kaçıp uygulamayı
+        // çökertiyordu, şimdi bir ekran durumu (`search.md` #1).
+        val store = object : SearchStore {
+            override fun search(matchQuery: String, channelIds: List<String>, limit: Int): List<VideoSummary> =
+                throw IllegalStateException("database is locked")
+        }
+        val search = VideoSearch(
+            store = store,
+            allowList = { setOf(alpha) },
+            status = { readyStatus(rows = 5, channels = 1) },
+        )
+
+        val page = search.search("kilic")
+
+        val failed = page.state as SearchState.Failed
+        assertAll(
+            { assertTrue(failed.reason.contains("database is locked"), failed.reason) },
+            { assertEquals("kilic", page.query, "hata da bu sorguya ait") },
+            { assertEquals(SearchView.Failed, searchView(page, "kilic"), "ekranda hata dalı açılır") },
         )
     }
 
@@ -328,14 +435,28 @@ class VideoSearchTest {
         isShort = null,
     )
 
-    /** İndeks satırları — **yazma yolundan** geçerek, yani `title_folded` üretim koduyla. */
-    private fun indexRows(channel: ChannelId, titles: List<String>): List<Row> = titles.mapIndexed { i, title ->
-        val entity = summary(channel, "$channel-$i", title).toEntity(channel, verified = false, now = 1_000L + i)
-        Row(channel, entity.videoId, entity.title, entity.titleFolded)
+    /**
+     * İndeks satırları — **yazma yolundan** geçerek, yani `title_folded` *ve*
+     * `channel_name_folded` üretim koduyla ([VideoSummary.toEntity]).
+     */
+    private fun indexRows(
+        channel: ChannelId,
+        titles: List<String>,
+        channelName: String = "Kanal",
+    ): List<Row> = titles.mapIndexed { i, title ->
+        val entity = summary(channel, "$channel-$i", title)
+            .toEntity(channel, channelName = channelName, verified = false, now = 1_000L + i)
+        Row(channel, entity.videoId, entity.title, entity.titleFolded, entity.channelNameFolded)
     }
 
-    /** İndeksin tek satırı — FTS'in gördüğü iki alan. */
-    data class Row(val channelId: ChannelId, val videoId: String, val title: String, val folded: String)
+    /** İndeksin tek satırı — FTS'in gördüğü **iki** katlanmış sütun. */
+    data class Row(
+        val channelId: ChannelId,
+        val videoId: String,
+        val title: String,
+        val folded: String,
+        val channelFolded: String,
+    )
 
     /**
      * [SearchStore]'un sahte uygulaması: **sorguyu kaydeder** ve gerçek FTS4 semantiğini
@@ -352,7 +473,7 @@ class VideoSearchTest {
             lastLimit = limit
             return rows
                 .filter { it.channelId.value in channelIds }
-                .filter { row -> FTS4.matches(row.folded, matchQuery) }
+                .filter { row -> FTS4.matches(listOf(row.folded, row.channelFolded), matchQuery) }
                 .take(limit)
                 .map { row ->
                     VideoSummary(
@@ -373,8 +494,12 @@ class VideoSearchTest {
      * için metin katlanmış hâlde geliyor (yazma yolu).
      */
     private object FTS4 {
-        fun matches(foldedText: String, matchQuery: String): Boolean {
-            val tokens = foldedText.split(' ').filter { it.isNotEmpty() }
+        /**
+         * Sütun adı verilmeyen `MATCH` **bütün** sütunları arar: burada iki katlanmış
+         * sütunun (başlık + kanal adı) token'ları tek torbada birleşiyor.
+         */
+        fun matches(foldedColumns: List<String>, matchQuery: String): Boolean {
+            val tokens = foldedColumns.flatMap { it.split(' ') }.filter { it.isNotEmpty() }
             return matchQuery.split(' ').filter { it.isNotEmpty() }.all { term ->
                 val prefix = term.removeSuffix("*")
                 tokens.any { it.startsWith(prefix) }

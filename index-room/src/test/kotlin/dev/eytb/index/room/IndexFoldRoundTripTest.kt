@@ -41,7 +41,7 @@ class IndexFoldRoundTripTest {
 
     @Test
     fun `indekslenen sutun katlanmis basliktir`() {
-        val entities = titles.map { summary(it).toEntity(channel, verified = false, now = 1_000) }
+        val entities = titles.map { summary(it).toEntity(channel, channelName = "Lezzet Okulu", verified = false, now = 1_000) }
 
         titles.forEachIndexed { i, title ->
             assertEquals(TurkishFold.fold(title), entities[i].titleFolded, "katlama: $title")
@@ -51,6 +51,8 @@ class IndexFoldRoundTripTest {
             // Gösterim başlığı **orijinal** kalır: çocuk "Kılıç" yazısını bozuk görmez.
             { assertEquals("Kılıç Ustası", entities[0].title) },
             { assertEquals("sisli de bir gun", entities[2].titleFolded) },
+            // Kanal adı da katlanmış gölge sütuna yazılıyor (ikinci arama sütunu).
+            { assertEquals("lezzet okulu", entities[0].channelNameFolded) },
             { assertEquals("igdir da kis", entities[3].titleFolded) },
         )
     }

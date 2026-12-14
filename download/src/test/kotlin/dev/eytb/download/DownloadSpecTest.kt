@@ -1,6 +1,7 @@
 package dev.eytb.download
 
 import dev.eytb.gate.ByteRange
+import dev.eytb.gate.DownloadOption
 import dev.eytb.gate.StreamTrack
 import dev.eytb.gate.VideoStreams
 import dev.eytb.policy.ChannelId
@@ -176,5 +177,51 @@ class DownloadSpecTest {
         // Tek karar noktası: `downloadable` — arayüz düğmeyi buna bakarak çiziyor.
         assertFalse(streams(isLive = true).downloadable)
         assertTrue(streams().downloadable)
+    }
+
+    // ---------------------------------------- iz demeti: seçenek → kaç iz (ticket 33)
+
+    private fun audioOnlyOption() = DownloadOption(
+        id = "audio-140",
+        kind = DownloadOption.Kind.AUDIO,
+        codec = "mp4a",
+        height = null,
+        bitrateKbps = 128,
+        approxBytes = 3_000_000,
+    )
+
+    private fun videoOption() = DownloadOption(
+        id = "video-136",
+        kind = DownloadOption.Kind.VIDEO_AUDIO,
+        codec = "avc1",
+        height = 720,
+        bitrateKbps = 2_000,
+        approxBytes = 18_000_000,
+    )
+
+    @Test
+    fun `ses only secenegi tek izli indirme uretir`() {
+        val spec = DownloadSpec.from(streams(), audioOnlyOption())
+
+        assertEquals(listOf(TrackKind.AUDIO), spec.kinds, "ADR-0010: ses-only tek izli demet")
+        assertTrue(spec.audioOnly)
+        assertEquals("yalnız ses mp4a.40.2", spec.quality)
+        assertEquals("audio-140", spec.optionId, "seçilen kimlik kayda geçer")
+        // Video parçası **doğrulanmıyor** bile: indirilmeyecek bir parçayı denetlemek sahte
+        // bir ret üretirdi. İstek eşlemesi yalnız ses için kurulur.
+        assertEquals("https://media.example/a", spec.requestFor(TrackKind.AUDIO).url)
+    }
+
+    @Test
+    fun `video+ses secenegi iki izli demet uretir`() {
+        val spec = DownloadSpec.from(streams(), videoOption())
+
+        assertEquals(listOf(TrackKind.VIDEO, TrackKind.AUDIO), spec.kinds)
+        assertFalse(spec.audioOnly)
+        assertEquals("720p avc1.4d401f", spec.quality)
+        assertEquals("video-136", spec.optionId)
+
+        // Seçenek yoksa (kaynak bildirmedi) davranış aynı kalır: iki izli demet.
+        assertEquals(listOf(TrackKind.VIDEO, TrackKind.AUDIO), DownloadSpec.from(streams()).kinds)
     }
 }

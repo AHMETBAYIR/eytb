@@ -15,57 +15,74 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import dev.eytb.DownloadStatus
-import dev.eytb.download.DownloadSpec
+import dev.eytb.gate.DownloadOption
 import dev.eytb.gate.VideoSummary
 import dev.eytb.ui.flow.ui.components.shared.card.VideoCardThumbnail
 import dev.eytb.ui.flow.ui.components.shared.quickactions.QuickActionsDefaults
 import dev.eytb.ui.flow.ui.components.shared.quickactions.QuickActionsHeader
 
 /*
- * Özellik çıkarımı (ADR-0005 §1, ticket 31 §B) — Flow'un "Classic" indirme menüsünde olup
- * bizde **karşılığı olmayan** her şey:
+ * Özellik çıkarımı (ADR-0005 §1) — ticket 33 bu dosyanın yarısını **geri getirdi**:
  *
- * | Çıkarılan | Neden |
- * |---|---|
- * | çözünürlük ızgarası (4K…144p) | kapı videoyu **tek** parça olarak veriyor (720p tavanı, `TrackSelector`) — `DownloadSheetChoices.kt` başlığı |
- * | kodek / HDR seçimi | aynı: tek itag geliyor |
- * | ses parçası + "tüm diller" + dublaj | ses parçası tek (`pickAudioIndex`: AAC, en yüksek bit hızı) |
- * | altyazı seçimi | indirilen videoda altyazı **yok** (ticket 27 kabul kriteri) |
- * | "ses olarak indir" (audio-only) | müzik modu yok; tüm ürün video |
- * | SABR yedeği, `replacesDownload` uyarısı | SABR yolu yok; aynı video iki kez indirilmiyor (satır "İndirildi" olur) |
- * | kayıt klasörü + boş alan satırı | kök sabit (`:download/AndroidDownloads`); seçilecek klasör yok |
- * | kuyruk/servis ayarları, thread sayacı | hat tek iş parçacığı, tek istek (`DownloadService`) |
+ * | Flow'da olup ilk kopyada çıkarılan | Neden çıkarılmıştı | Bugün |
+ * |---|---|---|
+ * | çözünürlük ızgarası (4K…144p) | kapı videoyu **tek** parça olarak veriyordu | **var**: satır listesi `VideoStreams.downloadOptions` (kapıdan) |
+ * | kodek seçimi | aynı: tek itag geliyordu | **var**: aynı satırın kodeği (`AV1`/`VP9`/`H.264`) |
+ * | "ses olarak indir" | müzik modu yoktu | **var**: `Yalnız ses` satırı (ADR-0010 tek iz) |
+ *
+ * Hâlâ **çıkarılmış**: ses parçası/dublaj dili seçimi (`pickAudioIndex` tek parça seçiyor;
+ * ses-only satırı zaten var), altyazı seçimi (indirilen demette altyazı yok), SABR yedeği,
+ * `replacesDownload` uyarısı (aynı video iki kez indirilmiyor), kayıt klasörü seçimi (kök
+ * sabit), kuyruk/thread ayarları (tek iş parçacığı).
  *
  * Kalanlar Flow'un yerleşimiyle aynı: başlıkta video kartı (thumbnail + başlık + kanal),
- * turuncu bölüm etiketi, `#303030` kutu içinde **tek** kalite seçeneği (tahmini boyutla) ve
+ * turuncu bölüm etiketleri (`Video` / `Ses`), `#303030` kutu içinde seçilebilir satırlar ve
  * altta tek tam genişlik düğme.
  */
 
 /**
- * The download popup: what will be written, how big it is, and one button.
+ * The download popup: which resolution/codec, how big, and one button.
  *
- * @param plan **kapıdan geçmiş** çift (`DownloadRuntime.plan` → `GatedContentSource.streams`).
- *   Kanal allowlist'ten çıkarıldıysa bu noktaya hiç gelinmez; `MediaDownloadPrompt` ret
- *   metnini gösterir.
+ * @param options **kapıdan** gelen seçenek listesi (`GatedContentSource.downloadOptions` →
+ *   `VideoStreams.downloadOptions`). **Kimlik** taşır, adres taşımaz: seçilen kimlik
+ *   [onDownload] ile servise gider, servis onu kapıdan **yeniden** çözer (ADR-0001).
+ *   Boş liste → indirilecek satır yok, düğme pasif.
  * @param status diskteki hâl: `READY` ise düğme "İndirildi" olur ve pasifleşir.
+ * @param onDownload seçilen satırın kimliği — URL değil.
  */
 @Composable
 fun MediaDownloadSheet(
     video: VideoSummary,
     channelName: String?,
-    plan: DownloadSpec,
+    options: List<DownloadOption>,
     status: DownloadStatus,
     onDismiss: () -> Unit,
-    onDownload: () -> Unit,
+    onDownload: (String) -> Unit,
 ) {
     val context = LocalContext.current
-    val quality = DownloadSheetChoices.quality(plan)
-    val sizeLabel = approxDownloadSizeLabel(quality.estimatedBytes)
-    val detail = listOfNotNull(sizeLabel, "MP4").joinToString(" · ")
+    // Boyut etiketi `Formatter`'a dayanıyor (Context): satırlar bir kez, liste değişince
+    // yeniden kuruluyor.
+    val choices = remember(options) {
+        DownloadSheetChoices.choices(options) { bytes ->
+            if (bytes == null || bytes <= 0L) null else "≈ ${Formatter.formatShortFileSize(context, bytes)}"
+        }
+    }
+
+    // Varsayılan: cihazın çözebildiği en iyi satır (listenin ilk video seçeneği). Seçim
+    // kimlikle tutuluyor, indeksle değil: liste yeniden geldiğinde sıra değişse bile
+    // işaretli satır aynı temsili gösterir.
+    var selectedId by remember(video.videoId, choices) {
+        mutableStateOf(DownloadSheetChoices.defaultId(options))
+    }
+    val selected = choices.firstOrNull { it.id == selectedId }
     val downloaded = status == DownloadStatus.READY
 
     DownloadSheetFrame(
@@ -76,13 +93,16 @@ fun MediaDownloadSheet(
                 label =
                     when {
                         downloaded -> "İndirildi"
-                        status == DownloadStatus.FAILED -> "Yeniden dene · ${quality.label}"
-                        else -> listOfNotNull("İndir", quality.label, sizeLabel).joinToString(" · ")
+                        selected == null -> "Seçenek yok"
+                        status == DownloadStatus.FAILED -> "Yeniden dene · ${selected.title}"
+                        // Seçim anında boyut etiketi seçilen satıra göre güncellenir.
+                        else -> listOfNotNull("İndir", selected.title, selected.detail).joinToString(" · ")
                     },
-                enabled = !downloaded,
+                enabled = !downloaded && selected != null,
                 onClick = {
-                    if (!downloaded) {
-                        onDownload()
+                    val id = selected?.id
+                    if (!downloaded && id != null) {
+                        onDownload(id)
                         close()
                     }
                 },
@@ -93,17 +113,6 @@ fun MediaDownloadSheet(
             video = video,
             channelName = channelName,
         )
-
-        FlowSectionHeader(text = "Video")
-        Column(modifier = Modifier.padding(horizontal = DownloadSheetPadding)) {
-            DownloadChoiceTile(
-                title = quality.label,
-                detail = detail,
-                badge = DownloadSheetChoices.resolutionBadge(quality.height),
-                checked = true,
-                onClick = {},
-            )
-        }
 
         if (status == DownloadStatus.ACTIVE) {
             Spacer(Modifier.height(12.dp))
@@ -121,6 +130,60 @@ fun MediaDownloadSheet(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = DownloadSheetPadding),
+            )
+        }
+
+        val videoChoices = choices.filterNot { it.audioOnly }
+        val audioChoices = choices.filter { it.audioOnly }
+
+        if (videoChoices.isNotEmpty()) {
+            FlowSectionHeader(text = "Video")
+            ChoiceGroup(
+                choices = videoChoices,
+                selectedId = selectedId,
+                onSelect = { selectedId = it },
+            )
+        }
+
+        if (audioChoices.isNotEmpty()) {
+            FlowSectionHeader(text = "Ses")
+            ChoiceGroup(
+                choices = audioChoices,
+                selectedId = selectedId,
+                onSelect = { selectedId = it },
+            )
+        }
+
+        if (choices.isEmpty()) {
+            Spacer(Modifier.height(12.dp))
+            Text(
+                text = "Bu video için indirilebilir seçenek yok.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = DownloadSheetPadding),
+            )
+        }
+    }
+}
+
+/** Bir bölümün satırları — tek seçim: seçilen kutu `primary` ile doluyor. */
+@Composable
+private fun ChoiceGroup(
+    choices: List<DownloadChoice>,
+    selectedId: String?,
+    onSelect: (String) -> Unit,
+) {
+    Column(
+        modifier = Modifier.padding(horizontal = DownloadSheetPadding),
+        verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(6.dp),
+    ) {
+        choices.forEach { choice ->
+            DownloadChoiceTile(
+                title = choice.title,
+                detail = choice.detail.ifBlank { null },
+                badge = choice.badge,
+                checked = choice.id == selectedId,
+                onClick = { onSelect(choice.id) },
             )
         }
     }
@@ -152,15 +215,4 @@ private fun DownloadSheetHeader(
             }
         }
     }
-}
-
-/**
- * Flow: `utils/DownloadStreamHelpers.approxDownloadSizeLabel`. Boyut bilinmiyorsa satır
- * **hiç yazılmaz** (yer tutucu göstermek yanlış bilgi olur).
- */
-@Composable
-internal fun approxDownloadSizeLabel(bytes: Long?): String? {
-    if (bytes == null || bytes <= 0L) return null
-    val context = LocalContext.current
-    return "≈ ${Formatter.formatShortFileSize(context, bytes)}"
 }

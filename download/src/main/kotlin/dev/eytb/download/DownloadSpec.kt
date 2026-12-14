@@ -1,5 +1,6 @@
 package dev.eytb.download
 
+import dev.eytb.gate.DownloadOption
 import dev.eytb.gate.StreamTrack
 import dev.eytb.gate.VideoStreams
 import dev.eytb.policy.ChannelId
@@ -41,7 +42,18 @@ data class DownloadSpec(
     val videoSegments: SegmentPlan? = null,
     /** DVR kaydının **ses** parça planı; normal videoda `null`. */
     val audioSegments: SegmentPlan? = null,
+    /**
+     * Bu indirmenin **iz demeti**: hangi roller inecek (ADR-0010, ticket 33).
+     *
+     * `[VIDEO, AUDIO]` = video+ses (iki dosya), `[AUDIO]` = yalnız ses (tek dosya).
+     * Varsayılan iki izli demet: bu alanı bilmeyen çağrı yerleri (testler, eski kayıtlar)
+     * bugünkü davranışı koruyor.
+     */
+    val kinds: List<TrackKind> = listOf(TrackKind.VIDEO, TrackKind.AUDIO),
 ) {
+
+    /** Yalnız ses mi iniyor? Tek izli demet (ADR-0010) — mux yok, dosya `.m4a`. */
+    val audioOnly: Boolean get() = kinds == listOf(TrackKind.AUDIO)
 
     /** Parçalar hâlinde mi iniyor (DVR)? `false` = bayt aralığıyla tek dosya. */
     val segmented: Boolean get() = videoSegments != null || audioSegments != null
@@ -52,11 +64,20 @@ data class DownloadSpec(
         TrackKind.AUDIO -> audioSegments
     }
 
-    /** Ebeveyne gösterilecek kalite etiketi: `720p avc1.4d401f`. */
+    /** Ebeveyne gösterilecek kalite etiketi: `720p avc1.4d401f`, yalnız seste `yalnız ses mp4a`. */
     val quality: String
-        get() = buildString {
-            append(if (video.height > 0) "${video.height}p" else "bilinmeyen")
-            if (video.codecs.isNotBlank()) append(' ').append(video.codecs)
+        get() = when {
+            audioOnly -> buildString {
+                append("yalnız ses")
+                if (audio.codecs.isNotBlank()) append(' ').append(audio.codecs)
+            }
+
+            video.height > 0 -> buildString {
+                append("${video.height}p")
+                if (video.codecs.isNotBlank()) append(' ').append(video.codecs)
+            }
+
+            else -> "bilinmeyen"
         }
 
     /**
@@ -110,52 +131,68 @@ data class DownloadSpec(
          * manifestten kuruluyor ([DvrSegments]). OTF gibi parça sayısı bilinmeyen segment
          * akışları hâlâ reddediliyor: eksik parçalarla yarım bir MP4 üretmek, hiç
          * indirmemekten kötü olurdu.
+         *
+         * **@param option** popup'ta seçilen satır (`:gate/DownloadOption`, ticket 33).
+         * `kind == AUDIO` ise demet **tek izlidir**: yalnız ses iner, video hiç dokunulmaz
+         * (ADR-0010 — mux yok, `.m4a` tek dosya). `null` = kaynak seçenek bildirmedi,
+         * demet iki izli.
          */
-        fun from(streams: VideoStreams): DownloadSpec {
+        fun from(streams: VideoStreams, option: DownloadOption? = null): DownloadSpec {
             require(!streams.isLive) {
                 "${streams.videoId.value}: canlı yayın indirilemez — akış biter, indirilecek dosya yok"
             }
 
+            val kinds = kindsOf(option)
+            val wantsVideo = TrackKind.VIDEO in kinds
             val video = streams.video
             val audio = streams.audio
 
-            require(video.isVideoOnly) { "${streams.videoId.value}: video parçası video-only değil" }
-            require(!audio.isVideoOnly) { "${streams.videoId.value}: ses parçası video-only" }
-            // ADR-0010: konteyner serbest (webm dahil), **tip** değil: rolü yanlış etiketlenmiş
-            // bir parça indirilir ama oynatılamazdı. (KDoc'lar iç içe yorum tuzağına düşmesin
-            // diye `video/…` yazılıyor, `video/*` değil: Kotlin yorumları iç içe geçer.)
-            require(video.mimeType.startsWith("video/", ignoreCase = true)) {
-                "${streams.videoId.value}: video mimeType ${video.mimeType} — `video/*` gerekli"
+            // Ses her iki demette de iner: kontrolleri koşulsuz. Video yalnız iki izli
+            // demette iniyor, yani yalnız-ses indirmesinde video parçasının etiketi/aralığı
+            // **sorulmaz** — indirilmeyecek bir parçayı doğrulamak sahte bir ret üretirdi.
+            if (wantsVideo) {
+                require(video.isVideoOnly) { "${streams.videoId.value}: video parçası video-only değil" }
+                // ADR-0010: konteyner serbest (webm dahil), **tip** değil: rolü yanlış etiketlenmiş
+                // bir parça indirilir ama oynatılamazdı. (KDoc'lar iç içe yorum tuzağına düşmesin
+                // diye `video/…` yazılıyor, `video/*` değil: Kotlin yorumları iç içe geçer.)
+                require(video.mimeType.startsWith("video/", ignoreCase = true)) {
+                    "${streams.videoId.value}: video mimeType ${video.mimeType} — `video/*` gerekli"
+                }
             }
+            require(!audio.isVideoOnly) { "${streams.videoId.value}: ses parçası video-only" }
             require(audio.mimeType.startsWith("audio/", ignoreCase = true)) {
                 "${streams.videoId.value}: ses mimeType ${audio.mimeType} — `audio/*` gerekli"
             }
 
             // ---- DVR: bayt aralığı yok, numaralı parçalar var (ticket 43) ------------------
-            if (!video.hasByteRanges || !audio.hasByteRanges) {
+            if ((wantsVideo && !video.hasByteRanges) || !audio.hasByteRanges) {
                 require(streams.isDvr) {
                     "${streams.videoId.value}: segment tabanlı akış indirilemez " +
                         "(video ${video.initRange}/${video.indexRange}, ses ${audio.initRange}/${audio.indexRange})"
                 }
 
-                val videoPlan = DvrSegments.planOf(
-                    manifest = streams.videoDashManifest,
-                    bitrateBps = video.bitrate,
-                    durationSeconds = streams.durationSeconds,
-                )
+                val videoPlan = if (wantsVideo) {
+                    DvrSegments.planOf(
+                        manifest = streams.videoDashManifest,
+                        bitrateBps = video.bitrate,
+                        durationSeconds = streams.durationSeconds,
+                    )
+                } else {
+                    null
+                }
                 val audioPlan = DvrSegments.planOf(
                     manifest = streams.audioDashManifest,
                     bitrateBps = audio.bitrate,
                     durationSeconds = streams.durationSeconds,
                 )
-                require(videoPlan != null && audioPlan != null) {
+                require(audioPlan != null && (!wantsVideo || videoPlan != null)) {
                     "${streams.videoId.value}: DVR manifesti parça planı vermedi " +
                         "(video ${videoPlan != null}, ses ${audioPlan != null}) — indirme başlatılmadı"
                 }
 
                 return DownloadSpec(
                     videoId = streams.videoId,
-                    optionId = streams.selectedVideoOption,
+                    optionId = option?.id ?: streams.selectedVideoOption,
                     channelId = streams.channelId,
                     title = streams.title,
                     durationSeconds = streams.durationSeconds,
@@ -163,38 +200,53 @@ data class DownloadSpec(
                     audio = audio,
                     videoSegments = videoPlan,
                     audioSegments = audioPlan,
+                    kinds = kinds,
                 )
             }
 
             // `hasByteRanges` doğrulandıktan sonra aralıklar kesin: `require` ile sözleşme
             // daraltılıyor, `!!` ile değil (hata metni "neden"i söylüyor).
-            val videoInit = requireNotNull(video.initRange)
-            val videoIndex = requireNotNull(video.indexRange)
             val audioInit = requireNotNull(audio.initRange)
             val audioIndex = requireNotNull(audio.indexRange)
-
-            require(videoInit.start == 0L) {
-                "${streams.videoId.value}: video init $videoInit sıfırdan başlamıyor"
-            }
             require(audioInit.start == 0L) {
                 "${streams.videoId.value}: ses init $audioInit sıfırdan başlamıyor"
-            }
-            require(videoIndex.start > videoInit.endInclusive) {
-                "${streams.videoId.value}: video index $videoIndex init ile çakışıyor"
             }
             require(audioIndex.start > audioInit.endInclusive) {
                 "${streams.videoId.value}: ses index $audioIndex init ile çakışıyor"
             }
 
+            if (wantsVideo) {
+                val videoInit = requireNotNull(video.initRange)
+                val videoIndex = requireNotNull(video.indexRange)
+                require(videoInit.start == 0L) {
+                    "${streams.videoId.value}: video init $videoInit sıfırdan başlamıyor"
+                }
+                require(videoIndex.start > videoInit.endInclusive) {
+                    "${streams.videoId.value}: video index $videoIndex init ile çakışıyor"
+                }
+            }
+
             return DownloadSpec(
                 videoId = streams.videoId,
-                optionId = streams.selectedVideoOption,
+                optionId = option?.id ?: streams.selectedVideoOption,
                 channelId = streams.channelId,
                 title = streams.title,
                 durationSeconds = streams.durationSeconds,
                 video = video,
                 audio = audio,
+                kinds = kinds,
             )
         }
+
+        /**
+         * Seçilen seçenek → inecek roller. Seçenek yoksa (kaynak bildirmedi) iki izli demet:
+         * bugünkü indirme davranışı korunur.
+         */
+        private fun kindsOf(option: DownloadOption?): List<TrackKind> =
+            if (option?.kind == DownloadOption.Kind.AUDIO) {
+                listOf(TrackKind.AUDIO)
+            } else {
+                listOf(TrackKind.VIDEO, TrackKind.AUDIO)
+            }
     }
 }

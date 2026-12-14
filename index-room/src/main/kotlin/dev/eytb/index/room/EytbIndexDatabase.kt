@@ -18,6 +18,11 @@ import androidx.room.RoomDatabase
  * geçerli: indeks bir önbellek, kanal allowlist `:policy`/SharedPreferences tarafında
  * yaşıyor, yani kaybolan tek şey yeniden üretilebilir satırlar.
  *
+ * Sürüm 3: `video.channel_name_folded` + `video_fts`'in ikinci sütunu (kanal adıyla arama).
+ * Harici içerik (`content = video`) olduğu için sütun **her iki tabloda** durmak zorunda.
+ * `channel` tablosundaki adlar silinmiyor: `rebuild` sonrası yeniden indeksleme adı
+ * `track()`/`save()` yolundan tekrar yazar.
+ *
  * Tek istisna `channel` tablosundaki indeksleme durumu: o da yeniden inşa edilebilir
  * (kanal allowlist `:policy`/SharedPreferences tarafında yaşıyor), dolayısıyla yine
  * türetilmiş sayılır.
@@ -27,7 +32,7 @@ import androidx.room.RoomDatabase
  */
 @Database(
     entities = [ChannelEntity::class, VideoEntity::class, VideoFtsEntity::class],
-    version = 2,
+    version = 3,
     exportSchema = true,
 )
 abstract class EytbIndexDatabase : RoomDatabase() {

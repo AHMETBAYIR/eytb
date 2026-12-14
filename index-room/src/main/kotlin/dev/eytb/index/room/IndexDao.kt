@@ -94,8 +94,16 @@ interface IndexDao {
      * `:channelIds` **boş olamaz** (SQLite'ta `x IN ()` sözdizimi hatasıdır): boş allowlist
      * çağrılmadan önce `VideoSearch` tarafından `NoChannels` durumuna çevrilir.
      *
+     * `:limit` kesme sınırının **kendisidir**, `limit + 1` değil: bir fazlasını istemek
+     * çağıranın işi (`VideoSearch`, kesmeyi görebilmek için). SQL tek sınır tanır.
+     *
      * `:matchQuery` [dev.eytb.index.TurkishFold.toMatchQuery]'den geçmiş olmalı — [search]
      * ile aynı sözleşme (yalnız `[a-z0-9]` + `*`, bağlı parametre, `AND` yok).
+     *
+     * **Sütun adı yazılmıyor** (`WHERE video_fts MATCH …`): `MATCH` tablonun **bütün**
+     * sütunlarını arar, yani başlık (`title_folded`) *ve* kanal adı
+     * (`channel_name_folded`) eşleşmesi yeter. Kanal adıyla arama bu yüzden SQL'de
+     * ikinci bir sorgu değil, aynı `MATCH`'in ikinci sütunu (`search.md` #5).
      */
     @Query(
         """
@@ -109,7 +117,6 @@ interface IndexDao {
         """,
     )
     fun searchScoped(matchQuery: String, channelIds: List<String>, limit: Int): List<SearchRow>
-
     /**
      * Kapının **isteksiz ret** yolu: sahip oynatma yanıtıyla teyit edilmişse kanal kimliği.
      *

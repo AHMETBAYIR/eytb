@@ -3,6 +3,7 @@ package dev.eytb.index.room
 import dev.eytb.gate.VideoSummary
 import dev.eytb.index.TurkishFold
 import dev.eytb.policy.ChannelId
+import java.util.concurrent.CancellationException
 
 /**
  * **Arama ekranı**'nın tek sorgu yolu (ticket 26, ADR-0003).
@@ -40,6 +41,9 @@ interface SearchStore {
      *
      * `channelIds` **boş olamaz**: SQLite'ta `x IN ()` sözdizimi hatasıdır. Boş allowlist
      * çağrılmadan önce [VideoSearch] tarafından [SearchState.NoChannels]'a çevrilir.
+     *
+     * [limit] `LIMIT`'in kendisi: çağıran kesmeyi görebilmek için **bir fazlasını**
+     * isteyebilir ([VideoSearch.search]) — sınırı uygulayan taraf tek yer olarak kalır.
      */
     fun search(matchQuery: String, channelIds: List<String>, limit: Int): List<VideoSummary>
 }
@@ -67,7 +71,7 @@ data class IndexDigest(val videoCount: Int, val partial: Boolean) {
     }
 }
 
-/** Arama ekranının beş durumu — her biri **farklı** bir cümle yazar. */
+/** Arama ekranının **altı** durumu — her biri **farklı** bir cümle yazar. */
 sealed interface SearchState {
     /** Sorgu boş/anlamsız: SQL **çalıştırılmadı**. "Ne izlemek istiyorsun?" */
     data object Idle : SearchState
@@ -81,12 +85,39 @@ sealed interface SearchState {
     /** Sorgu çalıştı, isabet yok. */
     data class NothingFound(val query: String) : SearchState
 
-    /** Sorgu çalıştı, isabet var. */
-    data class Results(val query: String, val videos: List<VideoSummary>) : SearchState
+    /**
+     * Sorgu çalıştı, isabet var.
+     *
+     * @param truncated sonuç kümesi [DEFAULT_LIMIT]'ten büyük: ekrandaki liste **kesilmiş**.
+     *   Sessiz kesme yok — ekran bunu alt satırda söyler ([searchNote]).
+     */
+    data class Results(
+        val query: String,
+        val videos: List<VideoSummary>,
+        val truncated: Boolean = false,
+    ) : SearchState
+
+    /**
+     * Sorgu **çalıştırılamadı** (bozuk/kilitli indeks dosyası, bağlı parametre sınırı…).
+     *
+     * Bu dal, istisnanın `LaunchedEffect`'ten kaçıp uygulamayı çökertmesi yerine durur
+     * (`search.md` #1): ekranda tek cümle + "Yeniden dene" var. [reason] teşhis içindir,
+     * çocuğa gösterilmez.
+     */
+    data class Failed(val reason: String) : SearchState
 }
 
-/** Bir aramanın tam sonucu: durum + indeks künyesi (alt satır için). */
-data class SearchPage(val state: SearchState, val index: IndexDigest)
+/** Bir aramanın tam sonucu: durum + indeks künyesi (alt satır için) + sorgu metni. */
+data class SearchPage(
+    val state: SearchState,
+    val index: IndexDigest,
+    /**
+     * Bu sayfayı üreten **sorgu** (`trim()` edilmiş). Ekran `searchView` ile "elimdeki
+     * sayfa hâlâ alandaki sorguya mı ait?" sorusunu bununla cevaplıyor: bayat sonuç,
+     * yeni sorgunun altında gösterilmez (`search.md` #4).
+     */
+    val query: String,
+)
 
 /**
  * Yerel arama. Sorgu metni → FTS4 ifadesi → süzülmüş sonuç.
@@ -106,33 +137,51 @@ class VideoSearch(
     private val status: () -> IndexStatus,
     private val limit: Int = DEFAULT_LIMIT,
 ) {
+    /** Teşhis metni: sınıf adı + varsa mesaj. Çocuğa değil, geliştiriciye okunur. */
+    private fun reasonOf(error: Exception): String =
+        error.message?.let { "${error::class.simpleName}: $it" } ?: (error::class.simpleName ?: "hata")
 
     fun search(text: String): SearchPage {
         val digest = IndexDigest.of(status())
+        val query = text.trim()
 
         // 1. Boş/anlamsız sorgu → SQL yok. Boş `MATCH` SQLite'ta hatadır; ayrıca her tuş
         //    vuruşunda boşuna sorgu atmak debounce'un anlamını boşa çıkarırdı.
-        val matchQuery = TurkishFold.toMatchQuery(text) ?: return SearchPage(SearchState.Idle, digest)
+        val matchQuery = TurkishFold.toMatchQuery(text) ?: return SearchPage(SearchState.Idle, digest, query)
 
         // 2. Profilin izinli kanalı yok → aranacak küme boş. `IN ()` yazılmaz.
         val allowed = allowList()
-        if (allowed.isEmpty()) return SearchPage(SearchState.NoChannels, digest)
+        if (allowed.isEmpty()) return SearchPage(SearchState.NoChannels, digest, query)
 
         // 3. Kanal var ama indeks boş: "sonuç yok" demek yalan olurdu (rapor §5.3).
-        if (digest.videoCount == 0) return SearchPage(SearchState.Preparing, digest)
+        if (digest.videoCount == 0) return SearchPage(SearchState.Preparing, digest, query)
 
         // 4. Sorgu. Kanallar sıralı veriliyor: aynı allowlist için aynı SQL metni →
         //    SQLite sorgu planı önbelleği tutarlı, testler deterministik.
-        val videos = store.search(matchQuery, allowed.map { it.value }.sorted(), limit)
-        val query = text.trim()
+        //    Depodan **bir fazla** satır isteniyor: kesmeyi görmenin tek yolu bu
+        //    (`LIMIT+1`), ekranda "ilk N sonuç" yazabilmek için (`search.md` #6).
+        val rows = try {
+            store.search(matchQuery, allowed.map { it.value }.sorted(), limit + 1)
+        } catch (cancel: CancellationException) {
+            // `runCatching` iptali de yutardı; iptal edilen tur sessizce "boş sonuç" olmasın.
+            throw cancel
+        } catch (error: Exception) {
+            // **Yutma yok**: bu satır eskiden yoktu ve istisna `LaunchedEffect`'ten kaçıp
+            // uygulamayı çökertiyordu (`search.md` #1). Şimdi ekranda bir hata dalı var.
+            return SearchPage(SearchState.Failed(reasonOf(error)), digest, query)
+        }
+
+        val truncated = rows.size > limit
+        val videos = if (truncated) rows.take(limit) else rows
         return SearchPage(
             state =
                 if (videos.isEmpty()) {
                     SearchState.NothingFound(query)
                 } else {
-                    SearchState.Results(query, videos)
+                    SearchState.Results(query, videos, truncated)
                 },
             index = digest,
+            query = query,
         )
     }
 
@@ -148,8 +197,12 @@ class VideoSearch(
 
         /**
          * Tek aramada gösterilecek en fazla satır. İndeksin kendi sınırı
-         * ([RoomVideoSearchIndex.MAX_SEARCH_LIMIT] = 100) ile aynı mertebede: çocuk
-         * kaydırırken "daha fazla" diye bir şey yok, liste baştan sona gerçek.
+         * ([RoomVideoSearchIndex.MAX_SEARCH_LIMIT] = 100) ile aynı mertebede.
+         *
+         * **Kesme sessiz değil:** depodan `limit + 1` satır istenir, bir fazlası geldiyse
+         * `SearchState.Results.truncated` doğrudur ve alt satır "ilk N sonuç gösteriliyor"
+         * yazar ([searchNote]). "Daha fazla" düğmesi yok: sayfalama ADR-0003'ün kapsamı
+         * dışında — ama "liste baştan sona gerçek" iddiası da bilinçli olarak **yok**.
          */
         const val DEFAULT_LIMIT = 100
 

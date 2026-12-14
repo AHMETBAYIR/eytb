@@ -6,79 +6,119 @@
 package dev.eytb.ui.flow.ui.components.shared
 
 import androidx.compose.runtime.Immutable
-import dev.eytb.download.DownloadSpec
+import dev.eytb.gate.DownloadOption
 
 /*
- * Özellik çıkarımı (ADR-0005 §1) — ve neden bu dosya Flow'unkinden **kısa**:
+ * Özellik çıkarımı (ADR-0005 §1) — ticket 33'ten sonra bu dosyanın işi değişti:
  *
- * Flow burada bir **kalite kataloğu** işliyor: `DownloadStreamPolicy` ile onlarca
- * çözünürlük/kodek/HDR kombinasyonu, "bu cihazda akıcı oynar mı" filtresi, ses parçası
- * seçimi, dublaj dili tercihi. eytb'de bu katalog **yok** ve olamaz:
+ * Eskiden popup **tek** satır gösteriyordu (kapı videoyu tek çift olarak veriyordu), yani
+ * buradaki iş "o çifti etiketlemek"ti. Artık seçenek listesi kapıdan geliyor
+ * (`VideoStreams.downloadOptions`) ve bu dosyanın işi onu **okunur satırlara** çevirmek:
  *
- * `GatedContentSource.streams()` bir video için **tek** video ve **tek** ses parçası
- * döndürüyor (`:gate/VideoStreams`, dondurulmuş arayüz); hangi itag'ın seçileceğine
- * `:data-extractor/TrackSelector` karar veriyor (H.264 → 720p tavanı → en yüksek bit hızı,
- * AAC → en yüksek bit hızı). Kaliteyi indirme anında değiştirmek, ya kapıyı genişletmek
- * (ADR-0001) ya da `:gate` DTO'sunu değiştirmek olurdu; ikisi de yasak. Profil "yüksek
- * kalite" anahtarı (ticket 28) tavanı **genel olarak** değiştirir, indirme başına değil.
+ * - `seed` çözünürlük satırı  → `720p` · `AV1 · ≈ 42 MB`
+ * - yalnız ses satırı        → `Yalnız ses` · `AAC · ≈ 3 MB`
  *
- * Yani "seçim" tek: kapının verdiği çift. Kalan iş, o çifti **etiketlemek** ve **boyutunu
- * tahmin etmek** — bu dosya tam olarak bunu yapıyor, sheet'ten ayrı ki okunur ve test
- * edilebilir kalsın (Flow'un aynı gerekçesi).
+ * Flow'un `DownloadStreamPolicy`'si (onlarca kombinasyon, dublaj dili, HDR) hâlâ **yok** ve
+ * olmayacak: listeyi `:data-extractor/TrackSelector` üretiyor (kodek tercihi + cihaz
+ * yeteneği), burada yalnız **gösterim** var. Sıra da burada değiştirilmiyor — kapının
+ * verdiği sıra (çözünürlük azalan, sonra ses) korunuyor ki "menüde ilk satır" ile
+ * "varsayılan seçim" aynı şeyi göstersin.
  */
 
 /**
- * One row of the download sheet: the quality the pipeline will write, and its estimated size.
+ * One row of the download sheet, ready to draw.
  *
- * [label] Flow'un `qualityLabelWithFrameRate`'ının karşılığı: `720p`, `720p60`. [estimatedBytes]
- * tepe bit hızından hesaplanan bir **üst sınır** ([DownloadSheetChoices.estimatedBytes]).
+ * [detail] kodek + tahmini boyut; boyut bilinmiyorsa **hiç yazılmaz** (uydurma `≈` yok).
+ * [badge] yalnız çözünürlük rozeti (`HD`, `4K`); ses satırında `null`.
  */
 @Immutable
-internal data class DownloadQuality(
-    val height: Int,
-    val fps: Int,
-    val label: String,
-    val estimatedBytes: Long,
+internal data class DownloadChoice(
+    val id: String,
+    val audioOnly: Boolean,
+    val title: String,
+    val detail: String,
+    val badge: String?,
 )
 
 /** What the download sheet offers and opens on, kept apart from the sheet so it can be tested. */
 internal object DownloadSheetChoices {
 
-    /** The single quality a gated video downloads in. */
-    fun quality(spec: DownloadSpec): DownloadQuality =
-        DownloadQuality(
-            height = spec.video.height,
-            fps = spec.video.fps,
-            label = qualityLabel(spec.video.height, spec.video.fps),
-            estimatedBytes = estimatedBytes(spec),
-        )
-
     /**
-     * `(video + audio) × süre / 8`.
+     * Kapının listesi → satırlar. Sıra **korunur** (kimlikler `DownloadOption.id`): seçim
+     * bu kimlikle servise gidiyor ve kimlik indirme anında kapıdan yeniden çözülüyor.
      *
-     * `StreamTrack.bitrate` **tepe** bit hızıdır (`:gate/ContentSource.kt`), dolayısıyla bu sayı
-     * gerçek dosyadan büyüktür — popup `≈` ile gösteriyor. Alt sınır uydurmak yerine üst sınır
-     * vermek bilinçli: "sığar" dedikten sonra yer bitmesi, `LocalLibrary.hasRoomFor`'un
-     * engellemek için var olduğu durumdur (ticket 27: başlamadan uyar).
+     * @param sizeLabel bayt → `≈ 42 MB`; `Context` gerektirdiği için dışarıdan geliyor
+     *   (`Formatter.formatShortFileSize`), böylece bu dosya Android'siz test edilebilir.
      */
-    fun estimatedBytes(spec: DownloadSpec): Long {
-        if (spec.durationSeconds <= 0L) return 0L
-        val bitsPerSecond = spec.video.bitrate.toLong() + spec.audio.bitrate.toLong()
-        return bitsPerSecond * spec.durationSeconds / 8L
+    fun choices(
+        options: List<DownloadOption>,
+        sizeLabel: (Long?) -> String?,
+    ): List<DownloadChoice> = options.map { option ->
+        DownloadChoice(
+            id = option.id,
+            audioOnly = option.audioOnly,
+            title = title(option),
+            detail = detail(option, sizeLabel),
+            badge = option.height?.let(::resolutionBadge),
+        )
     }
 
-    /** Flow: `VideoCodecUtils.qualityLabelWithFrameRate`. */
-    fun qualityLabel(height: Int, fps: Int): String =
-        when {
-            height <= 0 -> "bilinmeyen"
-            fps > 30 -> "${height}p$fps"
-            else -> "${height}p"
+    /** `720p` · `1080p` · `Yalnız ses`. Yükseklik bilinmiyorsa (ses) uydurma `0p` yazılmaz. */
+    fun title(option: DownloadOption): String {
+        // Yerel değer: `height` başka modülde tanımlı, akıllı tür daraltması oradan geçmiyor.
+        val height = option.height
+        return when {
+            option.audioOnly -> "Yalnız ses"
+            height != null && height > 0 -> "${height}p"
+            else -> "Video"
         }
+    }
+
+    /** `AV1 · ≈ 42 MB` — parçalar `null` ise düşer, ayraç tek başına kalmaz. */
+    fun detail(
+        option: DownloadOption,
+        sizeLabel: (Long?) -> String?,
+    ): String = listOfNotNull(
+        codecLabel(option.codec).takeIf { it.isNotBlank() },
+        sizeLabel(option.approxBytes),
+    ).joinToString(" · ")
+
+    /**
+     * Kodek ailesi → okunur ad. `avc1` → `H.264` (ebeveynin tanıdığı ad), `mp4a` → `AAC`.
+     *
+     * Bilinmeyen kodek **olduğu gibi** yazılır: tanımadığımız bir kodeki gizlemek, satırı
+     * "kodeksiz" gösterip seçimi yanlış anlatırdı.
+     */
+    fun codecLabel(codec: String): String {
+        val family = codec.substringBefore('.').lowercase()
+        return when {
+            family.isBlank() -> ""
+            family.startsWith("av01") || family.startsWith("av1") -> "AV1"
+            family.startsWith("vp9") || family.startsWith("vp09") -> "VP9"
+            family.startsWith("avc1") || family.startsWith("avc3") -> "H.264"
+            family.startsWith("mp4a") -> "AAC"
+            family.startsWith("opus") -> "Opus"
+            else -> codec.substringBefore('.').uppercase()
+        }
+    }
+
+    /**
+     * Popup açıldığında **işaretli** satır: cihazın çözebildiği en iyi video seçeneği.
+     *
+     * \"En iyi\" burada yeniden hesaplanmıyor — liste zaten `TrackSelector`'ın sırasıyla
+     * geliyor (çözünürlük azalan, aynı çözünürlükte AV1 → VP9 → H.264) ve **yalnız cihazın
+     * çözebildiği kodekler** listede var. Yani ilk video satırı, cihazın en iyi
+     * çözebildiği temsildir: politika tek yerde (kapının verdiği sıra), burada kopyası yok.
+     *
+     * Ses satırı, video yoksa varsayılan olur: seçeneksiz bir popup açmaktan iyidir.
+     */
+    fun defaultId(options: List<DownloadOption>): String? =
+        (options.firstOrNull { !it.audioOnly } ?: options.firstOrNull())?.id
 
     /**
      * Flow'un `MediaDownloadSheet.resolutionBadge`'i, eşikleri **birebir**: 2160 → `4K`,
-     * 1440 → `2K`, 1080 → `HD`, altı rozetsiz. 720p tavanı yüzünden bizde pratikte hep
-     * `null` çıkar — rozet uydurmak yerine eşlemeyi olduğu gibi bıraktık.
+     * 1440 → `2K`, 1080 → `HD`, altı rozetsiz. Eşleme olduğu gibi bırakıldı; indirme
+     * listesi artık 1080p gösterebildiği için `HD` rozeti gerçekten çizilebiliyor.
      */
     fun resolutionBadge(height: Int): String? =
         when {

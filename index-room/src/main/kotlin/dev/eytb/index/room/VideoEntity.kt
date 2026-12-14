@@ -63,6 +63,17 @@ data class VideoEntity(
     /** Arama başlığı: [dev.eytb.index.TurkishFold.fold] çıktısı (`kilic`). */
     @ColumnInfo(name = "title_folded")
     val titleFolded: String,
+    /**
+     * Kanalın **katlanmış adı** (`Lezzet Okulu` → `lezzet okulu`) — ikinci arama sütunu.
+     *
+     * Neden burada: `video_fts` **harici içerik** tablosu (`content = video`), yani FTS'in
+     * sütunları `video` tablosunun sütunları olmak zorunda. Çocuk "kurzgesagt" yazınca
+     * videoyu bulmalı — ad yalnız `channel` tablosunda dursaydı bulamazdı (`search.md` #5).
+     * Kopya bilinçli: ad `channel`'da hâlâ asıl kaynak, burası arama için türetilmiş gölge.
+     * Ad sonradan değişirse satırlar bir sonraki yenilemede düzelir (indeks bir önbellek).
+     */
+    @ColumnInfo(name = "channel_name_folded")
+    val channelNameFolded: String,
     /** `NULL` = canlı yayın/bilinmiyor (`StreamInfoItem.getDuration()` `-1` dönebilir). */
     @ColumnInfo(name = "duration_s")
     val durationSeconds: Long?,
@@ -140,4 +151,12 @@ data class VideoFtsEntity(
     val rowId: Long,
     @ColumnInfo(name = "title_folded")
     val titleFolded: String,
+    /**
+     * İkinci arama sütunu: kanal adı. Sorgu `WHERE video_fts MATCH :q` yazdığı için
+     * (sütun belirtilmeden) **iki sütun birden** aranır: başlık ya da kanal adı eşleşmesi
+     * yeter (`search.md` #5). Kopya: `references/newpipe/.../SubscriptionDAO.kt:27-33`
+     * — yerel listeyi ad üzerinden süzen tek upstream örneği.
+     */
+    @ColumnInfo(name = "channel_name_folded")
+    val channelNameFolded: String,
 )

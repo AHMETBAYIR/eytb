@@ -17,8 +17,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import dev.eytb.DownloadStatus
-import dev.eytb.download.DownloadSpec
 import dev.eytb.gate.ContentDenied
+import dev.eytb.gate.DownloadOption
 import dev.eytb.gate.VideoSummary
 import dev.eytb.ui.flow.ui.components.shared.quickactions.VideoQuickActionsState
 
@@ -27,27 +27,38 @@ import dev.eytb.ui.flow.ui.components.shared.quickactions.VideoQuickActionsState
  *
  * Flow burada "indirme diyaloğu stili" ayarını (Classic/Kompakt), "her seferinde sor"
  * anahtarını ve varsayılan seçimle doğrudan indirmeyi yönetiyor — üçü de bir **ayar**
- * gerektiriyor; eytb'de indirme ayarı yok (ticket 27: tek kalite, tek popup). Onlar düştü.
+ * gerektiriyor; eytb'de indirme ayarı yok (tek popup). Onlar düştü.
  *
- * eytb'de geriye kalan iş burada: popup'ın **verisini hazırlamak**.
+ * eytb'de geriye kalan iş burada: popup'ın **verisini hazırlamak** (ticket 33'ten sonra iki
+ * parça):
  *
- * 1. **Plan** — `DownloadRuntime.plan(videoId)` → `GatedContentSource.streams`. Bu çağrı
- *    kapıdan geçer; kanal allowlist'ten çıkarıldıysa `ContentDenied` fırlar ve popup
- *    "indirilemez" gösterir. **Bu yüzden plan, popup açılırken değil, açılışta bir kez
- *    ve IO'da çözülüyor**: ağ + extraction ölçüldü 1.6–1.9 s.
+ * 1. **Seçenekler** — `VideoQuickActionsState.optionsOf` → `GatedContentSource.downloadOptions`
+ *    → `streams(video)`. Yani liste **kapıdan** geçerek geliyor; kanal allowlist'ten
+ *    çıkarıldıysa kapı `ContentDenied` fırlatır ve liste boş döner (ADR-0001: indirme de bir
+ *    içerik yoludur). Liste **kimlik** taşır, adres taşımaz; seçilen kimlik indirme
+ *    başlarken kapıdan **yeniden** çözülür (`DownloadRuntime.planWith`).
+ *    Ağ + extraction ölçüldü 1.6–1.9 s, bu yüzden açılışta bir kez ve IO'da çözülüyor.
  * 2. **Durum** — diskteki kayıt (`READY` → "İndirildi").
  *
- * Flow'daki `MediaDownloadSheetCompact` **kopyalanmadı** ve bu bir eksiklik değil: o dosya
- * bir *form* — başlık düzenleme, video/ses modu, kalite ve kodek açılır listeleri, ses
- * parçası, altyazı, thread sayacı. Bizde bunların **hepsi** karşılıksız (tek kalite, tek ses
- * parçası, altyazısız indirme, tek iş parçacığı); kopyalansaydı geriye boş bir form kalırdı —
- * ADR-0005 §1'in "kullanılmayan kod bırakma" yasağı.
+ * Flow'daki `MediaDownloadSheetCompact` **kopyalanmadı**: başlık düzenleme, ses parçası ve
+ * dublaj dili, altyazı, thread sayacı hâlâ karşılıksız — kopyalansaydı geriye boş bir form
+ * kalırdı (ADR-0005 §1'in "kullanılmayan kod bırakma" yasağı).
  */
 
+/** Popup'ın verisi: seçenekler çözülüyor, gelmedi ya da reddedildi. */
+private sealed interface DownloadSheetState {
+    data object Loading : DownloadSheetState
+
+    data class Ready(val options: List<DownloadOption>) : DownloadSheetState
+
+    /** Kullanıcıya gösterilecek tek cümle — "hata" değil, ret ya da boş liste. */
+    data class Unavailable(val text: String) : DownloadSheetState
+}
+
 /**
- * What every Download button opens: the one download popup, with its plan already resolved.
+ * What every Download button opens: the option list (through the gate), already resolved.
  *
- * @param download menünün durumu; plan çözümü, disk durumu ve indirme başlatma oradan.
+ * @param download menünün durumu; seçenek listesi, disk durumu ve indirme başlatma oradan.
  */
 @Composable
 fun MediaDownloadPrompt(
@@ -58,18 +69,38 @@ fun MediaDownloadPrompt(
 ) {
     var attempt by remember(video.videoId) { mutableIntStateOf(0) }
 
-    val plan by
-        produceState<Result<DownloadSpec>?>(null, video.videoId, attempt) {
-            value = runCatching { download.planOf(video.videoId) }
+    val sheetState by
+        produceState<DownloadSheetState>(DownloadSheetState.Loading, video.videoId, attempt) {
+            val options = runCatching { download.optionsOf(video.videoId) }
+            value =
+                when {
+                    options.isFailure -> DownloadSheetState.Unavailable(refusalFor(options.exceptionOrNull()))
+
+                    // Boş liste: canlı yayın (indirilecek akış yok) ya da kapı reddi.
+                    // Nedenini ayırt etmek için plan çözülüyor — bu yol yalnız **hata**
+                    // durumunda çalışıyor, normal açılışta tek extraction var.
+                    options.getOrThrow().isEmpty() -> {
+                        val probe = runCatching { download.planOf(video.videoId) }
+                        DownloadSheetState.Unavailable(
+                            if (probe.isFailure) {
+                                refusalFor(probe.exceptionOrNull())
+                            } else {
+                                "Bu video için indirilebilir seçenek yok."
+                            },
+                        )
+                    }
+
+                    else -> DownloadSheetState.Ready(options.getOrThrow())
+                }
         }
+
     val status by
         produceState(DownloadStatus.NONE, video.videoId, attempt) {
             value = runCatching { download.statusOf(video.videoId) }.getOrDefault(DownloadStatus.NONE)
         }
 
-    val resolved = plan
-    when {
-        resolved == null -> {
+    when (val state = sheetState) {
+        DownloadSheetState.Loading -> {
             DownloadSheetFrame(title = "İndir", onDismiss = onDismiss, footer = {}) {
                 Text(
                     text = "İndirme hazırlanıyor…",
@@ -80,8 +111,7 @@ fun MediaDownloadPrompt(
             }
         }
 
-        resolved.isFailure -> {
-            val error = resolved.exceptionOrNull()
+        is DownloadSheetState.Unavailable -> {
             DownloadSheetFrame(
                 title = "İndir",
                 onDismiss = onDismiss,
@@ -94,7 +124,7 @@ fun MediaDownloadPrompt(
                 },
             ) {
                 Text(
-                    text = refusalFor(error),
+                    text = state.text,
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(horizontal = DownloadSheetPadding, vertical = 24.dp),
@@ -102,15 +132,15 @@ fun MediaDownloadPrompt(
             }
         }
 
-        else -> {
+        is DownloadSheetState.Ready -> {
             MediaDownloadSheet(
                 video = video,
                 channelName = channelName,
-                plan = resolved.getOrThrow(),
+                options = state.options,
                 status = status,
                 onDismiss = onDismiss,
-                onDownload = {
-                    download.startDownload(video.videoId)
+                onDownload = { optionId ->
+                    download.startDownload(video.videoId, optionId)
                     onDismiss()
                 },
             )

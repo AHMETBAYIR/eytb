@@ -4,6 +4,7 @@ import dev.eytb.gate.ChannelDetails
 import dev.eytb.gate.ChannelPlaylist
 import dev.eytb.gate.ChannelSummary
 import dev.eytb.gate.ContentSource
+import dev.eytb.gate.DownloadOption
 import dev.eytb.gate.UploadsCursor
 import dev.eytb.gate.UploadsPage
 import dev.eytb.gate.VideoOption
@@ -204,7 +205,17 @@ class NewPipeContentSource(
         // çözünürlük sınırını esas alır.
         var audioStream: AudioStream? = null
 
-        val audioIndex = TrackSelector.pickAudioIndex(info.audioStreams.map { it.toCandidate() })
+        val audioCandidates = info.audioStreams.map { it.toCandidate() }
+
+        // **Yalnız ses** seçimi (ticket 33): indirme popup'ı `audio-140` gibi bir kimlik
+        // gönderdiğinde o itag seçilir. Tanınmayan kimlik **hata değil** — seçiciye düşülür
+        // (kimlik bir tercih, izin değil; bkz. `ContentSource.streams` KDoc'u).
+        val requestedAudioItag = option
+            ?.takeIf { DownloadOption.kindOf(it) == DownloadOption.Kind.AUDIO }
+            ?.let { DownloadOption.itagOf(it) }
+        val audioIndex = requestedAudioItag
+            ?.let { itag -> info.audioStreams.indexOfFirst { it.itagItem?.id == itag }.takeIf { it >= 0 } }
+            ?: TrackSelector.pickAudioIndex(audioCandidates)
         if (audioIndex != null) audioStream = info.audioStreams[audioIndex]
 
         val candidates = info.videoOnlyStreams.map { it.toCandidate() }
@@ -216,6 +227,21 @@ class NewPipeContentSource(
                 emptyList()
             } else {
                 TrackSelector.videoOptions(candidates, videoHeightCap(), supportedVideoCodecs)
+            }
+
+        // İndirme seçenekleri: aynı aday listesinden, aynı kodek yeteneğiyle (ticket 33).
+        // Canlı yayında **boş**: indirilecek dosya yok (`VideoStreams.downloadable`), satır
+        // sunmak "indirilebilir" demek olurdu.
+        val downloadOptions =
+            if (nature == StreamNature.LIVE) {
+                emptyList()
+            } else {
+                TrackSelector.downloadOptions(
+                    videoCandidates = candidates,
+                    audioCandidates = audioCandidates,
+                    durationSeconds = info.duration.coerceAtLeast(0).toLong(),
+                    supportedCodecs = supportedVideoCodecs,
+                )
             }
 
         // Seçenek kimliği bir **tercih**tir, izin değil: tanınmayan/boş kimlik seçicinin
@@ -283,6 +309,9 @@ class NewPipeContentSource(
             // olacağını söyler. Liste **izin değil**: seçim `streams()`'e kimlik olarak geri
             // döner ve kapı o çağrıda yeniden karar verir (ADR-0001).
             videoOptions = options,
+            // İndirme popup'ı bu listeden çizilir: **kimlik** taşır, adres taşımaz
+            // (`:gate/DownloadOption`). Seçim `streams(video, id)` ile geri döner.
+            downloadOptions = downloadOptions,
             selectedVideoOption = options
                 .firstOrNull { it.id == VideoOption.idOf(videoTrackSource.itagItem?.id ?: 0) }
                 ?.id,
@@ -429,7 +458,11 @@ class NewPipeContentSource(
             itag = itagItem?.id ?: 0,
             codec = codec.orEmpty(),
             height = 0,
-            bitrate = averageBitrate,
+            // **Ölçüldü** (ticket 33, cihazda): bazı videolarda `averageBitrate` gerçek bit
+            // hızı değil, `128` gibi bir **kbps** değeri dönüyor. Seçim ve boyut tahmini o
+            // sayıya dayanırsa popup "≈ 304 B" yazar. İki alanın büyüğü alınıyor: `bitrate`
+            // (MPD'ye de bu gidiyor) varsa o kazanır, yoksa `averageBitrate`e düşülür.
+            bitrate = maxOf(bitrate, averageBitrate),
         )
 
         /** Extractor'ın `StreamType`'ı → ürünün üç türü. Tek çeviri noktası (ticket 37). */

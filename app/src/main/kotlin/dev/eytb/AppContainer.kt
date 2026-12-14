@@ -27,6 +27,7 @@ import dev.eytb.download.LocalPlaybackGate
 import dev.eytb.gate.ChannelPlaylist
 import dev.eytb.gate.ChannelSummary
 import dev.eytb.gate.ContentSource
+import dev.eytb.gate.DownloadOption
 import dev.eytb.gate.GatedContentSource
 import dev.eytb.gate.ThumbnailQuality
 import dev.eytb.lists.AddOutcome
@@ -494,24 +495,35 @@ class AppContainer(private val context: Context) {
     fun downloadStatus(videoId: VideoId): DownloadStatus = DownloadStatus.of(downloadLibrary().get(videoId))
 
     /**
-     * Bir videonun indirme planı — **kapıdan**: `DownloadRuntime.plan` →
+     * Bir videonun indirme planı — **kapıdan**: `DownloadRuntime.planWith` →
      * `GatedContentSource.streams`. Kanal allowlist'te değilse `ContentDenied` fırlar ve
      * indirme hiç başlamaz. Ağ + extraction; **IO**'da çağrılmalı (ölçüldü: 1.6–1.9 s).
+     *
+     * @param optionId popup'ta seçilen satırın kimliği (`video-137`, `audio-140`); kimlik
+     *   burada **yeniden** çözülüyor, yani liste bir izin belgesi değil (ticket 33).
      */
-    fun downloadPlan(videoId: VideoId): DownloadSpec = DownloadRuntime.plan(videoId)
+    fun downloadPlan(videoId: VideoId, optionId: String? = null): DownloadSpec =
+        DownloadRuntime.plan(videoId, optionId)
 
     /**
-     * İndirmeyi başlatır: ön plan servisi (`dataSync`) indirir, muxlar, kaydeder.
+     * İndirme seçenekleri — **kapıdan** (`GatedContentSource.downloadOptions` → `streams`).
+     *
+     * **Ağ isteği var** (extraction), yani `Dispatchers.IO`. Ret durumunda liste boş döner:
+     * popup satır çizmez ve indirme başlamaz.
+     */
+    fun downloadOptions(videoId: VideoId): List<DownloadOption> = content.downloadOptions(videoId)
+
+    /**
+     * İndirmeyi başlatır: ön plan servisi (`dataSync`) indirir, kaydeder.
      *
      * Çözümleme **servis içinde** yeniden ve yine kapıdan yapılır; buradaki plan yalnızca
      * arayüzün ne göstereceğini bilmesi için. Böylece arayüz ile hat arasında "kimin
      * çözdüğü" çelişkisi olamaz.
      *
-     * Bütçe **harcamaz**: indirme bir oynatma değil (ticket 27). İndirilen video
-     * **oynatılınca** harcar — muhasebe oynatma yolunda, tek yerde (`:playback`).
+     * @param optionId seçilen satırın **kimliği**; servis onu kapıdan yeniden çözer.
      */
-    fun startDownload(videoId: VideoId) {
-        runCatching { DownloadService.start(context, videoId) }
+    fun startDownload(videoId: VideoId, optionId: String? = null) {
+        runCatching { DownloadService.start(context, videoId, optionId) }
             .onFailure { error ->
                 // Arka plandan başlatma yasağı (API 31+) buraya düşer: kullanıcı dokunuşuyla
                 // çağrıldığı için normalde olmaz, ama sessizce yutulmaz.
@@ -751,6 +763,22 @@ class AppContainer(private val context: Context) {
     }
 
     fun search(text: String): dev.eytb.index.room.SearchPage = videoSearch.search(text)
+
+    /**
+     * Sınırı **verilebilen** arama — yalnız debug köprüsü kullanıyor.
+     *
+     * Neden var: kesmenin (`LIMIT+1`) ve "ilk N sonuç gösteriliyor" satırının cihazda
+     * kanıtı, sınırı küçültüp sonucun gerçekten kesildiğini görmeyi gerektiriyor; ürün
+     * yolunun sınırı ([dev.eytb.index.room.VideoSearch.DEFAULT_LIMIT]) sabit. Yetki
+     * açmıyor: aynı SQL, aynı allowlist süzgeci, yalnız `LIMIT` farklı.
+     */
+    fun searchWithLimit(text: String, limit: Int): dev.eytb.index.room.SearchPage =
+        dev.eytb.index.room.VideoSearch(
+            store = dev.eytb.index.room.RoomSearchStore(indexDb.indexDao()),
+            allowList = { store.allowlistIds() },
+            status = { index.status() },
+            limit = limit,
+        ).search(text)
 
     /**
      * **Tam indeks taraması** (ticket 29) — açılışta ve kanal değişiminde çalışan sürücü.

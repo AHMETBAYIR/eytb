@@ -93,22 +93,32 @@ object DownloadPreflight {
         freeBytes: Long,
         usedBytes: Long,
         maxBytes: Long,
+        /**
+         * `true` = **yalnız ses** iniyor (ticket 33, ADR-0010 tek izli demet): [video]
+         * **sayılmaz** ve hiç ölçülmemiş olması (`Unknown`) ret sebebi değildir.
+         *
+         * Bayrak, `null` geçirmek yerine bilinçli: `null` "ölçülemedi" demek olurdu ve bu
+         * sınıfın fail-closed kuralı onu **reddeder** — iki durumu tek değerde birleştirmek
+         * "yer yok" ile "yalnız ses"i karıştırırdı.
+         */
+        audioOnly: Boolean = false,
     ): Verdict {
-        // Ölçüm düştüyse: sınıfı söyle (kalıcı ret ile ağ kopması aynı cümleyi hak etmiyor).
-        (video as? TrackProbe.Failed)?.let { return Verdict.Refused("${it.failure}: ${it.detail}") }
-        (audio as? TrackProbe.Failed)?.let { return Verdict.Refused("${it.failure}: ${it.detail}") }
+        val probes = if (audioOnly) listOf(audio) else listOf(video, audio)
 
-        val videoBytes = video.bytesOrNull
-        val audioBytes = audio.bytesOrNull
-        if (videoBytes == null || audioBytes == null) {
+        // Ölçüm düştüyse: sınıfı söyle (kalıcı ret ile ağ kopması aynı cümleyi hak etmiyor).
+        probes.filterIsInstance<TrackProbe.Failed>().firstOrNull()?.let {
+            return Verdict.Refused("${it.failure}: ${it.detail}")
+        }
+
+        val sizes = probes.map { it.bytesOrNull }
+        if (sizes.any { it == null }) {
             return Verdict.Refused("indirme boyutu öğrenilemedi (sunucu boyut bildirmedi) — tekrar dene")
         }
 
         // ADR-0010: gereken yer = izlerin **toplamı** (mux ikinci kopyası yok).
-        val required = DownloadBudget.required(videoBytes, audioBytes)
+        val required = DownloadBudget.total(sizes.filterNotNull())
             ?: return Verdict.Refused(
-                "indirme boyutu geçersiz (video ${formatBytes(videoBytes)}, " +
-                    "ses ${formatBytes(audioBytes)}) — tekrar dene",
+                "indirme boyutu geçersiz (${sizes.filterNotNull().joinToString { formatBytes(it) }}) — tekrar dene",
             )
 
         // Üst sınır: **sessizce bir şey silinmez** (ADR-0006). Yalnız söylenir.

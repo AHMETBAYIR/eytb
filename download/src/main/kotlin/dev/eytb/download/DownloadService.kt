@@ -99,10 +99,13 @@ class DownloadService : Service() {
                     stopSelf(startId)
                     return START_NOT_STICKY
                 }
+                // Popup'ta seçilen satır (ticket 33). Bir **kimlik**tir, adres değil:
+                // `planWith` onu kapıdan yeniden çözer.
+                val optionId = intent.getStringExtra(EXTRA_OPTION_ID)?.takeIf { it.isNotBlank() }
                 // Ön plana geçiş ilk bayttan **önce**: kullanıcı arkaya atsa da sürsün.
                 startForegroundCompat(notifications.progress(videoId, DownloadState.QUEUED, null))
                 cancelRequested.set(false)
-                enqueue(VideoId(videoId))
+                enqueue(VideoId(videoId), optionId)
                 return START_NOT_STICKY
             }
 
@@ -145,7 +148,10 @@ class DownloadService : Service() {
      * `channel_id` (iptal için şart), durum ve dönüşüm kanıtı. Buradaki kontrol,
      * yt-dlp'nin arşiv kontrolüyle aynı yerde duruyor: **çözümlemeden (ağdan) önce**.
      */
-    private fun enqueue(video: VideoId) {
+    private fun enqueue(
+        video: VideoId,
+        optionId: String? = null,
+    ) {
         // **Bağımlılık burada yakalanıyor** (ticket 27): indirme sürerken profil değişirse
         // `DownloadRuntime` yeni profilin kütüphanesini/kapısını gösterir. Yakalanan `Deps`
         // işin kimliğini sabitliyor: kayıt, indirmeyi **isteyen** profilin defterine yazılır.
@@ -169,21 +175,32 @@ class DownloadService : Service() {
             postTerminal(existing)
             return
         }
-        job = worker.submit { runOne(deps, video) }
+        job = worker.submit { runOne(deps, video, optionId) }
     }
 
     private fun runOne(
         deps: DownloadRuntime.Deps,
         video: VideoId,
+        optionId: String? = null,
     ) {
         // 1) Çözümleme **kapıdan**: allowlist dışı video burada ret alır, tek bayt inmez.
         val spec = try {
-            DownloadRuntime.planWith(deps, video)
+            DownloadRuntime.planWith(deps, video, optionId)
         } catch (e: Exception) {
             Log.w(TAG, "çözümleme reddedildi: ${e.javaClass.simpleName}: ${e.message}")
             failFast(video, "${e.javaClass.simpleName}: ${e.message}", deps)
             return
         }
+
+        // **Seçenek kimliği kapıdan yeniden çözüldü** (ticket 33): kanıt satırı. Kimlik
+        // popup'tan geldi, `GatedContentSource.streams(video, optionId)` kararı yeniden verdi
+        // ve demet buradan kuruldu — liste hiçbir zaman bir izin belgesi olmadı.
+        Log.i(
+            TAG,
+            "seçenek ${optionId ?: "(yok)"} kapıdan çözüldü: izler=${spec.kinds} " +
+                "kalite=${spec.quality} video=${spec.video.height}p/itag=${spec.video.itag} " +
+                "ses=itag=${spec.audio.itag} iz sayısı=${spec.kinds.size}",
+        )
 
         val library = deps.library
 
@@ -197,7 +214,7 @@ class DownloadService : Service() {
                 // URL ömrü bittiğinde (403/410) yeniden çöz: extractor → kapı. Kapı reddederse
                 // `ContentDenied` fırlar ve indirme başarısız olur — taze URL üretilmez.
                 runCatching {
-                    val fresh = DownloadRuntime.planWith(deps, video)
+                    val fresh = DownloadRuntime.planWith(deps, video, optionId)
                     if (kind == TrackKind.VIDEO) fresh.video.url else fresh.audio.url
                 }.onFailure { Log.w(TAG, "URL tazeleme reddedildi: ${it.message}") }.getOrNull()
             },
@@ -326,6 +343,9 @@ class DownloadService : Service() {
         const val ACTION_CANCEL = "dev.eytb.download.action.CANCEL"
         const val EXTRA_VIDEO_ID = "dev.eytb.download.extra.VIDEO_ID"
 
+        /** Popup'ta seçilen indirme seçeneğinin **kimliği** (`video-137`, `audio-140`). */
+        const val EXTRA_OPTION_ID = "dev.eytb.download.extra.OPTION_ID"
+
         /**
          * İndirmeyi başlatır. Statik yardımcı: `:app` servis tipini bilmek zorunda değil.
          *
@@ -333,10 +353,11 @@ class DownloadService : Service() {
          * durumdaysa (ör. arka plandan başlatma yaşağı) `ForegroundServiceStartNotAllowedException`
          * alır — yakalanmalı; eytb bunu yalnızca kullanıcı dokunuşundan başlatır.
          */
-        fun start(context: Context, video: VideoId) {
+        fun start(context: Context, video: VideoId, optionId: String? = null) {
             val intent = Intent(context, DownloadService::class.java)
                 .setAction(ACTION_START)
                 .putExtra(EXTRA_VIDEO_ID, video.value)
+            if (optionId != null) intent.putExtra(EXTRA_OPTION_ID, optionId)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 context.startForegroundService(intent)
             } else {

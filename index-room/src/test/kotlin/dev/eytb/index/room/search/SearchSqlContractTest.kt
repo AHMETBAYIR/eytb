@@ -114,6 +114,24 @@ class SearchSqlContractTest {
         assertTrue(offenders.isEmpty(), "arama yolunda ağ izi: $offenders")
     }
 
+    // ------------------------------------------------- 3. modül sınırı (yokluk kanıtı)
+
+    @Test
+    fun `arama modulu ag modullerine bagli degil`() {
+        // Ağ yasağı en sert yerde: **bağımlılık listesinde**. `:index-room` yalnız
+        // `:data-index` + Room'a bağlı; `:net`/`:data-extractor`/`okhttp` girerse arama
+        // sessizce çevrimdışı olmaktan çıkar (ADR-0003). Aşağıdaki "derlenmiş sınıflarda
+        // ağ tipi adı geçmez" testi o günün *sonucunu*, bu test *niyeti* kilitliyor.
+        val module = listOfNotNull(System.getProperty("user.dir"), System.getProperty("basedir"))
+            .map { File(it, "build.gradle.kts") }
+            .firstOrNull { it.isFile }
+        assumeTrue(module != null, "modül build dosyası yok")
+
+        val forbidden = listOf(":net", ":data-extractor", "okhttp", "jsoup", "HttpURLConnection")
+        val offenders = forbidden.filter { module!!.readText().contains(it) }
+        assertTrue(offenders.isEmpty(), "index-room'a ağ bağımlılığı girmiş: $offenders")
+    }
+
     // --- yardımcılar --------------------------------------------------------
 
     /** KSP'nin ürettiği DAO gövdesi; iki olası varyant dizini denenir. */
@@ -162,6 +180,9 @@ class SearchSqlContractTest {
             SearchPage::class.java.simpleName,
             IndexDigest::class.java.simpleName,
             "SearchState",
+            "SearchKey",
+            "SearchView",
+            "SearchScreenState",
         ).map { "dev/eytb/index/room/$it" }
 
         val url = SearchStore::class.java.getResource("/dev/eytb/index/room/SearchStore.class")

@@ -14,6 +14,9 @@ import dev.eytb.auth.PinChangeResult
 import dev.eytb.auth.PinHasher
 import dev.eytb.gate.ChannelSummary
 import dev.eytb.index.feed.isFresh
+import dev.eytb.index.room.SearchState
+import dev.eytb.index.room.VideoSearch
+import dev.eytb.index.room.searchNote
 import dev.eytb.policy.ChannelId
 import dev.eytb.policy.Minutes
 import dev.eytb.policy.PolicyDecision
@@ -468,17 +471,50 @@ class DebugBridge : BroadcastReceiver() {
                     }.start()
                 }
                 "playlists" -> respondDump(context, container, note = "playlists")
-                // **Geçmiş** (ticket 20). İki biçim:
-                //   --es op history-clear                  → aktif profilin geçmişini siler
-                //   --es op history-delete --es video <id> → tek satırı siler
-                //
-                // Neden köprüde: "Geçmişi temizle bütçeyi sıfırlamaz" iddiasının sayısal
-                // kanıtı temizlemeden **önce** ve **sonra** aynı dump'ı okumayı gerektiriyor —
-                // ve ebeveyn ekranı PIN istiyor, PIN'i köprü bilmiyor.
-                //
-                // Yön bilinçli: bu op'lar yalnız **daraltır** (kayıt siler). İzin verme
-                // yetkisi yok: silinen bir geçmiş satırı hiçbir videoyu oynatılabilir yapmaz,
-                // çünkü oynatma kararı `PolicyEngine`'de (ADR-0001).
+                // **Arama** — salt okunur kanıt op'u (paylaşım: arama durum makinesi).
+                //   --es q <metin> [--ei limit <n>]
+                // Sorguyu yerel indekste koşar ve durumu döker: `state`, gösterilen satır,
+                // `truncated` ve alan altındaki cümle (`searchNote`). `--ei limit` küçük
+                // verilirse kesme **cihazda** görünür olur (LIMIT+1 kanıtı).
+                // Yetki açmıyor: aynı SQL + aynı allowlist süzgeci, hiçbir videoyu
+                // oynatılabilir yapmıyor (ADR-0001) — köprünün "yalnız daraltır" kuralı bozulmuyor.
+                "search" -> {
+                    val q = intent.getStringExtra("q").orEmpty()
+                    val limit = intent.getIntExtra("limit", 0)
+                    // Room ana thread'de açılmaz ("Cannot access database on the main
+                    // thread"): broadcast main thread'de geliyor, sorgu kendi thread'inde.
+                    val pending = goAsync()
+                    Thread {
+                        try {
+                            val page = if (limit > 0) container.searchWithLimit(q, limit) else container.search(q)
+                            val state = page.state
+                            val shown = (state as? SearchState.Results)?.videos.orEmpty()
+                            val truncated = (state as? SearchState.Results)?.truncated == true
+                            val shownLimit = limit.takeIf { it > 0 } ?: VideoSearch.DEFAULT_LIMIT
+                            val json = buildString {
+                                append("{\"search\":{\"q\":\"").append(esc(q)).append("\"")
+                                append(",\"state\":\"").append(esc(state::class.simpleName ?: "?")).append("\"")
+                                append(",\"shown\":").append(shown.size)
+                                append(",\"limit\":").append(shownLimit)
+                                append(",\"truncated\":").append(truncated)
+                                append(",\"partial\":").append(page.index.partial)
+                                append(",\"note\":\"").append(esc(searchNote(page.index, truncated, shownLimit))).append("\"")
+                                append(",\"titles\":[")
+                                append(shown.take(5).joinToString(",") { "\"${esc(it.title)}\"" })
+                                append("]}}")
+                            }
+                            respond(context, container, json)
+                        } catch (t: Throwable) {
+                            respond(
+                                context,
+                                container,
+                                "{\"error\":\"${esc(t.message ?: t.javaClass.simpleName)}\"}",
+                            )
+                        } finally {
+                            pending.finish()
+                        }
+                    }.start()
+                }
                 "history-clear" -> {
                     // Kanıt **aynı yanıtta**: temizlemeden önceki ve sonraki kullanım.
                     val before = container.usageToday().total.value
@@ -776,8 +812,53 @@ class DebugBridge : BroadcastReceiver() {
                     if (raw.isNullOrBlank()) {
                         respond(context, container, "{\"error\":\"video eksik\"}")
                     } else {
-                        container.startDownload(dev.eytb.policy.VideoId(raw))
-                        respondDump(context, container, note = "download=$raw")
+                        // `--es option audio-140` → yalnız-ses (ticket 33). Verilmezse kaynak
+                        // kendi seçimini yapar. Kimlik servis içinde **kapıdan** yeniden çözülür.
+                        val option = intent.getStringExtra("option")?.takeIf { it.isNotBlank() }
+                        container.startDownload(dev.eytb.policy.VideoId(raw), option)
+                        respondDump(context, container, note = "download=$raw option=${option ?: "-"}")
+                    }
+                }
+                // **İndirme seçenekleri** (ticket 33) — kapıdan gelen liste, **kimlikler**.
+                // `--es op download-options --es video <id>`; adres **yoktur** (test edilmiş
+                // sözleşme: `DownloadOption`'da URL alanı bulunmaz).
+                //
+                // **Ayrı thread** (`respondDump` ile aynı gerekçe): liste extraction demek,
+                // yani ağ. Doğrudan `onReceive` içinde çağrılsaydı `NetworkOnMainThreadException`
+                // fırlardı — ve `runCatching` onu yutsaydı boş liste "seçenek yok" gibi okunurdu.
+                "download-options" -> {
+                    val raw = intent.getStringExtra("video")
+                    if (raw.isNullOrBlank()) {
+                        respond(context, container, "{\"error\":\"video eksik\"}")
+                    } else {
+                        val pending = goAsync()
+                        Thread {
+                            try {
+                                val options = container.downloadOptions(dev.eytb.policy.VideoId(raw))
+                                val json = options.joinToString(",") { option ->
+                                    "{\"id\":\"${esc(option.id)}\",\"kind\":\"${option.kind.name}\"," +
+                                        "\"codec\":\"${esc(option.codec)}\",\"height\":${option.height ?: 0}," +
+                                        "\"kbps\":${option.bitrateKbps ?: 0}," +
+                                        "\"bytes\":${option.approxBytes ?: 0}}"
+                                }
+                                respond(
+                                    context,
+                                    container,
+                                    "{\"video\":\"${esc(raw)}\",\"count\":${options.size},\"options\":[$json]}",
+                                )
+                            } catch (t: Throwable) {
+                                // Ret **açıkça** görünür: boş liste ile bağlantı hatasını
+                                // karıştırmak, "seçenek yok" iddiasını yalan yapardı.
+                                respond(
+                                    context,
+                                    container,
+                                    "{\"video\":\"${esc(raw)}\",\"error\":" +
+                                        "\"${esc(t.javaClass.simpleName)}: ${esc(t.message.orEmpty())}\"}",
+                                )
+                            } finally {
+                                pending.finish()
+                            }
+                        }.start()
                     }
                 }
                 "download-cancel" -> {
@@ -985,6 +1066,10 @@ class DebugBridge : BroadcastReceiver() {
             val reason = refused?.reason?.name ?: "-"
             val error = record.error ?: "-"
             val files = library.files(record).count { it.isFile }
+            // **Seçilen seçenek ve kaç iz indi** (ticket 33/ADR-0010): yalnız-ses indirmesi
+            // `tracks=1` + `audio` rolüyle görünür — "tek izli demet" iddiasının cihaz kanıtı.
+            val option = record.optionId ?: "-"
+            val roles = record.tracks.joinToString("+") { it.role.name }
             "{\"video\":\"${esc(record.videoId.value)}\"," +
                 "\"title\":\"${esc(record.title)}\"," +
                 "\"channel\":\"${esc(record.channelId.value)}\"," +
@@ -992,6 +1077,9 @@ class DebugBridge : BroadcastReceiver() {
                 "\"status\":\"${dev.eytb.DownloadStatus.of(record).name}\"," +
                 "\"bytes\":${record.bytes}," +
                 "\"quality\":\"${esc(record.quality)}\"," +
+                "\"option\":\"${esc(option)}\"," +
+                "\"tracks\":${record.tracks.size}," +
+                "\"roles\":\"${esc(roles)}\"," +
                 "\"listed\":${!hidden}," +
                 "\"playable\":$playable," +
                 "\"reason\":\"${esc(reason)}\"," +

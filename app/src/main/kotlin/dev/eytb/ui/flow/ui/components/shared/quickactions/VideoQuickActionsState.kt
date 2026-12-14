@@ -29,6 +29,7 @@ import androidx.compose.runtime.setValue
 import dev.eytb.AppContainer
 import dev.eytb.DownloadStatus
 import dev.eytb.download.DownloadSpec
+import dev.eytb.gate.DownloadOption
 import dev.eytb.gate.VideoSummary
 import dev.eytb.policy.VideoId
 import kotlinx.coroutines.Dispatchers
@@ -95,16 +96,33 @@ class VideoQuickActionsState(
         withContext(Dispatchers.IO) { container.downloadStatus(videoId) }
 
     /**
-     * İndirme planı — **kapıdan**: `DownloadRuntime.plan` → `GatedContentSource.streams`.
+     * İndirme planı — **kapıdan**: `DownloadRuntime.planWith` → `GatedContentSource.streams`.
      * Kanal allowlist'ten çıkarıldıysa `ContentDenied` fırlar ve popup "indirilemez"
      * gösterir; tek bayt inmez. Ağ + extraction (ölçüldü: 1.6–1.9 s), bu yüzden IO'da.
+     *
+     * @param optionId popup'ta seçilen satırın kimliği (`video-137`, `audio-140`); `null` =
+     *   kaynak seçimini sor. Kimlik servis içinde **yeniden** çözülür.
      */
-    suspend fun planOf(videoId: VideoId): DownloadSpec =
-        withContext(Dispatchers.IO) { container.downloadPlan(videoId) }
+    suspend fun planOf(videoId: VideoId, optionId: String? = null): DownloadSpec =
+        withContext(Dispatchers.IO) { container.downloadPlan(videoId, optionId) }
 
-    /** Foreground servisi başlatır; indirme hattının tamamı `:download`ta kalır. */
-    fun startDownload(videoId: VideoId) {
-        container.startDownload(videoId)
+    /**
+     * İndirme popup'ının seçenek listesi — **kapıdan** (ticket 33).
+     *
+     * Boş liste: canlı yayın (indirilecek akış yok) ya da kapı reddi. İkisi de "indirilecek
+     * bir şey yok" demek; ayrımı popup gerekirse plan çözerek yapar.
+     */
+    suspend fun optionsOf(videoId: VideoId): List<DownloadOption> =
+        withContext(Dispatchers.IO) { container.downloadOptions(videoId) }
+
+    /**
+     * Foreground servisi başlatır; indirme hattının tamamı `:download`ta kalır.
+     *
+     * @param optionId seçilen satırın **kimliği** — adres değil: servis onu kapıdan
+     *   yeniden çözer (`DownloadService.EXTRA_OPTION_ID`).
+     */
+    fun startDownload(videoId: VideoId, optionId: String? = null) {
+        container.startDownload(videoId, optionId)
     }
 
     // ---------------------------------------------------------------- geri bildirim

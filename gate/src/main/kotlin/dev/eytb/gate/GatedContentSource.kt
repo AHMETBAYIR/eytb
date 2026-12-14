@@ -114,6 +114,25 @@ class GatedContentSource private constructor(
     override fun videoOptions(video: VideoId): List<VideoOption> = streams(video).videoOptions
 
     /**
+     * İndirme seçenekleri — **[streams] ile aynı kapıdan**, aynı kararla.
+     *
+     * Neden kaynağın kendi listesini çağırmıyoruz: liste kanal kimliği taşımadığı için tek
+     * başına yetkilendirilemezdi, ve ikinci bir karar noktası doğardı (ADR-0001). Bu yüzden
+     * liste, izin verilmiş bir videonun **çözümünden** türüyor: aynı `streams()` çağrısı.
+     *
+     * Ret durumunda **boş liste** döner (fırlatmaz): popup seçenek çizmez, indirme zaten
+     * başlamaz ([streams] aynı videoyu yine reddeder) ve denetim kaydı [streams] içinde
+     * yazılmıştır. Fırlatmak, "seçenek yok" ile "izin yok"u UI'da aynı yere düşürürdü —
+     * ama ikisinin de sonucu aynı: indirilecek bir şey yok.
+     */
+    override fun downloadOptions(video: VideoId): List<DownloadOption> =
+        try {
+            streams(video).downloadOptions
+        } catch (denied: ContentDenied) {
+            emptyList()
+        }
+
+    /**
      * Denetim kaydı — **yan etki, karar değil** ([DenialRecorder] sözleşmesi).
      *
      * `runCatching` bilinçli: yazıcı patlarsa (disk dolu, kapanmış veritabanı) ret yine

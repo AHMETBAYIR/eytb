@@ -97,17 +97,27 @@ internal fun SearchRow.toSummary(): VideoSummary = VideoSummary(
  * **Katlama burada, tek yerde:** indekslenen metin [TurkishFold.fold] çıktısıdır ve
  * sorgu da aynı fonksiyondan geçer. İki taraf ayrışırsa arama sessizce boş döner.
  *
+ * **İki sütun katlanıyor:** başlık (`title_folded`) ve kanal adı (`channel_name_folded`).
+ * İkincisi çocuğun kanal adıyla arama yapabilmesi için; ad [channelName] olarak dışarıdan
+ * geliyor çünkü [VideoSummary] adı taşımıyor (ad `channel` tablosunun alanı, videonun değil).
+ *
  * `uploaded_at` **epoch saniye** olarak yazılır; kaynak tarih vermediyse `NULL` kalır
  * (uydurma tarih yok — canlı yayın, ayrıştırılamayan metin). `uploaded_text` /
  * `uploaded_precise` bilinçli olarak yazılmıyor (bkz. [VideoEntity]).
  * `owner_verified` yalnızca oynatıcı yanıtından gelen yazmada `true`.
  */
-internal fun VideoSummary.toEntity(channel: ChannelId, verified: Boolean, now: Long): VideoEntity = VideoEntity(
+internal fun VideoSummary.toEntity(
+    channel: ChannelId,
+    channelName: String,
+    verified: Boolean,
+    now: Long,
+): VideoEntity = VideoEntity(
     videoId = videoId.value,
     // Sayfayı çektiğimiz kanal esas (rapor §3.2): liste öğesinin kendi iddiası değil.
     channelId = channel.value,
     title = title,
     titleFolded = TurkishFold.fold(title),
+    channelNameFolded = TurkishFold.fold(channelName),
     durationSeconds = durationSeconds.takeIf { it >= 0 },
     thumbnailUrl = thumbnailUrl,
     uploadedAt = uploadedAt?.epochSecond,

@@ -225,6 +225,15 @@ data class VideoStreams(
     /** [videoOptions] içinden **seçilmiş** olanın kimliği; `null` = bilinmiyor. */
     val selectedVideoOption: String? = null,
     /**
+     * İndirme popup'ının **sunulan seçenekleri** (ticket 33): çözünürlük × kodek + yalnız ses.
+     *
+     * [videoOptions] ile aynı sözleşme: **kimlik** taşır, adres taşımaz ([DownloadOption]).
+     * Seçilen kimlik indirme başlarken [ContentSource.streams]'e geri verilir ve kapı
+     * yeniden karar verir — liste bir izin belgesi değildir. Boş liste "indirilebilir seçenek
+     * yok" demektir (canlı yayın); oynatma menüsünü etkilemez.
+     */
+    val downloadOptions: List<DownloadOption> = emptyList(),
+    /**
      * **Canlı yayın mı** (ticket 37)? `false` = kayıt (VOD), DVR ya da bitmiş yayın.
      *
      * Ayrım ürün davranışını belirliyor ve GLOSSARY'deki tanıma birebir uyar:
@@ -385,10 +394,11 @@ interface ContentSource {
     /**
      * Bir videonun oynatılabilir akışları.
      *
-     * @param option [videoOptions]'tan bir kimlik (`video-137`). `null` = kaynağın kendi
-     *   seçimi (kodek tercihi + çözünürlük sınırı). Tanınmayan bir kimlik **hata değildir**:
-     *   kaynak kendi seçimine döner — kimlik bir izin değil, bir tercihtir. Bu yüzden
-     *   uydurma bir kimlik göndermek kapıyı açmaz, yalnız yok sayılır.
+     * @param option bir **kimlik**: [videoOptions]'tan `video-137` ya da [downloadOptions]'tan
+     *   `audio-140` (yalnız ses, ticket 33). `null` = kaynağın kendi seçimi (kodek tercihi +
+     *   çözünürlük sınırı). Tanınmayan bir kimlik **hata değildir**: kaynak kendi seçimine
+     *   döner — kimlik bir izin değil, bir tercihtir. Bu yüzden uydurma bir kimlik göndermek
+     *   kapıyı açmaz, yalnız yok sayılır.
      */
     fun streams(video: VideoId, option: String? = null): VideoStreams
 
@@ -403,6 +413,19 @@ interface ContentSource {
      * düşer, yani bu metodu uygulamamak sessiz bir yanlış değil, dar bir varsayılandır.
      */
     fun videoOptions(video: VideoId): List<VideoOption> = emptyList()
+
+    /**
+     * İndirme popup'ının seçenek listesi (ticket 33) — **kapıdan** ([GatedContentSource]).
+     *
+     * Ayrı metot olmasının sebebi [videoOptions] ile aynı: popup açılmadan önce liste
+     * gerekir ve o çağrı bir indirme planı kurmak zorunda değil. **Yetki vermez**: listede
+     * görünmek indirme izni değildir; seçim [streams]'e kimlik olarak döner ve kapı o
+     * çağrıda yeniden karar verir (ADR-0001).
+     *
+     * Varsayılan boş liste: kaynak seçenek bildirmeyen (test sahteleri, yerel indeks)
+     * uygulamalar popup'ta "seçenek yok" gösterir — dar varsayılan, sessiz yanlış değil.
+     */
+    fun downloadOptions(video: VideoId): List<DownloadOption> = emptyList()
 
     /** Bir videoyla ilgili videolar. */
     fun related(video: VideoId): List<VideoSummary>

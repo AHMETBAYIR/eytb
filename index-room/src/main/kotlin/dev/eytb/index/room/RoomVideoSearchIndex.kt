@@ -85,7 +85,7 @@ class RoomVideoSearchIndex(
                 // Yanlış atıf, aramanın "hepsi allowlist'teki kanallardan" sözünü bozar;
                 // öğe kendi kanalı yürününce zaten indekslenecek.
                 .filter { it.channelId == channel }
-                .map { it.toEntity(channel, verified, now) }
+                .map { it.toEntity(channel, channelName = row.name, verified = verified, now = now) }
 
             if (entities.isEmpty()) return@runInTransaction
 
@@ -273,7 +273,7 @@ class RoomVideoSearchIndex(
                 .filter { it.channelId == channel } // bkz. upsert: yanlış atıf yazılmaz
                 .filter { it.videoId.value.isNotBlank() }
                 .distinctBy { it.videoId.value }
-                .map { it.toEntity(channel, verified = false, now = now) }
+                .map { it.toEntity(channel, channelName = row.name, verified = false, now = now) }
                 .toList()
 
             if (entities.isNotEmpty()) {

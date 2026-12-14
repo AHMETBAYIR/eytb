@@ -1,8 +1,10 @@
 package dev.eytb.data
 
 import dev.eytb.data.TrackSelector.Candidate
+import dev.eytb.gate.DownloadOption
 import dev.eytb.gate.VideoOption
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -258,5 +260,69 @@ class TrackSelectorTest {
         assertEquals(1080, TrackSelector.heightOf("1080p60 HDR"))
         assertEquals(0, TrackSelector.heightOf(null))
         assertEquals(0, TrackSelector.heightOf("unknown"))
+    }
+
+    // ---------------------------------------------- indirme seçenekleri (ticket 33)
+
+    /** Ses adayları: YouTube'un AAC merdiveni (48k, 128k) + bir Opus. */
+    private val audio = listOf(
+        Candidate(itag = 139, codec = "mp4a.40.5", height = 0, bitrate = 48_000),
+        Candidate(itag = 140, codec = "mp4a.40.2", height = 0, bitrate = 128_000),
+        Candidate(itag = 251, codec = "opus", height = 0, bitrate = 160_000),
+    )
+
+    @Test
+    fun `cozunurluk once kodek sonra siralanir`() {
+        // Ürün kuralı: indirmede ilk soru "ne kadar büyük", ikinci soru "hangi kodek".
+        // 1080p'nin iki satırı (AV1 + H.264) 720p'nin üstünde, kendi aralarında AV1 önde.
+        val list = TrackSelector.downloadOptions(
+            videoCandidates = video,
+            audioCandidates = audio,
+            durationSeconds = 60,
+            supportedCodecs = setOf(TrackSelector.AV1, TrackSelector.VP9, TrackSelector.H264),
+        )
+
+        val videos = list.filter { it.kind == DownloadOption.Kind.VIDEO_AUDIO }
+        assertEquals(listOf(1080, 1080, 720, 480, 360, 240), videos.map { it.height })
+        assertEquals(
+            listOf("vp9", "avc1"),
+            videos.take(2).map { it.codec },
+            "aynı çözünürlükte kodek tercihi: AV1 → VP9 → H.264",
+        )
+        // Ses satırları sonda ve bit hızı azalan; video satırı demeti **toplam** gösterir.
+        val audios = list.filter { it.kind == DownloadOption.Kind.AUDIO }
+        assertEquals(listOf(128, 48), audios.map { it.bitrateKbps })
+        val ilk = videos.first()
+        assertTrue(ilk.approxBytes!! > audios.first().approxBytes!!, "video satırı sesi de sayar")
+    }
+
+    @Test
+    fun `desteklenmeyen kodek listelenmez`() {
+        // Cihaz `av01` bildirmiyorsa AV1 satırı **hiç** görünmez: seçilebilir ama
+        // açılmaz bir indirme sunmak yasak.
+        val withAv1 = video + Candidate(itag = 399, codec = "av01.0.08M.08", height = 1080, bitrate = 2_400_000)
+
+        val list = TrackSelector.downloadOptions(
+            videoCandidates = withAv1,
+            audioCandidates = audio,
+            durationSeconds = 60,
+            supportedCodecs = setOf(TrackSelector.VP9, TrackSelector.H264),
+        )
+
+        val videos = list.filter { it.kind == DownloadOption.Kind.VIDEO_AUDIO }
+        assertFalse(videos.any { it.codec == TrackSelector.AV1 }, "desteklenmeyen kodek listelenmemeli")
+        assertEquals(1080, videos.first().height, "1080p yine var — yalnız AV1 değil")
+    }
+
+    @Test
+    fun `yalniz ses secenegi tek izli indirme bildirir`() {
+        val list = TrackSelector.downloadOptions(video, audio, durationSeconds = 60)
+
+        val ses = list.filter { it.kind == DownloadOption.Kind.AUDIO }
+        assertTrue(ses.isNotEmpty())
+        assertEquals(1, ses.first().trackCount, "ses-only tek iz (ADR-0010)")
+        assertNull(ses.first().height, "ses satırında yükseklik uydurulmaz")
+        assertEquals("audio-140", ses.first().id)
+        assertEquals(2, list.first().trackCount)
     }
 }

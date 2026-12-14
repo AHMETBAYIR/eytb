@@ -129,11 +129,19 @@ class DownloadPipeline(
         // duruyor; hangisinin çalışacağını `spec` söylüyor (plan varsa parça yolu).
         val segmentDownloader = SegmentDownloader(http = http, freeBytes = freeBytes, log = log)
 
-        val videoPlan = spec.segmentsFor(TrackKind.VIDEO)
+        val videoPlan = if (TrackKind.VIDEO in spec.kinds) spec.segmentsFor(TrackKind.VIDEO) else null
         val audioPlan = spec.segmentsFor(TrackKind.AUDIO)
         // `requestFor` yalnız bayt aralıklı parçalarda çağrılır: DVR'da çağrılsaydı
         // "init aralığı yok" diye patlardı — kapı (ADR-0001) değil, tip sözleşmesi.
-        val videoRequest = if (videoPlan == null) spec.requestFor(TrackKind.VIDEO) else null
+        // **İnmeyecek iz sorulmaz** (ticket 33): yalnız-ses demetinde video ne aralık ne
+        // plan üretiyor; `requestFor(VIDEO)` çağrılsaydı indirilmeyecek bir parçayı
+        // doğrulayıp sahte bir ret üretirdi.
+        val videoRequest =
+            if (videoPlan == null && TrackKind.VIDEO in spec.kinds) {
+                spec.requestFor(TrackKind.VIDEO)
+            } else {
+                null
+            }
         val audioRequest = if (audioPlan == null) spec.requestFor(TrackKind.AUDIO) else null
 
         // ---- 0) ön kontrol: ilk bayttan **önce** --------------------------------------
@@ -146,7 +154,18 @@ class DownloadPipeline(
             ?: estimateProbe(audioPlan)
         val freeNow = freeBytes()
         val usedNow = library.usedBytes()
-        when (val verdict = DownloadPreflight.decide(videoProbe, audioProbe, freeNow, usedNow, maxBytes)) {
+        when (
+            val verdict = DownloadPreflight.decide(
+                videoProbe,
+                audioProbe,
+                freeNow,
+                usedNow,
+                maxBytes,
+                // Yalnız-ses demetinde video probu **yok** (ölçülmedi → `Unknown`); onu
+                // saymak "boyut öğrenilemedi" diye reddederdi (ticket 33).
+                audioOnly = spec.audioOnly,
+            )
+        ) {
             is DownloadPreflight.Verdict.Refused -> {
                 val failed = record.withState(DownloadState.FAILED, now()).copy(error = verdict.error)
                 library.put(failed)
@@ -183,7 +202,7 @@ class DownloadPipeline(
             ),
         )
 
-        for (kind in listOf(TrackKind.VIDEO, TrackKind.AUDIO)) {
+        for (kind in spec.kinds) {
             val part = if (kind == TrackKind.VIDEO) videoPart else audioPart
             val request = if (kind == TrackKind.VIDEO) videoRequest else audioRequest
             val plan = if (kind == TrackKind.VIDEO) videoPlan else audioPlan
@@ -283,8 +302,8 @@ class DownloadPipeline(
         // Mux **yok** (ADR-0010). İki `.part` sırayla son adına taşınıyor; taşıma atomik ve
         // ikinci bir kopya üretmiyor, yani yer tepe tüketimi = indirilen baytlar.
         val parts = mapOf(TrackKind.VIDEO to videoPart, TrackKind.AUDIO to audioPart)
-        val tracks = ArrayList<DownloadTrack>(2)
-        for (kind in listOf(TrackKind.VIDEO, TrackKind.AUDIO)) {
+        val tracks = ArrayList<DownloadTrack>(spec.kinds.size)
+        for (kind in spec.kinds) {
             val part = parts.getValue(kind)
             val container = spec.containerFor(kind)
             val target = library.staging.trackFile(spec.videoId.value, kind, container)

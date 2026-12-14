@@ -400,4 +400,29 @@ class DownloadPipelineTest {
         assertEquals(2, library.files(record).size)
         assertTrue(library.files(record).all { it.isFile })
     }
+
+    @Test
+    fun `ses only demet tek dosya tek iz uretir`() {
+        // ADR-0010 + ticket 33: yalnız-ses indirmesi **tek izli** demet. Video hiç
+        // sorgulanmaz (tek boyut probu) ve diskte ikinci dosya doğmaz.
+        val library = library()
+        val server = Server()
+
+        val record = pipeline(server, library).run(
+            spec = spec().copy(kinds = listOf(TrackKind.AUDIO), optionId = "audio-140"),
+        )
+
+        assertEquals(DownloadState.READY, record.state, "gerekçe: ${record.error}")
+        assertEquals(1, record.tracks.size, "tek iz → tek dosya")
+        assertEquals(listOf(TrackKind.AUDIO), record.tracks.map { it.role })
+        assertEquals(listOf("jNQXAC9IVRw.audio.mp4"), record.tracks.map { it.path })
+        assertFalse(record.needsMerge, "tek iz: `MergingMediaSource` gerekmez")
+        assertEquals("audio-140", record.optionId)
+
+        assertTrue(audioFile().isFile, "ses dosyası yazılmalı")
+        assertFalse(videoFile().exists(), "video indirilmemeli: dosyası bile doğmamalı")
+        assertEquals(1, server.probes, "yalnız ses için tek boyut sorgusu")
+        val dataUrls = server.calls.filter { it.second.length > 1L }.map { it.first }.toSet()
+        assertEquals(setOf("https://media.example/audio"), dataUrls, "veri yalnız ses akışından inmeli")
+    }
 }

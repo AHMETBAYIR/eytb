@@ -134,7 +134,7 @@ class MappingTest {
     @Test
     fun `is_short uc degerli kalir ve bilinmeyen sure null olur`() {
         val unknown = summary(durationSeconds = -1, isShort = null)
-        val entity = unknown.toEntity(channel, verified = false, now = 10)
+        val entity = unknown.toEntity(channel, channelName = "Test Kanalı", verified = false, now = 10)
 
         assertAll(
             { assertNull(entity.isShort, "bilinmiyor, 'shorts değil' değil") },
@@ -146,13 +146,13 @@ class MappingTest {
 
     @Test
     fun `shorts true ise true kalir`() {
-        val entity = summary(durationSeconds = 30, isShort = true).toEntity(channel, verified = false, now = 10)
+        val entity = summary(durationSeconds = 30, isShort = true).toEntity(channel, channelName = "Test Kanalı", verified = false, now = 10)
         assertEquals(true, entity.isShort)
     }
 
     @Test
     fun `teyitli yazma bayragi tasir`() {
-        val entity = summary().toEntity(channel, verified = true, now = 10)
+        val entity = summary().toEntity(channel, channelName = "Test Kanalı", verified = true, now = 10)
         assertTrue(entity.ownerVerified)
     }
 
@@ -182,7 +182,7 @@ class MappingTest {
     fun `yayin tarihi epoch saniye olarak yazilir ve geri okunur`() {
         val an = Instant.parse("2026-12-11T09:30:41Z")
 
-        val entity = summary(uploadedAt = an).toEntity(channel, verified = false, now = 10)
+        val entity = summary(uploadedAt = an).toEntity(channel, channelName = "Test Kanalı", verified = false, now = 10)
 
         assertAll(
             // Saniye çözünürlüğü korunur: aynı günün videoları sıralanabilsin.
@@ -198,7 +198,7 @@ class MappingTest {
     fun `tarihsiz ozet eski satir gibi null yazar`() {
         // Kanal akışı tarih vermezse satır bugünküyle aynı kalır: eski satırlar geçerli,
         // sıralamada sonda (SQLite `DESC`'te NULL'lar sonda).
-        val entity = summary().toEntity(channel, verified = false, now = 10)
+        val entity = summary().toEntity(channel, channelName = "Test Kanalı", verified = false, now = 10)
 
         assertAll(
             { assertNull(entity.uploadedAt) },

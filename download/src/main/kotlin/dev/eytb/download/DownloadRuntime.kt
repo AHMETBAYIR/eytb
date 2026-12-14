@@ -1,6 +1,7 @@
 package dev.eytb.download
 
 import dev.eytb.gate.ContentSource
+import dev.eytb.gate.DownloadOption
 import dev.eytb.policy.VideoId
 import java.io.File
 
@@ -48,7 +49,8 @@ object DownloadRuntime {
      * `GatedContentSource.streams` üzerinden gider, yani allowlist dışı bir video için
      * `ContentDenied` fırlar ve indirme hiç başlamaz (ticket 09'un son kriteri).
      */
-    fun plan(video: VideoId): DownloadSpec = planWith(deps.require(), video)
+    fun plan(video: VideoId, optionId: String? = null): DownloadSpec =
+        planWith(deps.require(), video, optionId)
 
     /**
      * [plan]'ın bağımlılığı **açıkça** alan hâli.
@@ -62,7 +64,22 @@ object DownloadRuntime {
     fun planWith(
         deps: Deps,
         video: VideoId,
-    ): DownloadSpec = DownloadSpec.from(deps.content.streams(video))
+        /** Popup'ta seçilen satırın **kimliği** (`video-137`, `audio-140`); `null` = seçim yok. */
+        optionId: String? = null,
+    ): DownloadSpec {
+        // Seçilen kimlik **kapıdan yeniden** geçiyor (ticket 33): liste bir izin belgesi
+        // değil, bir teklif (`:gate/DownloadOption`). `streams()` allowlist/pencere/bütçe
+        // kararını bu çağrıda yine veriyor; kanal bu arada allowlist'ten çıktıysa
+        // `ContentDenied` fırlar ve tek bayt inmedi.
+        val streams = deps.content.streams(video, optionId)
+
+        // Satır yeniden çözülen listede yoksa bile seçimin **şekli** korunuyor: kimlik ad
+        // alanı (`audio-`/`video-`) türü söylüyor, tür de kaç iz ineceğini.
+        val option = streams.downloadOptions.firstOrNull { it.id == optionId }
+            ?: optionId?.let(DownloadOption::kindOnly)
+
+        return DownloadSpec.from(streams, option)
+    }
 
     private fun Deps?.require(): Deps =
         this ?: throw IllegalStateException(

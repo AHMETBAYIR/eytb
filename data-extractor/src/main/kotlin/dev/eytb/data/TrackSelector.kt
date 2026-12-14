@@ -1,5 +1,6 @@
 package dev.eytb.data
 
+import dev.eytb.gate.DownloadOption
 import dev.eytb.gate.VideoOption
 
 /**
@@ -155,6 +156,95 @@ object TrackSelector {
             compareBy({ it.value.height }, { codecRank(it.value.codec) }, { -it.value.bitrate }),
         )
     }
+
+    /**
+     * İndirme popup'ının **isimlendirilmiş** seçenek listesi (ticket 33).
+     *
+     * ## Neden burada, `TrackSelector` içinde
+     *
+     * Sıralama bir **ürün kararı**dır ve oynatıcının seçimiyle aynı sıradan gelmek zorunda:
+     * "menüde ilk satır" ile "oynayacak temsil" çelişirse kullanıcı seçtiğini almaz. Bu
+     * yüzden sıra [ranked] ile aynı ölçütleri kullanıyor: kodek tercihi (AV1 → VP9 → H.264)
+     * ve bit hızı. Ek olarak çözünürlük **azalan** — indirmede ilk akla gelen soru
+     * "ne kadar büyük olsun", kodek ikinci soru.
+     *
+     * ## Cihaz yeteneği
+     *
+     * `supportedCodecs` **dışarıdan** gelir (cihazın `MediaCodecList`'i, `:app/CodecCapability`):
+     * bu modül Android'siz derleniyor. Çözemeyeceğimiz bir kodeki listelemek, seçilebilir ama
+     * **açılmaz** bir indirme sunmak olurdu. AV1 bu yüzden ancak cihaz `av01` çözüyorsa görünür.
+     *
+     * ## Ses-only
+     *
+     * Yalnız **AAC** (`mp4a`) listeleniyor: her Android cihazın AAC çözücüsü var. Opus'u
+     * listelemek Media3'ün ayrı ses çözücü eklentisini gerektirir ve cihazda ölçülmedi —
+     * "seçilebilir ama oynatılamaz" satır üretmemek için listeye girmiyor. Ses satırı tepe
+     * bit hızına göre en fazla [MAX_AUDIO_OPTIONS] tanedir: aynı kodekin beş bit hızı
+     * seçim değil, gürültü olurdu.
+     *
+     * @param durationSeconds demet boyutu tahmini için; `0` → `approxBytes = null` (uydurma yok).
+     * @return video satırları (çözünürlük azalan) **sonra** ses satırları (bit hızı azalan).
+     */
+    fun downloadOptions(
+        videoCandidates: List<Candidate>,
+        audioCandidates: List<Candidate>,
+        durationSeconds: Long,
+        supportedCodecs: Set<String> = setOf(VP9, H264),
+    ): List<DownloadOption> {
+        // Demet toplamı: oynatıcının seçeceği ses parçası her video satırına dahil.
+        val bundledAudio = audioCandidates.getOrNull(pickAudioIndex(audioCandidates) ?: -1)
+        val bundledAudioBitrate = bundledAudio?.bitrate ?: 0
+
+        val videos = videoCandidates
+            .filter { it.height > 0 && it.itag > 0 }
+            .filter { candidate -> codecFamily(candidate.codec) in supportedCodecs }
+            // Aynı çözünürlük + aynı kodek ailesi = tek satır; en yüksek bit hızı kalır
+            // (YouTube aynı kombinasyonu bazen iki temsille sunuyor).
+            .groupBy { it.height to codecFamily(it.codec) }
+            .mapNotNull { (_, group) -> group.maxByOrNull { it.bitrate } }
+            .sortedWith(
+                compareByDescending<Candidate> { it.height }
+                    .thenBy { codecRank(it.codec) }
+                    .thenByDescending { it.bitrate },
+            )
+            .take(MAX_VIDEO_OPTIONS)
+            .map { candidate ->
+                DownloadOption(
+                    id = DownloadOption.idOf(DownloadOption.Kind.VIDEO_AUDIO, candidate.itag),
+                    kind = DownloadOption.Kind.VIDEO_AUDIO,
+                    codec = codecFamily(candidate.codec) ?: candidate.codec,
+                    height = candidate.height,
+                    bitrateKbps = candidate.bitrate / 1000,
+                    approxBytes = approxBytes(candidate.bitrate.toLong() + bundledAudioBitrate, durationSeconds),
+                )
+            }
+
+        val audios = audioCandidates
+            .filter { it.itag > 0 && it.codec.contains(AAC, ignoreCase = true) }
+            .sortedByDescending { it.bitrate }
+            .distinctBy { it.bitrate / 1000 }
+            .take(MAX_AUDIO_OPTIONS)
+            .map { candidate ->
+                DownloadOption(
+                    id = DownloadOption.idOf(DownloadOption.Kind.AUDIO, candidate.itag),
+                    kind = DownloadOption.Kind.AUDIO,
+                    codec = AAC,
+                    height = null,
+                    bitrateKbps = candidate.bitrate / 1000,
+                    approxBytes = approxBytes(candidate.bitrate.toLong(), durationSeconds),
+                )
+            }
+
+        return videos + audios
+    }
+
+    /** `bit/s × saniye / 8`; süre ya da bit hızı bilinmiyorsa `null` (uydurma boyut yok). */
+    private fun approxBytes(bitsPerSecond: Long, durationSeconds: Long): Long? =
+        if (durationSeconds <= 0L || bitsPerSecond <= 0L) null else bitsPerSecond * durationSeconds / 8L
+
+    /** Popup'ın tek ekranda okunabilir kalması için üst sınırlar. */
+    const val MAX_VIDEO_OPTIONS: Int = 6
+    const val MAX_AUDIO_OPTIONS: Int = 2
 
     /**
      * Ses parçası seçimi: AAC tercih (uyumluluk), sonra en yüksek ortalama bit hızı.
