@@ -64,6 +64,18 @@ class FeedVisitStore(context: Context) {
         prefs.edit().remove(VISIT_PREFIX + profile.value).commit()
     }
 
+    /**
+     * **Teşhis** (parite #13): bu dosyada damgası duran profil kimlikleri, sıralı.
+     *
+     * Salt okuma ve yalnız anahtar adı: zaman damgası değeri, video, kanal yok. "Profil
+     * silinince damga da gider" iddiasının cihaz kanıtı bu liste — silmeden önce iki
+     * kimlik, sonra tek kimlik. Kapı açmıyor (ADR-0001): içerik yoluna hiçbir şey eklemiyor.
+     */
+    fun stampedProfiles(): List<String> = prefs.all.keys
+        .filter { it.startsWith(VISIT_PREFIX) }
+        .map { it.removePrefix(VISIT_PREFIX) }
+        .sorted()
+
     private companion object {
         const val PREFS_FILE = "eytb_feed_visit"
         const val VISIT_PREFIX = "visit_"

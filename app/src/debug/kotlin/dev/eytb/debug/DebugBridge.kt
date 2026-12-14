@@ -323,6 +323,45 @@ class DebugBridge : BroadcastReceiver() {
                         respondDump(context, container, note = "visit=$raw")
                     }
                 }
+                // **Ziyaret damgası anahtarları** (parite #13). Salt okuma: bu dosyada
+                // damgası duran profil kimliklerini sayar. "Profil silinince damga da
+                // gider" iddiasının cihaz kanıtı: silmeden önce iki kimlik, sonra tek.
+                // İçerik izni vermez (ADR-0001), yalnız anahtar adı okur.
+                "visit-keys" -> respond(
+                    context,
+                    container,
+                    "{\"stamps\":[" +
+                        container.feedVisitProfiles().joinToString(",") { "\"${esc(it)}\"" } +
+                        "]}",
+                )
+                // **Kurulum bayrağı fikstürü** (parite #14) — `--es value off|on`.
+                //
+                // Neden gerekli: "kayıt okunabiliyorken bayrak düşükse PIN yine sorulur"
+                // iddiası cihazda ancak bayrak **tek başına** düşürülerek kurulabilir;
+                // `run-as` bu cihazda SELinux'a takılıyor. Ürün yolunda bu bayrağı tek
+                // başına yazan kod yok: `ParentStore.savePin` kaydı ve bayrağı **tek**
+                // commit'te yazar. Yanıt notu `pin=` durumun adıdır — PIN değeri değil.
+                "setup-flag" -> {
+                    val raw = intent.getStringExtra("value")?.trim()?.lowercase()
+                    val on = when (raw) {
+                        "on", "true", "1" -> true
+                        "off", "false", "0" -> false
+                        else -> null
+                    }
+                    if (on == null) {
+                        respond(context, container, "{\"error\":\"value on|off olmalı\"}")
+                    } else {
+                        context.getSharedPreferences(ParentStore.PREFS_FILE, Context.MODE_PRIVATE)
+                            .edit()
+                            .putBoolean(ParentStore.KEY_SETUP_DONE, on)
+                            .commit()
+                        respondDump(
+                            context,
+                            container,
+                            note = "setup_done=$on pin=${container.pinState()::class.simpleName}",
+                        )
+                    }
+                }
                 // **Akış sıralaması** (ticket 13 → 35). Ekranın gördüğü bölümlemeyi ve
                 // sıralayıcı kurallarının ölçüsünü sayı olarak verir: son ziyaret damgası,
                 // "yeni" sayısı, sıra + **kanal adları**, kural metrikleri. Kural ekranın

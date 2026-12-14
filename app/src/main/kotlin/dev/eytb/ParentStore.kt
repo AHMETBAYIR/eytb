@@ -184,20 +184,16 @@ class ParentStore(context: Context) : ParentPinStore {
 
     // ------------------------------------------------------------------ PIN kaydı
 
-    /** PIN kaydının durumu. Ekran seçimi buna göre yapılır. */
-    fun pinState(): PinState {
-        val setupDone = prefs.getBoolean(KEY_SETUP_DONE, false)
-        val serialized = prefs.getString(KEY_PIN_RECORD, null)
-
-        if (!setupDone) {
-            // Kurulum hiç yapılmadı. Kayıt varsa (yarım kalmış kurulum) yine de
-            // kurulum sayılmaz: işaret olmadan PIN doğrulanamaz.
-            return PinState.NeedsSetup
-        }
-
-        val record = serialized?.let { PinRecord.parse(it) }
-        return if (record == null) PinState.Broken else PinState.Ready(record)
-    }
+    /**
+     * PIN kaydının durumu. Ekran seçimi buna göre yapılır.
+     *
+     * Karar [decidePinState]'te: saf fonksiyon, çünkü `:app`'in JVM testinde bu sınıf
+     * kurulamıyor (Context ister) ama kural test edilmek zorunda.
+     */
+    fun pinState(): PinState = decidePinState(
+        setupDone = prefs.getBoolean(KEY_SETUP_DONE, false),
+        serialized = prefs.getString(KEY_PIN_RECORD, null),
+    )
 
     /**
      * Kayıttan **okunabilir** hâl: `null` = yok ya da bozuk — ikisi de fail-closed (ADR-0004).
@@ -702,4 +698,31 @@ sealed interface PinState {
 
     /** İşaret var, kayıt yok/bozuk: uygulama **kilitli**. */
     data object Broken : PinState
+}
+
+/**
+ * PIN durumunun **kararı** (parite #14) — fail-closed.
+ *
+ * ## `setup_done` karar vermiyor
+ *
+ * Eski kural önce bayrağa bakıyordu: `setup_done` false ise kayıt **okunabilir olsa bile**
+ * "kurulum yapılmamış" deniyordu. Bayrağı bozulan (ya da bir kez silinen) bir cihazda
+ * uygulama sessizce PIN'siz kalıyor, çocuk ilk kurulum ekranından kendi PIN'ini yazıp
+ * ebeveyn moduna yürüyordu. Tek gerçek **kayıt**: okunabiliyorsa PIN vardır.
+ *
+ * | kayıt | sonuç |
+ * |---|---|---|
+ * | okunabiliyor | [PinState.Ready] — bayrak ne derse desin |
+ * | var ama çözülemiyor | [PinState.Broken] — kilitli (ADR-0004) |
+ * | hiç yok, bayrak da yok | [PinState.NeedsSetup] — gerçekten ilk çalıştırma |
+ * | hiç yok, bayrak **var** | [PinState.Broken] — "kurdum" diyen kurulumun kaydı yok |
+ */
+fun decidePinState(setupDone: Boolean, serialized: String?): PinState {
+    val record = serialized?.let { PinRecord.parse(it) }
+    return when {
+        record != null -> PinState.Ready(record)
+        serialized != null -> PinState.Broken
+        setupDone -> PinState.Broken
+        else -> PinState.NeedsSetup
+    }
 }

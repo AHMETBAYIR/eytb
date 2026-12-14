@@ -82,8 +82,8 @@ private const val TAG = "EytbUi"
  * burada açıkça yazılı.
  *
  * Sıra bilinçli:
- * 1. **İlk çalıştırma** — yalnızca `setup_done` false iken.
- * 2. **Kilitli** — `setup_done` var ama PIN kaydı okunamıyor (fail-closed).
+ * 1. **İlk çalıştırma** — PIN kaydı da `setup_done` işareti de yoksa (gerçekten kurulmamış).
+ * 2. **Kilitli** — kayıt okunamıyor ya da bayrak var ama kayıt yok (fail-closed, parite #14).
  * 3. **Çocuk modu** — soğuk açılışın her zaman düştüğü yer: `Screen.Tab(Watch)`.
  * 4. **Kapı → Ebeveyn modu** — PIN ile.
  *

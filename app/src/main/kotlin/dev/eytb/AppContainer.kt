@@ -1402,37 +1402,16 @@ class AppContainer(private val context: Context) {
      * giriş yolu (debug köprüsü) kuralı atlayamaz.
      */
     fun deleteProfile(id: ProfileId): ProfileDeletion {
-        val decision = store.removeProfile(id)
+        // **Karar önce ve yazmadan**: reddedilen silme (son profil / olmayan kimlik)
+        // hiçbir depoya dokunmaz. Karar `:policy`'de; bu metot yalnız uygular.
+        val decision = store.profileDeletion(id)
         if (decision !is ProfileDeletion.Allowed) return decision
-        // Dört depo tek yerden: biri kalırsa silme "sildim ama dakikalar duruyor" (ya da
-        // "sildim ama geçmişi duruyor") olur.
-        ledger.clear(id)
-        meter.forget(id)
-        journal.delete(id)
-        watch.deleteProfile(id)
-        // Beşinci depo (ticket 21): listeler. Atlanırsa "profil silindi, listeleri duruyor"
-        // olur — ve profil kimliği artık hiçbir yerde görünmediği için o satırlar hiç
-        // silinmez (yeni profil aynı kimliği **almaz**: ADR-0006).
-        playlistJournal.deleteProfile(id)
-        // Altıncı depo (ticket 13): son feed ziyareti damgası. Kalırsa silinen profilin
-        // "gördüm" anı hiçbir yere bağlı olmadan durur; zararsız görünür ama yeni profil
-        // aynı kimliği almadığı için o satır **hiç** temizlenmez.
-        //
-        // **Yedinci depo (ticket 18): denetim kaydı.** Atlanırsa silinen profilin reddedilen
-        // denemeleri hiçbir profile bağlı olmadan durur — aynı gerekçe: kimlik yeniden
-        // kullanılmadığı için o satırlar hiç silinmez (ADR-0006 silme onayı).
-        denialLog.deleteProfile(id)
-        // **Sekizinci depo (ticket 27): indirmeler.** İndirme artık profil başına bir
-        // dizinde (ADR-0006). Atlanırsa silinen profilin video dosyaları diskte kalır:
-        // hiçbir profile bağlı olmayan, hiçbir listede görünmeyen ve **hiç silinmeyen**
-        // megabaytlar. Profil kimliği yeniden kullanılmadığı için bu artık orada durur.
-        val downloadRoot = downloadLibrary(id).root
-        synchronized(libraries) { libraries.remove(id) }
-        synchronized(localGates) { localGates.remove(id) }
-        downloadProgress.clearAll()
-        if (downloadRoot.exists() && !downloadRoot.deleteRecursively()) {
-            android.util.Log.w("EytbApp", "profil indirmeleri silinemedi: $downloadRoot")
-        }
+
+        // **Veri önce, ayar sonra** — sıra [ProfileDeleteRunner]'da, listesi [ProfileStore]'da.
+        // Yarıda kesilirse geriye sahipsiz veri kalır (zararsız); tersi sıra var olmayan bir
+        // profile işaret eden ayar bırakırdı (sessiz sınır kaybı).
+        ProfileDeleteRunner.run { target -> forgetProfileStore(target, id) }
+
         // Silinen profil aktifse bellek ondan kurtulmalı: yeni aktif profil diskten gelir.
         if (watch.activeProfile() == id) watch.hydrate(store.activeProfileId())
         // Bağımlılıklar yeni aktif profile göre yeniden kurulur (kütüphane + kapı).
@@ -1440,6 +1419,49 @@ class AppContainer(private val context: Context) {
         bump()
         supervisor.poke()
         return decision
+    }
+
+    /**
+     * Bir deponun profil satırlarını siler. Tek yer: `ProfileStore`'a eklenen depo burada
+     * dal açmazsa `ProfileDeletePlanTest` kaynağı okuyup **kırmızı** olur (eksik depo =
+     * "profil silindi" diyen bir ekranda hayatta kalan veri).
+     */
+    private fun forgetProfileStore(target: ProfileStore, id: ProfileId) {
+        when (target) {
+            ProfileStore.LEDGER -> ledger.clear(id)
+            ProfileStore.METER -> meter.forget(id)
+            ProfileStore.BUDGET -> journal.delete(id)
+            ProfileStore.WATCH -> watch.deleteProfile(id)
+            // Listeler (ticket 21): atlanırsa "profil silindi, listeleri duruyor" olur — ve
+            // kimlik yeniden kullanılmadığı için o satırlar hiç silinmez (ADR-0006).
+            ProfileStore.PLAYLISTS -> playlistJournal.deleteProfile(id)
+            ProfileStore.AUDIT -> denialLog.deleteProfile(id)
+            // **Ziyaret damgası** (parite #13): `forget` vardı, çağrılmıyordu; damga kalırsa
+            // silinen profilin "gördüm" anı sahipsiz durur ve hiç temizlenmez.
+            ProfileStore.FEED_VISITS -> feedVisits.forget(id)
+            // İndirmeler (ticket 27): profil başına dizin; atlanırsa megabaytlar diskte kalır.
+            ProfileStore.DOWNLOADS -> forgetDownloads(id)
+            // **Ayarlar en son** ([ProfileDeleteRunner] sırası). `removeProfile` kararı
+            // yeniden okur; arada bir şey değişmediyse (tek yol) sonuç zaten izinlidir.
+            ProfileStore.PARENT -> store.removeProfile(id)
+        }
+    }
+
+    /**
+     * **Teşhis** (parite #13): ziyaret damgası duran profil kimlikleri. Salt okuma;
+     * `dump`/`visit-keys` için. Silinen profilin damgası kalmış mı, tek bakışta okunur.
+     */
+    fun feedVisitProfiles(): List<String> = feedVisits.stampedProfiles()
+
+    /** İndirme dizini + bellekteki kütüphane/kapı/ilerleme kayıtları (ticket 27). */
+    private fun forgetDownloads(id: ProfileId) {
+        val downloadRoot = downloadLibrary(id).root
+        synchronized(libraries) { libraries.remove(id) }
+        synchronized(localGates) { localGates.remove(id) }
+        downloadProgress.clearAll()
+        if (downloadRoot.exists() && !downloadRoot.deleteRecursively()) {
+            android.util.Log.w("EytbApp", "profil indirmeleri silinemedi: $downloadRoot")
+        }
     }
 
     // ------------------------------------------------------------------ kurulum
