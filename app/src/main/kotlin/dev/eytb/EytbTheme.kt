@@ -78,6 +78,14 @@ internal object EytbMetrics {
     /** Dokunma hedefi: `docs/design/v1-screens.md` §0 — normal istemci yoğunluğu, 48 dp. */
     val TouchTarget = 48.dp
 
+    /**
+     * Yan gezinme rayının genişliği (ticket 38) — M3'ün `NavigationRail` konteyner ölçüsü ve
+     * `NavigationRailItem`'in kendi genişliği; ticket'ın istediği 72–80 dp aralığının içi.
+     * Bir öğe rayın **tam** genişliğini kaplıyor (80 × ≥56 dp), yani rayın "kompakt" olması
+     * dokunma hedefini [TouchTarget]'ın altına indirmiyor.
+     */
+    val NavigationRailWidth = 80.dp
+
     /** Kontrol katmanı 3 sn sonra kaybolur — `FW PlayerControlsAutoHideEffects.kt:9`. */
     const val ControlsAutoHideMs = 3_000L
 

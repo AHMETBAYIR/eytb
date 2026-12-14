@@ -5,7 +5,18 @@ compacter ui on landscape on tabs"*. Bu ticket bilinçli olarak **sonraya** bır
 
 **Blocked by:** 34 (yatay ızgara), 19 (sekmeler)
 
-**Status:** backlog
+**Status:** done
+
+**Tamamlandı (ticket 38, cihazda doğrulandı):** karar `app/…/EytbPaneScaffold.kt`'de ve
+**yalnız ölçülen genişliğe** bakıyor (`BoxWithConstraints.maxWidth`), yönelime değil. Eşik
+600 dp = `WindowSizeClass.WIDTH_DP_MEDIUM_LOWER_BOUND` ve ticket 34'ün ızgara sınırıyla
+**aynı** sabit (`WidthClassMediumLowerBound`); yeni sayı uydurulmadı. ≥600 dp'de solda ray
+(80 dp, `EytbMetrics.NavigationRailWidth`) + alt çubuk yok, <600 dp'de bugünkü alt çubuk.
+Beş hedef ve `Ebeveyn` kilit ikonu ray üzerinde de aynı (`EytbTabIcon` tek kaynak); dokunma
+hedefi 80 × ≥56 dp, 48 dp tabanının altına inmiyor. Döndürme: `content()` tek çağrı yerinde
+olduğu için `remember`/`rememberSaveable` grubu yeniden kurulmuyor — dikey→yatay→dikey
+turunda kaydırma konumu birebir aynı kaldı. Kanıt: `reports/ticket-38/` (4 ekran görüntüsü +
+`uiautomator dump` karşılaştırması), `docs/ATTRIBUTION.md` (Ticket 38 tablosu).
 
 ## Neden gerekli
 
@@ -31,13 +42,15 @@ hesaba katılıyor.
 
 ## Kabul (yapıldığında)
 
-- [ ] ≥600 dp genişlikte **gezinme rayı**, altında değil yanında; dikeyde alt çubuk
-- [ ] Beş hedef korunur: İzle · Kanallar · Geçmiş · Listeler · Ebeveyn
-- [ ] Ray **dar** (72–80 dp), etiketler ray üzerinde küçük; dokunma hedefi **48 dp altına inmez**
-- [ ] Aktif hedef göstergesi (pill) korunur; koyu temada `#303030` zemin, primary vurgu
-- [ ] Ebeveyn kilidi rozeti (kilit ikonu) ray üzerinde de görünür
-- [ ] Döndürmede geçiş **ani** olur, kaydırma konumu ve açık ekran korunur
-- [ ] Yatayda içerik alanı gerçekten büyür (ölçüm: aynı ekranda görünen kart sayısı artar)
+- [x] ≥600 dp genişlikte **gezinme rayı**, altında değil yanında; dikeyde alt çubuk
+- [x] Beş hedef korunur: İzle · Kanallar · Geçmiş · Listeler · Ebeveyn
+- [x] Ray **dar** (72–80 dp), etiketler ray üzerinde küçük; dokunma hedefi **48 dp altına inmez**
+- [x] Aktif hedef göstergesi (pill) korunur; pill `primaryContainer`, zemin `colorScheme.surface`
+  (bu paletin koyu yüzeyi `#1D1D1D` — alt çubuğun **aynı** zemini; `#303030` sabitlenmedi, yoksa ray
+  yanındaki çubuktan farklı bir koyu olurdu)
+- [x] Ebeveyn kilidi rozeti (kilit ikonu) ray üzerinde de görünür
+- [x] Döndürmede geçiş **ani** olur, kaydırma konumu ve açık ekran korunur
+- [x] Yatayda içerik alanı gerçekten büyür (ölçüm: aynı ekranda görünen kart sayısı artar)
 
 ## Not
 

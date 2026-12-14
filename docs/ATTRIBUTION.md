@@ -416,6 +416,28 @@ kendi fonksiyonunda + `RankMetrics`), `data-index/…/feed/WatchSignal.kt` (geç
 sinyal eşlemesi), `ChildFeed`'in indeksten kuran gövdesi ve debug köprüsünün `feed` çıktısı
 (sıra + kanal adı + kural metrikleri).
 
+**Ticket 38 — Yatayda yan ray** (gezinme düzeni). Tek dosya kopyalandı: pencere sınıfından
+gezinme düzenine giden karar. `FlowNavigationRail.kt` / `FlowNavigationChrome.kt` okundu ama
+**kopyalanmadı**: Flow'un rayı `WideNavigationRail` (genişletilebilir, 96 dp) + "Daha fazla"
+menüsü taşıyor ve kuralı `(expanded && mediumHeight) || (landscape && !mediumHeight)` — yani
+**yönelime** bakıyor ve eşiği 840 dp; ticket 38 ise "genişlik ≥ 600 dp ise ray" diyor.
+
+| Kaynak (Flow) | Hedef (eytb) | Satır |
+|---|---|---|
+| `ui/components/layout/FlowPaneScaffold.kt` | `app/…/EytbPaneScaffold.kt` | 52 → 46 |
+
+Ticket 38'de **kopyalanmayanlar** (gerekçeler hedef dosyanın başlığında):
+`androidx.window.core.layout.WindowSizeClass` + `computeWindowSizeClass` (600 dp **sayı
+olarak** alındı, `androidx.window` ağacı `:app`'e girmedi — ticket 34 ile aynı karar),
+`PaneScaffoldDirective` + `calculatePaneScaffoldDirective` (eytb'de liste-detay çift paneli
+yok), `flowWindowDpSize()` (yerine çağıran `BoxWithConstraints.maxWidth` veriyor),
+menteşe/posture (`currentWindowAdaptiveInfo` — karar yalnız genişliğe bakıyor).
+
+Ticket 38'de **elle yazılanlar**: `EytbNavigationRail` (`app/…/EytbChrome.kt`) — `NavigationRail`
++ `NavigationRailItem` üzerine 80 dp'lik, sığmadığında kaydırılabilen ray; sekme ikonları
+zaten Canvasla çizilen `EytbTabIcon`'dan geliyor, yani `Ebeveyn` kilit rozeti ray üzerinde de
+aynı işaret. Kanıt: `reports/ticket-38/`.
+
 ### Lisans sonucu
 
 LibreTube ve Flow **GPL-3.0 (yalnız v3)** olduğu için eytb'nin lisansı **`GPL-3.0`**

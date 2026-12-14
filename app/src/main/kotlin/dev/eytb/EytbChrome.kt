@@ -6,20 +6,29 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -150,6 +159,73 @@ internal fun EytbBottomBar(
 }
 
 /**
+ * **Yan gezinme rayı** — geniş pencerede alt çubuğun yerini alır (ticket 38).
+ *
+ * Ölçüler uydurulmadı: ray genişliği 80 dp, `NavigationRailItem`'in kendi genişliği de 80 dp
+ * (M3 `NavigationRailCollapsedTokens.narrowContainerWidth`), yani ticket'ın istediği 72–80 dp
+ * aralığının içinde ve "kompakt" olması **dokunma hedefini küçültmüyor**: her öğe rayın tam
+ * genişliğini kaplar (80 × ≥56 dp, [EytbMetrics.TouchTarget] 48 dp tabanının üstünde).
+ * Etiketler ray üzerinde `labelSmall` (Flow'un `labelSmall`'ı 11/16) — küçük ama okunur.
+ *
+ * Aktif hedef göstergesi alt çubukla **aynı** renkler: `primaryContainer` pill, `onPrimaryContainer`
+ * ikon, `onSurface` etiket. Zemin `surface` (koyu temada `#1D1D1D`, ışıkta krem) — yani
+ * çubuğun zemini, dolayısıyla iki düzen arasında renk sıçraması yok.
+ *
+ * `Ebeveyn` hedefinin **kilit rozeti** burada da görünür: ikon [EytbTabIcon]'dan geliyor, ray
+ * için ayrı bir çizim yok, yani rozet kaybolmuyor.
+ *
+ * ## Neden kaydırılabilir
+ *
+ * Beş öğe etiketleriyle ~320 dp dikey istiyor. Telefon yatayda (inset'ler çıktıktan sonra)
+ * bundan yüksek, ama büyük yazı tipi ölçeğinde ya da çok alçak bir çoklu pencere şeridinde
+ * sığmayabilir. Flow orada fazla sekmeleri "Daha fazla" menüsüne alıyor; beş sekme için o
+ * makine gereksiz — ray sığdığında hiç kaydırma yok, sığmadığında kırpılmak yerine kayıyor.
+ */
+@Composable
+internal fun EytbNavigationRail(
+    selected: EytbTab,
+    onSelect: (EytbTab) -> Unit,
+) {
+    Box(
+        modifier =
+            Modifier
+                .width(EytbMetrics.NavigationRailWidth)
+                .fillMaxHeight()
+                .background(MaterialTheme.colorScheme.surface)
+                .verticalScroll(rememberScrollState()),
+    ) {
+        NavigationRail(
+            containerColor = MaterialTheme.colorScheme.surface,
+            // İnset'ler [EytbScreenScaffold]'ta bir kez uygulanıyor.
+            windowInsets = WindowInsets(0, 0, 0, 0),
+        ) {
+            for (tab in EytbTab.entries) {
+                NavigationRailItem(
+                    selected = selected == tab,
+                    onClick = { onSelect(tab) },
+                    icon = { EytbTabIcon(tab) },
+                    label = {
+                        Text(
+                            text = tab.label,
+                            style = MaterialTheme.typography.labelSmall,
+                            maxLines = 1,
+                        )
+                    },
+                    colors =
+                        NavigationRailItemDefaults.colors(
+                            indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                            selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                            unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            selectedTextColor = MaterialTheme.colorScheme.onSurface,
+                            unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                        ),
+                )
+            }
+        }
+    }
+}
+
+/**
  * Sekme ikonları, 24 dp — hepsi Canvas'ta çiziliyor: vektör seti (Material Icons)
  * bağımlılığı eklenmedi, çünkü ihtiyaç beş küçük işaret.
  *
@@ -158,6 +234,9 @@ internal fun EytbBottomBar(
  * - `Geçmiş` — saat
  * - `Listeler` — üç maddeli liste
  * - `Ebeveyn` — kilit
+ *
+ * Bu ikonlar **tek kaynak**: alt çubuk da yan ray da [EytbTabIcon] çağırıyor, yani
+ * `Ebeveyn` kilit rozeti hangi düzende olursa olsun aynı işaretin kendisi (ticket 38).
  */
 @Composable
 private fun EytbTabIcon(tab: EytbTab) {
@@ -289,10 +368,24 @@ private fun DrawScope.drawLockGlyph(tint: Color) {
 }
 
 /**
- * Ekran çerçevesi: düz üst bar + içerik + `surface` alt sekme çubuğu.
+ * Ekran çerçevesi: düz üst bar + içerik + gezinme.
+ *
+ * **Dar pencerede** gezinme altta (`surface` alt çubuk, bugüne kadarki düzen); **geniş pencerede**
+ * solda **dar bir ray** ([EytbNavigationRail]) ve alt çubuk **hiç çizilmiyor** — yatayda kazanılan
+ * ~80 dp doğrudan içeriğe kalıyor (ticket 38). Karar [usesNavigationRail]'de ve **yalnız ölçülen
+ * genişliğe** bakıyor, yönelime değil: çoklu pencerede yarım ekran telefon dar kalır, katlanabilir
+ * açıldığında ray kendiliğinden gelir.
+ *
+ * ## Döndürmede durum korunur
+ *
+ * `content()` **tek** çağrı yerinde: ray ve alt çubuk yalnızca etrafındaki yuvalarda değişiyor,
+ * yani içeriğin `remember`/`rememberSaveable` grubu (seçili ekran, kaydırma konumu) yeniden
+ * kurulmuyor. Etkinlik `configChanges` taşıdığı için döndürme zaten aktiviteyi yeniden kurmuyor
+ * (`AndroidManifest.xml`); buradaki tek risk yapısal olurdu, o da bu yüzden tek çağrı yeri.
  *
  * Sistem çubukları **bir kez** burada padleniyor (Flow'da kök `Scaffold`'un yaptığı iş),
- * böylece tek tek ekranlar inset ekleyip çift boşluk üretmiyor.
+ * böylece tek tek ekranlar inset ekleyip çift boşluk üretmiyor. Ray kendi inset'ini
+ * uygulamıyor (`WindowInsets(0)`), yoksa çift padler.
  */
 @Composable
 internal fun EytbScreenScaffold(
@@ -308,16 +401,26 @@ internal fun EytbScreenScaffold(
         // sayfası açıkken geri basmak etkinliği kapatır (uygulamadan çıkar).
         BackHandler(onBack = onBack)
     }
-    Column(
+    BoxWithConstraints(
         modifier =
             Modifier
                 .fillMaxSize()
                 .background(MaterialTheme.colorScheme.background)
                 .systemBarsPadding(),
     ) {
-        EytbTopBar(title = title, onBack = onBack, actions = actions)
-        Box(modifier = Modifier.weight(1f).fillMaxWidth()) { content() }
-        EytbBottomBar(selected = tab, onSelect = onSelect)
+        val rail = usesNavigationRail(maxWidth)
+        Row(modifier = Modifier.fillMaxSize()) {
+            if (rail) {
+                EytbNavigationRail(selected = tab, onSelect = onSelect)
+            }
+            Column(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                EytbTopBar(title = title, onBack = onBack, actions = actions)
+                Box(modifier = Modifier.weight(1f).fillMaxWidth()) { content() }
+                if (!rail) {
+                    EytbBottomBar(selected = tab, onSelect = onSelect)
+                }
+            }
+        }
     }
 }
 

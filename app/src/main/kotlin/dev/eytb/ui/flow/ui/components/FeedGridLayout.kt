@@ -1,7 +1,8 @@
 /*
  * Kaynak: Flow (GPL-3.0), ui/components/FeedGridLayout.kt
  * eytb'ye uyarlanmıştır: `androidx.window.core.layout.WindowSizeClass` yerine aynı iki eşik
- * sabit olarak gömüldü (600 dp / 840 dp), sütun tercihi eytb'nin `FeedLayout`'una bağlandı,
+ * sabit olarak gömüldü (600 dp / 840 dp; 600 dp ticket 38'den beri ortak sabit
+ * `dev.eytb.WidthClassMediumLowerBound`), sütun tercihi eytb'nin `FeedLayout`'una bağlandı,
  * kart stili (`VideoCardStyle`, `LocalVideoCardPreferences`), `cardsBleed`/`thumbnailsBleed`,
  * `rowWidth` ve `listContentPadding` çıkarıldı — eytb'de kart stili tercihi, tam genişlik
  * taşan liste ve ızgarayla hizalanması gereken ayrı satır yok.
@@ -15,6 +16,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.eytb.FeedLayout
+import dev.eytb.WidthClassMediumLowerBound
 import dev.eytb.ui.flow.ui.components.shared.card.VideoCardDefaults
 
 /*
@@ -42,8 +44,10 @@ private val FeedCardMaxWidth: Dp = 460.dp
  * Sayı **Flow'dan**; sınıfın kendisi alınmadı, çünkü `androidx.window` ağacını yalnız iki
  * `Int` sabiti için `:app`'e sokmak istemedik (ticket 34). Altındaki her genişlik Flow'un
  * `isCompact` dalı: tek sütun, yani mevcut liste.
+ *
+ * Sabitin kendisi artık `dev.eytb.WidthClassMediumLowerBound` (ticket 38): gezinme rayı da
+ * tam bu eşikte devreye girdiği için "600" tek yerde duruyor.
  */
-private val CompactWidthBound: Dp = 600.dp
 
 /** `WindowSizeClass.WIDTH_DP_LARGE_LOWER_BOUND` — Flow'un `LargeWindowSpacing` dalı. */
 private val LargeWidthBound: Dp = 840.dp
@@ -128,7 +132,7 @@ internal fun feedGridLayoutFor(
     maxAutoColumns: Int = FEED_MAX_AUTO_COLUMNS,
     minCellWidth: Dp = FeedCardMinWidth,
 ): FeedGridLayout {
-    val isCompact = maxWidth < CompactWidthBound
+    val isCompact = maxWidth < WidthClassMediumLowerBound
     val spacing =
         when {
             maxWidth >= LargeWidthBound -> LargeWindowSpacing
