@@ -177,6 +177,17 @@ internal sealed interface Screen {
     data object Gate : Screen
 
     data object Parent : Screen
+
+    /**
+     * **Tanıtımı yeniden gör** (ticket 53) — ebeveyn ekranındaki `Tanıtım` kartından açılır.
+     *
+     * Neden `PinState.NeedsSetup` dalı değil: ilk çalıştırmadaki tanıtım PIN kurulumunun
+     * önünde ve bayrak `false` iken çiziliyor. Burada bayrak **zaten `true`** — yeniden açılış
+     * onu yazmaz ([IntroOrigin]), PIN sormaz (oturum açık) ve çıkış PIN kurulumuna değil
+     * [Screen.Parent]'a döner. Ekranların **ikinci kopyası yok**: aynı `IntroScreens`, tek
+     * farklılık parametre.
+     */
+    data object Intro : Screen
 }
 
 /** Oynatıcıya verilen kuyruk: **yalnız kimlik**. İzin/adres taşımaz. */
@@ -211,9 +222,19 @@ internal fun Screen.probeName(): String =
         Screen.Downloads -> "indirilenler"
         Screen.Gate -> "kapi"
         Screen.Parent -> "ebeveyn-panel"
+        // İlk çalıştırmadaki tanıtımla **aynı ad**: ajan hangi tanıtımın çizildiğini addan
+        // öğreniyor; ikinci bir ad uydurmak "bu başka bir ekran mı" sorusunu doğururdu.
+        Screen.Intro -> "tanitim"
     }
 
-private val Screen.isChild: Boolean
+/**
+ * Kilit (bütçe/pencere) bu durakları kapatır.
+ *
+ * [Screen.Intro] **bilerek burada** (ticket 53): tanıtımı yeniden açmak bir ebeveyn yüzeyidir
+ * ve kilitliyken [Screen.Gate] kazanır — kilit kararı tek yerden (`ChildFlow`), tanıtım bu
+ * kararın dışında kalmaz.
+ */
+internal val Screen.isChild: Boolean
     get() =
         this is Screen.Tab ||
             this is Screen.ChannelVideos ||
@@ -221,7 +242,8 @@ private val Screen.isChild: Boolean
             this is Screen.Player ||
             this is Screen.PlaylistDetail ||
             this is Screen.Search ||
-            this is Screen.Downloads
+            this is Screen.Downloads ||
+            this is Screen.Intro
 
 /**
  * **Geri hedefi — tek tablo.** Bir durağın geri tuşuyla döneceği yer.
@@ -238,6 +260,10 @@ internal fun backTarget(screen: Screen): Screen? =
     when (screen) {
         // **Arama** sekme değil, `İzle` başlığından açılıyor: geri feed'e döner.
         Screen.Search -> Screen.Tab(EytbTab.Watch)
+        // **Tanıtımı yeniden gör** (ticket 53) veli ekranından açıldı: geri oraya döner,
+        // PIN kurulumuna değil. Ön ekranda da dinleyici kurulur (`IntroScreens`), yani geri
+        // basışı uygulamayı kapatmaz.
+        Screen.Intro -> Screen.Parent
         Screen.Downloads -> Screen.Tab(EytbTab.Watch)
         Screen.Profiles -> Screen.Tab(EytbTab.Watch)
         is Screen.Player -> screen.back
@@ -329,7 +355,7 @@ fun EytbRoot(container: AppContainer, onPinScreenVisible: (Boolean) -> Unit) {
         // `markIntroSeen()` ile yazılınca `bump()` aynı karede mevcut `FirstRunScreen`'e geçirir.
         PinState.NeedsSetup ->
             if (showsIntro(pinState, container.introSeen())) {
-                IntroScreens(onSeen = container::markIntroSeen)
+                IntroScreens(origin = IntroOrigin.FirstRun, onExit = container::markIntroSeen)
             } else {
                 FirstRunScreen(container, onDone = { screen = AfterSetupScreen })
             }
@@ -373,7 +399,7 @@ private fun ChildFlow(
     // Doğrudan çocuk moduna düşmek yerine kapı gösteriliyor: çocuk, ebeveynin yarım
     // bıraktığı ekranın üstüne düşmesin.
     LaunchedEffect(unlocked) {
-        if (!unlocked && screen is Screen.Parent) setScreen(Screen.Gate)
+        if (!unlocked && (screen is Screen.Parent || screen is Screen.Intro)) setScreen(Screen.Gate)
     }
 
     // **Uygulama kilidi**: bütçe bittiğinde ya da pencere kapandığında durdurulan şey
@@ -609,11 +635,30 @@ private fun ChildFlow(
                     session.lock()
                 },
                 onSelectTab = selectTab,
+                // **Tanıtımı yeniden gör** (ticket 53): bayrak yazılmaz, PIN sorulmaz
+                // (oturum açık) ve çıkış buraya döner — `IntroOrigin.Replay`.
+                onReopenIntro = { setScreen(Screen.Intro) },
             )
         } else {
             PinGateScreen(
                 container = container,
                 onUnlocked = { },
+                onCancel = { setScreen(Screen.Tab(EytbTab.Watch)) },
+                onSelectTab = selectTab,
+            )
+        }
+
+        // **Yeniden açılan tanıtım** (ticket 53). Oturum kapalıysa çizilmez: kilit/kapı
+        // kazanır, tanıtım PIN'siz açık bir yüzey olmaz.
+        Screen.Intro -> if (unlocked) {
+            IntroScreens(
+                origin = IntroOrigin.Replay,
+                onExit = { setScreen(Screen.Parent) },
+            )
+        } else {
+            PinGateScreen(
+                container = container,
+                onUnlocked = { setScreen(Screen.Parent) },
                 onCancel = { setScreen(Screen.Tab(EytbTab.Watch)) },
                 onSelectTab = selectTab,
             )

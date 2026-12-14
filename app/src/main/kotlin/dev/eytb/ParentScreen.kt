@@ -77,7 +77,12 @@ import kotlinx.coroutines.withContext
  * başına** ve anında uygulanır; çocuk modunda yüzeyi yok (PIN arkasında).
  */
 @Composable
-internal fun ParentScreen(container: AppContainer, onLock: () -> Unit, onSelectTab: (EytbTab) -> Unit) {
+internal fun ParentScreen(
+    container: AppContainer,
+    onLock: () -> Unit,
+    onSelectTab: (EytbTab) -> Unit,
+    onReopenIntro: () -> Unit,
+) {
     // Ayar sürümünü oku: her yazma bu bileşeni yeniden çizer.
     val revision = container.revision
     val channels = remember(revision) { container.allowlist() }
@@ -968,6 +973,25 @@ internal fun ParentScreen(container: AppContainer, onLock: () -> Unit, onSelectT
                                 container.saveSubtitleDefaultOn(enabled)
                             },
                         )
+                    }
+                }
+            }
+
+            // ------------------------------------------------------------ tanıtım
+            // **Tanıtımı yeniden gör** (ticket 53). Tek eylem, tek sonuç: iki ekran yeniden
+            // çizilir. `intro_seen` **yazılmaz** (zaten `true`), PIN sorulmaz (oturum açık),
+            // hiçbir ayar değişmez — bu yüzden başka düğme yok: "sıfırla" burada değil.
+            EytbCard {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    EytbSectionTitle("Tanıtım")
+                    Text(
+                        text = "İki ekranlık tanıtımı yeniden gösterir. Hiçbir ayarı değiştirmez; " +
+                            "çıkışta buraya dönersin.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    OutlinedButton(onClick = onReopenIntro) {
+                        Text("Tanıtımı yeniden gör")
                     }
                 }
             }

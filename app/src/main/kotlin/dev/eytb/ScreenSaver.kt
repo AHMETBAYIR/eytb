@@ -85,6 +85,9 @@ internal fun screenRoute(screen: Screen): String {
             Screen.Downloads -> fields += "downloads"
             Screen.Gate -> fields += "gate"
             Screen.Parent -> fields += "parent"
+            // Yeniden açılan tanıtım da bir duraklı: döndürmede PIN kurulumuna değil,
+            // açıldığı yere dönmeli (ticket 53).
+            Screen.Intro -> fields += "intro"
         }
     }
     put(screen)
@@ -160,6 +163,7 @@ private fun read(cursor: Cursor): Screen =
         "downloads" -> Screen.Downloads
         "gate" -> Screen.Gate
         "parent" -> Screen.Parent
+        "intro" -> Screen.Intro
         else -> error("bilinmeyen durak: $type")
     }
 

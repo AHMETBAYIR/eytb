@@ -118,6 +118,85 @@ class IntroScreensTest {
         assertEquals(IntroScreen.Welcome, introScreenAt(-1))
     }
 
+    // ------------------------------------------------- tanıtımı yeniden gör (ticket 53)
+
+    @Test
+    fun `tanitim ebeveynden yeniden acilir`() {
+        // Durak + geri hedefi: paneldan açılan tanıtım panele döner.
+        assertEquals(Screen.Parent, backTarget(Screen.Intro), "tanıtımın geri hedefi panel")
+        // Ajan ekran adı ilk çalıştırmadakiyle **aynı**: ajan "tanitim" görür.
+        assertEquals("tanitim", Screen.Intro.probeName())
+        assertEquals(Screen.Parent, introExitTarget(IntroOrigin.Replay))
+        // İlk çalıştırmada rota yazılmıyor: orada durağı bayrak yazımı (`PinState`) belirliyor.
+        assertNull(introExitTarget(IntroOrigin.FirstRun))
+        // Durak süreç ölümünde/döndürmede korunuyor: PIN kurulumuna düşmez.
+        assertEquals(Screen.Intro, screenFromRoute(screenRoute(Screen.Intro)))
+    }
+
+    @Test
+    fun `yeniden acma bayragi degistirmez`() {
+        var writes = 0
+        val flow = IntroFlow()
+        flow.skip()
+        assertTrue(introExit(flow, IntroOrigin.Replay, record = { writes++ }, leave = {}))
+        assertEquals(0, writes, "yeniden açılış `intro_seen`'i yazmaz")
+
+        // Çift dokunuş: ne disk yazımı ne ikinci çıkış.
+        assertFalse(introExit(flow, IntroOrigin.Replay, record = { writes++ }, leave = {}))
+        assertEquals(0, writes)
+
+        // Karşılaştırma: aynı akış ilk çalıştırmada **bir** yazım yapar — fark tek bayrakta.
+        var firstRunWrites = 0
+        val fresh = IntroFlow()
+        fresh.skip()
+        assertTrue(introExit(fresh, IntroOrigin.FirstRun, record = { firstRunWrites++ }, leave = {}))
+        assertEquals(1, firstRunWrites)
+        assertTrue(IntroOrigin.FirstRun.recordsSeen())
+        assertFalse(IntroOrigin.Replay.recordsSeen())
+    }
+
+    @Test
+    fun `tanitimdan cikis ebeveyne doner`() {
+        // 1) `Atla`
+        var left = 0
+        val skipFlow = IntroFlow()
+        skipFlow.skip()
+        assertTrue(introExit(skipFlow, IntroOrigin.Replay, record = {}, leave = { left++ }))
+        assertEquals(1, left, "Atla tek dokunuşta çıkar")
+
+        // 2) Son düğme (`PIN belirle`): iki ekran ilerledikten sonra aynı çıkış.
+        val tapped = IntroFlow()
+        assertFalse(tapped.advance())
+        assertTrue(tapped.advance())
+        var leftAfterButton = 0
+        assertTrue(introExit(tapped, IntroOrigin.Replay, record = {}, leave = { leftAfterButton++ }))
+        assertEquals(1, leftAfterButton)
+
+        // 3) Geri: yeniden açılışta ilk ekranda da tanıtım kapanır (sisteme kalmaz),
+        //    ilk çalıştırmada sistemin.
+        assertEquals(IntroBack.Leave, introBack(IntroFlow(), IntroOrigin.Replay))
+        assertEquals(IntroBack.ToSystem, introBack(IntroFlow(), IntroOrigin.FirstRun))
+
+        // Cihazda ölü geri tuşu: karar `Leave` dedi ama izin `takeExit()`ten gelmeyince
+        // ekranda hiçbir şey olmuyordu. `introLeaveByBack` akışı kapatır, izin alınır.
+        var leftByBack = 0
+        assertTrue(
+            introLeaveByBack(IntroFlow(), IntroOrigin.Replay, record = {}, leave = { leftByBack++ }),
+            "geri çıkışı izin almalı",
+        )
+        assertEquals(1, leftByBack)
+    }
+
+    @Test
+    fun `kilitliyken tanitim kapanir`() {
+        // Kilit kararı `ChildFlow`'da: `lock != null && screen.isChild` → `LockScreen`.
+        assertTrue(Screen.Intro.isChild, "tanıtım da kilitlenir; kapı kazanır")
+        // Çocuk durağı olmayanlar kilitliyken açık kalır: PIN ile süre uzatmanın tek yolu.
+        assertFalse(Screen.Parent.isChild)
+        assertFalse(Screen.Gate.isChild)
+        assertNull(backTarget(Screen.Gate), "kilitten geri gidilecek iç sayfa yok")
+    }
+
     // ------------------------------------------------------- kurulum sonrası durak
 
     @Test

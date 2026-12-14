@@ -123,16 +123,106 @@ internal fun introFlowRestoredAt(index: Int): IntroFlow =
     IntroFlow().also { flow -> repeat(index) { flow.advance() } }
 
 /**
- * **Tek bayrak yazımı.** Üç çıkış (`Başla`→2. ekran, `PIN belirle`, `Atla`) da buradan geçer;
- * izin `IntroFlow.takeExit()`te (tanıtım başına bir kez). İkinci dokunuş, yeniden çizim ya da
+ * **Tek bayrak yazımı** — ilk çalıştırmanın kısaltması ([introExit] + `FirstRun`).
+ * Üç çıkış (`Başla`→2. ekran, `PIN belirle`, `Atla`) da buradan geçer; izin
+ * `IntroFlow.takeExit()`te (tanıtım başına bir kez). İkinci dokunuş, yeniden çizim ya da
  * çift tıklama `intro_seen`'i ikinci kez diske yazmaz.
- *
- * `record` yalnız izin verildiğinde çağrılır: `takeExit()` `false` iken disk yazımı yok.
  */
-internal fun introSeenOnce(flow: IntroFlow, record: () -> Unit): Boolean {
+internal fun introSeenOnce(flow: IntroFlow, record: () -> Unit): Boolean =
+    introExit(flow, IntroOrigin.FirstRun, record = record, leave = {})
+
+/**
+ * Tanıtım **nereden** açıldı (ticket 53). İki açılış, tek ekran çifti: fark yalnız burada,
+ * `IntroScreens`'in ikinci bir kopyası yok.
+ */
+internal enum class IntroOrigin {
+    /** İlk çalıştırma (ticket 52): `intro_seen = false`, çıkış PIN kurulumuna. */
+    FirstRun,
+
+    /** Ebeveyn ekranındaki `Tanıtımı yeniden gör` (ticket 53): bayrak `true` kalır. */
+    Replay,
+}
+
+/**
+ * Çıkışta `intro_seen` yazılır mı.
+ *
+ * Yeniden açılışta **hayır**: tanıtım zaten görülmüş, burada yazmak diske anlamsız bir
+ * yazma olurdu — ve "bayrağı değiştirmez" sözü ancak yazmanın **hiç olmamasıyla** tutulur.
+ */
+internal fun IntroOrigin.recordsSeen(): Boolean = this == IntroOrigin.FirstRun
+
+/**
+ * Çıkışın gideceği durak; `null` = "rota değişmiyor".
+ *
+ * İlk çalıştırmada bayrağı yazmak `EytbRoot`'un `PinState` dalını değiştiriyor, yani PIN
+ * kurulumu **aynı karede** kendiliğinden geliyor: burada bir durak yazsaydık iki kaynak
+ * olurdu. Yeniden açılışta tek doğru yer onu açan ebeveyn ekranı.
+ */
+internal fun introExitTarget(origin: IntroOrigin): Screen? =
+    when (origin) {
+        IntroOrigin.FirstRun -> null
+        IntroOrigin.Replay -> Screen.Parent
+    }
+
+/**
+ * **Çıkışın tek noktası.** İzin [IntroFlow.takeExit]'ten (tanıtım başına bir kez); `record`
+ * yalnız [IntroOrigin.recordsSeen] iken, `leave` izin verildiğinde çağrılır.
+ *
+ * Dönüş: çıkış uygulandı mı. `false` = çift dokunuş / yeniden çizim — ne disk yazımı ne
+ * rota değişimi.
+ */
+internal fun introExit(
+    flow: IntroFlow,
+    origin: IntroOrigin,
+    record: () -> Unit,
+    leave: () -> Unit,
+): Boolean {
     if (!flow.takeExit()) return false
-    record()
+    if (origin.recordsSeen()) record()
+    leave()
     return true
+}
+
+/**
+ * **Geri ile çıkış**: akan tanıtım **bırakılıyor**, sonra tek çıkış noktası ([introExit]).
+ *
+ * Neden ayrı: `takeExit()` bitmemiş tanıtıma izin vermiyor (yarıda kalan tanıtım "görüldü"
+ * sayılmaz). Cihazda bu **ölü geri tuşu** olarak ısırdı — dinleyici kuruldu, karar `Leave`
+ * dedi, izin `false` döndü, ekranda hiçbir şey olmadı. Bırakma ile çıkış tek yerde.
+ */
+internal fun introLeaveByBack(
+    flow: IntroFlow,
+    origin: IntroOrigin,
+    record: () -> Unit,
+    leave: () -> Unit,
+): Boolean {
+    flow.skip()
+    return introExit(flow, origin, record = record, leave = leave)
+}
+
+/** Geri tuşunun adımı — tanıtımın **üçüncü** çıkışı da tek karardan geçsin diye. */
+internal sealed interface IntroBack {
+    /** Bir önceki ekran. */
+    data class GoTo(val screen: IntroScreen) : IntroBack
+
+    /** Tanıtım kapanır, [introExitTarget]'a gidilir. */
+    data object Leave : IntroBack
+
+    /** Tanıtım karışmaz: geri basışını sistem karşılar (uygulamadan çıkış). */
+    data object ToSystem : IntroBack
+}
+
+/**
+ * Geri basışının kararı.
+ *
+ * İlk çalıştırmada `Welcome`da geri **sisteme** kalır ([IntroFlow.back] `null`): kaydırmalı
+ * bir tanıtımı kapatmanın yolu uygulamadan çıkmaktır. Yeniden açılışta aynı basış ebeveyne
+ * döner: kullanıcı zaten PIN'li bir ekrandan geldi, geri onu oraya götürmeli.
+ */
+internal fun introBack(flow: IntroFlow, origin: IntroOrigin): IntroBack {
+    val previous = flow.back()
+    if (previous != null) return IntroBack.GoTo(previous)
+    return if (origin.recordsSeen()) IntroBack.ToSystem else IntroBack.Leave
 }
 
 // ------------------------------------------------------------------------ ekranlar
@@ -143,7 +233,7 @@ internal fun introSeenOnce(flow: IntroFlow, record: () -> Unit): Boolean {
  * derse desin buraya hiç gelinmez (o kural `showsIntro`'da, burada değil).
  */
 @Composable
-internal fun IntroScreens(onSeen: () -> Unit) {
+internal fun IntroScreens(origin: IntroOrigin, onExit: () -> Unit) {
     // **Döndürmede ekran korunur**: diske yalnız "gördü" yazılıyor, "hangi ekrandaydı"
     // yazılmıyor — 2 ekran için `SavedStateHandle` karmaşası gereksiz
     // (`docs/research/onboarding-first-run.md` §3.5).
@@ -153,9 +243,15 @@ internal fun IntroScreens(onSeen: () -> Unit) {
     val bar = introTopBarSpec(screen)
 
     // İlk ekranda geri **sisteme** kalır ([IntroFlow.back] `null`): kaydırmalı bir tanıtımı
-    // kapatmanın yolu uygulamadan çıkmaktır; ikinci ekranda `Welcome`a döner.
-    BackHandler(enabled = screen != IntroScreen.Welcome) {
-        flow.back()?.let { index = introIndexOf(it) }
+    // kapatmanın yolu uygulamadan çıkmaktır; ikinci ekranda `Welcome`a döner. Yeniden
+    // açılışta ilk ekranda da dinleyici var: geri ebeveyne döner (ticket 53).
+    BackHandler(enabled = origin == IntroOrigin.Replay || screen != IntroScreen.Welcome) {
+        when (val step = introBack(flow, origin)) {
+            is IntroBack.GoTo -> index = introIndexOf(step.screen)
+            // `record` bu yolda **hiç** çağrılmaz: `Leave` yalnız yeniden açılışta çıkar.
+            IntroBack.Leave -> introLeaveByBack(flow, origin, record = {}, leave = onExit)
+            IntroBack.ToSystem -> Unit
+        }
     }
 
     Column(
@@ -174,7 +270,9 @@ internal fun IntroScreens(onSeen: () -> Unit) {
                 TextButton(
                     onClick = {
                         flow.skip()
-                        introSeenOnce(flow, onSeen)
+                        // `Atla` = tek dokunuşta bitti. Yeniden açılışta bayrak **yazılmaz**
+                        // ([introExit]), yalnız ebeveyne dönülür.
+                        introExit(flow, origin, record = onExit, leave = onExit)
                     },
                     enabled = bar.skipEnabled,
                     modifier = Modifier.heightIn(min = bar.skipMinHeightDp.dp),
@@ -204,10 +302,15 @@ internal fun IntroScreens(onSeen: () -> Unit) {
         Button(
             onClick = {
                 flow.advance()
-                // Son ekrandaysa tanıtım bitti => bayrak bir kez yazılır, `EytbRoot` aynı karede
-                // PIN kurulumuna geçer. Değilse yalnız ekran ilerler (bayrak **yazılmaz**:
-                // yarıda kalan tanıtım "görüldü" sayılmaz).
-                if (flow.isOver) introSeenOnce(flow, onSeen) else index = introIndexOf(flow.screen)
+                // Son ekrandaysa tanıtım bitti => çıkış uygulanır (ilk çalıştırmada bayrak
+                // bir kez yazılır ve `EytbRoot` aynı karede PIN kurulumuna geçer; yeniden
+                // açılışta yalnız ebeveyne dönülür). Değilse ekran ilerler (bayrak
+                // **yazılmaz**: yarıda kalan tanıtım "görüldü" sayılmaz).
+                if (flow.isOver) {
+                    introExit(flow, origin, record = onExit, leave = onExit)
+                } else {
+                    index = introIndexOf(flow.screen)
+                }
             },
             modifier =
                 Modifier

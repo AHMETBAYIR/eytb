@@ -35,6 +35,13 @@ class BackPolicyTest {
     }
 
     @Test
+    fun `yeniden acilan tanitimdan geri ebeveyne doner`() {
+        // Ticket 53: tanıtım panelden açılıyor, geri PIN kurulumuna değil panele döner.
+        assertEquals(Screen.Parent, backTarget(Screen.Intro))
+        assertNotNull(backTarget(Screen.Intro), "tanıtım sekme kökü sayılmamalı")
+    }
+
+    @Test
     fun `klavye acikken geri once klavyeyi kapatir`() {
         assertEquals(BackDecision.HideKeyboard, backDecision(imeVisible = true))
         // Klavye açıkken durak değişmiyor: basış sırasında geri hedefi hiç okunmuyor.
