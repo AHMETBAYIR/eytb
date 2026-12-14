@@ -67,6 +67,13 @@ class DebugBridge : BroadcastReceiver() {
 
         val app = context.applicationContext as? EytbApplication ?: return
         val container = app.container
+        if (container == null) {
+            // Açılış geri yüklemesi sürüyor (tipik olarak ~100 ms). Diske dokunan bir yanıt
+            // şimdi yazılsaydı **boş defter** raporlardı: "bugün 0 dk", yani yanlış sayı.
+            // Hiç yazmamak doğru cevap: okuyan taraf dosyayı yok/eski görür.
+            Log.w(TAG, "açılış geri yüklemesi bitmedi; dump yazılmadı")
+            return
+        }
 
         try {
             when (intent.getStringExtra("op")?.lowercase()) {

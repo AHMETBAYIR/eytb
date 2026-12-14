@@ -98,7 +98,7 @@ private const val TAG = "EytbUi"
  * Sekmeye dokunmak o sekmenin köküne döner (LibreTube'ın `popUpTo(start)` davranışı,
  * `MainActivity.kt:195-231`).
  */
-private sealed interface Screen {
+internal sealed interface Screen {
     /** Bir sekmenin kökü. */
     data class Tab(val tab: EytbTab) : Screen
 
@@ -203,7 +203,13 @@ fun EytbRoot(container: AppContainer, onPinScreenVisible: (Boolean) -> Unit) {
     // sayı anında değişmeli.
     val profiles = container.profiles()
 
-    var screen: Screen by remember { mutableStateOf<Screen>(Screen.Tab(EytbTab.Watch)) }
+    // **Durağın kendisi** de saklanıyor (denetim `lifecycle.md` #5): `configChanges`'te
+    // listelenmeyen bir değişim (yazı boyutu, yoğunluk, dil) etkinliği yeniden kurarsa rota
+    // `İzle`'ye sıfırlanıyordu — yeniden kurulum oynatıcıyı kompozisyondan çıkarıp sesi de
+    // kesiyordu. Biçim ve sınır: `ScreenSaver.kt`.
+    var screen: Screen by rememberSaveable(stateSaver = ScreenSaver) {
+        mutableStateOf<Screen>(Screen.Tab(EytbTab.Watch))
+    }
 
     // **Akış oturumu** (denetim `feed-cards.md` #2): `Screen.Player` açılınca `ChildFeed`
     // kompozisyondan çıkıyor; veri ve kaydırma çıpası burada, yani **ekran geçişinin

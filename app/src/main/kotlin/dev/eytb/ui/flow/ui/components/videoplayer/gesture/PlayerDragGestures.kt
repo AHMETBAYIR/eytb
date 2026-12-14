@@ -5,7 +5,6 @@
  */
 package dev.eytb.ui.flow.ui.components.videoplayer.gesture
 
-import android.app.Activity
 import android.media.AudioManager
 import android.os.SystemClock
 import androidx.compose.runtime.State
@@ -42,14 +41,6 @@ import kotlin.math.abs
  *   (`seekAllowed = false`), yani jest ne sarar ne de sarıyormuş gibi görünür.
  */
 
-private const val SEEK_DRAG_SPAN_MS = 90_000L
-
-/** How long the offer to cancel a seek lasts once the swipe has come back to its start. */
-private const val SEEK_CANCEL_WINDOW_MS = 2_000L
-
-/** Target movement between haptic ticks while dragging to seek. */
-private const val SEEK_DRAG_HAPTIC_STEP_MS = 5_000L
-
 /** Distance from the top and bottom edges where drags are left to the controls beneath them. */
 private val DragEdgeIgnore = 40.dp
 
@@ -74,7 +65,11 @@ internal fun Modifier.playerDragGestures(
     volumeLevel: State<() -> Float>,
     maxVolume: State<Int>,
     audioManager: State<AudioManager?>,
-    activity: State<Activity?>,
+    /**
+     * Pencere parlaklığının tek okuma/yazma yeri ([WindowBrightness]). Etkinliğin kendisi
+     * değil, çünkü parlaklık **geri verilmesi** gereken bir şey (denetim `player-ui.md` #4).
+     */
+    windowBrightness: State<WindowBrightness>,
     sideEdgeIgnorePx: State<Float>,
     haptics: HapticFeedback,
     lastBrightnessApplied: FloatArray,
@@ -103,7 +98,7 @@ internal fun Modifier.playerDragGestures(
     val currentVolumeLevel by volumeLevel
     val currentMaxVolume by maxVolume
     val currentAudioManager by audioManager
-    val currentActivity by activity
+    val currentWindowBrightness by windowBrightness
     val currentSideEdgeIgnorePx by sideEdgeIgnorePx
     val currentSeekAllowed by seekAllowed
 
@@ -121,13 +116,9 @@ internal fun Modifier.playerDragGestures(
         var volumeGestureLevel = Float.NaN
         var brightnessGestureLevel = Float.NaN
 
-        var seekDragStarted = false
-        var seekDragBaseMs = 0L
-        var seekDragTargetMs = 0L
-        var seekDragTravelPx = 0f
-        var seekDragFarthestPx = 0f
-        var seekCancelArmedAtMs = -1L
-        var lastSeekHapticMs = 0L
+        // Sürükle-sar durumu kendi sınıfında (`PlayerSeekDrag`): tabanın canlı konumdan
+        // okunması ve iptal edilen jestin sıfırlanması orada, JVM'de test edilerek duruyor.
+        var seekDrag: PlayerSeekDrag? = null
 
         fun applyBrightnessDrag(dy: Float) {
             val screenHeight = size.height.toFloat()
@@ -164,15 +155,9 @@ internal fun Modifier.playerDragGestures(
             // or 16 ms has elapsed; this keeps WindowManager relayouts off
             // every drag tick so the video pipeline doesn't drop frames.
             if (brightnessDelta > 0.004f || timeDelta >= 16L) {
-                runCatching {
-                    currentActivity?.window?.let { window ->
-                        val layoutParams = window.attributes
-                        layoutParams.screenBrightness = newBrightness
-                        window.attributes = layoutParams
-                    }
-                    lastBrightnessApplied[0] = newBrightness
-                    lastBrightnessAppliedAt[0] = now
-                }
+                currentWindowBrightness.write(newBrightness)
+                lastBrightnessApplied[0] = newBrightness
+                lastBrightnessAppliedAt[0] = now
             }
             currentOnShowBrightnessChange(true)
         }
@@ -209,131 +194,108 @@ internal fun Modifier.playerDragGestures(
             currentOnShowVolumeChange(true)
         }
 
-        fun beginSeekDrag() {
-            seekDragBaseMs = currentPositionProvider()
-            seekDragTargetMs = seekDragBaseMs
-            lastSeekHapticMs = seekDragBaseMs
-            seekDragTravelPx = 0f
-            seekDragFarthestPx = 0f
-            seekCancelArmedAtMs = -1L
-            currentOnSeekDragUpdate(seekDragTargetMs, 0L)
-            currentOnSeekDragChange(true)
-        }
+        // Her jest kendi `PlayerSeekDrag` örneğini kurar: taban **o an** canlı konumdan okunur,
+        // yakalanmış bir sayıdan değil (denetim `player-ui.md` #5).
+        fun newSeekDrag(): PlayerSeekDrag =
+            PlayerSeekDrag(
+                positionProvider = currentPositionProvider,
+                undoAwayPx = thresholds.seekUndoAway,
+                undoBackPx = thresholds.seekUndoBack,
+                listener =
+                    object : PlayerSeekDrag.Listener {
+                        override fun onDragChange(dragging: Boolean) = currentOnSeekDragChange(dragging)
 
-        // Coming back to where the swipe started, after going well away from it, offers to call the
-        // seek off: letting go there leaves playback where it was. The offer lapses after a while.
-        fun updateSeekCancel() {
-            seekDragFarthestPx = maxOf(seekDragFarthestPx, abs(seekDragTravelPx))
-            val now = SystemClock.uptimeMillis()
-            val back = seekDragFarthestPx >= thresholds.seekUndoAway && abs(seekDragTravelPx) <= thresholds.seekUndoBack
-            val armed = seekCancelArmedAtMs >= 0L
-            when {
-                back && !armed -> {
-                    seekCancelArmedAtMs = now
-                    haptics.performHapticFeedback(HapticFeedbackType.Confirm)
-                    currentOnSeekCancelArmed(true)
-                }
+                        override fun onDragUpdate(targetMs: Long, deltaMs: Long) =
+                            currentOnSeekDragUpdate(targetMs, deltaMs)
 
-                armed && (!back || now - seekCancelArmedAtMs > SEEK_CANCEL_WINDOW_MS) -> {
-                    seekCancelArmedAtMs = -1L
-                    seekDragFarthestPx = abs(seekDragTravelPx)
-                    currentOnSeekCancelArmed(false)
-                }
-            }
-        }
+                        override fun onCancelArmed(armed: Boolean) = currentOnSeekCancelArmed(armed)
 
-        fun updateSeekDrag(dx: Float) {
-            val width = size.width.toFloat()
-            if (width <= 0f || currentDuration <= 0L) return
+                        override fun onCommit(targetMs: Long) = currentOnSeekCommit(targetMs)
 
-            seekDragTravelPx += dx
-            val spanMs = minOf(SEEK_DRAG_SPAN_MS, currentDuration)
-            val rawTarget = seekDragBaseMs + (seekDragTravelPx / width * spanMs).toLong()
-            val clamped = rawTarget.coerceIn(0L, currentDuration)
-            if (clamped != rawTarget) {
-                seekDragTravelPx = (clamped - seekDragBaseMs).toFloat() / spanMs * width
-            }
-            seekDragTargetMs = clamped
+                        override fun onTick() =
+                            haptics.performHapticFeedback(HapticFeedbackType.SegmentFrequentTick)
 
-            currentOnSeekDragUpdate(clamped, clamped - seekDragBaseMs)
+                        override fun onConfirm() =
+                            haptics.performHapticFeedback(HapticFeedbackType.Confirm)
+                    },
+            )
 
-            if (abs(clamped - lastSeekHapticMs) >= SEEK_DRAG_HAPTIC_STEP_MS) {
-                lastSeekHapticMs = clamped
-                haptics.performHapticFeedback(HapticFeedbackType.SegmentFrequentTick)
-            }
-            updateSeekCancel()
-        }
+        try {
+            detectPlayerDrags(
+                onDragStart = { offset ->
+                    lastVolumeStep = -1
+                    volumeGestureLevel = Float.NaN
+                    brightnessGestureLevel = Float.NaN
+                    brightnessTicks.reset()
+                    volumeTicks.reset()
+                    seekDrag = null
 
-        fun endSeekDrag(commit: Boolean) {
-            val cancelled = seekCancelArmedAtMs >= 0L
-            if (cancelled) {
-                seekCancelArmedAtMs = -1L
-                currentOnSeekCancelArmed(false)
-            }
-            if (commit && !cancelled && seekDragTargetMs != seekDragBaseMs) {
-                currentOnSeekCommit(seekDragTargetMs)
-            }
-            seekDragStarted = false
-            currentOnSeekDragChange(false)
-        }
-
-        detectPlayerDrags(
-            onDragStart = { offset ->
-                lastVolumeStep = -1
-                volumeGestureLevel = Float.NaN
-                brightnessGestureLevel = Float.NaN
-                brightnessTicks.reset()
-                volumeTicks.reset()
-                seekDragStarted = false
-
-                // The side dead zones belong to the system's back gesture and to nothing else: a
-                // swipe that starts there is on its way out of the app, and claiming it is what
-                // turned a back swipe into a seek (#1068).
-                val sideIgnore = currentSideEdgeIgnorePx
-                val topBottomIgnore = DragEdgeIgnore.toPx()
-                offset.y >= topBottomIgnore &&
-                    size.height - offset.y >= topBottomIgnore &&
-                    offset.x >= sideIgnore &&
-                    size.width - offset.x >= sideIgnore
-            },
-            onAxisAccepted = { axis ->
-                when (axis) {
-                    // Canlıda yatay ekseni **sahiplenmiyoruz** (ticket 37): sarılacak bir
-                    // konum yok, o yüzden jest hiç başlamıyor.
-                    PlayerDragAxis.HORIZONTAL -> currentSeekAllowed && currentDuration > 0L
-                    PlayerDragAxis.VERTICAL -> true
-                }
-            },
-            onDrag = { change, delta, axis ->
-                when (axis) {
-                    PlayerDragAxis.HORIZONTAL -> {
-                        if (!seekDragStarted) {
-                            seekDragStarted = true
-                            beginSeekDrag()
-                        }
-                        updateSeekDrag(delta.x)
+                    // The side dead zones belong to the system's back gesture and to nothing else: a
+                    // swipe that starts there is on its way out of the app, and claiming it is what
+                    // turned a back swipe into a seek (#1068).
+                    val sideIgnore = currentSideEdgeIgnorePx
+                    val topBottomIgnore = DragEdgeIgnore.toPx()
+                    offset.y >= topBottomIgnore &&
+                        size.height - offset.y >= topBottomIgnore &&
+                        offset.x >= sideIgnore &&
+                        size.width - offset.x >= sideIgnore
+                },
+                onAxisAccepted = { axis ->
+                    when (axis) {
+                        // Canlıda yatay ekseni **sahiplenmiyoruz** (ticket 37): sarılacak bir
+                        // konum yok, o yüzden jest hiç başlamıyor.
+                        PlayerDragAxis.HORIZONTAL -> currentSeekAllowed && currentDuration > 0L
+                        PlayerDragAxis.VERTICAL -> true
                     }
-
-                    // Sol yarı parlaklık, sağ yarı ses — Flow'un ayrımı, dokunuşun **başladığı**
-                    // x'e değil, o anki x'e göre.
-                    PlayerDragAxis.VERTICAL ->
-                        if (change.position.x < size.width / 2) {
-                            applyBrightnessDrag(delta.y)
-                        } else {
-                            applyVolumeDrag(delta.y)
+                },
+                onDrag = { change, delta, axis ->
+                    when (axis) {
+                        PlayerDragAxis.HORIZONTAL -> {
+                            val drag =
+                                seekDrag ?: newSeekDrag().also {
+                                    it.begin()
+                                    seekDrag = it
+                                }
+                            drag.update(delta.x, size.width.toFloat(), currentDuration)
                         }
-                }
-            },
-            onDragEnd = { axis ->
-                if (axis == PlayerDragAxis.HORIZONTAL && seekDragStarted) endSeekDrag(commit = true)
-            },
-            onDragCancel = { axis ->
-                if (axis == PlayerDragAxis.HORIZONTAL && seekDragStarted) endSeekDrag(commit = false)
-                if (axis == PlayerDragAxis.VERTICAL) {
-                    currentOnShowBrightnessChange(false)
-                    currentOnShowVolumeChange(false)
-                }
-            },
-        )
+
+                        // Sol yarı parlaklık, sağ yarı ses — Flow'un ayrımı, dokunuşun **başladığı**
+                        // x'e değil, o anki x'e göre.
+                        PlayerDragAxis.VERTICAL ->
+                            if (change.position.x < size.width / 2) {
+                                applyBrightnessDrag(delta.y)
+                            } else {
+                                applyVolumeDrag(delta.y)
+                            }
+                    }
+                },
+                onDragEnd = { axis ->
+                    if (axis == PlayerDragAxis.HORIZONTAL) {
+                        seekDrag?.end(commit = true)
+                        seekDrag = null
+                    }
+                },
+                onDragCancel = { axis ->
+                    if (axis == PlayerDragAxis.HORIZONTAL) {
+                        seekDrag?.end(commit = false)
+                        seekDrag = null
+                    }
+                    if (axis == PlayerDragAxis.VERTICAL) {
+                        currentOnShowBrightnessChange(false)
+                        currentOnShowVolumeChange(false)
+                    }
+                },
+            )
+        } finally {
+            // Bir sistem devralması (telefon araması, geri jesti) bu coroutine'i **doğrudan**
+            // iptal eder: ne `onDragEnd` ne `onDragCancel` çalışır (upstream #906). Sıfırlama
+            // burada olmazsa `scrubbing` `true` kalır, 250 ms'lik konum yoklaması susar ve
+            // kontroller hiç gizlenmez — süre/sarmal okuması donar (denetim `player-ui.md` #2).
+            // Kopya: Flow `PlayerDragGestures.kt:583-597`.
+            seekDrag?.abort()
+            seekDrag = null
+            currentOnShowBrightnessChange(false)
+            currentOnShowVolumeChange(false)
+        }
     }
 }

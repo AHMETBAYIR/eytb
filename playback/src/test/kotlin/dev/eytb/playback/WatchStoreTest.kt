@@ -40,10 +40,23 @@ class WatchStoreTest {
             initial.forEach { stored[it.profile to it.video] = it }
         }
 
-        override fun rows(): List<WatchRow> {
+        override fun page(after: WatchCursor?, limit: Int): List<WatchRow> {
             reads++
             if (failReads) error("disk okunamadı")
-            return stored.values.toList()
+            // Sözleşme (`WatchJournal.page`): en yeni önce, imleç kesin ilerler.
+            val ordered = stored.values.sortedWith(
+                compareByDescending<WatchRow> { it.updatedAtMs }.thenBy { it.video.value },
+            )
+            val rest =
+                if (after == null) {
+                    ordered
+                } else {
+                    ordered.filter {
+                        it.updatedAtMs < after.updatedAtMs ||
+                            (it.updatedAtMs == after.updatedAtMs && it.video.value > after.videoId)
+                    }
+                }
+            return rest.take(limit)
         }
 
         override fun write(row: WatchRow) {

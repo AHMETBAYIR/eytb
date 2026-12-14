@@ -53,8 +53,9 @@ internal object DownloadProbe {
         if (!installed) {
             // Üretimin kendisi: aktif profilin kökü (`AndroidDownloads.profileRoot`) ve
             // `AppContainer`'ın kurduğu `DownloadRuntime` bağları. Probe hiçbir şey kurmuyor.
-            library = app.container.downloadLibrary()
-            gate = app.container.localGate()
+            val container = app.container ?: error("açılış geri yüklemesi bitmedi (DownloadProbe)")
+            library = container.downloadLibrary()
+            gate = container.localGate()
             Log.i(TAG, "indirme kökü (üretim): ${library.root}")
             installed = true
         }

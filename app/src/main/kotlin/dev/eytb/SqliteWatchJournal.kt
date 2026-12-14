@@ -4,6 +4,7 @@ import android.content.ContentValues
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
+import dev.eytb.playback.WatchCursor
 import dev.eytb.playback.WatchJournal
 import dev.eytb.playback.WatchRow
 import dev.eytb.policy.ChannelId
@@ -78,16 +79,45 @@ class SqliteWatchJournal(context: Context) :
         // v1'den başka sürüm yok. Gelecekteki göç burada açıkça yazılır (rename + kopyala).
     }
 
-    override fun rows(): List<WatchRow> {
-        val rows = ArrayList<WatchRow>()
+    /**
+     * **Tek keyset sayfası** — `(updated_at_ms, video_id)` imleci.
+     *
+     * Eski hâli `query(..., null, null, ...)` idi: `WHERE` yok, `LIMIT` yok, yani bütün
+     * profillerin bütün satırları tek `Cursor`'a. `CursorWindow` taşınca okuma düşer ve
+     * `runCatching` onu yuttuğu için kullanıcı "geçmişim tamamen boş" görürdü (denetim
+     * `library.md` #2). Keyset sorgusu Flow'dan (`WatchHistoryDao.kt:44-65`):
+     *
+     * ```sql
+     * WHERE updated_at_ms < :a OR (updated_at_ms = :a AND video_id > :v)
+     * ORDER BY updated_at_ms DESC, video_id ASC LIMIT :limit
+     * ```
+     *
+     * İkinci anahtar (`video_id`) şart: aynı milisaniyeye düşen iki satırda tek başına
+     * `updated_at_ms <` kullanmak, eşitliktekilerin **bir kısmını atlar**.
+     */
+    override fun page(after: WatchCursor?, limit: Int): List<WatchRow> {
+        val selection =
+            if (after == null) {
+                null
+            } else {
+                "(updated_at_ms < ? OR (updated_at_ms = ? AND video_id > ?))"
+            }
+        val args =
+            if (after == null) {
+                null
+            } else {
+                arrayOf(after.updatedAtMs.toString(), after.updatedAtMs.toString(), after.videoId)
+            }
+        val rows = ArrayList<WatchRow>(limit)
         readableDatabase.query(
             TABLE_WATCH,
             COLUMNS,
+            selection,
+            args,
             null,
             null,
-            null,
-            null,
-            "updated_at_ms DESC",
+            "updated_at_ms DESC, video_id ASC",
+            limit.toString(),
         ).use { cursor ->
             while (cursor.moveToNext()) {
                 rows += cursor.toRow()

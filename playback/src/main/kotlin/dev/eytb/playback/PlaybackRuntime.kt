@@ -6,6 +6,8 @@ import dev.eytb.policy.ChannelId
 import dev.eytb.policy.DenyReason
 import dev.eytb.policy.PolicyEngine
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.Executor
+import java.util.concurrent.Executors
 
 /**
  * Süreç ömürlü oynatma bağı: servis, içerik kaynağını ve devam konumunu buradan okur.
@@ -47,9 +49,32 @@ object PlaybackRuntime {
      * saatiyle oynanarak bozulmamalı. Kurulmamışsa konum yalnız bellekte yaşar — fail-closed
      * bir çökme değil, kalıcılığın yokluğu.
      */
+    /**
+     * İzleme geçmişi deposunu bağlar. `:app` açılışta **bir kez** çağırır.
+     *
+     * `nowMs` güvenilir saattir (`AppContainer.now()`): "en son yarida kalan" sırası cihaz
+     * saatiyle oynanarak bozulmamalı. Kurulmamışsa konum yalnız bellekte yaşar — fail-closed
+     * bir çökme değil, kalıcılığın yokluğu.
+     *
+     * Yazma [diskWriter]'a veriliyor: `record()` on saniyede bir **ana iş parçacığından**
+     * çağrılıyor ve `write` bir `INSERT` + `fsync` demek. Tek iş parçacıklı yürütücü hem
+     * ana thread'i boşaltır hem de yazma sırasını korur (denetim `library.md` #1).
+     */
     fun installWatch(journal: WatchJournal, nowMs: () -> Long) {
-        watch.install(journal, nowMs)
+        watch.install(journal, nowMs, writer = diskWriter)
     }
+
+    /**
+     * Geçmiş yazmalarının **tek** iş parçacığı. Sıra burada korunuyor: kayıt → kayıt → sil
+     * gönderildiği sırayla koşar, yani bir silme kendinden önceki yazmayı geçemez.
+     *
+     * Daemon: süreç kapanırken bu thread'in bitmesini beklemek gerekmiyor; son yazma
+     * kaybolmasın diye kenar yolları `WatchStore.flush()` çağırıyor.
+     */
+    private val diskWriter: Executor =
+        Executors.newSingleThreadExecutor { runnable ->
+            Thread(runnable, "eytb-watch-io").apply { isDaemon = true }
+        }
 
     /**
      * Oynatma gerçekten sürüyor mu ve hangi kanaldan?

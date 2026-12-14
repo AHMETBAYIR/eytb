@@ -3,6 +3,9 @@ package dev.eytb.playback
 import dev.eytb.policy.ChannelId
 import dev.eytb.policy.ProfileId
 import dev.eytb.policy.VideoId
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executor
+import java.util.concurrent.TimeUnit
 
 /**
  * İzleme geçmişinin **bellekteki tek kopyası** — `ResumeStore`'un yerine geçti.
@@ -16,8 +19,10 @@ import dev.eytb.policy.VideoId
  * - **UI yalnız buradaki kopyayı okur** (disk yok),
  * - disk okuması **(a)** açılışta, **(b)** profil değişiminde, **(c)** servisin hazırlama
  *   anında yapılır,
- * - yazma **write-through**: bellek ve disk aynı anda güncellenir, yani `positionOf` yazılan
- *   değeri hemen görür (eski `ResumeStore` yalnız bellekteydi ve süreç ölünce uçuyordu).
+ * - yazma **write-through**: bellek hemen güncellenir (yani `positionOf` yazılan değeri
+ *   anında görür), disk yazması sıralı bir yürütücüye verilir ([persist]) — çağıran thread
+ *   (oynatma servisinde ana thread) `INSERT`/`fsync` beklemez; kenar yolları
+ *   ([flush]) son yazmanın diske düştüğünü garantiler.
  *
  * ## Fail-closed
  *
@@ -42,6 +47,27 @@ class WatchStore {
 
     @Volatile
     private var journal: WatchJournal? = null
+
+    /**
+     * **Yazma yürütücüsü** — sözleşme: tek iş parçacıklı, sıralı.
+     *
+     * Neden var: `record()` on saniyede bir **ana iş parçacığından** çağrılıyor
+     * (`PlaybackService.recordResume`), ve `journal.write` bir `INSERT` + `fsync` demek
+     * (`SqliteWatchJournal`, autocommit). 16 ms'lik kare bütçesinin tamamını yiyebilecek
+     * bu iş artık çağıranın thread'inde değil, burada koşuyor. Desen kopyalanmadı ama
+     * gerekçe aynı: NewPipe `HistoryRecordManager.kt:281-289` de yazmayı açıkça
+     * `Dispatchers.IO`'ya veriyor.
+     *
+     * **Sıra korunur**, çünkü yürütücü tek iş parçacıklı: `record` A, `record` B, `delete`
+     * bu sırayla koşar. Paralel olsaydı bir silme, kuyrukta ondan önce duran bir yazmadan
+     * sonra diske düşer ve silinen satır **geri gelirdi**.
+     *
+     * Varsayılan **çağıran thread** (`DIRECT`): testler ve henüz bağlanmamış bir süreç
+     * (yürütücü yok) determinist kalsın. `:app` bunu tek iş parçacıklı disk yürütücüsüyle
+     * değiştirir (`PlaybackRuntime.installWatch`).
+     */
+    @Volatile
+    private var writer: Executor = DIRECT
 
     /** Güvenilir saat (`TrustedClock`); kurulmamışsa `0`. */
     @Volatile
@@ -83,9 +109,33 @@ class WatchStore {
      * Defter kurulmadan çalışmak serbest: o zaman yalnız bellek vardır (testte ve henüz
      * bağlanmamış bir süreçte). Kalıcılık yokluğu bir çökme değil.
      */
-    fun install(journal: WatchJournal, nowMs: () -> Long) {
+    fun install(
+        journal: WatchJournal,
+        nowMs: () -> Long,
+        writer: Executor = DIRECT,
+    ) {
         this.journal = journal
         this.nowMs = nowMs
+        this.writer = writer
+    }
+
+    /**
+     * **Kuyruktaki yazmaları bekler** — durdurma, arka plan, kilit kenarları.
+     *
+     * Sıra korunuyor ama *bekleme* ayrı bir soru: kuyruğa alınmış son konum, süreç
+     * ölmeden önce diske düşmezse "kaldığım yer" bir önceki on saniyeye geri döner.
+     * Bu yüzden kenar yolları yazdıktan sonra burayı çağırıyor. Bekleme **sınırlı**: disk
+     * yavaşsa oynatmayı kilitlemek, kaybetmekten daha büyük bir sorun olurdu.
+     *
+     * `false` = süre doldu (yazma hâlâ sırada). Fırlatmaz.
+     */
+    fun flush(timeoutMs: Long = FLUSH_TIMEOUT_MS): Boolean {
+        val latch = CountDownLatch(1)
+        val queued = runCatching { writer.execute { latch.countDown() } }.isSuccess
+        if (!queued) {
+            latch.countDown()
+        }
+        return runCatching { latch.await(timeoutMs, TimeUnit.MILLISECONDS) }.getOrDefault(false)
     }
 
     /** Şu an arayüzün gösterdiği profil. Servis hazırlama anında bunu yakalar. */
@@ -101,7 +151,7 @@ class WatchStore {
      * okuma yeni profil hidratlanana kadar boş döner.
      */
     fun hydrate(profile: ProfileId) {
-        val loaded = runCatching { journal?.rows().orEmpty() }
+        val loaded = runCatching { readAllPages() }
             .onFailure { /* fail-closed: bozuk depo = boş geçmiş */ }
             .getOrDefault(emptyList())
         synchronized(lock) {
@@ -112,6 +162,31 @@ class WatchStore {
             active = profile
         }
         notifyChanged(null)
+    }
+
+    /**
+     * Bütün satırları **keyset sayfalarıyla** okur ([WatchJournal.page]).
+     *
+     * Tek `Cursor` yerine sayfa: bütün tabloyu tek sorguda okumak `CursorWindow`'u taşırır
+     * ve taşma `runCatching` ile yutulduğu için kullanıcıya "geçmişim tamamen boş" olarak
+     * görünür (denetim `library.md` #2). İlerlemeyen bir imleç **sonsuz döngü kurmaz**:
+     * ikinci kez aynı anahtar gelirse okuma biter (bozuk uyarlama, doğru sayı uydurmaktan
+     * iyidir).
+     */
+    private fun readAllPages(): List<WatchRow> {
+        val source = journal ?: return emptyList()
+        val all = ArrayList<WatchRow>()
+        var after: WatchCursor? = null
+        while (true) {
+            val page = source.page(after, WatchCursor.PAGE_SIZE)
+            if (page.isEmpty()) return all
+            all.addAll(page)
+            if (page.size < WatchCursor.PAGE_SIZE) return all
+            val last = page.last()
+            val next = WatchCursor(last.updatedAtMs, last.video.value)
+            if (next == after) return all
+            after = next
+        }
     }
 
     /** Aktif profildeki videonun konumu; yoksa `0` (fail-closed). */
@@ -187,7 +262,7 @@ class WatchStore {
             byProfile.getOrPut(profile) { HashMap() }[video] = written
             written
         }
-        runCatching { journal?.write(row) }
+        persist { it.write(row) }
         notifyChanged(row)
         return row
     }
@@ -206,14 +281,14 @@ class WatchStore {
             map[video] = finished
             finished
         }
-        runCatching { journal?.write(updated) }
+        persist { it.write(updated) }
         notifyChanged(updated)
     }
 
     /** Profil silindi: satırlar diskten **ve** bellekten gider (ADR-0006). */
     fun deleteProfile(profile: ProfileId) {
         synchronized(lock) { byProfile.remove(profile) }
-        runCatching { journal?.deleteProfile(profile) }
+        persist { it.deleteProfile(profile) }
         notifyChanged(null)
     }
 
@@ -228,7 +303,7 @@ class WatchStore {
      */
     fun delete(profile: ProfileId, video: VideoId) {
         synchronized(lock) { byProfile[profile]?.remove(video) }
-        runCatching { journal?.delete(profile, video) }
+        persist { it.delete(profile, video) }
         notifyChanged(null)
     }
 
@@ -244,7 +319,7 @@ class WatchStore {
      */
     fun clear(profile: ProfileId) {
         synchronized(lock) { byProfile.remove(profile) }
-        runCatching { journal?.clear(profile) }
+        persist { it.clear(profile) }
         notifyChanged(null)
     }
 
@@ -273,8 +348,27 @@ class WatchStore {
             true
         }
         if (written) {
-            runCatching { journal?.write(row) }
+            persist { it.write(row) }
             notifyChanged(row)
         }
+    }
+
+    /**
+     * Disk yazmasını **yürütücüye** verir; hata yutulur ve bellekteki satır kalır.
+     *
+     * Çağrı **kilidin dışında** yapılır: yürütücü hemen koşarsa (testte `DIRECT`) kilitli
+     * bir bölgede disk beklemek kilitlenme sırası üretirdi.
+     */
+    private fun persist(block: (WatchJournal) -> Unit) {
+        val target = journal ?: return
+        runCatching { writer.execute { runCatching { block(target) } } }
+    }
+
+    private companion object {
+        /** Çağıran thread'de koşan yürütücü — test/henüz-bağlanmamış varsayılanı. */
+        val DIRECT: Executor = Executor { runnable -> runnable.run() }
+
+        /** Kenar yazmasının bekleme sınırı: yavaş disk oynatmayı kilitlemesin. */
+        const val FLUSH_TIMEOUT_MS: Long = 500L
     }
 }

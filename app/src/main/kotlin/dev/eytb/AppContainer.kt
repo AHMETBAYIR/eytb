@@ -113,6 +113,18 @@ import java.util.UUID
  */
 class AppContainer(private val context: Context) {
 
+    /**
+     * Ana looper — **Compose durumuna yazan tek yol** (ve ilk tanımlı alan olmak zorunda:
+     * `init` blokları ve `observeChanges` geri çağrısı onu kullanıyor, Kotlin alanları
+     * bildirim sırasıyla kuruyor).
+     *
+     * Neden gerekli: kutu artık **IO iş parçacığında** kuruluyor (`EytbApplication` açılış
+     * kapısı, `:app/StartupGate`). Disk işini ana thread'den almak yeterli değildi —
+     * gözlemlenebilir durumun da ana thread'de yazılması gerekiyor, yoksa arayüzün gördüğü
+     * sayaçları arka plandan yazan ikinci bir yol doğardı.
+     */
+    private val mainHandler = Handler(Looper.getMainLooper())
+
     init {
         // Sıfırlama (ticket 45) denetim kaydına yazılamaz — kayıt da siliniyor. İz
         // işaretten okunur; tek satır log burada düşer ve işaret silinir.
@@ -187,11 +199,18 @@ class AppContainer(private val context: Context) {
         // **İlerleme bandı itmeli tazelensin** (denetim `feed-cards.md` #3): depo yazınca
         // abone haber veriyor, kart 30 sn'lik saati beklemiyor. Toplu değişimde (`null`:
         // hidratlama, profil silme, geçmişi temizleme) bütün sayaçlar artıyor.
+        //
+        // **Ana thread'e post**: kutu IO'da kuruluyor, yani bu geri çağrı hem açılış
+        // hidratlamasından (IO) hem oynatıcıdan (main) gelebiliyor. Compose durumunu yazan
+        // tek yol `mainHandler`; `post` FIFO olduğu için hidratlamanın sıfırlaması geri
+        // yükleme bitmeden oynatılan yayından **önce** koşar (sıra test ediliyor).
         watch.observeChanges { row ->
-            if (row == null) {
-                WatchProgressRevisions.reset()
-            } else {
-                WatchProgressRevisions.mark(row.video)
+            mainHandler.post {
+                if (row == null) {
+                    WatchProgressRevisions.reset()
+                } else {
+                    WatchProgressRevisions.mark(row.video)
+                }
             }
         }
     }
@@ -259,8 +278,6 @@ class AppContainer(private val context: Context) {
         decide = { channel -> engine().decideChannel(channel) },
         decideSession = { engine().decideSession() },
     )
-
-    private val mainHandler = Handler(Looper.getMainLooper())
 
     /** Uygulama önplanda mı — `ProcessLifecycleOwner` yazar, süpervizör okur. */
     @Volatile

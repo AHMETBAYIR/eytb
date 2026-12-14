@@ -78,6 +78,10 @@ import dev.eytb.ui.flow.ui.components.videoplayer.controls.PlayerTransportContro
 import dev.eytb.ui.flow.ui.components.videoplayer.controls.VideoPlayerTopBar
 import dev.eytb.ui.flow.ui.components.videoplayer.controls.compactPlayerQualityBadge
 import dev.eytb.ui.flow.ui.components.videoplayer.controls.playerQualityBadgeLabel
+import dev.eytb.ui.flow.ui.components.videoplayer.gesture.ActivityWindowBrightness
+import dev.eytb.ui.flow.ui.components.videoplayer.gesture.BRIGHTNESS_OVERRIDE_NONE
+import dev.eytb.ui.flow.ui.components.videoplayer.gesture.PlayerPosition
+import dev.eytb.ui.flow.ui.components.videoplayer.gesture.WindowBrightness
 import dev.eytb.ui.flow.ui.components.videoplayer.gesture.playerDragGestures
 import dev.eytb.ui.flow.ui.components.videoplayer.settings.PlayerSettingsState
 import dev.eytb.ui.flow.ui.components.videoplayer.settings.QualityOption
@@ -211,6 +215,11 @@ internal fun EytbPlayerScreen(
     val activity = remember(context) { context.findActivity() }
     val haptics = LocalHapticFeedback.current
 
+    // Pencere parlaklığının tek okuma/yazma yeri. Parlaklık **pencerenin** özelliğidir ve
+    // uygulama tek penceredir; geri verilmezse oynatıcıdan çıkan çocuğun ana ekranı ve veli PIN
+    // ekranı kısık kalır (denetim `player-ui.md` #4).
+    val windowBrightness = remember(activity) { ActivityWindowBrightness(activity) }
+
     var controller by remember { mutableStateOf<MediaController?>(null) }
     var connectionError by remember { mutableStateOf<String?>(null) }
     var outcome by remember { mutableStateOf<PlaybackOutcome?>(null) }
@@ -232,6 +241,14 @@ internal fun EytbPlayerScreen(
                 onEnforced = { outcome = it },
             )
         onDispose { connection.stopAndRelease(context) }
+    }
+
+    // **Parlaklık geri verilir** (denetim `player-ui.md` #4; kopya: Flow
+    // `ui/screens/player/effects/PlayerWindowEffects.kt:117-119` + `MainActivity.onStop`):
+    // jest ne yazdıysa, oynatıcıdan çıkarken pencereye `BRIGHTNESS_OVERRIDE_NONE` (-1 = sistem)
+    // yazılır. Eksikliği, süreç ölene kadar tüm uygulamayı kısık bırakıyordu.
+    DisposableEffect(windowBrightness) {
+        onDispose { windowBrightness.restore() }
     }
 
     // Kaynağı **servis** kurar: burada yalnızca video kimliği gidiyor (URL değil).
@@ -433,7 +450,10 @@ internal fun EytbPlayerScreen(
         }
 
     var hudTick by remember { mutableIntStateOf(0) }
-    var brightnessLevel by remember { mutableFloatStateOf(0f) }
+    // `-1` = "pencere parlaklığa karışmıyor" (otomatik). Jestin tohumu bu değer değil,
+    // **pencerenin kendisi** (`windowBrightness.read()`): 0f tohumu ilk dikey jesti %0'dan
+    // başlatıp "ilk aşağı sürükleme çalışmıyor" hissini üretiyordu (denetim `player-ui.md` #3).
+    var brightnessLevel by remember { mutableFloatStateOf(BRIGHTNESS_OVERRIDE_NONE) }
     var showBrightness by remember { mutableStateOf(false) }
     var volumeLevel by remember { mutableFloatStateOf(0f) }
     var showVolume by remember { mutableStateOf(false) }
@@ -853,7 +873,16 @@ internal fun EytbPlayerScreen(
         )
 
         // Flow'un `videoPlayerControls` zinciri: **önce** dokunuş, **sonra** sürükleme.
-        val currentPositionState = rememberUpdatedState<() -> Long> { positionMs }
+        val currentPositionState =
+            rememberUpdatedState<() -> Long>(
+                // **Canlı konum** (denetim `player-ui.md` #5): sürüklemenin tabanı 250 ms'lik
+                // yoklamadan değil, oynatıcının o andaki konumundan okunur; yoklama yalnız
+                // oynatıcı yokken devreye girer.
+                PlayerPosition(
+                    playerPosition = { controller?.currentPosition },
+                    polledPosition = { positionMs },
+                ),
+            )
         val durationState = rememberUpdatedState(durationMs)
         val brightnessState = rememberUpdatedState<(Float) -> Unit> { level ->
             // Ham seviye saklanır: -1 "otomatik" demek ve `BrightnessOverlay` bunu öyle okuyor.
@@ -886,11 +915,11 @@ internal fun EytbPlayerScreen(
         val seekUpdateState = rememberUpdatedState<(Long, Long) -> Unit> { target, _ -> positionMs = target }
         val seekCancelState = rememberUpdatedState<(Boolean) -> Unit> { }
         val seekCommitState = rememberUpdatedState<(Long) -> Unit> { target -> seekTo(target) }
-        val brightnessProviderState = rememberUpdatedState<() -> Float> { brightnessLevel }
+        val brightnessProviderState = rememberUpdatedState<() -> Float> { windowBrightness.read() }
         val volumeProviderState = rememberUpdatedState<() -> Float> { volumeLevel }
         val maxVolumeState = rememberUpdatedState(maxVolume)
         val audioManagerState = rememberUpdatedState(audioManager)
-        val activityState = rememberUpdatedState(activity)
+        val windowBrightnessState = rememberUpdatedState<WindowBrightness>(windowBrightness)
         val sideEdgeState = rememberUpdatedState(sideEdgeIgnorePx)
 
         Box(
@@ -932,7 +961,7 @@ internal fun EytbPlayerScreen(
                         volumeLevel = volumeProviderState,
                         maxVolume = maxVolumeState,
                         audioManager = audioManagerState,
-                        activity = activityState,
+                        windowBrightness = windowBrightnessState,
                         sideEdgeIgnorePx = sideEdgeState,
                         haptics = haptics,
                         lastBrightnessApplied = remember { floatArrayOf(-2f) },

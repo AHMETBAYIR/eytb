@@ -26,10 +26,16 @@
              yeniden ölçer. Bu ayrıca `PlayerView` yüzeyini korur: yeniden kurulumda
              oynatıcı bağlantısı kopup geri gelir, ekranda siyah kırpışma olurdu.
           2) `uiMode` — karanlık/aydınlık geçişi de yeniden kurulum tetiklemesin.
+
+          `density|fontScale|locale|layoutDirection` eklendi (denetim `lifecycle.md` #5):
+          bu dördü listede olmadığı için yazı boyutu/yoğunluk/dil değişimi etkinliği yeniden
+          kuruyor, rota `İzle`'ye sıfırlanıyor ve `Screen.Player` kompozisyondan çıkarken
+          oynatma duruyordu. Rota ayrıca `rememberSaveable` (bkz. `ScreenSaver.kt`), yani
+          gerçekten yeniden kurulum olsa bile durak korunur.
         -->
         <activity
             android:name=".MainActivity"
-            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode|density|fontScale|locale|layoutDirection"
             android:exported="true"
             android:theme="@style/Theme.Eytb">
             <intent-filter>

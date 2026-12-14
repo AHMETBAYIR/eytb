@@ -244,6 +244,7 @@ class PlaybackService : MediaSessionService() {
     override fun onDestroy() {
         stopWatchWrites()
         recordResume()
+        flushResume()
         // "Her ihtimale karşı": `stopSelf()`/sistem kaynaklı her ölüm yolu bildirimi
         // sahipsiz bırakmasın. `stopForeground` bugüne kadar yalnız ACTION_STOP
         // yollarındaydı (denetim `lifecycle.md` #4; kopya: NewPipe `PlayerService.cleanup()`).
@@ -820,6 +821,7 @@ class PlaybackService : MediaSessionService() {
         //    `clearMediaItems()` sonrası tanımsız bir konuma bakmak olurdu (`lifecycle.md` #2).
         stopWatchWrites()
         recordResume()
+        flushResume()
         // 3. Oynatıcı durur, medya boşalır. **Kuyruk da boşalır**: `queue` kalsaydı gecikmiş
         //    bir `STATE_ENDED` (ya da yeniden hazırlama) eski listeyi sürdürürdü.
         player?.stop()
@@ -934,8 +936,10 @@ class PlaybackService : MediaSessionService() {
                 startWatchWrites()
             } else {
                 stopWatchWrites()
-                // Duraklamada konumu yaz.
+                // Duraklamada konumu yaz — ve **diske düşür**: uygulama burada arka plana
+                // itilebilir, kuyruktaki satır o zaman uçardı.
                 recordResume()
+                flushResume()
             }
 
             isPlayingNow = isPlaying
@@ -1124,6 +1128,22 @@ class PlaybackService : MediaSessionService() {
             durationMs = durationMs,
             positionMs = positionMs,
         )
+    }
+
+    /**
+     * Son yazmanın **diske düştüğünü** bekler; kenar yollarında [recordResume]'ün ardından.
+     *
+     * Gerekçe: yazma artık ana thread'de değil (`WatchStore.persist` → disk yürütücüsü),
+     * yani "yazdım" demek "diskte" demek değil. `onDestroy`/`stopFunnel`/duraklama
+     * kenarından hemen sonra süreç ölebilir; kuyruktaki son konum o an uçarsa
+     * "kaldığım yer" bir önceki on saniyeye döner (kayıp yazma).
+     *
+     * Bekleme sınırlı (`WatchStore.flush`, 500 ms): yavaş disk oynatmayı kilitlemesin.
+     */
+    private fun flushResume() {
+        if (!PlaybackRuntime.watch.flush()) {
+            Log.w(TAG, "geçmiş yazması 500 ms içinde diske düşmedi")
+        }
     }
 
     /**

@@ -173,6 +173,33 @@ fun historySections(
 }
 
 /**
+ * **Keyset imleci** — geçmiş okumasının tek anahtarı: `(updated_at_ms, video_id)`.
+ *
+ * Neden `OFFSET` değil: tarihçe büyüdükçe `OFFSET n` n satır okur, ve araya giren bir yazma
+ * sayfayı **kaydırır** (satır atlanır ya da iki kez gelir). Keyset son görülen satırın
+ * anahtarını taşır, yani sıralama sabit kalır ve her sayfa yalnız kendi `LIMIT`'i kadar
+ * satır okur.
+ *
+ * Kopyalanan sorgu: Flow (GPL-3.0) `WatchHistoryDao.kt:44-65` — *"One keyset page, newest
+ * first … a single cursor over a long history outgrows its CursorWindow and fails on the
+ * refill (#1054)"*. Aynı arıza bizde de vardı: tek `Cursor` bütün tabloyu açılışta ana
+ * iş parçacığında okuyordu.
+ */
+data class WatchCursor(
+    val updatedAtMs: Long,
+    val videoId: String,
+) {
+    companion object {
+        /**
+         * Sayfa boyu. 200: `CursorWindow` (2 MB) sınırının çok altında kalır ve 46 000
+         * satırlık bir geçmişte bile açılış tek turda biter — ölçü (`flow`
+         * `WatchHistoryEntity.kt:10-15`) bizim ölçeğimizin üst sınırı.
+         */
+        const val PAGE_SIZE: Int = 200
+    }
+}
+
+/**
  * Geçmiş deposu — `:app`'te SQLite, testte sahte. `:playback` Android tipi görmez.
  *
  * `write` **tek satır** yazar (konum + künye birlikte): konum ile başlık/süre asla ayrı
@@ -181,8 +208,17 @@ fun historySections(
  */
 interface WatchJournal {
 
-    /** Bütün profillerin satırları; açılışta ve profil değişiminde bir kez okunur. */
-    fun rows(): List<WatchRow>
+    /**
+     * **Tek keyset sayfası**, en yeni önce (`updated_at_ms DESC, video_id ASC`).
+     *
+     * `after == null` = ilk sayfa. Sözleşme: dönen satırların `(updatedAtMs, video)` çifti
+     * `after`'dan **kesin olarak** sonra gelir (`updated_at_ms < a` ya da
+     * `updated_at_ms == a && video_id > v`), yani çağıran imleci son satırdan türetip
+     * sayfalar; satır ne atlanır ne tekrarlanır. `OFFSET` yok — gerekçe [WatchCursor].
+     *
+     * Sayfa boyundan az satır dönerse liste bitmiştir.
+     */
+    fun page(after: WatchCursor? = null, limit: Int = WatchCursor.PAGE_SIZE): List<WatchRow>
 
     fun write(row: WatchRow)
 

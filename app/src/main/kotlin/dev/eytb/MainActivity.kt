@@ -13,9 +13,13 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -23,9 +27,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
 
 /**
  * Tek etkinlik, dört durak (bkz. [EytbRoot]).
@@ -46,8 +53,6 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-
-        val container = (application as EytbApplication).container
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
@@ -83,22 +88,66 @@ class MainActivity : ComponentActivity() {
             // **Görünüm** (ticket 17): sürümü oku ki ebeveyn bir ayarı yazdığında tema,
             // düzen ve thumbnail kalitesi **aynı karede** yeniden kurulsun (yeniden
             // başlatma istemez). `SYSTEM` sistemin gece modunu izler.
-            container.revision
-            val theme = container.themeMode()
-            val dark = theme.isDark(isSystemInDarkTheme())
-
-            CompositionLocalProvider(LocalThumbnailQuality provides container.thumbnailQuality()) {
-                EytbTheme(theme = theme, dynamicColor = container.dynamicColor()) {
-                    KeepSystemBarsInverted(dark = dark)
-
+            //
+            // **Açılış kapısı** (parite #15): `container` bir Compose durumu; geri yükleme
+            // bitince (`StartupState.Ready`) kendiliğinden tazelenir. Bitmeden ağaç
+            // çizilmiyor — çünkü defter boşken bütçe "0 dk" değil **bilinmiyor** demek,
+            // ve yanlış sayıyı bir kare bile göstermek yeni bir bug olurdu.
+            val app = application as EytbApplication
+            val container = app.container
+            if (container == null) {
+                // Yükleme karesi **sayı taşımaz**. Tema seçilemiyor (ayar kutusu da
+                // diskten okunuyor), o yüzden sistem temasıyla çiziliyor.
+                EytbTheme(theme = AppTheme.SYSTEM, dynamicColor = false) {
+                    KeepSystemBarsInverted(dark = isSystemInDarkTheme())
                     Surface(modifier = Modifier.fillMaxSize()) {
-                        EytbRoot(
-                            container = container,
-                            onPinScreenVisible = { pinVisible = it },
-                        )
+                        StartupFrame(failure = app.startupFailure)
+                    }
+                }
+            } else {
+                container.revision
+                val theme = container.themeMode()
+                val dark = theme.isDark(isSystemInDarkTheme())
+
+                CompositionLocalProvider(LocalThumbnailQuality provides container.thumbnailQuality()) {
+                    EytbTheme(theme = theme, dynamicColor = container.dynamicColor()) {
+                        KeepSystemBarsInverted(dark = dark)
+
+                        Surface(modifier = Modifier.fillMaxSize()) {
+                            EytbRoot(
+                                container = container,
+                                onPinScreenVisible = { pinVisible = it },
+                            )
+                        }
                     }
                 }
             }
+        }
+    }
+}
+
+/**
+ * **Yükleme karesi** — arayüz çizilir, disk beklenmez.
+ *
+ * Bilinçli olarak hiçbir sayı yok: bütçe çipi, kalan dakika, "bugün X dk" satırı…
+ * Geri yükleme bitmeden bunların hepsi **bilinmiyor**, `0` değil. Kullanıcıya bir kare
+ * yanlış sayı gösterip düzeltmek, sayının kendisinden daha kötü.
+ *
+ * Geri yükleme düşerse aynı kare gerekçeyi yazar (fail-closed: sessiz boş defterle
+ * devam etmek "bugün hiç izlemedin" diyen bir uygulama olurdu).
+ */
+@Composable
+private fun StartupFrame(failure: Throwable?) {
+    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        if (failure == null) {
+            CircularProgressIndicator()
+        } else {
+            Text(
+                text = "Uygulama açılamadı.\n" + (failure.message ?: failure.javaClass.simpleName),
+                textAlign = TextAlign.Center,
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.padding(24.dp),
+            )
         }
     }
 }
