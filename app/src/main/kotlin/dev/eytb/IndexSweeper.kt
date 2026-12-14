@@ -53,6 +53,11 @@ class IndexSweeper(
     private val nameOf: (ChannelId) -> String?,
     /** Arayüz tazelemesi; ana thread'e post etmek çağıranın işi. */
     private val onChanged: () -> Unit,
+    /**
+     * #60: ilk sayfanın aşama damgaları. Süreç başına **tek**; ilk sayfa bitince kendini
+     * kapatır, sonraki turlarda hiçbir şey ölçülmez.
+     */
+    private val tally: dev.eytb.index.FirstPageTally,
 ) {
 
     private val lock = ReentrantLock()
@@ -120,6 +125,8 @@ class IndexSweeper(
     }
 
     private fun sweepLocked(force: Boolean) {
+        // #60: açılış aşaması burada biter (geri yükleme + thread kurulumu).
+        tally.begin()
         val wanted = allowListed()
 
         // Allowlist'ten (hiçbir profilde kalmamış) çıkan kanalların **satırları silinir**.
@@ -139,7 +146,8 @@ class IndexSweeper(
 
         val runner = BackfillRunner(
             journal = index,
-            pages = ContentSourcePages(content, index),
+            // #60: aşama damgaları sayfanın **içinde** vuruluyor (ağ/parse sınırı orada).
+            pages = ContentSourcePages(content, index, tally),
             // Runner `clock()` saniye bekliyor; `System.currentTimeMillis()` duvar saati.
             clock = { System.currentTimeMillis() / 1000 },
             isCancelled = { cancelled },
@@ -158,6 +166,9 @@ class IndexSweeper(
                     name = nameOf(channel) ?: channel.value,
                     target = BOUND_PER_CHANNEL,
                 )
+
+                // #60: Room açılışı + ilk sorgular bitti; sayfa isteği bundan sonra.
+                tally.toPreparation()
 
                 if (!force && skipByFreshness(channel, progress)) {
                     Log.i(TAG, "rss: ${channel.value} yeni video yok, tarama atlandı")
@@ -192,6 +203,8 @@ class IndexSweeper(
     }
 
     private fun publish(progress: BackfillProgress) {
+        // #60: ilk sayfa yazıldı (store + imleç) — aşamaları tek satırda bırak ve kapan.
+        tally.stop()?.let { phases -> Log.i(TAG, phases.report(tally.observedMs())) }
         Log.i(
             TAG,
             "indeks ${progress.channel.value}: ${progress.state.stored} " +

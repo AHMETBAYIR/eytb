@@ -140,7 +140,13 @@ class AppContainer(private val context: Context) {
      * debug'da `op offline on` bayrağını okuyup isteği anında düşürebilen bir kat,
      * release'te hiçbir şey — delegasyonu aynen döner, ağ yolu tek kat kalır.
      */
-    private val fetcher: dev.eytb.data.HttpFetcher = Offline.fetcher(HttpsFetcher())
+    /**
+     * #60: ağ süresi sayacı. Yalnız **ölçüm** — isteği değiştirmiyor; `Offline` katının
+     * altında duruyor ki çevrimdışı bayrak açıkken ağ payı 0 çıksın.
+     */
+    private val timedFetcher = TimedFetcher(HttpsFetcher())
+
+    private val fetcher: dev.eytb.data.HttpFetcher = Offline.fetcher(timedFetcher)
 
     /** Ebeveynin yazdığı her şey; süreç ölürse buradan devam edilir. */
     val store = ParentStore(context)
@@ -857,6 +863,13 @@ class AppContainer(private val context: Context) {
             nameOf = { id -> channelNameAnyProfile(id) },
             // Compose durumu ana thread'de yazılır; `revision` gibi bu da bir sürüm sayacı.
             onChanged = { mainHandler.post { sweepRevision++ } },
+            // #60: ilk sayfanın aşamaları. `Process.getStartUptimeMillis()` süreç
+            // başlangıcı (dex/class-init dahil), `uptimeMillis()` aynı saat tabanı.
+            tally = dev.eytb.index.FirstPageTally(
+                processStartMs = android.os.Process.getStartUptimeMillis(),
+                clock = { android.os.SystemClock.uptimeMillis() },
+                networkMs = { timedFetcher.elapsedMs },
+            ),
         )
     }
 
