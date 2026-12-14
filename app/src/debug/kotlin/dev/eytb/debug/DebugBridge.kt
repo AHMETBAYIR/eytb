@@ -1,9 +1,18 @@
 package dev.eytb.debug
 
+import android.app.Activity
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.util.Log
+import android.view.View
+import android.view.ViewGroup
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsConfiguration
+import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.SemanticsOwner
+import androidx.compose.ui.semantics.SemanticsProperties
 import dev.eytb.AppContainer
 import dev.eytb.EytbApplication
 import dev.eytb.Offline
@@ -23,10 +32,22 @@ import dev.eytb.policy.PolicyDecision
 import dev.eytb.policy.ProfileDeletion
 import dev.eytb.policy.ProfileId
 import dev.eytb.exitAfterReset
+import dev.eytb.UiSink
+import dev.eytb.index.TurkishFold
 import java.io.File
+import kotlin.math.roundToInt
 
 /** Debug köprüsünün "feed" op'u: sıralamanın ilk kaç satırı JSON'a yazılıyor. */
 private const val FEED_PROOF_ROWS = 30
+
+/** `op ui` çıktısının bayt bütçesi (ticket 61): ekran görüntüsünün metin karşılığı. */
+private const val UI_JSON_BUDGET = 1200
+
+/** Etiket kırpma sınırı: feed kartları tek satırda 60+ karakter olabiliyor. */
+private const val UI_LABEL_MAX = 44
+
+/** `--es match` modunda en çok kaç eşleşme yazılır (tekrar eden satırlar taşmasın). */
+private const val UI_MATCH_LIMIT = 12
 
 /**
  * **DEBUG ONLY — release'te yok.**
@@ -78,6 +99,7 @@ class DebugBridge : BroadcastReceiver() {
         try {
             when (intent.getStringExtra("op")?.lowercase()) {
                 "dump" -> respondDump(context, container)
+                "ui" -> respondUi(context, container, intent)
                 "budget" -> {
                     val raw = intent.getStringExtra("value")
                     val minutes = raw?.toLongOrNull()
@@ -1318,14 +1340,14 @@ class DebugBridge : BroadcastReceiver() {
     }
 
     /** JSON'u hem logcat'e hem dosyaya yazar; dosya `adb shell cat` ile tek komutta okunur. */
-    private fun respond(context: Context, container: AppContainer, json: String) {
+    private fun respond(context: Context, container: AppContainer, json: String, file: String = "state.json") {
         Log.i(TAG, json)
         val dir = context.getExternalFilesDir("debug")
         val wrote = runCatching {
             dir?.mkdirs()
-            val file = File(dir, "state.json")
-            file.writeText(json)
-            file.absolutePath
+            val target = File(dir, file)
+            target.writeText(json)
+            target.absolutePath
         }.getOrNull()
         Log.i(TAG, "yazıldı: ${wrote ?: "(dış depolama yok)"}")
     }
@@ -1594,6 +1616,202 @@ class DebugBridge : BroadcastReceiver() {
             is PolicyDecision.Allowed -> "-"
             is PolicyDecision.Denied -> dev.eytb.refusalText(decision.reason, window)
         }
+
+    // ───────────────────────────── `op ui` (ticket 61) ─────────────────────────────
+
+    /**
+     * `op ui` — **eylemli** düğümlerin kompakt listesi; ekran görüntüsünün metin karşılığı.
+     *
+     * ```
+     * adb shell am broadcast -n dev.eytb/.debug.DebugBridge -a dev.eytb.DEBUG --es op ui
+     * adb shell cat /sdcard/Android/data/dev.eytb/files/debug/ui.json
+     * ```
+     *
+     * Neden ayrı dosya (`ui.json`, `state.json` değil): ikisi çok farklı boyutta ve çok
+     * farklı sıklıkta okunuyor; biri diğerini ezerse ajan **eski** bir durumu taze sanır.
+     * `tools/ui.sh` bu yüzden önce dosyayı siler, sonra yayını gönderir, sonra okur.
+     *
+     * **Kaynak: Compose semantik ağacı.** `uiautomator dump` değil — o başka bir sürecin
+     * ağacıdır, 2 saniye sürer ve 28 KB'tır (ölçüldü, `docs/research/agent-ui-testing.md`
+     * §1). Burada ağaç zaten bellekte: etkinliğin `decorView`'ı altındaki
+     * `AndroidComposeView`'ın **public** `getSemanticsOwner()` metodu (yansıma yalnız bu
+     * tek çağrı için) → `SemanticsOwner.rootSemanticsNode` ve oradan aşağı.
+     *
+     * **Sözleşme.** `label` = `contentDescription`, yoksa `text`; ikisi de yoksa düğüm
+     * **yazılmaz** (etiketsiz kutu ajanın işine yaramaz). Etiket çocukta, eylem atada ise
+     * `bounds` **atanın** kutusudur (`agent-ui-testing.md` §2: metin tıklanabilir değildir).
+     * Varsayılan çıktı yalnız **kendi** eylemi olan düğümler; `--es match <alt metin>`
+     * verildiğinde etiketli **her** düğüm taranır ("Henüz indirme yok" gibi düz metin de
+     * bulunabilsin diye) ve yalnız eşleşenler yazılır.
+     *
+     * **Boyut bütçesi 1200 bayt.** Aşılırsa feed kartları (sekme olmayan, sondaki düğümler)
+     * düşürülür; üst bar ve sekmeler kalır — ajanın "neredeyim" cevabı kabukta, kartlar
+     * tekrar üretilebilir içerik.
+     */
+    private fun respondUi(context: Context, container: AppContainer, intent: Intent) {
+        val match = intent.getStringExtra("match")?.trim()?.takeIf { it.isNotEmpty() }
+        val json = runCatching { uiJson(match) }.getOrElse { t ->
+            "{\"screen\":\"${esc(UiSink.screen())}\",\"nodes\":[],\"error\":\"${esc(t.javaClass.simpleName)}\"}"
+        }
+        // Ana thread: semantik ağaç yalnız orada tutarlı okunur ve `onReceive` zaten ana
+        // thread'de. Dosya yazımı ~1 KB, `dump`'ın Room okuması gibi bloklayıcı değil.
+        respond(context, container, json, file = "ui.json")
+    }
+
+    private fun uiJson(match: String?): String {
+        val screen = UiSink.screen()
+        val activity = UiSink.activity()
+            ?: return "{\"screen\":\"$screen\",\"nodes\":[],\"error\":\"arayuz yok\"}"
+        val decor = activity.window?.decorView
+            ?: return "{\"screen\":\"$screen\",\"nodes\":[],\"error\":\"pencere yok\"}"
+        val owner = semanticsOwner(decor)
+            ?: return "{\"screen\":\"$screen\",\"nodes\":[],\"error\":\"semantik agac yok\"}"
+
+        // `boundsInWindow` pencere koordinatıdır; `input tap` **ekran** koordinatı ister.
+        val origin = IntArray(2).also { decor.getLocationOnScreen(it) }
+        val all = ArrayList<Probe>(64)
+        runCatching { collectNodes(owner.rootSemanticsNode, null, origin, all, 0) }
+
+        val query = match?.let { TurkishFold.fold(it) }?.takeIf { it.isNotEmpty() }
+        val nodes =
+            when {
+                query == null -> all.filter { it.own }
+                else -> all.filter { TurkishFold.fold(it.label).contains(query) }.take(UI_MATCH_LIMIT)
+            }
+        return fit(screen, nodes)
+    }
+
+    /** Etiketli + eylemli düğümleri ağaç sırasında toplar ([depth] yalnız taşkın ağaç freni). */
+    private fun collectNodes(
+        node: SemanticsNode?,
+        inherited: Rect?,
+        origin: IntArray,
+        out: MutableList<Probe>,
+        depth: Int,
+    ) {
+        if (node == null || depth > 60 || out.size >= 400) return
+        val config = runCatching { node.config }.getOrNull() ?: return
+        val box =
+            runCatching {
+                node.boundsInWindow.translate(origin[0].toFloat(), origin[1].toFloat())
+            }.getOrNull() ?: return
+
+        val clickable = config.contains(SemanticsActions.OnClick)
+        val editable =
+            config.contains(SemanticsProperties.EditableText) || config.contains(SemanticsActions.SetText)
+        val role = if (config.contains(SemanticsProperties.Role)) config[SemanticsProperties.Role] else null
+        // **Sıfır alanlı düğüm eylemli sayılmaz.** Geri dönüşüm havuzundaki/ekran dışı bir
+        // öğe `[0,0,0,0]` kutusuyla görünüyor (cihazda ölçüldü): ajan onu tıklanabilir sanıp
+        // sol üst köşeye dokunurdu — "koordinat ıskası"nın köprü içindeki hâli. Git ama yazma.
+        val usable = box.width > 0.5f && box.height > 0.5f
+        val own = usable && (clickable || editable || role != null)
+        val action = if (own) box else inherited
+
+        if (usable) {
+            labelOf(config)?.let { out.add(Probe(it, roleName(role, clickable, editable), action ?: box, own)) }
+        }
+
+        runCatching { node.children }.getOrNull()?.forEach {
+            collectNodes(it, action, origin, out, depth + 1)
+        }
+    }
+
+    /**
+     * `contentDescription` **önce**, `text` sonra — a11y düzeltmesi ikisini de kullanıyor ve
+     * CD, düğmenin `text`'i boşken bile okunur bir ad verir. İkisi de boşsa `null`: anonim
+     * kutu yazılmaz.
+     */
+    private fun labelOf(config: SemanticsConfiguration): String? {
+        val description =
+            if (config.contains(SemanticsProperties.ContentDescription)) {
+                config[SemanticsProperties.ContentDescription].firstOrNull { it.isNotBlank() }
+            } else {
+                null
+            }
+        val text =
+            if (config.contains(SemanticsProperties.Text)) {
+                config[SemanticsProperties.Text].joinToString(" ") { it.text }.takeIf { it.isNotBlank() }
+            } else {
+                null
+            }
+        val label = (description ?: text)?.replace('\n', ' ')?.trim() ?: return null
+        if (label.isEmpty()) return null
+        return label
+    }
+
+    private fun roleName(role: androidx.compose.ui.semantics.Role?, clickable: Boolean, editable: Boolean): String =
+        when {
+            role == androidx.compose.ui.semantics.Role.Tab -> "tab"
+            role == androidx.compose.ui.semantics.Role.Checkbox -> "checkbox"
+            role == androidx.compose.ui.semantics.Role.Switch -> "switch"
+            role == androidx.compose.ui.semantics.Role.RadioButton -> "radio"
+            role == androidx.compose.ui.semantics.Role.DropdownList -> "dropdown"
+            editable -> "field"
+            clickable -> "button"
+            else -> "text"
+        }
+
+    /**
+     * **Eylem sınırını** bulan tek yer: düğümün kendisi eylemliyse o, değilse **en yakın
+     * eylemli atası**. `AndroidComposeView`'a yansıma: sınıf `internal`, metodu public;
+     * alternatifi uiautomator dump'ı (2 050 ms, 28 KB) ya da `testTag` yaymak olurdu.
+     */
+    private fun semanticsOwner(root: View): SemanticsOwner? {
+        val stack = ArrayDeque<View>()
+        stack.addLast(root)
+        while (stack.isNotEmpty()) {
+            val view = stack.removeLast()
+            val owner =
+                runCatching {
+                    view.javaClass.methods
+                        .firstOrNull { it.name == "getSemanticsOwner" && it.parameterCount == 0 }
+                        ?.invoke(view) as? SemanticsOwner
+                }.getOrNull()
+            if (owner != null) return owner
+            if (view is ViewGroup) for (i in 0 until view.childCount) stack.addLast(view.getChildAt(i))
+        }
+        return null
+    }
+
+    /** Bütçeyi (`UI_JSON_BUDGET`) tutan kırpma: sondaki kartlar düşer, **sekmeler kalır**. */
+    private fun fit(screen: String, nodes: List<Probe>): String {
+        val kept = ArrayList(nodes)
+        var json = encodeUi(screen, kept)
+        while (kept.size > 6 && json.toByteArray(Charsets.UTF_8).size > UI_JSON_BUDGET) {
+            val drop = kept.indexOfLast { it.role != "tab" }
+            if (drop < 0) break
+            kept.removeAt(drop)
+            json = encodeUi(screen, kept)
+        }
+        return json
+    }
+
+    private fun encodeUi(screen: String, nodes: List<Probe>): String =
+        buildString {
+            append("{\"screen\":\"").append(esc(screen)).append("\",\"nodes\":[")
+            nodes.forEachIndexed { index, node ->
+                if (index > 0) append(',')
+                val b = node.bounds
+                // Kırpma **yazarken**: arama `--es match` tam etiket üzerinde çalışmaya
+                // devam etsin (uzun bir kartın sonundaki kelime de bulunabilsin).
+                val label =
+                    if (node.label.length > UI_LABEL_MAX) {
+                        node.label.take(UI_LABEL_MAX - 1) + "…"
+                    } else {
+                        node.label
+                    }
+                append("{\"label\":\"").append(esc(label))
+                append("\",\"role\":\"").append(node.role)
+                append("\",\"bounds\":[")
+                append(b.left.roundToInt()).append(',').append(b.top.roundToInt()).append(',')
+                append(b.right.roundToInt()).append(',').append(b.bottom.roundToInt())
+                append("]}")
+            }
+            append("]}")
+        }
+
+    /** Tek düğümün özeti; JSON'a yazılmadan önce toplanıyor (kırpma boyutu görebilsin diye). */
+    private class Probe(val label: String, val role: String, val bounds: Rect, val own: Boolean)
 
     private fun esc(s: String): String = s
         .replace("\\", "\\\\")

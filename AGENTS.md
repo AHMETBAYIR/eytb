@@ -66,6 +66,11 @@ Kapsam ve kararlar: `.scratch/eytb-v1/spec.md`, `docs/adr/`, `GLOSSARY.md`.
 - **Cihazda kanıt: tap değil, debug köprüsü.** `adb shell am broadcast -a dev.eytb.DEBUG --es op dump`
   + `adb shell cat …/files/debug/state.json`. Ekran görüntüsü yalnız "nasıl görünüyor" için;
   sayısal doğrulama tap'le yapılmaz ve `am start` döngüsü yasak (cihazın sahibi onu kullanıyor).
+  **Arayüz gözlemi** `op ui` (Compose semantik ağacı, eylemli düğümler, ≤1200 B, `--es match`
+  Türkçe katlamalı) ve **eylemi** `tools/ui.sh` (`dump|find|wait|tap|text`): koordinat elle
+  yazılmaz, hedef **etiket**tir. `tap` dokunmadan önce odak + klavye durumunu denetler,
+  dokunuş sonrası ekranın **değiştiğini** doğrular ve eşleşme yoksa **hiç dokunmaz** (çıkış 1).
+  Ayrıntı: `tools/README.md`; gerekçe: `docs/research/agent-ui-testing.md`.
 - **Tarayıcı taklidi (TLS parmak izi) yok**: HTTP katmanı düz `HttpURLConnection`. YouTube'un bloklaması TLS'ten değil, InnerTube istemci matrisi + PO token'dan geliyor (ADR-0002'deki tetikleyiciye bakınız).
 
 ## Komutlar

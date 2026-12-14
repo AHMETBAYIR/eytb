@@ -1,5 +1,6 @@
 package dev.eytb
 
+import android.app.Activity
 import android.util.Log
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -38,6 +39,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.contentDescription
@@ -184,6 +186,33 @@ internal data class PlaylistQueue(val ids: List<String>, val startIndex: Int)
  * Çocuğun görebildiği duraklar. **Kilit** (bütçe/pencere) yalnızca bunları kapatır;
  * ebeveyn durakları serbest kalır, yoksa süre uzatmanın tek yolu (PIN) kapanırdı.
  */
+/**
+ * Durağın **ajan adı** — `op ui` çıktısındaki `screen` alanı (ticket 61).
+ *
+ * ASCII ve tek kelime: JSON'da Türkçe karakter bayt yer kaplar (1200 bayt bütçesi) ve ajan
+ * bu alanı okumaz, karşılaştırır. `feed` adı ticket'taki örnekle aynı (`İzle`).
+ */
+internal fun Screen.probeName(): String =
+    when (this) {
+        is Screen.Tab ->
+            when (tab) {
+                EytbTab.Watch -> "feed"
+                EytbTab.Channels -> "kanallar"
+                EytbTab.History -> "gecmis"
+                EytbTab.Lists -> "listeler"
+                EytbTab.Parent -> "ebeveyn"
+            }
+        is Screen.ChannelVideos -> "kanal"
+        is Screen.ChannelPlaylist -> "kanal-listesi"
+        is Screen.Player -> "oynatici"
+        is Screen.PlaylistDetail -> "liste"
+        Screen.Profiles -> "profiller"
+        Screen.Search -> "arama"
+        Screen.Downloads -> "indirilenler"
+        Screen.Gate -> "kapi"
+        Screen.Parent -> "ebeveyn-panel"
+    }
+
 private val Screen.isChild: Boolean
     get() =
         this is Screen.Tab ||
@@ -242,6 +271,13 @@ fun EytbRoot(container: AppContainer, onPinScreenVisible: (Boolean) -> Unit) {
         mutableStateOf<Screen>(Screen.Tab(EytbTab.Watch))
     }
 
+    // **Ajan kanalı** (ticket 61). Köprü "hangi ekrandayım" sorusunu buradan cevaplıyor,
+    // yani ajanın ekrana bakıp tahmin etmesi gerekmiyor: durak **uygulamanın kendi**
+    // `Screen` değeri. Etkinlik de buradan bağlanıyor (`LocalContext`): semantik ağacı
+    // okunacak pencere, o an çizilmiş olan penceredir. Release'te `UiSink` stub'dır.
+    val activity = LocalContext.current as? Activity
+    LaunchedEffect(activity) { if (activity != null) UiSink.attach(activity) }
+
     // **Akış oturumu** (denetim `feed-cards.md` #2): `Screen.Player` açılınca `ChildFeed`
     // kompozisyondan çıkıyor; veri ve kaydırma çıpası burada, yani **ekran geçişinin
     // üstünde** duruyor. Dönüşte liste yeniden çekilmiyor, başa da sarmıyor.
@@ -253,6 +289,18 @@ fun EytbRoot(container: AppContainer, onPinScreenVisible: (Boolean) -> Unit) {
     // `rememberSaveable`: döndürmede seçim ekranı geri gelmez; profil zaten diske yazıldı
     // (`active_profile`), burada tutulan şey yalnız "bu açılışta soruldu" bilgisi.
     var profileChosen by rememberSaveable(profiles.size) { mutableStateOf(false) }
+
+    // **Adı yazılan** durak, `screen`'den **daha geniş**: profil seçici, ilk kurulum ve
+    // fail-closed kareleri `Screen` değeri taşımıyor ama ekranda görünen şey onlar. Ajan
+    // "feed'deyim" sanıp profil seçicide dokunmasın diye ad tek yerde burada hesaplanıyor.
+    val probeScreen =
+        when (pinState) {
+            PinState.NeedsSetup -> "ilk-kurulum"
+            PinState.Broken -> "kapali"
+            is PinState.Ready ->
+                if (!profileChosen && profiles.size > 1) "profiller" else screen.probeName()
+        }
+    LaunchedEffect(probeScreen) { UiSink.setScreen(probeScreen) }
 
     val pinVisible = when (pinState) {
         PinState.NeedsSetup, PinState.Broken -> true
