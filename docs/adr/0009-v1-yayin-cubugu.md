@@ -40,3 +40,17 @@ imzalı APK backlog'a düştü, oysa imzasız APK **kurulamayan** bir üründür
   değil: aynı dosyalara dokunan işler sırayla, farklı dosyalara dokunanlar paralel.
 - `32` (arka planda oynat düğmesi) bilinçli olarak **kapsam dışı** kalır: fotoğrafı çekilmiş bir
   gelecek özelliği, v1'de düğme yok.
+
+## Ek (2026-12-14) — TV çubuğa **girmez**
+
+Bugün 13 ticket daha eklendi (51–53 tanıtım · 55–58 TV/tablet · 61–68 araç/düzeltme). Ürün
+sahibi kararı: **v1 çubuğu TV kodunu beklemez.**
+
+- **v1:** tanıtım (51/52/53) · tablet çift panel (58) · araç ve düzeltmeler (67/68/69) · kalan
+  her şey.
+- **TV (55/56/57):** ayrı kilometre taşı. Kod yazılabilir, ama `docs/adr/0011` gereği
+  **"TV'de çalışıyor" iddiası** gerçek cihazda denenene kadar hiçbir yerde yazılmaz.
+
+Gerekçe: çubuğu **elimizde olmayan bir cihaza** bağlamak, çubuğu süresiz açık tutar; bu projede
+"neredeyse bitti" hâlinin bedeli bir kez ödendi (imzalı APK backlog'a düştü). TV kaybolmuyor —
+cihaz gelince tek turluk doğrulamayla kapanır.
