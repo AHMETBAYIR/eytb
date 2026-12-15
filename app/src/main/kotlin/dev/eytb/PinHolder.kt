@@ -6,6 +6,7 @@ import dev.eytb.auth.PinSetupResult
 import dev.eytb.policy.Minutes
 import dev.eytb.policy.TimeOfDay
 import dev.eytb.policy.Window
+import kotlinx.coroutines.runBlocking
 
 /**
  * **PIN** (ticket 41) — durum, değiştirme, ilk kurulum ve olay kaydı.
@@ -29,8 +30,15 @@ internal class PinHolder(private val c: AppContainer) {
      * 1. Başarılı değişim **olay** olarak yazılıyor ([ParentStore.EVENT_PIN_CHANGED]): değer
      *    değil olay — kayıt PIN'i geri çözemez.
      * 2. Sürüm artıyor: ekran "değişti" hâlini görsün.
+     *
+     * Senkron sarmalayıcı: debug köprüsü (`op pin-change`) bunu çağırır. Ekranlar
+     * [changePinSuspend] kullanır; PBKDF2 orada `Dispatchers.Default`'ta koşar.
      */
-    fun changePin(current: String, newPin: String, confirm: String): PinChangeResult {
+    fun changePin(current: String, newPin: String, confirm: String): PinChangeResult =
+        runBlocking { changePinSuspend(current, newPin, confirm) }
+
+    /** Askıya alınır: kural (ve PBKDF2) `Dispatchers.Default`'ta, çağıran iş parçacığı serbest. */
+    suspend fun changePinSuspend(current: String, newPin: String, confirm: String): PinChangeResult {
         val result = c.session.changePin(current, newPin, confirm)
         if (result is PinChangeResult.Changed) {
             c.store.recordPinEvent(c.clock.tick().instant, ParentStore.EVENT_PIN_CHANGED)

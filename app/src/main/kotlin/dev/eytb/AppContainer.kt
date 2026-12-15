@@ -1087,6 +1087,10 @@ class AppContainer(internal val context: Context) {
     fun changePin(current: String, newPin: String, confirm: String): PinChangeResult =
         pin.changePin(current, newPin, confirm)
 
+    /** Askıya alınan PIN değiştirme — PBKDF2 ana iş parçacığında değil; ekranlar bunu kullanır. */
+    suspend fun changePinSuspend(current: String, newPin: String, confirm: String): PinChangeResult =
+        pin.changePinSuspend(current, newPin, confirm)
+
     /** Son PIN olayları (en yeni sonda) — cihaz kanıtı (`dump`) ve testler buradan okur. */
     fun pinEvents(): List<String> = pin.pinEvents()
 

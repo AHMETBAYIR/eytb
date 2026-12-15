@@ -10,6 +10,7 @@ import dev.eytb.policy.TrustedClock
 import java.time.Duration
 import java.time.Instant
 import java.time.ZoneId
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -90,7 +91,7 @@ class PinChangeSessionTest {
     }
 
     @Test
-    fun `eski pin yanlissa degismez ve sayac artar`() {
+    fun `eski pin yanlissa degismez ve sayac artar`() = runBlocking {
         val store = FakeStore(PinHasher.create(OLD.toCharArray()))
         val session = session(store)
 
@@ -101,6 +102,23 @@ class PinChangeSessionTest {
         assertTrue(PinHasher.verify(OLD.toCharArray(), store.record!!))
         // Yanlış deneme kimseyi içeri almaz.
         assertFalse(session.unlocked)
+    }
+
+    @Test
+    fun `degistirme cagiran is parcacigini kilitlemez`() = runBlocking {
+        val store = FakeStore(PinHasher.create(OLD.toCharArray()))
+        val session = session(store)
+
+        var ticked = false
+        val ticker = launch { ticked = true }
+        val result = session.changePin(OLD, NEW, NEW, now)
+
+        assertEquals(PinChangeResult.Changed, result)
+        assertTrue(
+            ticked,
+            "PBKDF2 sırasında çağıran iş parçacığı serbest kalmalı: changePin askıya alınmalı",
+        )
+        ticker.join()
     }
 
     @Test

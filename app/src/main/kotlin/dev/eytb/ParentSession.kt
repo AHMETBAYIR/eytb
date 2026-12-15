@@ -68,15 +68,21 @@ class ParentSession(
      * doğrular, zayıf PIN'i `PinRules` ile reddeder, başarıda merdiveni **sıfırlar** (yeni PIN
      * eski PIN'in hatalarını miras almaz).
      *
+     * **Askıya alır**: kuralın tamamı (mevcut PIN doğrulaması + yeni PIN'in hash'i, PBKDF2)
+     * [Dispatchers.Default] üzerinde koşar; Compose'un ana iş parçacığı kilitlenmez
+     * (`attempt` ile aynı kalıp).
+     *
      * Buradaki iş: (1) giriş dizilerini geri dönüşte sıfırlamak, (2) başarıda oturumu
      * kapatmak. Oturum kapanmazsa PIN'i az önce giren kişi ebeveyn modunda kalırdı.
      */
-    fun changePin(current: String, newPin: String, confirm: String, at: Instant = now()): PinChangeResult {
+    suspend fun changePin(current: String, newPin: String, confirm: String, at: Instant = now()): PinChangeResult {
         val a = current.toCharArray()
         val b = newPin.toCharArray()
         val c = confirm.toCharArray()
         val result = try {
-            changer.change(a, b, c, at)
+            withContext(Dispatchers.Default) {
+                changer.change(a, b, c, at)
+            }
         } finally {
             a.fill('\u0000')
             b.fill('\u0000')

@@ -887,11 +887,13 @@ internal fun EytbPlayerScreen(
     }
 
     // --------------------------------------------------------------------- bütçe rozeti
-    var remainingMinutes by remember { mutableStateOf(container.usageToday().remaining?.value) }
+    // Tek okuma: ilk değer `remember` başlangıcında, sonra her tikte bir `usageToday()`.
+    val initialUsage = remember { container.usageToday() }
+    var remainingMinutes by remember { mutableStateOf(initialUsage.remaining?.value) }
     LaunchedEffect(Unit) {
         while (true) {
-            remainingMinutes = container.usageToday().remaining?.value
             delay(10_000L)
+            remainingMinutes = container.usageToday().remaining?.value
         }
     }
 

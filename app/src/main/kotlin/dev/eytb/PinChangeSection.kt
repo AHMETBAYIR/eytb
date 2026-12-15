@@ -12,6 +12,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -19,6 +20,7 @@ import dev.eytb.auth.PinChangeResult
 import dev.eytb.auth.PinHasher
 import dev.eytb.auth.PinRule
 import java.time.Duration
+import kotlinx.coroutines.launch
 
 /**
  * **PIN değiştir** bölümü (ticket 41): mevcut PIN → yeni → yeni (tekrar), tek kartta.
@@ -42,6 +44,10 @@ internal fun PinChangeSection(container: AppContainer, onChanged: () -> Unit) {
     var newPin by remember { mutableStateOf("") }
     var confirm by remember { mutableStateOf("") }
     var message by remember { mutableStateOf<String?>(null) }
+    // PBKDF2 (doğrulama + yeni PIN hash'i) ana iş parçacığında koşmaz: değiştirme
+    // sürerken düğmeler kilitlenir, düğme "Denetleniyor…" der.
+    var busy by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
 
     // Kilit kararı **kayıtlı bitiş anından** okunuyor (`AttemptState.lockedUntil`, güvenilir
     // saat): kilitliyken düğme hiç açılmıyor. Merdivenin kendisi `:auth`'ta; burada yalnız
@@ -75,12 +81,23 @@ internal fun PinChangeSection(container: AppContainer, onChanged: () -> Unit) {
                 ) { Text("PIN değiştir") }
 
                 else -> {
-                    PinField(value = current, label = "Mevcut PIN", onValueChange = { current = it })
-                    PinField(value = newPin, label = "Yeni PIN", onValueChange = { newPin = it })
+                    PinField(
+                        value = current,
+                        label = "Mevcut PIN",
+                        onValueChange = { current = it },
+                        enabled = !busy,
+                    )
+                    PinField(
+                        value = newPin,
+                        label = "Yeni PIN",
+                        onValueChange = { newPin = it },
+                        enabled = !busy,
+                    )
                     PinField(
                         value = confirm,
                         label = "Yeni PIN (tekrar)",
                         onValueChange = { confirm = it },
+                        enabled = !busy,
                     )
 
                     message?.let {
@@ -94,30 +111,44 @@ internal fun PinChangeSection(container: AppContainer, onChanged: () -> Unit) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(
                             modifier = Modifier.weight(1f),
-                            enabled = current.length == PinHasher.PIN_LENGTH &&
+                            enabled = !busy &&
+                                current.length == PinHasher.PIN_LENGTH &&
                                 newPin.length == PinHasher.PIN_LENGTH &&
                                 confirm.length == PinHasher.PIN_LENGTH,
                             onClick = {
-                                val result = container.changePin(current, newPin, confirm)
-                                if (result is PinChangeResult.Changed) {
-                                    current = ""
-                                    newPin = ""
-                                    confirm = ""
-                                    message = null
-                                    open = false
-                                    // Oturum `changePin` içinde kapandı; burası **rota**:
-                                    // ebeveyn ekranından çocuk moduna dönülüyor.
-                                    onChanged()
-                                } else {
-                                    message = pinChangeMessage(result)
-                                    // Yanlış mevcut PIN'de alan temizlenir: sıradaki deneme
-                                    // sıfırdan yazılsın (kapı ekranıyla aynı davranış).
-                                    if (result is PinChangeResult.WrongCurrent) current = ""
+                                if (busy) return@Button
+                                val currentPin = current
+                                val nextPin = newPin
+                                val confirmPin = confirm
+                                busy = true
+                                scope.launch {
+                                    try {
+                                        // PBKDF2 `Dispatchers.Default`'ta: ekran donmaz.
+                                        val result = container.changePinSuspend(currentPin, nextPin, confirmPin)
+                                        if (result is PinChangeResult.Changed) {
+                                            current = ""
+                                            newPin = ""
+                                            confirm = ""
+                                            message = null
+                                            open = false
+                                            // Oturum `changePin` içinde kapandı; burası **rota**:
+                                            // ebeveyn ekranından çocuk moduna dönülüyor.
+                                            onChanged()
+                                        } else {
+                                            message = pinChangeMessage(result)
+                                            // Yanlış mevcut PIN'de alan temizlenir: sıradaki deneme
+                                            // sıfırdan yazılsın (kapı ekranıyla aynı davranış).
+                                            if (result is PinChangeResult.WrongCurrent) current = ""
+                                        }
+                                    } finally {
+                                        busy = false
+                                    }
                                 }
                             },
-                        ) { Text("PIN'i değiştir") }
+                        ) { Text(if (busy) "Denetleniyor…" else "PIN'i değiştir") }
 
                         OutlinedButton(
+                            enabled = !busy,
                             onClick = {
                                 open = false
                                 current = ""
