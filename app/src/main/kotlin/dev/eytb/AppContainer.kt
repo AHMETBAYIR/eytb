@@ -424,6 +424,10 @@ class AppContainer(internal val context: Context) {
         fetch = { method, url, headers, body -> fetcher.execute(method, url, headers, body) },
         jsEval = webPoEvaluator::evaluate,
         closeJs = webPoEvaluator::close,
+        // Sayfa challenge'ı WebView motorunun kendi UA'sıyla çalışır; ana sayfa GET'i ve
+        // WAA POST'ları da aynı UA'yı taşımalı (Flow `PagePoToken`).
+        browserUserAgent = webPoEvaluator.userAgent,
+        onDebug = { android.util.Log.i("EytbPo", it) },
     )
 
     private val extractor =

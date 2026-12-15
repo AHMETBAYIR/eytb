@@ -542,6 +542,15 @@ yazıldı (`app/…/WebPoTokenProvider.kt`, `app/…/WebViewPoEvaluator.kt`). Ne
 `PoTokenWebView.kt` yalnız WebView oturum deseni ve streaming tokenin visitorData'ya
 bağlanması için referans alındı (bağımsız yazıldı, kod kopyalanmadı).
 
+**Sayfa attestation'ı: Flow (GPL-3.0), commit `1ee128f` — `utils/potoken/PageBootstrap.kt`
+(+ `PagePoToken.kt` akışı; Flow bunu PipePipe'ın `YoutubePageAttestationBootstrap`'ından
+GPL-3.0 olarak uyarlamıştır; https://github.com/InfinityLoop1308/PipePipeClient).**
+Ana sayfanın `ytcfg.set`/`window.ytAtN` challenge'ını ayrıştırma kuralları, `EVENT_ID`
+prelude'u, WebView'un kendi UA'sının kullanılması, `CONTENT`/`SESSION` bağlama seçimi ve
+`GenerateIT` + minter sırası `app/…/PageBootstrap.kt` ile `app/…/WebPoTokenProvider.kt`
+içine uyarlandı (nanojson ve mevcut WebView değerlendiricisiyle; `PageBootstrap.kt`
+Flow dosyasının GPL-3.0 uyarlamasıdır).
+
 ### Lisans sonucu
 
 LibreTube ve Flow **GPL-3.0 (yalnız v3)** olduğu için eytb'nin lisansı **`GPL-3.0`**

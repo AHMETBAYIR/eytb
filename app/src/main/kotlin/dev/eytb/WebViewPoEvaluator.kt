@@ -6,6 +6,7 @@ import android.os.Looper
 import android.util.Log
 import android.webkit.ConsoleMessage
 import android.webkit.WebChromeClient
+import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import org.json.JSONTokener
@@ -33,6 +34,33 @@ class WebViewPoEvaluator(private val context: Context) {
     private val main = Handler(Looper.getMainLooper())
     private var webView: WebView? = null
     private var pageLoaded = false
+
+    /**
+     * WebView motorunun kendi UA'sı (`wv` işareti atılmış). Sayfa challenge'ı bu motorla
+     * çalıştırıldığı için ana sayfa GET'i, interpreter GET'i ve WAA POST'ları **aynı** UA'yı
+     * taşımalı (Flow `PoTokenWebView.webViewUserAgent`). Main thread'e post edip bekler.
+     */
+    val userAgent: String by lazy {
+        val computed =
+            if (Looper.myLooper() == Looper.getMainLooper()) {
+                computeUserAgent()
+            } else {
+                val latch = CountDownLatch(1)
+                val ref = AtomicReference(DEFAULT_USER_AGENT)
+                main.post {
+                    ref.set(computeUserAgent())
+                    latch.countDown()
+                }
+                runCatching { latch.await(2, TimeUnit.SECONDS) }
+                ref.get()
+            }
+        computed
+    }
+
+    private fun computeUserAgent(): String =
+        runCatching {
+            WebSettings.getDefaultUserAgent(context.applicationContext).replace("; wv", "")
+        }.getOrNull()?.takeIf { it.isNotBlank() } ?: DEFAULT_USER_AGENT
 
     @Synchronized
     fun evaluate(script: String, filename: String): String? {
@@ -127,7 +155,7 @@ class WebViewPoEvaluator(private val context: Context) {
     private fun createWebView(): WebView {
         val view = WebView(context)
         view.settings.javaScriptEnabled = true
-        view.settings.userAgentString = USER_AGENT
+        view.settings.userAgentString = userAgent
         view.webChromeClient = object : WebChromeClient() {
             override fun onConsoleMessage(m: ConsoleMessage): Boolean {
                 // BotGuard/minter çıktısı token içerebilir: mesaj gövdesi loglanmaz.
@@ -237,7 +265,7 @@ class WebViewPoEvaluator(private val context: Context) {
         const val BASE_URL = "https://www.youtube.com/"
         const val TIMEOUT_MS = 30_000L
         const val POLL_INTERVAL_MS = 50L
-        const val USER_AGENT =
+        const val DEFAULT_USER_AGENT =
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.3"
 
         const val POLL_EXPRESSION =

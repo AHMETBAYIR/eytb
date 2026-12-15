@@ -8,13 +8,18 @@ package dev.eytb.data
  *
  * REPORT §3'te ölçülen minimal istek: yalnız `User-Agent` + `Content-Type:
  * application/octet-stream` yeterli; `Origin`, `Referer`, istemci sürüm başlıkları ve
- * çerezler eklenmeden aynı yanıt alındı. Adres imzalıdır ve **loglanmaz**; hata
- * sonuçları URL/imza/yanıt gövdesi taşımaz.
+ * çerezler eklenmeden aynı yanıt alındı. Flow'un çalışan WEB SABR istemcisi de
+ * `X-Goog-Visitor-Id` **göndermez**: GVS oturumu URL + cpn + `StreamerContext.poToken`
+ * üzerinden tanır (`SabrStreamController` yorumu). Sayfa attestation'ıyla üretilen token
+ * sayfanın kendi ziyaretçisine bağlı olabildiğinden gömme sayfasının visitorData'sını
+ * başlıkta taşımak yanlış bağlama sinyali verir; bu yüzden başlık gönderilmez.
+ * Adres imzalıdır ve **loglanmaz**; hata sonuçları URL/imza/yanıt gövdesi taşımaz.
  */
 class SabrClient(
     private val fetcher: HttpFetcher,
     private val userAgent: String,
-    private val visitorData: String? = null,
+    /** Geriye dönük uyum için tutulur; istek başlığına yazılmaz (bkz. sınıf KDoc'u). */
+    @Suppress("unused") private val visitorData: String? = null,
 ) {
 
     fun send(url: String, request: SabrAbrRequest): SabrResponse {
@@ -22,8 +27,6 @@ class SabrClient(
         val headers = buildMap {
             put("User-Agent", listOf(userAgent))
             put("Content-Type", listOf(CONTENT_TYPE_REQUEST))
-            // GVS, oturumu imzalı PO token'ın bağlandığı ziyaretçiye bağlar.
-            visitorData?.takeIf { it.isNotBlank() }?.let { put("X-Goog-Visitor-Id", listOf(it)) }
         }
         val result = try {
             fetcher.execute(

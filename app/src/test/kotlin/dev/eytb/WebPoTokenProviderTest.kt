@@ -72,6 +72,7 @@ class WebPoTokenProviderTest {
             },
             closeJs = { closed += 1 },
             nowMs = { 1_000L },
+            pageAttestationEnabled = false,
         )
 
         val token = provider.token("VISITOR_1", "VIDEO_1")
@@ -133,6 +134,7 @@ class WebPoTokenProviderTest {
             jsEval = { _, filename ->
                 if (filename == WebPoTokenProvider.FILENAME_INIT) "BG" else "TOK"
             },
+            pageAttestationEnabled = false,
         )
         assertEquals("TOK", provider.token("V", "video"))
         assertEquals(1, generateCalls)
@@ -161,6 +163,7 @@ class WebPoTokenProviderTest {
                 }
             },
             nowMs = { now },
+            pageAttestationEnabled = false,
         )
 
         assertEquals("TOKEN_1", provider.token("VISITOR_A", "video1"))
@@ -197,6 +200,7 @@ class WebPoTokenProviderTest {
                 if (filename == WebPoTokenProvider.FILENAME_INIT) "BG" else "TOK_AFTER_RETRY"
             },
             nowMs = { now },
+            pageAttestationEnabled = false,
         )
 
         assertNull(provider.token("VISITOR_FAIL", "video"))
@@ -221,6 +225,7 @@ class WebPoTokenProviderTest {
                 }
             },
             jsEval = { _, _ -> throw RuntimeException("SECRET_JS_TOKEN") },
+            pageAttestationEnabled = false,
         )
         assertNull(provider.token("VISITOR_X", "video"))
         assertNull(provider.token("", "video"))

@@ -8,26 +8,32 @@ import dev.eytb.data.PoTokenProvider
 import java.util.Base64
 
 /**
- * WebPO (BotGuard) PO-token üretimi — `bgutils-js` akışının minimal, saf Kotlin portu.
+ * WebPO (BotGuard) PO-token üretimi.
  *
- * Akış (bgutils 4.0.3 `Challenge.create` + `PoToken.generate` + `WebPoMinter`):
- * 1. `POST /$rpc/google.internal.waa.v1.Waa/Create` gövdesi `[requestKey]` → challenge
- *    (obfuscated `[null, "<descramble>"]` ya da doğrudan `[[…]]`).
- * 2. WebView'da `interpreterJavascript` çalıştırılır → `globalThis[globalName].a(program, …)`
- *    ile VM kurulur, `asyncSnapshotFunction` çağrılır; `botguardResponse` ve
- *    `webPoSignalOutput` (minter fonksiyonu) aynı WebView oturumunda tutulur.
- * 3. `POST /$rpc/google.internal.waa.v1.Waa/GenerateIT` gövdesi
- *    `[requestKey, botguardResponse]` → `[integrityToken, ttl, …]`.
- * 4. WebView'da aynı oturumdaki `webPoSignalOutput[0](integrityTokenBytes)` minter'ı
- *    `visitorData` üzerine çalıştırılır; `Uint8Array` base64url token dizgisine çevrilir.
+ * İki akış denenir; **önce sayfa attestation'ı** (Flow `PageBootstrap`/`PagePoToken`,
+ * commit `1ee128f`), olmazsa eski `jnn-pa` `Waa/Create` akışı yedek kalır:
  *
- * Token **visitorData'ya bağlanır** (streaming PO tokeni; player tokeni videoId'ye bağlanır —
- * bkz. bgutils README "Token Types" ve NewPipe `PoTokenProviderImpl`). Token bellekte
- * visitorData anahtarıyla önbelleklenir (varsayılan 30 dk); hatalar kısa süre (1 dk) negatif
- * önbelleklenir. Üretim `synchronized` tek uçuştur: eşzamanlı `streams()` çağrıları ikinci
- * kez BotGuard çalıştırmaz.
+ * 1. **Sayfa akışı (tercih edilen):** `GET https://www.youtube.com/?app=desktop&persist_app=1`
+ *    (tarayıcı UA, `Accept-Language: en-US`, sabit `Cookie: PREF=hl=en&gl=US&app=desktop`;
+ *    çerez **saklanmaz**, yanıttaki `Set-Cookie` yok sayılır) → [PageBootstrap.parse]:
+ *    `ytcfg.set` içinden `INNERTUBE_CONTEXT` (ziyaretçi + istemci sürümü), `EVENT_ID`,
+ *    cihaz bayrakları (`html5_generate_content_po_token` → videoId'ye, session → ziyaretçiye
+ *    bağlama) ve `window.ytAtN` içindeki BotGuard challenge'ı (`program`, `globalName`,
+ *    gömülü interpreter ya da `interpreterUrl`). WebView sayfa origin'inde
+ *    (`https://www.youtube.com`) önce `window.yt.config_.EVENT_ID` kurulur, interpreter
+ *    çalıştırılır, `vm.a(program, …)` + `asyncSnapshotFunction` ile `botguardResponse`
+ *    ve `webPoSignalOutput` alınır. `POST WAA/GenerateIT` `[requestKey, botguardResponse]`
+ *    → integrity token → aynı WebView'da `webPoSignalOutput[0]` minter'ı ile bağlama
+ *    kimliği (içerik → videoId, oturum → sayfanın visitorData'sı) üzerine base64url token.
+ * 2. **jnn yedeği:** `POST WAA/Create` `[requestKey]` → açık challenge → WebView init/snapshot
+ *    → `POST WAA/GenerateIT` → minter'ı 11 karakterlik ziyaretçi kimliğine bağla. Bu token
+ *    WEB SABR'da 60 s'de "attestation pending" kalabilir; sayfa akışı başarısızsa token'sız
+ *    kalmamak için korunur.
  *
- * Ağ ve JS yan etkileri enjekte edilir: JVM testleri `fetch` ve `jsEval` sahteleriyle akışı
+ * Token **bellekte** önbelleklenir: sayfa token'ı videoId'ye bağlı olabildiğinden anahtar
+ * `visitorData|videoId`'dir; jnn yedeği `visitorData` başına önbelleklenir (varsayılan 30 dk).
+ * Hatalar kısa süre (1 dk) negatif önbelleklenir. Üretim `synchronized` tek uçuştur.
+ * Ağ ve JS yan etkileri enjekte edilir: JVM testleri `fetch`/`jsEval` sahteleriyle akışı
  * emülatörsüz doğrular; üründe `fetch` `AppContainer.fetcher`'a, `jsEval` Android WebView
  * oturumuna ([WebViewPoEvaluator]) bağlanır. Hata mesajları/loglar token/yanıt gövdesi
  * taşımaz; `token()` asla istisna fırlatmaz.
@@ -40,6 +46,12 @@ class WebPoTokenProvider(
     private val requestKey: String = REQUEST_KEY,
     private val tokenTtlMs: Long = TOKEN_TTL_MS,
     private val negativeTtlMs: Long = NEGATIVE_TTL_MS,
+    /** Sayfa GET'i, interpreter GET'i ve WAA POST'larında kullanılan UA; WebView ile aynı olmalı. */
+    private val browserUserAgent: String = USER_AGENT,
+    /** Sayfa challenge'ı akışını dener; kapatılırsa doğrudan jnn yedeği kullanılır. */
+    private val pageAttestationEnabled: Boolean = true,
+    /** Yalnız uzunluk/durum bilgisi taşıyan tanı satırları (token/HTML asla). */
+    private val onDebug: (String) -> Unit = {},
 ) : PoTokenProvider {
 
     private data class CacheEntry(val token: String?, val expiresAtMs: Long)
@@ -48,66 +60,179 @@ class WebPoTokenProvider(
         val interpreterJavascript: String,
         val program: String,
         val globalName: String,
+        val prelude: String = "",
     )
 
+    private data class PageResult(val token: String, val binding: PageBootstrap.Binding)
+
     private val lock = Any()
-    private val cache = LinkedHashMap<String, CacheEntry>(8, 0.75f, true)
+    private val cache = LinkedHashMap<String, CacheEntry>(16, 0.75f, true)
 
     override fun token(visitorData: String, videoId: String): String? {
         if (visitorData.isBlank()) return null
         synchronized(lock) {
             val now = nowMs()
-            cache[visitorData]?.let { entry ->
-                if (now < entry.expiresAtMs) return entry.token
-                cache.remove(visitorData)
+            val pageKey = pageCacheKey(visitorData, videoId)
+            val jnnKey = jnnCacheKey(visitorData)
+            if (pageAttestationEnabled) {
+                cache[pageKey]?.let { entry ->
+                    if (now < entry.expiresAtMs) return entry.token
+                    cache.remove(pageKey)
+                }
             }
-            val token = runCatching { generate(visitorData) }.getOrNull()
-            val entry = CacheEntry(
-                token = token,
-                expiresAtMs = now + if (token != null) tokenTtlMs else negativeTtlMs,
-            )
-            cache[visitorData] = entry
+            cache[jnnKey]?.let { entry ->
+                if (now < entry.expiresAtMs) return entry.token
+                cache.remove(jnnKey)
+            }
+            val negativeKey = negativeCacheKey(visitorData, videoId)
+            cache[negativeKey]?.let { entry ->
+                if (now < entry.expiresAtMs) return null
+                cache.remove(negativeKey)
+            }
+
+            val page =
+                if (pageAttestationEnabled) {
+                    runCatching { generateFromPage(videoId) }
+                        .onFailure { onDebug("page akışı hata: ${it.javaClass.simpleName}") }
+                        .getOrNull()
+                } else {
+                    null
+                }
+            val token: String?
+            val key: String
+            if (page != null) {
+                token = page.token
+                key = pageKey
+                onDebug("page token hazır: binding=${page.binding} uzunluk=${page.token.length}")
+            } else {
+                if (pageAttestationEnabled) onDebug("page token yok, jnn yedeğine düşülüyor")
+                token =
+                    runCatching { generateFromJnn(visitorData) }
+                        .onFailure { onDebug("jnn akışı hata: ${it.javaClass.simpleName}") }
+                        .getOrNull()
+                key = jnnKey
+                if (token != null) {
+                    onDebug("jnn token hazır: uzunluk=${token.length}")
+                }
+            }
+            if (token != null) {
+                cache[key] = CacheEntry(token = token, expiresAtMs = now + tokenTtlMs)
+                cache.remove(negativeKey)
+                trimCache()
+                return token
+            }
+            cache[negativeKey] = CacheEntry(token = null, expiresAtMs = now + negativeTtlMs)
             trimCache()
-            return token
+            return null
         }
     }
 
-    private fun gvsBinding(visitorData: String): String = extractVisitorId(visitorData) ?: visitorData
+    // ---- Sayfa attestation akışı (Flow PageBootstrap/PagePoToken) ----
 
-    /** `visitorData` base64url protobuf'unun ilk alanındaki 11 karakterlik ziyaretçi kimliği. */
-    private fun extractVisitorId(visitorData: String): String? {
+    private fun generateFromPage(videoId: String): PageResult? {
+        val html = fetchHomePage() ?: return null
+        val boot =
+            runCatching { PageBootstrap.parse(html, clientName = "WEB", watchConfigId = WATCH_CONFIG_ID) }
+                .getOrElse {
+                    onDebug("page ayrıştırma hatası: ${it.javaClass.simpleName}")
+                    return null
+                }
+        if (boot.binding == PageBootstrap.Binding.NONE) {
+            onDebug("page bağlama yok (binding=NONE)")
+            return null
+        }
+        val interpreter =
+            boot.interpreterJavascript?.takeIf { it.isNotBlank() }
+                ?: boot.interpreterUrl?.let { downloadInterpreter(it) }
+                ?: run {
+                    onDebug("page interpreter yok")
+                    return null
+                }
+        val bindingIdentifier =
+            when (boot.binding) {
+                PageBootstrap.Binding.CONTENT -> videoId
+                PageBootstrap.Binding.SESSION -> boot.visitorData
+                PageBootstrap.Binding.NONE -> return null
+            }
+        onDebug(
+            "page bootstrap: binding=${boot.binding} program=${boot.program.length}B " +
+                "interpreter=${interpreter.length}B event=${boot.eventId.isNotEmpty()}",
+        )
         return try {
-            val decoded = java.net.URLDecoder.decode(visitorData, Charsets.UTF_8.name()).trimEnd('=')
-            val padded = decoded.padEnd(decoded.length + (4 - decoded.length % 4) % 4, '=')
-            val bytes = Base64.getUrlDecoder().decode(padded)
-            if (bytes.size < VISITOR_ID_START + VISITOR_ID_LENGTH) return null
-            val id = String(bytes, VISITOR_ID_START, VISITOR_ID_LENGTH, Charsets.UTF_8)
-            id.takeIf { VISITOR_ID_PATTERN.matches(it) }
-        } catch (_: IllegalArgumentException) {
-            null
+            val challenge =
+                Challenge(
+                    interpreterJavascript = interpreter,
+                    program = boot.program,
+                    globalName = boot.globalName,
+                    prelude = pagePrelude(boot.eventId),
+                )
+            val botguardResponse =
+                jsEval(buildInitScript(challenge), FILENAME_INIT)
+                    ?.takeIf { it.isNotBlank() }
+                    ?: return null
+            val integrityToken = fetchIntegrityToken(botguardResponse) ?: return null
+            val minted =
+                jsEval(buildMintScript(integrityToken, bindingIdentifier), FILENAME_MINT)
+                    ?.trim()
+                    ?.takeIf { it.isNotEmpty() && it != "null" && it != "undefined" }
+                    ?: return null
+            PageResult(minted, boot.binding)
+        } finally {
+            runCatching { closeJs() }
         }
     }
 
-    private fun trimCache() {
-        while (cache.size > CACHE_MAX) {
-            val eldest = cache.keys.firstOrNull() ?: break
-            cache.remove(eldest)
+    private fun fetchHomePage(): String? {
+        val headers =
+            mapOf(
+                "User-Agent" to listOf(browserUserAgent),
+                "Accept-Language" to listOf(HOME_ACCEPT_LANGUAGE),
+                "Cookie" to listOf(HOME_COOKIE),
+            )
+        val response = fetch("GET", HOME_URL, headers, null)
+        if (response.code !in 200..299 || response.body.isEmpty()) {
+            onDebug("page GET http=${response.code} gövde=${response.body.size}B")
+            return null
         }
+        return String(response.body, Charsets.UTF_8)
     }
 
-    private fun generate(visitorData: String): String? {
+    private fun downloadInterpreter(url: String): String? {
+        val response =
+            fetch(
+                "GET",
+                url,
+                mapOf("User-Agent" to listOf(browserUserAgent)),
+                null,
+            )
+        if (response.code !in 200..299 || response.body.isEmpty()) {
+            onDebug("interpreter GET http=${response.code} gövde=${response.body.size}B")
+            return null
+        }
+        return String(response.body, Charsets.UTF_8)
+    }
+
+    private fun pagePrelude(eventId: String): String =
+        "window.yt = window.yt || {}; window.yt.config_ = window.yt.config_ || {}; " +
+            "window.yt.config_.EVENT_ID = ${JsonWriter.string(eventId)};"
+
+    // ---- jnn Waa/Create yedeği ----
+
+    private fun generateFromJnn(visitorData: String): String? {
         return try {
             val challenge = fetchChallenge() ?: return null
-            val botguardResponse = jsEval(buildInitScript(challenge), FILENAME_INIT)
-                ?.takeIf { it.isNotBlank() }
-                ?: return null
+            val botguardResponse =
+                jsEval(buildInitScript(challenge), FILENAME_INIT)
+                    ?.takeIf { it.isNotBlank() }
+                    ?: return null
             val integrityToken = fetchIntegrityToken(botguardResponse) ?: return null
             // GVS, streaming token'ı visitorData blob'unun içindeki 11 karakterlik kimliğe
             // bağlar; blob'un tamamına bağlamak 60 s sonra reddedilir (Flow `VisitorId`).
-            val minted = jsEval(buildMintScript(integrityToken, gvsBinding(visitorData)), FILENAME_MINT)
-                ?.trim()
-                ?.takeIf { it.isNotEmpty() && it != "null" && it != "undefined" }
-                ?: return null
+            val minted =
+                jsEval(buildMintScript(integrityToken, gvsBinding(visitorData)), FILENAME_MINT)
+                    ?.trim()
+                    ?.takeIf { it.isNotEmpty() && it != "null" && it != "undefined" }
+                    ?: return null
             minted
         } finally {
             runCatching { closeJs() }
@@ -130,14 +255,54 @@ class WebPoTokenProvider(
     }
 
     private fun post(url: String, body: String): HttpResult? {
-        val result = fetch(
-            "POST",
-            url,
-            WAA_HEADERS,
-            body.toByteArray(Charsets.UTF_8),
-        )
+        val result =
+            fetch(
+                "POST",
+                url,
+                waaHeaders(),
+                body.toByteArray(Charsets.UTF_8),
+            )
         if (result.code !in 200..299 || result.body.isEmpty()) return null
         return result
+    }
+
+    private fun waaHeaders(): Map<String, List<String>> =
+        linkedMapOf(
+            "content-type" to listOf("application/json+protobuf"),
+            "x-goog-api-key" to listOf(GOOG_API_KEY),
+            "x-user-agent" to listOf("grpc-web-javascript/0.1"),
+            "user-agent" to listOf(browserUserAgent),
+        )
+
+    // ---- Ortak yardımcılar ----
+
+    private fun pageCacheKey(visitorData: String, videoId: String): String = "page:$visitorData|$videoId"
+
+    private fun jnnCacheKey(visitorData: String): String = "jnn:$visitorData"
+
+    private fun negativeCacheKey(visitorData: String, videoId: String): String = "neg:$visitorData|$videoId"
+
+    private fun gvsBinding(visitorData: String): String = extractVisitorId(visitorData) ?: visitorData
+
+    /** `visitorData` base64url protobuf'unun ilk alanındaki 11 karakterlik ziyaretçi kimliği. */
+    private fun extractVisitorId(visitorData: String): String? {
+        return try {
+            val decoded = java.net.URLDecoder.decode(visitorData, Charsets.UTF_8.name()).trimEnd('=')
+            val padded = decoded.padEnd(decoded.length + (4 - decoded.length % 4) % 4, '=')
+            val bytes = Base64.getUrlDecoder().decode(padded)
+            if (bytes.size < VISITOR_ID_START + VISITOR_ID_LENGTH) return null
+            val id = String(bytes, VISITOR_ID_START, VISITOR_ID_LENGTH, Charsets.UTF_8)
+            id.takeIf { VISITOR_ID_PATTERN.matches(it) }
+        } catch (_: IllegalArgumentException) {
+            null
+        }
+    }
+
+    private fun trimCache() {
+        while (cache.size > CACHE_MAX) {
+            val eldest = cache.keys.firstOrNull() ?: break
+            cache.remove(eldest)
+        }
     }
 
     private fun parseChallenge(raw: String): Challenge? {
@@ -201,15 +366,16 @@ class WebPoTokenProvider(
         val program = JsonWriter.string(challenge.program)
         val globalName = JsonWriter.string(challenge.globalName)
         return INIT_SCRIPT
+            .replace("__PRELUDE__", challenge.prelude)
             .replace("__INTERPRETER__", interpreter)
             .replace("__PROGRAM__", program)
             .replace("__GLOBAL_NAME__", globalName)
     }
 
-    private fun buildMintScript(integrityToken: String, visitorData: String): String {
+    private fun buildMintScript(integrityToken: String, identifier: String): String {
         return MINT_SCRIPT
             .replace("__INTEGRITY_TOKEN__", JsonWriter.string(integrityToken))
-            .replace("__CONTENT_BINDING__", JsonWriter.string(visitorData))
+            .replace("__CONTENT_BINDING__", JsonWriter.string(identifier))
     }
 
     companion object {
@@ -220,32 +386,31 @@ class WebPoTokenProvider(
         const val WAA_RPC_BASE = "$GOOG_BASE_URL/\$rpc/google.internal.waa.v1.Waa"
         const val CREATE_URL = "$WAA_RPC_BASE/Create"
         const val GENERATE_IT_URL = "$WAA_RPC_BASE/GenerateIT"
+        const val HOME_URL = "https://www.youtube.com/?app=desktop&persist_app=1"
+        const val HOME_COOKIE = "PREF=hl=en&gl=US&app=desktop"
+        const val HOME_ACCEPT_LANGUAGE = "en-US"
+        const val WATCH_CONFIG_ID = "WEB_PLAYER_CONTEXT_CONFIG_ID_KEVLAR_WATCH"
         const val USER_AGENT =
             "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36(KHTML, like Gecko)"
         const val TOKEN_TTL_MS = 30 * 60 * 1000L
         const val NEGATIVE_TTL_MS = 60 * 1000L
-        private const val CACHE_MAX = 16
+        private const val CACHE_MAX = 32
         const val FILENAME_INIT = "webpo-init"
         const val FILENAME_MINT = "webpo-mint"
         private const val VISITOR_ID_START = 2
         private const val VISITOR_ID_LENGTH = 11
         private val VISITOR_ID_PATTERN = Regex("[A-Za-z0-9_-]{$VISITOR_ID_LENGTH}")
 
-        private val WAA_HEADERS: Map<String, List<String>> = linkedMapOf(
-            "content-type" to listOf("application/json+protobuf"),
-            "x-goog-api-key" to listOf(GOOG_API_KEY),
-            "x-user-agent" to listOf("grpc-web-javascript/0.1"),
-            "user-agent" to listOf(USER_AGENT),
-        )
-
         /**
          * BotGuard VM yükleme + snapshot. bgutils 4.0.3 `BotGuardClient.load()` ve
          * `snapshot()` sırasının portu: `vm.a` callback'i (vmSetupCallback) gecikmeli
          * çağrılabileceği için deferred promise ile beklenir; `webPoSignalOutput` aynı
          * WebView oturumunda `globalThis.__eytbWebPo` altında mint adımına bırakılır.
+         * `__PRELUDE__` sayfa challenge'ında `window.yt.config_.EVENT_ID` kurar; jnn'de boştur.
          */
         private const val INIT_SCRIPT = """
 (async () => {
+  __PRELUDE__
   new Function(__INTERPRETER__)();
   const vm = globalThis[__GLOBAL_NAME__];
   if (!vm || !vm.a) throw new Error('botguard vm unavailable');
@@ -291,7 +456,7 @@ class WebPoTokenProvider(
 
         /**
          * Aynı WebView oturumundaki `webPoSignalOutput[0]` minter'ı ile integrity token'dan
-         * `contentBinding` (visitorData) bağlı WebPO token üretir; base64url döndürür.
+         * `contentBinding` bağlı WebPO token üretir; base64url döndürür.
          */
         private const val MINT_SCRIPT = """
 (async () => {
