@@ -92,7 +92,10 @@ grep -q "v3 scheme (APK Signature Scheme v3): true" .release-verify.log || fail 
 CERT=$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' .release-verify.log | head -1)
 [ "$CERT" = "$EXPECTED_CERT" ] || fail "sertifika FARKLI: $CERT (beklenen $EXPECTED_CERT) — yayınlanmamalı"
 AAPT2=""
-for c in "$ANDROID_HOME"/build-tools/*/aapt2 /data/data/com.termux/files/usr/bin/aapt2; do [ -x "$c" ] && AAPT2=$c && break; done
+# Termux'un yerel aapt2'si önce (SDK'daki build-tools aapt2'si x86_64 olabilir — exec edilemez).
+for c in /data/data/com.termux/files/usr/bin/aapt2 "$ANDROID_HOME"/build-tools/*/aapt2; do
+    if [ -x "$c" ] && "$c" version >/dev/null 2>&1; then AAPT2=$c; break; fi
+done
 [ -n "$AAPT2" ] || fail "aapt2 bulunamadı"
 BADGE=$("$AAPT2" dump badging "$APK" 2>/dev/null | head -1)
 echo "$BADGE" | grep -q "versionCode='$CODE'" || fail "APK versionCode eşleşmiyor: $BADGE"
