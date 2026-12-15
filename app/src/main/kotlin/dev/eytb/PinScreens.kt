@@ -25,6 +25,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -38,7 +39,10 @@ import dev.eytb.auth.PinHasher
 import dev.eytb.auth.PinSetupResult
 import java.time.Duration
 import java.time.Instant
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * PIN girişi: **gerçek** `BasicTextField` (donanım klavyesi ve TalkBack çalışsın) artı
@@ -62,6 +66,10 @@ fun FirstRunScreen(container: AppContainer, onDone: () -> Unit) {
     var first by remember { mutableStateOf("") }
     var second by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
+    // PBKDF2 (600 000 tur) ana iş parçacığında koşmaz: kaydederken düğmeler kilitlenir,
+    // ekran "Kaydediliyor…" der.
+    var busy by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
 
     val current = if (step == Step.Set) first else second
     val setter: (String) -> Unit = { if (step == Step.Set) first = it else second = it }
@@ -103,11 +111,14 @@ fun FirstRunScreen(container: AppContainer, onDone: () -> Unit) {
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
 
-                    PinField(value = current, onValueChange = setter)
+                    PinField(value = current, onValueChange = setter, enabled = !busy)
                     PinPad(
-                        onDigit = { d -> if (current.length < PinHasher.PIN_LENGTH) setter(current + d) },
-                        onBackspace = { setter(current.dropLast(1)) },
-                        onClear = { setter("") },
+                        enabled = !busy,
+                        onDigit = { d ->
+                            if (!busy && current.length < PinHasher.PIN_LENGTH) setter(current + d)
+                        },
+                        onBackspace = { if (!busy) setter(current.dropLast(1)) },
+                        onClear = { if (!busy) setter("") },
                     )
 
                     error?.let {
@@ -116,8 +127,9 @@ fun FirstRunScreen(container: AppContainer, onDone: () -> Unit) {
 
                     Button(
                         modifier = Modifier.fillMaxWidth().height(56.dp),
-                        enabled = current.length == PinHasher.PIN_LENGTH,
+                        enabled = !busy && current.length == PinHasher.PIN_LENGTH,
                         onClick = {
+                            if (busy) return@Button
                             error = null
                             when (step) {
                                 Step.Set -> {
@@ -137,14 +149,25 @@ fun FirstRunScreen(container: AppContainer, onDone: () -> Unit) {
                                         // Kural `:auth`'ta (`PinRules`): kurulum, PIN
                                         // değiştirmeyle **aynı** kapıdan geçer. Zayıf PIN
                                         // kaydedilmez ve hangi kurala takıldığı yazar.
-                                        else -> when (val saved = container.completeSetup(first)) {
-                                            is PinSetupResult.Saved -> onDone()
+                                        else -> {
+                                            busy = true
+                                            val pinToSave = first
+                                            scope.launch {
+                                                // KDF ana iş parçacığında değil.
+                                                val saved = withContext(Dispatchers.Default) {
+                                                    container.completeSetup(pinToSave)
+                                                }
+                                                busy = false
+                                                when (saved) {
+                                                    is PinSetupResult.Saved -> onDone()
 
-                                            is PinSetupResult.Weak -> {
-                                                error = "Bu PIN zayıf: ${pinRuleText(saved.rule)}"
-                                                step = Step.Set
-                                                first = ""
-                                                second = ""
+                                                    is PinSetupResult.Weak -> {
+                                                        error = "Bu PIN zayıf: ${pinRuleText(saved.rule)}"
+                                                        step = Step.Set
+                                                        first = ""
+                                                        second = ""
+                                                    }
+                                                }
                                             }
                                         }
                                     }
@@ -152,7 +175,13 @@ fun FirstRunScreen(container: AppContainer, onDone: () -> Unit) {
                             }
                         },
                     ) {
-                        Text(if (step == Step.Set) "Devam" else "PIN'i kaydet")
+                        Text(
+                            when {
+                                busy -> "Kaydediliyor…"
+                                step == Step.Set -> "Devam"
+                                else -> "PIN'i kaydet"
+                            },
+                        )
                     }
                 }
             }
@@ -190,8 +219,10 @@ internal fun PinGateScreen(
     onSelectTab: (EytbTab) -> Unit = { onCancel() },
 ) {
     val session = container.session
+    val scope = rememberCoroutineScope()
 
     var pin by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
     var resetting by remember { mutableStateOf(false) }
     var failedCount by remember { mutableIntStateOf(session.failedCount()) }
     var lockedUntil by remember { mutableStateOf(session.lockedUntil()) }
@@ -255,15 +286,15 @@ internal fun PinGateScreen(
 
                     PinField(
                         value = pin,
-                        enabled = !locked,
-                        onValueChange = { entered -> if (!locked) pin = entered },
+                        enabled = !locked && !busy,
+                        onValueChange = { entered -> if (!locked && !busy) pin = entered },
                     )
 
                     PinPad(
-                        enabled = !locked,
-                        onDigit = { d -> if (!locked && pin.length < PinHasher.PIN_LENGTH) pin += d },
-                        onBackspace = { if (!locked) pin = pin.dropLast(1) },
-                        onClear = { if (!locked) pin = "" },
+                        enabled = !locked && !busy,
+                        onDigit = { d -> if (!locked && !busy && pin.length < PinHasher.PIN_LENGTH) pin += d },
+                        onBackspace = { if (!locked && !busy) pin = pin.dropLast(1) },
+                        onClear = { if (!locked && !busy) pin = "" },
                     )
 
                     // Merdiven metni: kaç ücretsiz deneme kaldı, ya da bekleme.
@@ -293,40 +324,50 @@ internal fun PinGateScreen(
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         Button(
                             modifier = Modifier.weight(1f).height(56.dp),
-                            enabled = !locked && pin.length == PinHasher.PIN_LENGTH,
+                            enabled = !locked && !busy && pin.length == PinHasher.PIN_LENGTH,
                             onClick = {
-                                when (val result = session.attempt(pin)) {
-                                    AttemptResult.Unlocked -> {
-                                        pin = ""
-                                        onUnlocked()
-                                    }
+                                if (busy) return@Button
+                                busy = true
+                                scope.launch {
+                                    try {
+                                        // PBKDF2 `Dispatchers.Default`'ta: kapı donmaz.
+                                        when (val result = session.attempt(pin)) {
+                                            AttemptResult.Unlocked -> {
+                                                pin = ""
+                                                onUnlocked()
+                                            }
 
-                                    AttemptResult.Incomplete -> message = "PIN 6 hane olmalı."
+                                            AttemptResult.Incomplete -> message = "PIN 6 hane olmalı."
 
-                                    is AttemptResult.Cooling -> {
-                                        pin = ""
-                                        lockedUntil = session.now().plus(result.remaining)
-                                        message = "Çok fazla hatalı deneme."
-                                    }
+                                            is AttemptResult.Cooling -> {
+                                                pin = ""
+                                                lockedUntil = session.now().plus(result.remaining)
+                                                message = "Çok fazla hatalı deneme."
+                                            }
 
-                                    is AttemptResult.Wrong -> {
-                                        pin = ""
-                                        failedCount = result.failedCount
-                                        if (result.cooldown > Duration.ZERO) {
-                                            lockedUntil = session.now().plus(result.cooldown)
-                                            message = "Hatalı PIN. ${result.cooldown.mmss()} bekle."
-                                        } else {
-                                            message = "Hatalı PIN."
+                                            is AttemptResult.Wrong -> {
+                                                pin = ""
+                                                failedCount = result.failedCount
+                                                if (result.cooldown > Duration.ZERO) {
+                                                    lockedUntil = session.now().plus(result.cooldown)
+                                                    message = "Hatalı PIN. ${result.cooldown.mmss()} bekle."
+                                                } else {
+                                                    message = "Hatalı PIN."
+                                                }
+                                            }
+
+                                            AttemptResult.Unavailable -> message = "PIN kaydı okunamadı; uygulama kilitli."
                                         }
+                                    } finally {
+                                        busy = false
                                     }
-
-                                    AttemptResult.Unavailable -> message = "PIN kaydı okunamadı; uygulama kilitli."
                                 }
                             },
-                        ) { Text("Giriş") }
+                        ) { Text(if (busy) "Denetleniyor…" else "Giriş") }
 
                         OutlinedButton(
                             modifier = Modifier.height(56.dp),
+                            enabled = !busy,
                             onClick = onCancel,
                         ) { Text("Vazgeç") }
                     }
@@ -336,7 +377,7 @@ internal fun PinGateScreen(
                     // düğmesiyle aynı görsel ağırlıkta olsaydı yanlışlıkla basılırdı.
                     TextButton(
                         modifier = Modifier.fillMaxWidth(),
-                        enabled = !locked,
+                        enabled = !locked && !busy,
                         onClick = { resetting = true },
                     ) { Text("PIN'i unuttum") }
 

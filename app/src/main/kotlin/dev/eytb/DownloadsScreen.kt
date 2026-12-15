@@ -366,25 +366,21 @@ private fun DownloadRowItem(
         // tarih → süre. Yalnız hazır satır tıklanabilir; orada düğüm tek ve Role.Button.
         // Süren bir işte satır tıklanabilir değil — "düğme" demek yalan olurdu, çocuklar okunur.
         val merged = row.status == DownloadStatus.READY
-        val caption =
-            cardCaption(
-                title = row.title,
-                channel = row.channelName,
-                date = dateLabel,
-                duration = formatDuration(row.durationSeconds),
-            )
+        val description = downloadRowDescription(row, dateLabel)
         Row(
             modifier =
                 Modifier
                     .fillMaxWidth()
                     .then(
                         if (merged) {
-                            Modifier.clickable(onClick = onOpen)
+                            Modifier.clickable(onClick = onOpen).cardSemantics(description)
                         } else {
-                            Modifier
+                            // Tıklanabilir olmayan satır (sürüyor / sırada / hata): TalkBack
+                            // başlık + künye + durumu **tek** düğümden okur. `cardSemantics`
+                            // Role.Button der; burada düğme değil, düz satır.
+                            Modifier.semantics { contentDescription = description }
                         },
-                    ).then(if (merged) Modifier.cardSemantics(caption) else Modifier)
-                    .padding(
+                    ).padding(
                         horizontal = MediaRowDefaults.HorizontalPadding,
                         vertical = MediaRowDefaults.VerticalPadding,
                     ),
@@ -428,31 +424,73 @@ private fun DownloadRowItem(
                         color = stateColor(row.status),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
+                        // Durum satır künyesinde bir kez okunuyor; çocuk düğüm susturulur.
+                        modifier = Modifier.weight(1f).cardContentHidden(),
                     )
                     when {
-                        row.canCancel -> RowAction("İptal", onCancel)
-                        row.canStart -> RowAction(
-                            if (row.status == DownloadStatus.FAILED) "Yeniden dene" else "Devam et",
-                            onStart,
-                        )
+                        row.canCancel ->
+                            RowAction(
+                                "İptal",
+                                onCancel,
+                                downloadActionDescription(row.title, "İptal"),
+                            )
+                        row.canStart -> {
+                            val label =
+                                if (row.status == DownloadStatus.FAILED) "Yeniden dene" else "Devam et"
+                            RowAction(label, onStart, downloadActionDescription(row.title, label))
+                        }
                     }
-                    if (row.canDelete) RowAction("Sil", onDelete)
+                    if (row.canDelete) {
+                        RowAction("Sil", onDelete, downloadActionDescription(row.title, "Sil"))
+                    }
                 }
             }
         }
     }
 }
 
+/**
+ * Satırın **TalkBack künyesi** — başlık → kanal → tarih → süre → durum.
+ *
+ * Hazır satırda tıklanabilir düğüm, diğerlerinde düz satır bu metni yayar; başlık/künye
+ * `cardContentHidden()` ile susturulduğu için cümle **bir kez** okunur. Durum da buraya
+ * girdiğinden "İndirildi" / "İndiriliyor %42" / "Hata" konuşulur.
+ */
+internal fun downloadRowDescription(row: DownloadRow, dateLabel: String): String =
+    listOf(
+        cardCaption(
+            title = row.title,
+            channel = row.channelName,
+            date = dateLabel,
+            duration = formatDuration(row.durationSeconds),
+        ),
+        DownloadRowText.stateText(row),
+    )
+        .filter { it.isNotBlank() }
+        .distinct()
+        .joinToString(", ")
+
+/** Satır eyleminin TalkBack adı: **hangi** indirmeye ne yapılacağını söyler. */
+internal fun downloadActionDescription(title: String, label: String): String =
+    when (label) {
+        "İptal" -> "\"$title\" indirmesini iptal et"
+        "Yeniden dene" -> "\"$title\" indirmesini yeniden dene"
+        "Devam et" -> "\"$title\" indirmesini devam ettir"
+        "Sil" -> "\"$title\" indirmesini sil"
+        else -> "$title: $label"
+    }
+
 /** Satır eylemi — küçük metin düğmesi (48 dp dokunma hedefi korunuyor). */
 @Composable
 private fun RowAction(
     label: String,
     onClick: () -> Unit,
+    description: String,
 ) {
     TextButton(
         onClick = onClick,
         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+        modifier = Modifier.semantics { contentDescription = description },
     ) {
         Text(text = label, style = MaterialTheme.typography.labelMedium, maxLines = 1)
     }

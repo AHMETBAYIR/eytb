@@ -939,6 +939,8 @@ private fun ChildFeed(
 ) {
     val revision = container.revision
     val channels = remember(revision) { container.allowlist() }
+    // Kalan bütçe rozeti: kompozisyon başına **tek** `usageToday()` okuması.
+    val budgetRemaining = container.usageToday().remaining?.value
 
     // **Tekrar izle** satırları: süzme `AppContainer.continueWatching`'te (allowlist taze
     // okunur, tek filtre yolu). Sürüme bağlı `remember`: kanal çıkarılınca şerit aynı
@@ -1160,7 +1162,7 @@ private fun ChildFeed(
             // **Arama girişi** (ticket 26): sekme değil, başlıkta bir alan.
             EytbSearchEntry(onClick = onOpenSearch)
             // Kalan bütçe rozeti: kalıcı tek bilgi (spec §3).
-            EytbBudgetChip(remainingMinutes = container.usageToday().remaining?.value)
+            EytbBudgetChip(remainingMinutes = budgetRemaining)
         },
     ) {
         Box(modifier = Modifier.fillMaxSize()) {

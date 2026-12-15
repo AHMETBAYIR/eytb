@@ -61,7 +61,7 @@ class WatchStoreDiskTest {
         val writes = ArrayList<WatchRow>()
         var pageCalls = 0
 
-        override fun page(after: WatchCursor?, limit: Int): List<WatchRow> {
+        override fun page(profile: ProfileId, after: WatchCursor?, limit: Int): List<WatchRow> {
             pageCalls++
             return emptyList()
         }
@@ -155,15 +155,19 @@ class WatchStoreDiskTest {
     private class PagedJournal(private val all: List<WatchRow>) : WatchJournal {
         val cursors = ArrayList<WatchCursor?>()
         val pageSizes = ArrayList<Int>()
+        val profiles = ArrayList<ProfileId>()
 
         /** Sayfaların **döndüğü sırayla** video kimlikleri — sınır kanıtı. */
         val pages = ArrayList<List<String>>()
 
-        override fun page(after: WatchCursor?, limit: Int): List<WatchRow> {
+        override fun page(profile: ProfileId, after: WatchCursor?, limit: Int): List<WatchRow> {
+            profiles += profile
             cursors += after
-            val ordered = all.sortedWith(
-                compareByDescending<WatchRow> { it.updatedAtMs }.thenBy { it.video.value },
-            )
+            val ordered = all
+                .filter { it.profile == profile }
+                .sortedWith(
+                    compareByDescending<WatchRow> { it.updatedAtMs }.thenBy { it.video.value },
+                )
             val rest =
                 if (after == null) {
                     ordered
@@ -240,7 +244,7 @@ class WatchStoreDiskTest {
     fun `ilerlemeyen imlec sonsuz dongu kurmaz`() {
         val stuck = object : WatchJournal {
             var calls = 0
-            override fun page(after: WatchCursor?, limit: Int): List<WatchRow> {
+            override fun page(profile: ProfileId, after: WatchCursor?, limit: Int): List<WatchRow> {
                 calls++
                 // Her seferinde **aynı** dolu sayfa: imleç ilerlemiyor.
                 return List(limit) { index ->
@@ -278,5 +282,42 @@ class WatchStoreDiskTest {
 
         assertTrue(latch.await(5, TimeUnit.SECONDS), "hidratlama asılı kaldı: sonsuz döngü")
         assertEquals(2, calls, "ilerlemeyen imleç ikinci sayfada kesilmeli")
+    }
+
+    /** Diskte iki profil varken hidratlama yalnız aktif profili sayfalar. */
+    @Test
+    fun `sayfalama diskteki diger profili okumaz`() {
+        val kardes = ProfileId("p-kardes")
+        val kardesVideo = VideoId("vid-kardes")
+        val all = listOf(
+            WatchRow(
+                profile = profil,
+                video = video,
+                channel = kanal,
+                title = "Benim videom",
+                durationMs = 60_000L,
+                positionMs = 30_000L,
+                updatedAtMs = 10_000L,
+            ),
+            WatchRow(
+                profile = kardes,
+                video = kardesVideo,
+                channel = kanal,
+                title = "Kardeşin videosu",
+                durationMs = 60_000L,
+                positionMs = 20_000L,
+                updatedAtMs = 20_000L,
+            ),
+        )
+        val journal = PagedJournal(all)
+        val store = WatchStore().apply {
+            install(journal, nowMs = { 0L })
+            hydrate(profil)
+        }
+
+        assertEquals(listOf(profil), journal.profiles, "sayfa isteği profil taşır")
+        assertEquals(listOf(video.value), journal.pages.flatten(), "kardeşin satırı istenmez")
+        assertEquals(listOf(video), store.rows().map { it.video })
+        assertTrue(store.rows(kardes).isEmpty(), "kardeşin satırı bellekte olmamalı")
     }
 }

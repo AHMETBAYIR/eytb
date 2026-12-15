@@ -223,16 +223,22 @@ data class WatchCursor(
 interface WatchJournal {
 
     /**
-     * **Tek keyset sayfası**, en yeni önce (`updated_at_ms DESC, video_id ASC`).
+     * **Tek profilin tek keyset sayfası**, en yeni önce (`updated_at_ms DESC, video_id ASC`).
      *
-     * `after == null` = ilk sayfa. Sözleşme: dönen satırların `(updatedAtMs, video)` çifti
-     * `after`'dan **kesin olarak** sonra gelir (`updated_at_ms < a` ya da
-     * `updated_at_ms == a && video_id > v`), yani çağıran imleci son satırdan türetip
-     * sayfalar; satır ne atlanır ne tekrarlanır. `OFFSET` yok — gerekçe [WatchCursor].
+     * Yalnız [profile]'ın satırları döner: kardeş profilin satırları sorguya hiç girmez
+     * (ADR-0006; indeks de `(profile_id, updated_at_ms DESC)`). `after == null` = ilk sayfa.
+     * Sözleşme: dönen satırların `(updatedAtMs, video)` çifti `after`'dan **kesin olarak**
+     * sonra gelir (`updated_at_ms < a` ya da `updated_at_ms == a && video_id > v`), yani
+     * çağıran imleci son satırdan türetip sayfalar; satır ne atlanır ne tekrarlanır.
+     * `OFFSET` yok — gerekçe [WatchCursor].
      *
      * Sayfa boyundan az satır dönerse liste bitmiştir.
      */
-    fun page(after: WatchCursor? = null, limit: Int = WatchCursor.PAGE_SIZE): List<WatchRow>
+    fun page(
+        profile: ProfileId,
+        after: WatchCursor? = null,
+        limit: Int = WatchCursor.PAGE_SIZE,
+    ): List<WatchRow>
 
     fun write(row: WatchRow)
 

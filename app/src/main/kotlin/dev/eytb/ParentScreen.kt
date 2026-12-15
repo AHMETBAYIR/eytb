@@ -567,67 +567,7 @@ internal fun ParentScreen(
             // "Bugün": toplam + kanal başına dağılım. Sayılar saniyede bir tazelenir, çünkü
             // süre uygulama açıkken **akıyor**: veli ekranı açıkken bile. Ek bir "yenile"
             // düğmesi koymak, sayıyı bir kez doğru, bir kez eski göstermek olurdu.
-            val usage = remember { mutableStateOf(container.usageToday()) }
-            LaunchedEffect(Unit) {
-                while (true) {
-                    usage.value = container.usageToday()
-                    delay(2_000L)
-                }
-            }
-
-            val today = usage.value
-            EytbCard {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    EytbSectionTitle("Bugün")
-                    Text(
-                        text = buildString {
-                            append("${today.total.value} dk geçti")
-                            today.budget?.let { append(" · bütçe ${it.value} dk") }
-                            today.remaining?.let { append(" · ${it.value} dk kaldı") }
-                        },
-                        style = MaterialTheme.typography.bodyLarge,
-                    )
-
-                    // En ağır kanal önce: velinin ilk sorusu "bugün ne kadar, hangi kanaldan".
-                    val breakdown = today.perChannel.entries.sortedByDescending { it.value.value }
-                    if (breakdown.isEmpty()) {
-                        Text(
-                            text = "Bugün henüz bir kanaldan izleme yok; süre toplamda görünüyor.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    for ((channel, minutes) in breakdown) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Text(
-                                text = channelDisplayName(container.channelName(channel), channel.value),
-                                style = MaterialTheme.typography.bodyMedium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f),
-                            )
-                            Text(
-                                text = "${minutes.value} dk",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                    // Kanal bilinmeyen süre (feed'de gezinme) toplamda var, dağılımda yok — farkı
-                    // gizlemek "kanal toplamları tutmuyor" görüntüsü verirdi.
-                    val channelLess = today.total.value - breakdown.sumOf { it.value.value }
-                    if (channelLess > 0L) {
-                        Text(
-                            text = "kanal bilinmeyen: $channelLess dk (feed'de gezinme)",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-            }
+            TodaySection(container)
 
             // ------------------------------------------------------- denetim kaydı (18)
             //
@@ -1276,6 +1216,78 @@ private fun <T> AppearanceChoice(
                 ) {
                     Text(label)
                 }
+            }
+        }
+    }
+}
+
+/**
+ * **"Bugün" kartı** — kendi 2 sn'lik saatiyle **yalnız burası** yeniden çizilir.
+ *
+ * `usage.value` daha önce `ParentScreen` gövdesinde okunuyordu: her 2 saniyede bütün
+ * ebeveyn ekranı (kanal listesi, ayarlar, diyaloglar) yeniden kompoze oluyordu. Durum bu
+ * küçük composable'ın içine alındı; dış ekran bu tikten etkilenmiyor.
+ */
+@Composable
+private fun TodaySection(container: AppContainer) {
+    val usage = remember { mutableStateOf(container.usageToday()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            usage.value = container.usageToday()
+            delay(2_000L)
+        }
+    }
+
+    val today = usage.value
+    EytbCard {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            EytbSectionTitle("Bugün")
+            Text(
+                text = buildString {
+                    append("${today.total.value} dk geçti")
+                    today.budget?.let { append(" · bütçe ${it.value} dk") }
+                    today.remaining?.let { append(" · ${it.value} dk kaldı") }
+                },
+                style = MaterialTheme.typography.bodyLarge,
+            )
+
+            // En ağır kanal önce: velinin ilk sorusu "bugün ne kadar, hangi kanaldan".
+            val breakdown = today.perChannel.entries.sortedByDescending { it.value.value }
+            if (breakdown.isEmpty()) {
+                Text(
+                    text = "Bugün henüz bir kanaldan izleme yok; süre toplamda görünüyor.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            for ((channel, minutes) in breakdown) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = channelDisplayName(container.channelName(channel), channel.value),
+                        style = MaterialTheme.typography.bodyMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text(
+                        text = "${minutes.value} dk",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            // Kanal bilinmeyen süre (feed'de gezinme) toplamda var, dağılımda yok — farkı
+            // gizlemek "kanal toplamları tutmuyor" görüntüsü verirdi.
+            val channelLess = today.total.value - breakdown.sumOf { it.value.value }
+            if (channelLess > 0L) {
+                Text(
+                    text = "kanal bilinmeyen: $channelLess dk (feed'de gezinme)",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
         }
     }

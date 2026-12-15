@@ -10,6 +10,7 @@ import dev.eytb.policy.TrustedClock
 import java.time.Duration
 import java.time.Instant
 import java.time.ZoneId
+import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
@@ -59,7 +60,7 @@ class PinChangeSessionTest {
     }
 
     @Test
-    fun `degisimden sonra deneme merdiveni sifirlanir`() {
+    fun `degisimden sonra deneme merdiveni sifirlanir`() = runBlocking {
         val store = FakeStore(PinHasher.create(OLD.toCharArray()), AttemptState(failedCount = 3))
         val session = session(store)
 
@@ -74,7 +75,7 @@ class PinChangeSessionTest {
     }
 
     @Test
-    fun `degisimden sonra ebeveyn oturumu kapanir`() {
+    fun `degisimden sonra ebeveyn oturumu kapanir`() = runBlocking {
         val store = FakeStore(PinHasher.create(OLD.toCharArray()))
         val session = session(store)
 

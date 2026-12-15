@@ -101,6 +101,8 @@ internal fun HistoryTab(
     // Sürüme bağlı: ebeveynin temizlemesi ve kanal çıkarma aynı karede görünmeli.
     val history = remember(revision) { container.history() }
     val now = rememberHistoryNow(container)
+    // Tek okuma: `usageToday()` politika motoru + defter okur; başlık rozeti bir kez sorsun.
+    val budgetRemaining = container.usageToday().remaining?.value
 
     EytbScreenScaffold(
         title = "Geçmiş",
@@ -109,7 +111,7 @@ internal fun HistoryTab(
         // Satır listesi: geniş ekranda ölçüsüz kalmasın (ticket 58).
         readingMeasure = true,
         actions = {
-            EytbBudgetChip(remainingMinutes = container.usageToday().remaining?.value)
+            EytbBudgetChip(remainingMinutes = budgetRemaining)
         },
     ) {
         if (history.isEmpty) {

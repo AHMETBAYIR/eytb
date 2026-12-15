@@ -131,7 +131,10 @@ internal fun ChannelsTab(
 
     LaunchedEffect(revision, refresh) {
         // 1) Anında: son bilinen anlık görüntü. Ağ yoksa liste yine de dolu açılır.
-        rows = channels.map { id -> snapshotRow(container, id) }
+        // Kullanım **bir kez** okunur: kanal başına `usageToday()` çağırmak her satır için
+        // politika motoru + defter okuması demekti.
+        val snapshotUsage = container.usageToday()
+        rows = channels.map { id -> snapshotRow(container, id, snapshotUsage.perChannel[id]) }
         lastFetchedAt = channels.mapNotNull { container.channelSnapshots.fetchedAt(it) }.maxOrNull()
         stale = false
 
@@ -197,6 +200,7 @@ internal fun ChannelsTab(
             fresh[id] = result.getOrNull()
         }
 
+        val usage = container.usageToday()
         rows = channels.map { id ->
             ChannelRowState(
                 channelId = id,
@@ -204,13 +208,15 @@ internal fun ChannelsTab(
                 // Tazeleme başarısız olduysa **anlık görüntüye düşülür**: satır künyesini
                 // kaybetmez, yalnızca "ne zaman görüldü" bilgisi eskide kalır.
                 lastVideoAt = fresh[id] ?: container.channelSnapshots.lastVideoAt(id),
-                watchedToday = container.usageToday().perChannel[id],
+                watchedToday = usage.perChannel[id],
             )
         }
         lastFetchedAt = if (failures == 0) fetchedAt else lastFetchedAt
         stale = failures > 0
         loading = false
     }
+
+    val budgetRemaining = container.usageToday().remaining?.value
 
     EytbScreenScaffold(
         title = detailTitle ?: "Kanallar",
@@ -219,7 +225,7 @@ internal fun ChannelsTab(
         // **Çift panelde geri** (ticket 58): sağ panelde bir kanal açıksa geri onu kapatıyor,
         // liste solda **yerinde** kalıyor (kaydırma çıpası üstte: `listState`).
         onBack = detailTitle?.let { onBack },
-        actions = { EytbBudgetChip(remainingMinutes = container.usageToday().remaining?.value) },
+        actions = { EytbBudgetChip(remainingMinutes = budgetRemaining) },
         // Sağ panel (çift panelde): kanal sayfası, çerçevesiz.
         secondPane = detail,
         paneStartWidth = ChannelListPaneWidth,
@@ -364,12 +370,16 @@ private fun supportingTextOf(row: ChannelRowState, now: Instant, zone: ZoneId): 
 }
 
 /** A snapshot-only row: everything the cache knows, no network. */
-private fun snapshotRow(container: AppContainer, id: ChannelId): ChannelRowState =
+private fun snapshotRow(
+    container: AppContainer,
+    id: ChannelId,
+    watchedToday: dev.eytb.policy.Minutes?,
+): ChannelRowState =
     ChannelRowState(
         channelId = id,
         name = container.channelLabel(id),
         lastVideoAt = container.channelSnapshots.lastVideoAt(id),
-        watchedToday = container.usageToday().perChannel[id],
+        watchedToday = watchedToday,
     )
 
 private data class ChannelRowState(

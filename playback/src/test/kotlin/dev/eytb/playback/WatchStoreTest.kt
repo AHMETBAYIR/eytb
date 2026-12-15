@@ -40,13 +40,15 @@ class WatchStoreTest {
             initial.forEach { stored[it.profile to it.video] = it }
         }
 
-        override fun page(after: WatchCursor?, limit: Int): List<WatchRow> {
+        override fun page(profile: ProfileId, after: WatchCursor?, limit: Int): List<WatchRow> {
             reads++
             if (failReads) error("disk okunamadı")
-            // Sözleşme (`WatchJournal.page`): en yeni önce, imleç kesin ilerler.
-            val ordered = stored.values.sortedWith(
-                compareByDescending<WatchRow> { it.updatedAtMs }.thenBy { it.video.value },
-            )
+            // Sözleşme (`WatchJournal.page`): yalnız bu profil, en yeni önce, imleç kesin ilerler.
+            val ordered = stored.values
+                .filter { it.profile == profile }
+                .sortedWith(
+                    compareByDescending<WatchRow> { it.updatedAtMs }.thenBy { it.video.value },
+                )
             val rest =
                 if (after == null) {
                     ordered
@@ -129,6 +131,41 @@ class WatchStoreTest {
 
         assertEquals(42_000L, store.positionOf(video))
         assertEquals(1, store.rows().size)
+    }
+
+    @Test
+    fun `hidrate_edilen_profil_kardesin_diskteki_satirlarini_bellege_almaz`() {
+        val kardesVideo = VideoId("vid-kardes")
+        val onceki = FakeJournal(
+            listOf(
+                WatchRow(
+                    profile = profilA,
+                    video = video,
+                    channel = kanal,
+                    title = "Bir video",
+                    durationMs = 60_000L,
+                    positionMs = 42_000L,
+                    updatedAtMs = 500L,
+                ),
+                WatchRow(
+                    profile = profilB,
+                    video = kardesVideo,
+                    channel = kanal,
+                    title = "Kardeşin videosu",
+                    durationMs = 60_000L,
+                    positionMs = 12_000L,
+                    updatedAtMs = 900L,
+                ),
+            ),
+        )
+
+        // Yeni süreç: aktif profil A hidratlanırken diskte kardeşin satırı da duruyor.
+        val store = store(onceki)
+
+        assertEquals(listOf(video), store.rows().map { it.video })
+        assertTrue(store.rows(profilB).isEmpty(), "kardeşin satırı belleğe alınmamalı")
+        assertNull(store.row(profilB, kardesVideo), "kardeşin satırı adreslenebilir olmamalı")
+        assertEquals(0L, store.positionOf(profilB, kardesVideo))
     }
 
     @Test

@@ -13,6 +13,9 @@ import dev.eytb.auth.RelockPolicy
 import dev.eytb.policy.TrustedClock
 import java.time.Duration
 import java.time.Instant
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /**
  * **Ebeveyn modu**'nun açık olup olmadığı — **yalnızca bellekte**.
@@ -113,10 +116,15 @@ class ParentSession(
     }
 
     /**
-     * Tek deneme. Hiçbir istisna fırlatmaz: kayıt yok/bozuksa [AttemptResult.Unavailable]
-     * — fail-closed, çünkü "kayıt yok" asla "şifre yok" demek değildir.
+     * Tek deneme. **Askıya alır**: PBKDF2 (600 000 tur) [Dispatchers.Default] üzerinde
+     * koşar, böylece PIN kapısı Compose'un ana iş parçacığını kilitlemez. Sayacın
+     * kalıcılaştırılması ve merdiven kararı yine çağıranın (ana) bağlamında, KDF'den
+     * **önce** yapılır; iptal edilse bile deneme sayılmış kalır (fail-closed).
+     *
+     * Hiçbir istisna fırlatmaz: kayıt yok/bozuksa [AttemptResult.Unavailable] — fail-closed,
+     * çünkü "kayıt yok" asla "şifre yok" demek değildir. Yalnız coroutine iptali yayılır.
      */
-    fun attempt(pin: String, at: Instant = now()): AttemptResult {
+    suspend fun attempt(pin: String, at: Instant = now()): AttemptResult {
         // Kayıt yok/bozuk: fail-closed. `:auth` için ikisi aynı şey — `pinRecord()` `null`.
         val record = store.pinRecord() ?: return AttemptResult.Unavailable
 
@@ -136,7 +144,9 @@ class ParentSession(
         // 1) Sayacı ÖNCE yaz (commit). 2) Sonra KDF.
         val after = limiter.recordFailure(at)
         val ok = try {
-            PinHasher.verify(chars, record)
+            withContext(Dispatchers.Default) { PinHasher.verify(chars, record) }
+        } catch (cancel: CancellationException) {
+            throw cancel
         } catch (_: Exception) {
             false
         } finally {

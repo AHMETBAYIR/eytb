@@ -11,6 +11,7 @@ import java.io.File
 import java.time.Duration
 import java.time.Instant
 import java.time.ZoneId
+import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -92,7 +93,7 @@ class ResetPlanTest {
     }
 
     @Test
-    fun `sifirlama sonrasi eski pin reddedilir`() {
+    fun `sifirlama sonrasi eski pin reddedilir`() = runBlocking {
         val store = FakePinStore(PinHasher.create(pin.toCharArray()))
         val session = session(store)
 

@@ -80,7 +80,12 @@ class SqliteWatchJournal(context: Context) :
     }
 
     /**
-     * **Tek keyset sayfası** — `(updated_at_ms, video_id)` imleci.
+     * **Tek profilin tek keyset sayfası** — `(updated_at_ms, video_id)` imleci.
+     *
+     * `WHERE profile_id = ?` her zaman var: tablo `(profile_id, video_id)` ile anahtarlı ve
+     * indeks `(profile_id, updated_at_ms DESC)`; profilsiz sorgu hem yanlış profilin
+     * satırlarını belleğe alırdı (ADR-0006) hem de iki profilde aynı `(updated_at_ms,
+     * video_id)` çifti olduğunda imleci atlatıp satır kaybettirebilirdi.
      *
      * Eski hâli `query(..., null, null, ...)` idi: `WHERE` yok, `LIMIT` yok, yani bütün
      * profillerin bütün satırları tek `Cursor`'a. `CursorWindow` taşınca okuma düşer ve
@@ -95,18 +100,23 @@ class SqliteWatchJournal(context: Context) :
      * İkinci anahtar (`video_id`) şart: aynı milisaniyeye düşen iki satırda tek başına
      * `updated_at_ms <` kullanmak, eşitliktekilerin **bir kısmını atlar**.
      */
-    override fun page(after: WatchCursor?, limit: Int): List<WatchRow> {
+    override fun page(profile: ProfileId, after: WatchCursor?, limit: Int): List<WatchRow> {
         val selection =
             if (after == null) {
-                null
+                "profile_id = ?"
             } else {
-                "(updated_at_ms < ? OR (updated_at_ms = ? AND video_id > ?))"
+                "profile_id = ? AND (updated_at_ms < ? OR (updated_at_ms = ? AND video_id > ?))"
             }
         val args =
             if (after == null) {
-                null
+                arrayOf(profile.value)
             } else {
-                arrayOf(after.updatedAtMs.toString(), after.updatedAtMs.toString(), after.videoId)
+                arrayOf(
+                    profile.value,
+                    after.updatedAtMs.toString(),
+                    after.updatedAtMs.toString(),
+                    after.videoId,
+                )
             }
         val rows = ArrayList<WatchRow>(limit)
         readableDatabase.query(

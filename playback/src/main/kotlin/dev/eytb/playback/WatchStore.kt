@@ -151,13 +151,17 @@ class WatchStore {
      * okuma yeni profil hidratlanana kadar boş döner.
      */
     fun hydrate(profile: ProfileId) {
-        val loaded = runCatching { readAllPages() }
+        val loaded = runCatching { readAllPages(profile) }
             .onFailure { /* fail-closed: bozuk depo = boş geçmiş */ }
             .getOrDefault(emptyList())
         synchronized(lock) {
             byProfile.clear()
             for (row in loaded) {
-                byProfile.getOrPut(row.profile) { HashMap() }[row.video] = row
+                // Savunmacı süzgeç: sözleşme profili süzer, ama sözleşmeyi bozan bir depo
+                // kardeşin satırını bellege sokamasın (ADR-0006).
+                if (row.profile == profile) {
+                    byProfile.getOrPut(row.profile) { HashMap() }[row.video] = row
+                }
             }
             active = profile
         }
@@ -165,7 +169,10 @@ class WatchStore {
     }
 
     /**
-     * Bütün satırları **keyset sayfalarıyla** okur ([WatchJournal.page]).
+     * Verilen profilin bütün satırlarını **keyset sayfalarıyla** okur ([WatchJournal.page]).
+     *
+     * Disk okuması tek profile sınırlı: kardeş profilin satırları ne sorguya girer ne
+     * belleğe alınır.
      *
      * Tek `Cursor` yerine sayfa: bütün tabloyu tek sorguda okumak `CursorWindow`'u taşırır
      * ve taşma `runCatching` ile yutulduğu için kullanıcıya "geçmişim tamamen boş" olarak
@@ -173,12 +180,12 @@ class WatchStore {
      * ikinci kez aynı anahtar gelirse okuma biter (bozuk uyarlama, doğru sayı uydurmaktan
      * iyidir).
      */
-    private fun readAllPages(): List<WatchRow> {
+    private fun readAllPages(profile: ProfileId): List<WatchRow> {
         val source = journal ?: return emptyList()
         val all = ArrayList<WatchRow>()
         var after: WatchCursor? = null
         while (true) {
-            val page = source.page(after, WatchCursor.PAGE_SIZE)
+            val page = source.page(profile, after, WatchCursor.PAGE_SIZE)
             if (page.isEmpty()) return all
             all.addAll(page)
             if (page.size < WatchCursor.PAGE_SIZE) return all
