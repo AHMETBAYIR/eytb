@@ -109,6 +109,10 @@ SponsorBlock / DeArrow / Shorts / topluluk / yorum / beğeni / giriş / senkron 
 - **DVR indirmesi**: yol hazır, ama bitmiş canlı yayın bulunamadığı için yalnız JVM'de kanıtlı.
 - **`:app` içinde hâlâ büyük dosyalar** (EytbRoot, ParentScreen) — holder bölünmesi
   AppContainer'ı 1873 → 841 satıra indirdi; sırada UI dosyaları var.
+- **Keep-alive kazancı kanıtlanmadı**: `HttpsFetcher` başarı yolunda `disconnect()`
+  çağırmıyor ve kod kalıyor (Android'de `disconnect()` soketi kapatır); ancak "video başına
+  6 istek × 100–250 ms ek el sıkışma" iddiası JVM (JDK 21) ölçümünde eski ve yeni kodu
+  ayırt etmediği için **kanıtlanmamış** sayıldı ve cihazda ölçülmeyecek (bilinçli karar).
 
 ---
 

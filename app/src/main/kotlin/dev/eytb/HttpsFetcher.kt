@@ -31,16 +31,18 @@ import java.net.UnknownHostException
  *    `FileNotFoundException` fırlatır (mesajında **tam URL** olur).
  * 4. **Başlık haritası** `null` anahtar (durum satırı) içerir; `HttpFetcher`
  *    sözleşmesi `Map<String, List<String>>` olduğu için ayıklanmalı.
- * 5. **Keep-alive**: `finally { connection.disconnect() }` başarılı yolda gereksiz ve
- *    riskli: Android belgeleri `disconnect()`'in havuzdaki soketi bırakabileceğini
- *    söyler ("may close the underlying socket") — o zaman her istek TCP + TLS el
- *    sıkışması öder (bir videonun `streams()` çözümü 6 istek). Bu yüzden başarıda akış
- *    EOF'a kadar okunup `close()` edilir ve `disconnect()` **çağrılmaz**; bağlantı
- *    havuza döner. Hatalı yolda (4xx/5xx ya da istisna) `errorStream` okunup kapatıldıktan
- *    **sonra** `disconnect()` çağrılır. Ölçüm (JVM, JDK 21): 8 ardışık POST → 1 bağlantı;
- *    kontrol (gövdesi yarı okunup `disconnect()` edilen taşıyıcı) → 8. JDK havuzu EOF'da
- *    doldurduğu için **eski kod da JVM'de 1 bağlantı verdi** — "eski kod = N" cihazda
- *    (OkHttp) ölçülmeli; bu test JVM'de yalnız geriye dönük bekçidir.
+ * 5. **Keep-alive (kanıtlanmamış)**: `finally { connection.disconnect() }` başarılı yolda
+ *    gereksiz ve riskli kabul edildi: Android belgeleri `disconnect()`'in havuzdaki
+ *    soketi bırakabileceğini söyler ("may close the underlying socket"). Bu yüzden
+ *    başarıda akış EOF'a kadar okunup `close()` edilir ve `disconnect()` **çağrılmaz**;
+ *    bağlantı havuza döner. Hatalı yolda (4xx/5xx ya da istisna) `errorStream` okunup
+ *    kapatıldıktan **sonra** `disconnect()` çağrılır. Ek el sıkışma maliyeti iddiası
+ *    (video başına 6 istek × 100–250 ms) **kanıtlanmamıştır**: JVM (JDK 21) ölçümü 8
+ *    ardışık POST'ta 1 bağlantı verdi, ama JDK havuzu akış EOF'a ulaşınca bağlantıyı
+ *    havuza geri koyuyor ve eski kod (EOF'a kadar okuyup sonra `disconnect()`) da 1
+ *    bağlantı verdi; ölçüm eski ve yeni kodu ayırt etmedi. Cihazda ölçüm yapılmayacak
+ *    (bilinçli karar). Kod kalır: Android'de `disconnect()` soketi kapatır. Test JVM'de
+ *    yalnız geriye dönük bekçidir.
  * 6. **Gövde tavanı**: sınırsız okuma dev bir yanıtta OOM verirdi. Tavan
  *    [MAX_BODY_BYTES]; `Content-Length` tanımlıysa okumadan reddedilir, parçalı
  *    gövdede okuma sırasında kesilir. OOM yerine [ResponseTooLargeException].
