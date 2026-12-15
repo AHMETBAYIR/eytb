@@ -89,6 +89,38 @@ adb install -r -t app/build/outputs/apk/debug/app-debug.apk
 
 `/tmp` yazılamaz — `$TMPDIR` kullan. AGP'nin Maven `aapt2`'si x86_64 olduğu için bu cihazda `~/.gradle/gradle.properties` içinde `android.aapt2FromMavenOverride` gerekir (commit edilmez, CI'de gerekmez).
 
+## Sürekli güncel tutulacaklar
+
+Bakım yükünün tam listesi. Bir şey burada değilse güncel tutulmak zorunda değil.
+
+- **NewPipeExtractor** (`gradle/libs.versions.toml` → `newpipeExtractor`, şu an `v0.27.1`) —
+  **tek gerçek bakım yükü**. YouTube değişince veri çekme bozulur; upstream düzeltmesi
+  gelince sürümü yükselt, ardından `:canary:run` **yeşil** olmalı (ADR-0002: "güncelleme
+  temposu bir CI yükümlülüğü: günlük extraction canary + extractor sürüm bump'ı"). Etki:
+  `:data-extractor`. Sürüm **yalnız** `libs.versions.toml`'da yaşar.
+- **Canary** — `.github/workflows/canary.yml` her gün `23 3 * * *` (03:23 UTC) koşar:
+  `:canary:run` + `.github/scripts/canary-pin-gate.sh`. **Kırmızıysa release durur.**
+  Pin taşındıysa yeşil canary olmadan sürüm adayı değildir.
+- **YouTube'a özgü kendi noktalarımız** (extractor'dan bağımsız bozulabilir; bekçi:
+  canary + birim testler): `:data-extractor/DashManifestAudit` (izinli host listesi
+  `*.googlevideo.com`, **tek yer**; genişletmek bilinçli karar), `:gate/StreamDurations`
+  (reklam dikilen akış uzar), `:data-extractor/StreamRouting` (LIVE→HLS, POST_LIVE→DVR,
+  VOD+DASH→OTF), RSS tazelik (`latestUploads`). ADR-0002 tetikleyicisi: canary **3 gün üst
+  üste** 403/429 ise tarayıcı taklidi yeniden değerlendirilir.
+- **Media3 / ExoPlayer** (`libs.versions.toml` → `media3`, şu an `1.11.1`) — oynatma, oturum,
+  bildirim. Fırsatçı yükseltme; yükseltmede `:playback:test` + `:canary:run`.
+- **Compose BOM / Room / Kotlin / AGP / Lifecycle** — normal bakım: birkaç ayda bir,
+  güvenlik ve düzeltme sürümleri. Yükseltmede tüm testler + `:app:assembleDebug`.
+- **Kopyalanan Flow UI'ı** (`app/src/main/kotlin/dev/eytb/ui/flow/`, 79 dosya ≈ 9.500 satır) —
+  **otomatik takip yok** (ADR-0005: kopyala-uyarla). Upstream'de işimize yarayan bir düzeltme
+  olursa **elle** alınır; kaynak başlığı korunur, `docs/ATTRIBUTION.md` güncellenir.
+- **`docs/ATTRIBUTION.md`** — yeni bağımlılık eklenince ya da kod kopyalanınca satırı eklenir;
+  lisans uyumunun tek kaydı (GPL-3.0 zorunluluğu).
+- **İmza sertifikası** (`~/.eytb-keys/`, SHA-256 `dba0b010…`, 2054'e kadar) — **değiştirilmez**;
+  değişirse uygulama kimliği değişir ve güncelleme yolu kapanır. Yedek ürün sahibinin işi.
+- **CI** — şu an yalnız canary var; birim testler cihazda koşuluyor. Tam CI + R8 eklenince
+  buraya bağlanır (brief `docs/research/ticket-11-distribution.md`).
+
 ## Cihaz ayarları — uçak modu YASAK
 
 - **Uçak modu açmak yasak.** Ajan kendi model bağlantısını uçak modundan kurar: radyoyu
