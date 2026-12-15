@@ -114,8 +114,9 @@ Bakım yükünün tam listesi. Bir şey burada değilse güncel tutulmak zorunda
   YouTube'un "oturum kapısı" videolarında `n` (nsig) çözümü bu scriptlerle yapılır. Yeni
   sürüm çıkınca iki `.js` dosyasını değiştir, `UPSTREAM.txt` sürüm/sha256'sını güncelle
   (`EjsScriptsTest` bütünlüğü bekler), `:data-extractor:test` + cihazda yedek oynatma
-  kanıtla. Canary her gün PyPI'deki son sürümle karşılaştırır ve fark varsa `UYARI:` yazar
-  (kırmızı yapmaz); **gerçek bozulmayı** canary'deki `fallback=… segment=200` kontrolü yakalar.
+  kanıtla. Canary her gün PyPI'deki son sürümle karşılaştırır: fark varsa gömülü sürüm **30 günden
+  eskiyse canary kırmızı** olur (ADR-0022; `UPSTREAM.txt` → `released=`), değilse `UYARI:` yazar;
+  **gerçek bozulmayı** canary'deki `fallback=… segment=200` kontrolü yakalar.
   `web_embedded` istemci tarifi (`:data-extractor/WebEmbeddedPlayer`, yt-dlp `_base.py`/
   `_video.py` karşılığı) ve **ek istemci tablosu** (`EXTRA_CLIENTS`: android_vr/ios/tv/mweb
   clientVersion + userAgent, yt-dlp `INNERTUBE_CLIENTS`'tan 2026-12) aynı bakım yüzeyidir:

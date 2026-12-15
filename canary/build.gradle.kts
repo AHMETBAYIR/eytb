@@ -25,6 +25,10 @@ dependencies {
     implementation(project(":data-extractor"))
     // Sürüm numarasını katalogdan okumak için (kaynakta ikinci bir kopya olmasın).
     implementation(libs.newpipe.extractor)
+
+    testImplementation(platform(libs.junit.bom))
+    testImplementation(libs.junit.jupiter)
+    testRuntimeOnly(libs.junit.platform.launcher)
 }
 
 // The extractor version is taken from the catalog at build time and baked into a
@@ -37,4 +41,8 @@ tasks.processResources {
     filesMatching("eytb/canary.properties") {
         expand("extractorVersion" to version)
     }
+}
+
+tasks.test {
+    useJUnitPlatform()
 }

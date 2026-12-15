@@ -61,7 +61,8 @@ class WebEmbeddedPlayerTest {
     private val playerJs = """var x = {signatureTimestamp:20796001};"""
 
     private val playerOk = """
-        {"playabilityStatus":{"status":"OK"},
+        {"playabilityStatus":{"status":"OK",
+           "liveStreamability":{"liveStreamabilityRenderer":{"videoId":"j6F-bXTR2K0","pollDelayMs":"15000"}}},
          "streamingData":{"formats":[{"itag":18,
            "url":"https://rr7---sn.googlevideo.com/videoplayback?expire=1\u0026itag=18\u0026n=RAW_P\u0026sig=abc",
            "mimeType":"video/mp4; codecs=\"avc1.42001E, mp4a.40.2\"",
@@ -138,6 +139,8 @@ class WebEmbeddedPlayerTest {
         assertEquals(321L, result.durationSeconds)
         // HLS manifesti yok → varyant yok.
         assertTrue(result.hlsVariants.isEmpty())
+        // Gerçek VOD yanıtında `liveStreamability` dolu gelir — canlı sayılmamalı (canary bulgusu).
+        assertFalse(result.isLive)
         // Altyazı: captions.captionTracks → TTML adresi (&fmt=ttml eklenmiş), auto etiketi korunur.
         val sub = result.subtitles.single()
         assertTrue(sub.url.endsWith("&fmt=ttml"))

@@ -274,19 +274,25 @@ internal object CanaryCheck {
 
     /**
      * yt-dlp-ejs çözücü scriptleri için **sürüm kontrolü** (ADR-0015 bakım yükü): bizimle
-     * gömülü sürüm (`data-extractor` kaynaklarındaki UPSTREAM.txt) ile PyPI'daki en son
-     * sürüm karşılaştırılır. Yeni sürüm varsa canary **kırmızı olmaz** (rutin upstream
-     * güncellemesi release'i durdurmamalı) ama çıktıda ve stderr'de uyarı görünür.
+     * gömülü sürüm (`UPSTREAM.txt`) ile PyPI'daki en son sürüm karşılaştırılır.
+     *
+     * Eşik (ADR-0022): yeni sürüm varsa **yaş** belirleyicidir — gömülü sürüm [EJS_UPDATE_DAYS]
+     * günden eskiyse canary **kırmızı** olur (güncelleme gecikmesi); değilse yalnız `UYARI:`
+     * yazılır (rutin upstream yayını release'i durdurmaz). Karar [ejsUpdateDecision]'da —
+     * saf kural, JVM testli.
      */
     private fun checkYtDlpEjs(fetcher: JvmHttpFetcher): String {
-        val bundled = CanaryCheck::class.java
+        val upstream = CanaryCheck::class.java
             .getResourceAsStream("/dev/eytb/data/ejs/UPSTREAM.txt")
             ?.use { it.readBytes().toString(Charsets.UTF_8) }
-            ?.lineSequence()
-            ?.firstOrNull { it.startsWith("version=") }
-            ?.substringAfter("version=")
+        fun field(key: String): String? = upstream?.lineSequence()
+            ?.firstOrNull { it.startsWith("$key=") }
+            ?.substringAfter("$key=")
             ?.trim()
-            ?: return "ejs=?"
+            ?.takeIf { it.isNotEmpty() }
+        val bundled = field("version") ?: return "ejs=?"
+        val released = field("released")?.let { runCatching { java.time.LocalDate.parse(it) }.getOrNull() }
+        val today = java.time.LocalDate.now(java.time.ZoneOffset.UTC)
         return try {
             val response = fetcher.execute(
                 "GET", "https://pypi.org/pypi/yt-dlp-ejs/json",
@@ -297,15 +303,28 @@ internal object CanaryCheck {
                 .find(String(response.body, Charsets.UTF_8))
                 ?.groupValues?.getOrNull(1)
                 ?: return "ejs=$bundled (PyPI sürümü okunamadı)"
-            if (latest != bundled) {
-                System.err.println(
-                    "UYARI: yt-dlp-ejs yeni sürüm var: gömülü=$bundled latest=$latest — " +
-                        "güncelleme yordamı: data-extractor/src/main/resources/dev/eytb/data/ejs/UPSTREAM.txt",
+            val age = released?.let { java.time.temporal.ChronoUnit.DAYS.between(it, today) }
+            val decision = ejsUpdateDecision(
+                bundledReleasedEpochDay = released?.toEpochDay(),
+                todayEpochDay = today.toEpochDay(),
+                latestIsNewer = latest != bundled,
+            )
+            when (decision) {
+                EjsUpdate.UpToDate -> "ejs=$bundled (güncel)"
+                EjsUpdate.UpdateSoon -> {
+                    System.err.println(
+                        "UYARI: yt-dlp-ejs yeni sürüm var: gömülü=$bundled (${released ?: "?"}, ${age ?: "?"}g) " +
+                            "latest=$latest — güncelleme yordamı: data-extractor/src/main/resources/dev/eytb/data/ejs/UPSTREAM.txt",
+                    )
+                    "ejs=$bundled latest=$latest (YENİ SÜRÜM VAR; yaş=${age ?: "?"}g)"
+                }
+                EjsUpdate.UpdateOverdue -> throw IllegalStateException(
+                    "yt-dlp-ejs güncellemesi gecikti: gömülü=$bundled (${released ?: "?"}, ${age ?: "?"}g) " +
+                        ">= ${EJS_UPDATE_DAYS}g, latest=$latest — UPSTREAM.txt yordamıyla güncelle",
                 )
-                "ejs=$bundled latest=$latest (YENİ SÜRÜM VAR)"
-            } else {
-                "ejs=$bundled (güncel)"
             }
+        } catch (e: IllegalStateException) {
+            throw e
         } catch (e: Exception) {
             "ejs=$bundled (PyPI kontrol edilemedi: ${e.javaClass.simpleName})"
         }
@@ -447,4 +466,35 @@ internal object CanaryCheck {
         check(bytes == PROBE_BYTES) { "medya gövdesi ${bytes}B, beklenen ${PROBE_BYTES}B" }
         return "$code/${PROBE_BYTES}B"
     }
+}
+
+/** yt-dlp-ejs güncelleme eşiği (gün) — ADR-0022. */
+internal const val EJS_UPDATE_DAYS: Long = 30
+
+/** yt-dlp-ejs sürüm karşılaştırması sonucu (ADR-0022). */
+internal enum class EjsUpdate {
+    /** PyPI'daki son sürüm gömülüyle aynı: yapılacak bir şey yok. */
+    UpToDate,
+
+    /** Yeni sürüm var ama gömülü sürüm henüz eşiği aşmadı: uyarı, canary kırmızı değil. */
+    UpdateSoon,
+
+    /** Yeni sürüm var ve gömülü sürüm eşiği aştı: canary kırmızı (güncelleme gecikti). */
+    UpdateOverdue,
+}
+
+/**
+ * yt-dlp-ejs güncelleme kararı — saf kural (ADR-0022). [latestIsNewer] false ise güncel;
+ * true ise gömülü sürümün yaşı (`today − released`, gün) [thresholdDays] ve üstüyse kırmızı,
+ * altındaysa uyarı; yayın tarihi bilinmiyorsa (`null`) yalnız uyarı (kırmızı için kanıt yok).
+ */
+internal fun ejsUpdateDecision(
+    bundledReleasedEpochDay: Long?,
+    todayEpochDay: Long,
+    latestIsNewer: Boolean,
+    thresholdDays: Long = EJS_UPDATE_DAYS,
+): EjsUpdate {
+    if (!latestIsNewer) return EjsUpdate.UpToDate
+    val released = bundledReleasedEpochDay ?: return EjsUpdate.UpdateSoon
+    return if (todayEpochDay - released >= thresholdDays) EjsUpdate.UpdateOverdue else EjsUpdate.UpdateSoon
 }

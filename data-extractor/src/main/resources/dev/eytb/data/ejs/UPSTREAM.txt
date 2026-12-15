@@ -2,6 +2,7 @@
 # Guncelleme: yeni surumu https://pypi.org/project/yt-dlp-ejs/ adresinden indir, iki .js dosyasini
 # degistir, bu dosyadaki surum ve sha256'lari guncelle, :data-extractor:test + cihazda yedek oynatma kanitla.
 version=0.9.0
+released=2026-12-05
 source=https://pypi.org/project/yt-dlp-ejs/
 license=Unlicense AND MIT AND ISC
 lib=yt.solver.lib.min.js

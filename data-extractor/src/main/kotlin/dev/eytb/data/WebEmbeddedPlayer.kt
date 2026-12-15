@@ -301,9 +301,10 @@ internal class WebEmbeddedPlayer(
 
         if (progressiveUrl == null && variants.isEmpty() && hlsMaster == null) return null
 
-        // Canlı yayın: `liveStreamability` (playabilityStatus) ya da `videoDetails.isLive`.
-        val isLive = json.getObject("playabilityStatus")?.getObject("liveStreamability") != null ||
-            details.getBoolean("isLive", false)
+        // Canlı yayın: **yalnız `videoDetails.isLive == true`** güvenilir işarettir. Ölçüldü
+        // (2026-12-15): `playabilityStatus.liveStreamability` VOD yanıtında da dolu geliyor —
+        // onu canlı saymak VOD yedeğini canlı yoluna sokup bozuyordu (canary yakaladı).
+        val isLive = details.getBoolean("isLive", false)
 
         return Parsed(
             channelId = channelId,
