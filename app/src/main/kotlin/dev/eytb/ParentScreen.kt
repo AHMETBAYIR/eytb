@@ -106,6 +106,9 @@ internal fun ParentScreen(
     var startText by remember { mutableStateOf(container.window()?.start?.toString() ?: "07:00") }
     var endText by remember { mutableStateOf(container.window()?.end?.toString() ?: "22:00") }
     var windowStatus by remember { mutableStateOf<String?>(null) }
+    val storedWindows = remember { container.windowsText() }
+    var weekdayWindowsText by remember { mutableStateOf(storedWindows.first) }
+    var weekendWindowsText by remember { mutableStateOf(storedWindows.second) }
 
     var dynamicColor by remember { mutableStateOf(container.dynamicColor()) }
 
@@ -804,6 +807,44 @@ internal fun ParentScreen(
                     windowStatus?.let {
                         Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
                     }
+                    // **Hafta sonu ve çoklu pencere** (ADR-0029): virgülle ayrılmış aralıklar;
+                    // boş bırakılan grup hafta içiyle aynıdır. Tek pencereyi "Kaydet" yazmak
+                    // bu alanları geçersiz kılar (son yazan kazanır, `saveWindow` siler).
+                    Text(
+                        text = "Hafta sonu / çoklu pencere: saatleri virgülle ayır " +
+                            "(örn. 07:00-09:00,16:00-21:00). Boş bırakılan grup hafta içiyle aynıdır.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    OutlinedTextField(
+                        value = weekdayWindowsText,
+                        onValueChange = { weekdayWindowsText = it },
+                        singleLine = true,
+                        label = { Text("hafta içi (Pzt–Cum)") },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = weekendWindowsText,
+                        onValueChange = { weekendWindowsText = it },
+                        singleLine = true,
+                        label = { Text("hafta sonu (Cmt–Paz)") },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedButton(
+                        onClick = {
+                            val weekday = WindowCodec.decode(weekdayWindowsText)
+                            val weekend = WindowCodec.decode(weekendWindowsText.ifBlank { weekdayWindowsText })
+                            windowStatus = when {
+                                weekdayWindowsText.isBlank() && weekendWindowsText.isBlank() ->
+                                    "En az bir pencere yaz (örn. 07:00-21:00)."
+                                weekday.isEmpty() && weekend.isEmpty() ->
+                                    "Saat SS:DD-SS:DD biçiminde olmalı (örn. 07:00-21:00)."
+                                container.saveWindows(weekday, weekend) ->
+                                    "Çoklu / hafta sonu pencere kaydedildi."
+                                else -> "Pencere kaydedilemedi."
+                            }
+                        },
+                    ) { Text("Çoklu / hafta sonu kaydet") }
                 }
             }
 

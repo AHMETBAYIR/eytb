@@ -524,6 +524,11 @@ class ParentStore(context: Context) : ParentPinStore {
      * (çoklu pencere). İlk hafta içi pencere eski tek-pencere anahtarlarına da yazılır:
      * ebeveyn ekranındaki zaman alanları ve eski okuma yolları aynı değeri görsün.
      */
+    /** Ham çoklu/hafta sonu pencere metinleri (`windows_weekday`, `windows_weekend`) — UI alanları. */
+    fun windowsText(profile: ProfileId = activeProfileId()): Pair<String, String> =
+        prefs.getString(key(profile, KEY_WINDOWS_WEEKDAY), null).orEmpty() to
+            prefs.getString(key(profile, KEY_WINDOWS_WEEKEND), null).orEmpty()
+
     /** Gün anahtarlı **ek süre** (ADR-0030): `bonus_<yyyy-MM-dd>` → dakika. */
     fun bonus(profile: ProfileId, day: String): Long =
         prefs.getLong(key(profile, KEY_BONUS_PREFIX + day), 0L)
