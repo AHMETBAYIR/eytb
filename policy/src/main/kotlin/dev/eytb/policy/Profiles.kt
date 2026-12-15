@@ -81,6 +81,14 @@ data class Profile(
         get() = if (caps.isEmpty()) caps else caps.filterKeys { allowList.contains(it) }
 
     /**
+     * **Bugün için ek süre** (ADR-0030): bütçe yapılandırılmışsa bütçeye eklenir; bütçe yoksa
+     * etkisizdir (fail-closed — ek süre "bütçesiz" profili açmaz). Sıfır ek süre yeni nesne
+     * üretmez.
+     */
+    fun withBonus(minutes: Minutes): Profile =
+        if (minutes.value <= 0 || budget == null) this else copy(budget = budget + minutes)
+
+    /**
      * Profilin **program penceresi**'nden türeyen takvimi. Pencere yoksa
      * [Schedule.EMPTY]: yapılandırılmamış takvim izin verilen gün değildir (fail-closed).
      */

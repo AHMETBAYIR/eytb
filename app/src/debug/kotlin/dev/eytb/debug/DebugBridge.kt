@@ -236,6 +236,12 @@ class DebugBridge : BroadcastReceiver() {
                 "ui" -> respondUi(context, container, intent)
                 // ProbeActivity `exported="false"` (ticket 70): tek giriş bu op.
                 "probe" -> respondProbe(context, container, intent)
+                // **Bugünlük ek süre** (ADR-0030): `--es value <dk>` (1..240).
+                "bonus" -> {
+                    val minutes = intent.getStringExtra("value")?.toLongOrNull()
+                    val ok = minutes != null && container.grantBonus(minutes)
+                    respondDump(context, container, note = "bonus=${minutes ?: "-"} ok=$ok")
+                }
                 "budget" -> {
                     val raw = intent.getStringExtra("value")
                     val minutes = raw?.toLongOrNull()

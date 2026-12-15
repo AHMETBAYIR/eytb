@@ -524,6 +524,16 @@ class ParentStore(context: Context) : ParentPinStore {
      * (çoklu pencere). İlk hafta içi pencere eski tek-pencere anahtarlarına da yazılır:
      * ebeveyn ekranındaki zaman alanları ve eski okuma yolları aynı değeri görsün.
      */
+    /** Gün anahtarlı **ek süre** (ADR-0030): `bonus_<yyyy-MM-dd>` → dakika. */
+    fun bonus(profile: ProfileId, day: String): Long =
+        prefs.getLong(key(profile, KEY_BONUS_PREFIX + day), 0L)
+
+    fun grantBonus(profile: ProfileId, day: String, minutes: Long): Long {
+        val next = bonus(profile, day) + minutes.coerceAtLeast(0)
+        prefs.edit().putLong(key(profile, KEY_BONUS_PREFIX + day), next).commit()
+        return next
+    }
+
     fun saveWindows(weekday: List<Window>, weekend: List<Window>) {
         val profile = activeProfileId()
         val first = weekday.firstOrNull() ?: weekend.firstOrNull()
@@ -874,6 +884,9 @@ class ParentStore(context: Context) : ParentPinStore {
         /** Çoklu pencere + hafta sonu (ADR-0029): `HH:MM-HH:MM,HH:MM-HH:MM`. */
         const val KEY_WINDOWS_WEEKDAY = "windows_weekday"
         const val KEY_WINDOWS_WEEKEND = "windows_weekend"
+
+        /** Bugünlük ek süre anahtarı öneki: `bonus_day_2026-12-15`. */
+        const val KEY_BONUS_PREFIX = "bonus_day_"
         const val KEY_WINDOW_END = "window_end"
         const val CHANNEL_NAME_PREFIX = "ch_"
 

@@ -98,6 +98,7 @@ internal fun ParentScreen(
 
     var budgetText by remember { mutableStateOf(container.budget()?.value?.toString().orEmpty()) }
     var budgetStatus by remember { mutableStateOf<String?>(null) }
+    var bonusStatus by remember { mutableStateOf<String?>(null) }
 
     // Kanal satırı işlemlerinin (tavan kaydet / kaldır) tek geri bildirim satırı.
     var capStatus by remember { mutableStateOf<String?>(null) }
@@ -732,6 +733,23 @@ internal fun ParentScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     budgetStatus?.let {
+                        Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                    }
+                    // **Bugün için ek süre** (ADR-0030): yalnız bugünkü döngüye eklenir, yarın
+                    // kendiliğinden düşer; bütçesi olmayan profilde düğmeler etkisizdir.
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(
+                            onClick = {
+                                if (container.grantBonus(15)) bonusStatus = "Bugün için +15 dk eklendi."
+                            },
+                        ) { Text("Bugün +15 dk") }
+                        OutlinedButton(
+                            onClick = {
+                                if (container.grantBonus(30)) bonusStatus = "Bugün için +30 dk eklendi."
+                            },
+                        ) { Text("Bugün +30 dk") }
+                    }
+                    bonusStatus?.let {
                         Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
                     }
                     Text(

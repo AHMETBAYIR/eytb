@@ -918,8 +918,32 @@ class AppContainer(internal val context: Context) {
      * çağıran profili verir, motor o profilin ayarlarıyla kurulur (profil geçişi yeni bir
      * motor demektir, ama defter ve saat aynı kalır).
      */
-    fun engineFor(profile: Profile): PolicyEngine =
-        PolicyEngine(profile = profile, ledger = ledger, clock = clock)
+    /** Bugünün (politika yereli) ek süresi — profil başına, yalnız o gün için (ADR-0030). */
+    private fun bonusToday(profile: Profile): Minutes {
+        val day = clock.policyLocalAt(now()).toLocalDate().toString()
+        return Minutes(store.bonus(profile.id, day))
+    }
+
+    /**
+     * **Bugün için ek süre** ver (ör. +15 dk). Yalnız bugünkü döngüye eklenir; gün değişince
+     * kendiliğinden düşer. Bütçesi yapılandırılmamış profilde `false` (fail-closed: ek süre
+     * bütçesiz profili açmaz) ve 1..240 dk dışı reddedilir.
+     */
+    fun grantBonus(minutes: Long): Boolean {
+        if (minutes !in 1..240) return false
+        val profile = store.activeProfile()
+        if (profile.budget == null) return false
+        val day = clock.policyLocalAt(now()).toLocalDate().toString()
+        store.grantBonus(profile.id, day, minutes)
+        runCatching { supervisor.poke() }
+        return true
+    }
+
+    fun engineFor(profile: Profile): PolicyEngine {
+        val bonus = bonusToday(profile)
+        val effective = if (bonus.value > 0) profile.withBonus(bonus) else profile
+        return PolicyEngine(profile = effective, ledger = ledger, clock = clock)
+    }
 
     /** Aktif profilin motoru — ayarların **o anki** hâlinden. */
     fun engine(): PolicyEngine = engineFor(store.activeProfile())
