@@ -45,15 +45,23 @@ object TrackSelector {
     /** Tercih sırası: AV1 → VP9 → H.264. Küçük rank = daha çok tercih edilir. */
     private fun codecRank(codec: String): Int = when {
         codec.contains(AV1, ignoreCase = true) -> 0
-        codec.contains(VP9, ignoreCase = true) -> 1
+        isVp9(codec) -> 1
         codec.contains(H264, ignoreCase = true) -> 2
         else -> 3
     }
 
+    /**
+     * VP9 kodek dizgisi iki biçimde gelir: extractor/itag adı `vp9`, DASH/HLS manifest
+     * kodek dizgisi `vp09.00.40.08` (`vp09` — sıfırlı). `"vp09".contains("vp9")` **yanlış**tır;
+     * yalnız `vp9` aramak manifest kodekli adayları "bilinmeyen aile" yapıp elerdi.
+     */
+    private fun isVp9(codec: String): Boolean =
+        codec.contains(VP9, ignoreCase = true) || codec.contains("vp09", ignoreCase = true)
+
     /** Cihazın çözebildiği kodek aileleri; bilinmeyen kodekler eşleşmez. */
     fun codecFamily(codec: String): String? = when {
         codec.contains(AV1, ignoreCase = true) -> AV1
-        codec.contains(VP9, ignoreCase = true) -> VP9
+        isVp9(codec) -> VP9
         codec.contains(H264, ignoreCase = true) -> H264
         else -> null
     }

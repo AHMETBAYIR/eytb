@@ -390,4 +390,22 @@ class TrackSelectorTest {
         assertEquals("audio-140", ses.first().id)
         assertEquals(2, list.first().trackCount)
     }
+
+    @Test
+    fun `vp09 onekli kodek (manifest dizgisi) vp9 ailesi sayilir ve secilebilir`() {
+        val candidates = listOf(
+            Candidate(itag = 1, codec = "avc1.64001F", height = 720, bitrate = 500_000),
+            Candidate(itag = 2, codec = "vp09.00.40.08", height = 720, bitrate = 400_000),
+        )
+        // Yalnız vp9 destekliyorsa manifest kodek dizgisi de vp9 ailesi olmalı (vp09 != vp9).
+        assertEquals(TrackSelector.VP9, TrackSelector.codecFamily("vp09.00.40.08"))
+        val index = TrackSelector.pickVideoIndex(
+            candidates,
+            maxHeight = 720,
+            supportedCodecs = setOf(TrackSelector.VP9),
+        )
+        assertEquals(1, index, "vp09.* aday? VP9 ailesi olarak seçilmeliydi")
+        val options = TrackSelector.videoOptions(candidates, 720, setOf(TrackSelector.VP9))
+        assertEquals(listOf("video-2"), options.map { it.id })
+    }
 }

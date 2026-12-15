@@ -23,7 +23,7 @@ object CrashFingerprint {
         frames: List<String>,
     ): String {
         val appFrame = frames.firstOrNull(::isAppFrame) ?: frames.firstOrNull().orEmpty()
-        val material = exceptionClass + "|" + appFrame
+        val material = exceptionClass + "|" + normalize(appFrame)
         val digest =
             MessageDigest
                 .getInstance("SHA-256")
@@ -40,4 +40,17 @@ object CrashFingerprint {
     /** Uygulama karesi: `at dev.eytb.…`. Redakte edilmiş metin üzerinde çalışır. */
     private fun isAppFrame(frame: String): Boolean =
         frame.contains(" dev.eytb.") || frame.startsWith("at dev.eytb.")
+
+    /**
+     * Kareden **satır/kolon numarasını** atar: `(Foo.kt:123)` → `(Foo.kt)`.
+     *
+     * Neden: yığın kareleri satır numarası taşır ve satır numarası her kod değişikliğinde
+     * kayar. Numara hash'e girerse **aynı** çökme her sürümde yeni bir `crashId` alır;
+     * "bu çökme hâlâ var mı / ×N sayacı" bilgisi kaybolur. Dosya adı + sınıf adı ayırt etmeye
+     * yeter. (`isAppFrame` seçiminden **sonra** uygulanır; kare seçimi değişmez.)
+     */
+    private val SOURCE_POSITION = Regex("""\.(kt|java):\d+\)""")
+
+    private fun normalize(frame: String): String =
+        SOURCE_POSITION.replace(frame) { m -> "." + m.groupValues[1] + ")" }
 }
