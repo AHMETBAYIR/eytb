@@ -290,6 +290,58 @@ class WebEmbeddedPlayerTest {
     }
 
     @Test
+    fun `web_embedded akis vermezse ek istemciler sirayla denenir - ilk akis veren kazanir`() {
+        val loginRequired = """{"playabilityStatus":{"status":"LOGIN_REQUIRED","reason":"Please sign in"}}"""
+        val fetchedClients = mutableListOf<String>()
+        val fetcher = FakeFetcher { call ->
+            when {
+                call.url.startsWith("https://www.youtube.com/embed/") ->
+                    HttpResult(200, emptyMap(), embedHtml.toByteArray(), call.url)
+                call.url.endsWith("/base.js") -> HttpResult(200, emptyMap(), playerJs.toByteArray(), call.url)
+                call.url.startsWith("https://www.youtube.com/youtubei/v1/player") -> {
+                    val who = call.headers["X-Youtube-Client-Name"]?.single() ?: "?"
+                    fetchedClients += who
+                    // web_embedded (56) ve android_vr (28) ret; ios (5) akis verir.
+                    if (who == "5") {
+                        HttpResult(200, emptyMap(), playerOk.toByteArray(), call.url)
+                    } else {
+                        HttpResult(200, emptyMap(), loginRequired.toByteArray(), call.url)
+                    }
+                }
+                else -> HttpResult(404, emptyMap(), ByteArray(0), call.url)
+            }
+        }
+        val result = WebEmbeddedPlayer(fetcher, YoutubeNsigSolver(FakeJs(solvedOutput))).fetch(VideoId("j6F-bXTR2K0"))
+        assertNotNull(result)
+        assertEquals("ios", result!!.client)
+        assertEquals("UCLVKHszr1tVpK-lZdQrWjEw", result.channelId)
+        assertNotNull(result.progressiveUrl)
+        // Deneme sırası: web_embedded (56) → android_vr (28) → ios (5); sonrakiler denenmedi.
+        assertEquals(listOf("56", "28", "5"), fetchedClients)
+        // ios isteği kendi başlıklarıyla gitmiş olmalı.
+        val iosCall = fetcher.calls.last { it.url.startsWith("https://www.youtube.com/youtubei/v1/player") }
+        assertEquals(listOf("21.26.4"), iosCall.headers["X-Youtube-Client-Version"])
+        val body = JsonParser.`object`().from(iosCall.body)
+        assertEquals("IOS", body.getObject("context").getObject("client").getString("clientName"))
+    }
+
+    @Test
+    fun `butun istemciler ret verirse yedek null doner`() {
+        val loginRequired = """{"playabilityStatus":{"status":"LOGIN_REQUIRED","reason":"Please sign in"}}"""
+        val fetcher = FakeFetcher { call ->
+            when {
+                call.url.startsWith("https://www.youtube.com/embed/") ->
+                    HttpResult(200, emptyMap(), embedHtml.toByteArray(), call.url)
+                call.url.endsWith("/base.js") -> HttpResult(200, emptyMap(), playerJs.toByteArray(), call.url)
+                call.url.startsWith("https://www.youtube.com/youtubei/v1/player") ->
+                    HttpResult(200, emptyMap(), loginRequired.toByteArray(), call.url)
+                else -> HttpResult(404, emptyMap(), ByteArray(0), call.url)
+            }
+        }
+        assertNull(WebEmbeddedPlayer(fetcher, YoutubeNsigSolver(FakeJs(solvedOutput))).fetch(VideoId("j6F-bXTR2K0")))
+    }
+
+    @Test
     fun `parseMasterPlaylist yorum satirlarini ve ses kodekini dogru ayiklar`() {
         val player = WebEmbeddedPlayer(FakeFetcher { HttpResult(404, emptyMap(), ByteArray(0), it.url) })
         val variants = player.parseMasterPlaylist(

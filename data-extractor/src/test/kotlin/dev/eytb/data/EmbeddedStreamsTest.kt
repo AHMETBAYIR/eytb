@@ -103,7 +103,12 @@ class EmbeddedStreamsTest {
         assertFalse(streams.hlsUrl!!.contains("RAW_N"))
         assertEquals("SOLVED_SEG", streams.hlsNsig["RAW_SEG"])
         assertEquals("SOLVED_N", streams.hlsNsig["RAW_N"])
-        assertNull(streams.progressiveUrl)
+        // HLS seçildi ama progresif adres de taşınır: oynatma sırasında HLS hata verirse
+        // PlaybackService tek seferlik bu adrese düşer (ADR-0017).
+        assertEquals(
+            "https://rr7---sn.googlevideo.com/videoplayback?itag=18&n=SOLVED_P&sig=abc",
+            streams.progressiveUrl,
+        )
         assertEquals(300, streams.video.itag)
         assertEquals(720, streams.video.height)
         assertEquals("video/mp4", streams.video.mimeType)

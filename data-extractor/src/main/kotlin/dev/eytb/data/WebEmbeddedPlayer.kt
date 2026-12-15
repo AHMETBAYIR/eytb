@@ -75,6 +75,34 @@ internal class WebEmbeddedPlayer(
         val nsig: Map<String, String> = emptyMap(),
         /** Player JS'i — seçilen varyantın playlist n değerlerini çözmek için [completeNsig]. */
         val playerJs: String = "",
+        /** Akışı hangi istemci verdi (`web_embedded`, `android_vr`, `ios`, `tv`, `mweb`). */
+        val client: String = "web_embedded",
+    )
+
+    /** Bir InnerTube istemci kimliği — `web_embedded` dışındaki ek denemeler için. */
+    private class ExtraClient(
+        val key: String,
+        val name: String,
+        val version: String,
+        val number: String,
+        val userAgent: String,
+        val extra: Map<String, Any> = emptyMap(),
+    )
+
+    /** Player yanıtından süzülen akış bilgisi (istemciden bağımsız). */
+    private data class Parsed(
+        val channelId: String,
+        val title: String,
+        val durationSeconds: Long,
+        val progressiveUrl: String?,
+        val itag: Int,
+        val mimeType: String,
+        val width: Int,
+        val height: Int,
+        val fps: Int,
+        val bitrate: Int,
+        val hlsVariants: List<Variant>,
+        val nsig: Map<String, String>,
     )
 
     /** Asla istisna fırlatmaz: yedek yol başarısızsa `null` (çağıran asıl hatayı kullanır). */
@@ -96,6 +124,7 @@ internal class WebEmbeddedPlayer(
 
         val context = jsonObjectAfter(html, "\"INNERTUBE_CONTEXT\":") ?: return null
         val client = context.getObject("client") ?: return null
+        val visitorData = client.getString("visitorData").orEmpty()
         val clientVersion = stringField(html, "INNERTUBE_CLIENT_VERSION") ?: return null
         val jsUrl = stringField(html, "jsUrl") ?: return null
         val encryptedHostFlags =
@@ -106,6 +135,7 @@ internal class WebEmbeddedPlayer(
         val playerJs = fetchPlayerJs(jsUrl) ?: return null
         val sts = STS.find(playerJs)?.groupValues?.getOrNull(1)?.toIntOrNull()
 
+        // **1) web_embedded** (birincil yedek): embed bağlamı + gömülü bağlam alanları.
         // yt-dlp'nin `_extract_context` yaptığı gibi: dil/saat dilimi sabit; gömülü bağlam.
         client.put("hl", "en")
         client.put("timeZone", "UTC")
@@ -115,20 +145,19 @@ internal class WebEmbeddedPlayer(
         thirdParty.put("embedUrl", EMBED_REFERER)
         context.put("thirdParty", thirdParty)
 
-        val contentPlaybackContext = JsonObject().apply {
+        val embedPlaybackContext = JsonObject().apply {
             put("html5Preference", "HTML5_PREF_WANTS")
             if (sts != null) put("signatureTimestamp", sts)
             if (!encryptedHostFlags.isNullOrBlank()) put("encryptedHostFlags", encryptedHostFlags)
         }
-        val body = JsonObject().apply {
+        val embedBody = JsonObject().apply {
             put("context", context)
             put("videoId", video.value)
-            put("playbackContext", JsonObject().apply { put("contentPlaybackContext", contentPlaybackContext) })
+            put("playbackContext", JsonObject().apply { put("contentPlaybackContext", embedPlaybackContext) })
             put("contentCheckOk", true)
             put("racyCheckOk", true)
         }
-
-        val headers = linkedMapOf(
+        val embedHeaders = linkedMapOf(
             "Content-Type" to listOf("application/json"),
             "User-Agent" to listOf(UA),
             "Accept" to listOf(ACCEPT),
@@ -137,18 +166,86 @@ internal class WebEmbeddedPlayer(
             "X-Youtube-Client-Name" to listOf(CLIENT_NUMBER),
             "X-Youtube-Client-Version" to listOf(clientVersion),
             "Origin" to listOf("https://www.youtube.com"),
-            "X-Goog-Visitor-Id" to listOf(client.getString("visitorData").orEmpty()),
+            "X-Goog-Visitor-Id" to listOf(visitorData),
         )
-        if (cookies.isNotEmpty()) headers["Cookie"] = listOf(cookies)
+        if (cookies.isNotEmpty()) embedHeaders["Cookie"] = listOf(cookies)
 
-        val response = fetcher.execute(
+        val embedResponse = runCatching {
+            fetcher.execute(
+                method = "POST",
+                url = "$PLAYER_URL?prettyPrint=false",
+                headers = embedHeaders,
+                body = JsonWriter.string(embedBody).toByteArray(Charsets.UTF_8),
+            )
+        }.getOrNull()
+        parseResponse(embedResponse, playerJs)?.let { parsed ->
+            return toEmbedded(parsed, playerJs, client = "web_embedded")
+        }
+
+        // **2) Ek InnerTube istemcileri**: web_embedded akış veremezse (status != OK, akış yok
+        // ya da istek hatası) sırayla denenir. Ölçüm (2026-12-15, Murat videosu): bu videoda
+        // hepsi LOGIN_REQUIRED döndü — zincir ucuz bir sigortadır; başka bir video/başka bir
+        // gün web_embedded takılıp bunlardan biri akış verirse yedek yine çalışır.
+        for (extra in EXTRA_CLIENTS) {
+            val response = runCatching { requestAsClient(extra, video, visitorData, sts) }.getOrNull()
+            val parsed = runCatching { parseResponse(response, playerJs) }.getOrNull() ?: continue
+            return toEmbedded(parsed, playerJs, client = extra.key)
+        }
+        return null
+    }
+
+    /** [ExtraClient] ile player isteği (embed sayfası yok; ortak `visitorData` + `sts`). */
+    private fun requestAsClient(
+        extra: ExtraClient,
+        video: VideoId,
+        visitorData: String,
+        sts: Int?,
+    ): HttpResult {
+        val altClient = JsonObject().apply {
+            put("clientName", extra.name)
+            put("clientVersion", extra.version)
+            put("hl", "en")
+            put("gl", "TR")
+            put("visitorData", visitorData)
+            put("userAgent", extra.userAgent)
+            extra.extra.forEach { (key, value) -> put(key, value) }
+        }
+        val playbackContext = JsonObject().apply {
+            put("html5Preference", "HTML5_PREF_WANTS")
+            if (sts != null) put("signatureTimestamp", sts)
+        }
+        val body = JsonObject().apply {
+            put("context", JsonObject().apply { put("client", altClient) })
+            put("videoId", video.value)
+            put("playbackContext", JsonObject().apply { put("contentPlaybackContext", playbackContext) })
+            put("contentCheckOk", true)
+            put("racyCheckOk", true)
+        }
+        val headers = linkedMapOf(
+            "Content-Type" to listOf("application/json"),
+            "User-Agent" to listOf(extra.userAgent),
+            "Accept" to listOf("*/*"),
+            "X-Youtube-Client-Name" to listOf(extra.number),
+            "X-Youtube-Client-Version" to listOf(extra.version),
+            "Origin" to listOf("https://www.youtube.com"),
+            "X-Goog-Visitor-Id" to listOf(visitorData),
+        )
+        return fetcher.execute(
             method = "POST",
             url = "$PLAYER_URL?prettyPrint=false",
             headers = headers,
             body = JsonWriter.string(body).toByteArray(Charsets.UTF_8),
         )
-        if (response.code !in 200..299 || response.body.isEmpty()) return null
+    }
 
+    /**
+     * Player yanıtını akış bilgisine çevirir; kullanışlı akış yoksa `null`.
+     * Ortak kural: `playabilityStatus.status == OK`, `videoDetails.channelId` dolu,
+     * en az bir kullanılabilir akış (HLS varyantı ya da progressive) ve adreslerdeki
+     * `n` değerleri çözülebilmiş.
+     */
+    private fun parseResponse(response: HttpResult?, playerJs: String): Parsed? {
+        if (response == null || response.code !in 200..299 || response.body.isEmpty()) return null
         val json = JsonParser.`object`().from(String(response.body, Charsets.UTF_8))
         val status = json.getObject("playabilityStatus")?.getString("status")
         if (status != "OK") return null
@@ -181,7 +278,10 @@ internal class WebEmbeddedPlayer(
 
         if (progressiveUrl == null && variants.isEmpty()) return null
 
-        return Embedded(
+        return Parsed(
+            channelId = channelId,
+            title = details.getString("title").orEmpty(),
+            durationSeconds = details.getString("lengthSeconds")?.toLongOrNull() ?: 0L,
             progressiveUrl = progressiveUrl,
             itag = format?.getInt("itag") ?: 0,
             mimeType = format?.getString("mimeType").orEmpty().substringBefore(';').trim(),
@@ -189,14 +289,28 @@ internal class WebEmbeddedPlayer(
             height = format?.getInt("height") ?: 0,
             fps = format?.getInt("fps") ?: 0,
             bitrate = format?.getInt("bitrate") ?: 0,
-            channelId = channelId,
-            title = details.getString("title").orEmpty(),
-            durationSeconds = details.getString("lengthSeconds")?.toLongOrNull() ?: 0L,
             hlsVariants = variants,
             nsig = nsig,
-            playerJs = playerJs,
         )
     }
+
+    private fun toEmbedded(parsed: Parsed, playerJs: String, client: String): Embedded =
+        Embedded(
+            progressiveUrl = parsed.progressiveUrl,
+            itag = parsed.itag,
+            mimeType = parsed.mimeType,
+            width = parsed.width,
+            height = parsed.height,
+            fps = parsed.fps,
+            bitrate = parsed.bitrate,
+            channelId = parsed.channelId,
+            title = parsed.title,
+            durationSeconds = parsed.durationSeconds,
+            hlsVariants = parsed.hlsVariants,
+            nsig = parsed.nsig,
+            playerJs = playerJs,
+            client = client,
+        )
 
     /**
      * HLS master manifestini indirip varyantları ayrıştırır ve varyant adreslerindeki `n`
@@ -350,6 +464,62 @@ internal class WebEmbeddedPlayer(
         private const val CLIENT_NUMBER = "56"
 
         private val STS = Regex("""(?:signatureTimestamp|sts)\s*:\s*(\d{5,8})""")
+
+        /**
+         * `web_embedded` akış veremezse sırayla denenen InnerTube istemcileri.
+         *
+         * Kaynak: yt-dlp `_base.py` `INNERTUBE_CLIENTS` (2026-12). İstemci sürümleri YouTube'la
+         * birlikte değişir; eski bir sürüm `LOGIN_REQUIRED`/`UNSUPPORTED_CLIENT` döner ve zincir
+         * sonraki adıma geçer — bu yüzden burada olmaları risk değil, ucuz bir sigortadır.
+         * Ölçüm (2026-12-15, Murat videosu): bu videoda hepsi LOGIN_REQUIRED döndü; yalnız
+         * `web_embedded` akış verdi.
+         */
+        private val EXTRA_CLIENTS = listOf(
+            ExtraClient(
+                key = "android_vr",
+                name = "ANDROID_VR",
+                version = "1.65.10",
+                number = "28",
+                userAgent = "com.google.android.apps.youtube.vr.oculus/1.65.10 " +
+                    "(Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
+                extra = mapOf(
+                    "deviceMake" to "Oculus",
+                    "deviceModel" to "Quest 3",
+                    "androidSdkVersion" to 32,
+                    "osName" to "Android",
+                    "osVersion" to "12L",
+                ),
+            ),
+            ExtraClient(
+                key = "ios",
+                name = "IOS",
+                version = "21.26.4",
+                number = "5",
+                userAgent = "com.google.ios.youtube/21.26.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
+                extra = mapOf(
+                    "deviceMake" to "Apple",
+                    "deviceModel" to "iPhone16,2",
+                    "osName" to "iPhone",
+                    "osVersion" to "18.3.2.22D82",
+                ),
+            ),
+            ExtraClient(
+                key = "tv",
+                name = "TVHTML5",
+                version = "7.20260707.07.00",
+                number = "7",
+                userAgent = "Mozilla/5.0 (ChromiumStylePlatform) Cobalt/25.lts.30.1034943-gold " +
+                    "(unlike Gecko), Unknown_TV_Unknown_0/Unknown_TV_Unknown_0",
+            ),
+            ExtraClient(
+                key = "mweb",
+                name = "MWEB",
+                version = "2.20260708.05.00",
+                number = "2",
+                userAgent = "Mozilla/5.0 (iPad; CPU OS 16_7_10 like Mac OS X) " +
+                    "AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.6 Mobile/15E148 Safari/604.1,gzip(gfe)",
+            ),
+        )
         private val BANDWIDTH = Regex("""BANDWIDTH=(\d+)""")
         private val RESOLUTION = Regex("""RESOLUTION=(\d+)x(\d+)""")
         private val FRAME_RATE = Regex("""FRAME-RATE=([\d.]+)""")

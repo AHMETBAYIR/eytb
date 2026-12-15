@@ -56,7 +56,7 @@ import java.util.Locale
  *   kanala yazılmış olsa bile kapı oynatma anında gerçek sahibi denetler.
  */
 class NewPipeContentSource(
-    fetcher: HttpFetcher,
+    private val fetcher: HttpFetcher,
     private val service: StreamingService = ServiceList.YouTube,
     /**
      * Video parçasının üst çözünürlük sınırı (piksel yüksekliği) — **her oynatmada** okunur.
@@ -98,22 +98,68 @@ class NewPipeContentSource(
     /** Gömme oynatıcı yedeği: extractor'ın istemcisi akış veremezse (LOGIN_REQUIRED) o çağrılır. */
     private val embeddedPlayer = WebEmbeddedPlayer(fetcher, jsEvaluator?.let { YoutubeNsigSolver(it) })
 
+    /** İlk sayfa — extractor'ın kanal videolar sekmesi (eski gövde). */
+    private fun firstUploadsPage(channel: ChannelId): UploadsPage? {
+        val info = ChannelInfo.getInfo(channelUrl(channel))
+        val tab = info.tabs.firstOrNull { it.contentFilters.contains(VIDEOS_TAB) }
+            ?: info.tabs.firstOrNull()
+            ?: return null
+
+        val tabInfo = ChannelTabInfo.getInfo(service, tab)
+        return UploadsPage(
+            items = tabInfo.relatedItems.filterIsInstance<StreamInfoItem>().map { it.toSummary() },
+            next = tabInfo.nextPage?.let { it.toCursor(channel) },
+            degraded = tabInfo.errors.isNotEmpty(),
+        )
+    }
+
+    /**
+     * **RSS (Atom) yedeği** — kanal sayfası extractor'dan çıkarılamazsa son ~15 video
+     * ([RssChannelFeed], tazelik için zaten kullanılıyor; tek GET, extractor yok).
+     *
+     * Sınırlar açık: sayfalama yok (`next = null`), süre bilinmiyor (`durationSeconds = 0`,
+     * arayüz süre rozetini gizler), thumbnail yok (`null`), `degraded = true` (kaynak tam
+     * değil — indeks/ebeveyn yüzeyi bunu görür). Başlık ve yayın tarihi RSS'ten gelir.
+     * Yol kapıdan geçer: bu metot yalnız izinli kanal için çağrılır; video akışı yine
+     * `streams()` anında kapıdan geçer (ADR-0001).
+     */
+    internal fun rssUploadsFallback(channel: ChannelId): UploadsPage? {
+        val feed = RssChannelFeed(fetcher).feed(channel) ?: return null
+        if (feed.videos.isEmpty()) return null
+        return UploadsPage(
+            items = feed.videos.map { video ->
+                VideoSummary(
+                    videoId = VideoId(video.videoId),
+                    channelId = channel,
+                    title = video.title,
+                    durationSeconds = 0L,
+                    thumbnailUrl = null,
+                    isShort = null,
+                    uploadedAt = video.publishedAt,
+                )
+            },
+            next = null,
+            degraded = true,
+        )
+    }
+
     override fun channelUploads(channel: ChannelId, cursor: UploadsCursor?): UploadsPage {
         // İlk sayfa: kanal künyesinden videolar sekmesini bul, o sekmeyi aç.
         // (Sekme listesi kanalın kendi yanıtından gelir; kimlikten yeniden kurmak
         //  içerik filtresini eşleştiremiyor ve boş sayfa döndürüyor.)
         if (cursor == null) {
-            val info = ChannelInfo.getInfo(channelUrl(channel))
-            val tab = info.tabs.firstOrNull { it.contentFilters.contains(VIDEOS_TAB) }
-                ?: info.tabs.firstOrNull()
-                ?: return UploadsPage(emptyList(), next = null)
-
-            val tabInfo = ChannelTabInfo.getInfo(service, tab)
-            return UploadsPage(
-                items = tabInfo.relatedItems.filterIsInstance<StreamInfoItem>().map { it.toSummary() },
-                next = tabInfo.nextPage?.let { it.toCursor(channel) },
-                degraded = tabInfo.errors.isNotEmpty(),
-            )
+            val extractorPage: UploadsPage? = try {
+                firstUploadsPage(channel)
+            } catch (e: Exception) {
+                // **RSS yedeği** (ADR-0017): extractor kanal akışını çıkaramazsa kanal boş
+                // görünmesin — herkese açık Atom akışı son ~15 videoyu verir. RSS de yoksa
+                // asıl hata dışarı çıkar (davranış eskisiyle aynı).
+                rssUploadsFallback(channel) ?: throw e
+            }
+            if (extractorPage == null) return rssUploadsFallback(channel) ?: UploadsPage(emptyList(), next = null)
+            if (extractorPage.items.isNotEmpty()) return extractorPage
+            // Extractor boş sayfa döndürdü: kanal gerçekten boş olabilir; RSS'te öğe varsa o kullanılır.
+            return rssUploadsFallback(channel) ?: extractorPage
         }
 
         // Sonraki sayfalar — ÖLÇÜLMÜŞ HATA (ticket 22, 29): imlecin URL'ini yeniden ayrıştırmak
@@ -658,7 +704,9 @@ class NewPipeContentSource(
                     liveHlsUrl = null,
                     hlsUrl = hlsUrl,
                     hlsNsig = nsig,
-                    progressiveUrl = null,
+                    // HLS oynatma sırasında hata verirse `PlaybackService` bu adrese tek
+                    // seferlik düşer (ADR-0017): aynı yanıttan gelen itag 18 (360p).
+                    progressiveUrl = e.progressiveUrl,
                 )
             }
         }

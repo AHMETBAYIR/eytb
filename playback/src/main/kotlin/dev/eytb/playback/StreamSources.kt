@@ -76,6 +76,17 @@ internal class StreamSources(private val dataSourceFactory: DataSource.Factory) 
 
     class Built(val source: MediaSource, val path: SourcePath)
 
+    /**
+     * **HLS'in progressive yedeği** (ADR-0017) — yalnız HLS yolu seçiliyken ve
+     * `streams.progressiveUrl` doluysa anlamlıdır (`web_embedded` yedeği HLS ile birlikte
+     * itag 18'i de verir). Oynatma sırasında HLS kaynaklı hata alınırsa `PlaybackService`
+     * tek seferlik bu kaynağa düşer; `null` = yedek yok (kart gösterilir).
+     */
+    fun progressiveFallback(streams: VideoStreams, mediaItem: MediaItem): Built? {
+        val url = streams.progressiveUrl?.takeIf { it.isNotBlank() } ?: return null
+        return Built(singleProgressive(url, streams, mediaItem), SourcePath.PROGRESSIVE_SINGLE)
+    }
+
     /** Önce DASH, olmazsa progressive. Canlıda **yalnız HLS**. Asla `null`, asla yarım kaynak. */
     fun build(streams: VideoStreams, mediaItem: MediaItem): Built {
         // Canlı yayın: tek manifest (HLS), yedek yol yok (yukarıdaki KDoc).

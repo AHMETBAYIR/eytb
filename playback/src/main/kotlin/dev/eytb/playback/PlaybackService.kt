@@ -321,6 +321,9 @@ class PlaybackService : MediaSessionService() {
         class Ready(
             val outcome: PlaybackOutcome.Prepared,
             val source: MediaSource,
+            /** HLS yolu seçildiyse progresif yedek kaynağı (ADR-0017); yoksa `null`. */
+            val fallbackSource: MediaSource? = null,
+            val fallbackPath: SourcePath? = null,
             val startMs: Long,
             val channelId: ChannelId,
             val profileId: ProfileId,
@@ -394,6 +397,14 @@ class PlaybackService : MediaSessionService() {
             return Resolution.Failed(PlaybackErrorClassifier.classifyThrowable(e))
         }
 
+        // HLS yolu seçildiyse ve aynı yanıttan progresif adres geldiyse yedek kaynağı da
+        // hazırla (oynatma sırasında HLS hatasına karşı tek seferlik düşüş — ADR-0017).
+        val fallback = if (built.path == SourcePath.HLS_VOD) {
+            streamSources!!.progressiveFallback(streams, item)
+        } else {
+            null
+        }
+
         Log.i(
             TAG,
             "kaynak hazır: video=${LogRef.of(videoId)} path=${built.path} " +
@@ -407,7 +418,8 @@ class PlaybackService : MediaSessionService() {
                 // **Canlı kanıtı** (ticket 37): cihazda "canlı gerçekten canlı yoldan mı
                 // oynadı" sorusu bu iki alanla cevaplanıyor (log = kanıt, `dump` değil).
                 "live=${streams.isLive} hls=${streams.liveHlsUrl != null} " +
-                "hlsVod=${streams.hlsUrl != null} tek=${streams.progressiveUrl != null}",
+                "hlsVod=${streams.hlsUrl != null} tek=${built.path == SourcePath.PROGRESSIVE_SINGLE} " +
+                "yedek=${fallback?.path ?: "-"}",
         )
 
         // **Canlı yayın** (ticket 37): kaydedilmiş bir konum yok, olmamalı da. Media3 canlı
@@ -431,6 +443,8 @@ class PlaybackService : MediaSessionService() {
         return Resolution.Ready(
             outcome = PlaybackOutcome.Prepared(videoId, built.path),
             source = built.source,
+            fallbackSource = fallback?.source,
+            fallbackPath = fallback?.path,
             startMs = startMs,
             // Kanal, yeniden kararın tek girdisi: oynatma boyunca saklanır.
             channelId = streams.channelId,
@@ -498,6 +512,7 @@ class PlaybackService : MediaSessionService() {
         currentDurationMs = resolution.durationMs
         currentIsLive = resolution.isLive
         currentOption = resolution.selectedOption
+        currentFallbackSource = resolution.fallbackSource
         // Yeni öğe = yeni kare: önceki videonun "son sağlam karesi" bu videonun hata yoluna
         // sızamaz (P0). Kalite değişimi de buradan geçer: aynı video yeniden hazırlanınca
         // eski kare de atılır — yeniden hazırlanan oynatma kendi karesini yeniden kazanır.
@@ -640,6 +655,12 @@ class PlaybackService : MediaSessionService() {
      * Aynı nesilde ikinci kez denenmez: yenileme döngü değildir.
      */
     private var refreshedGeneration: Long? = null
+
+    /** Şu anki kaynağın HLS yedeği (progresif itag 18); yoksa `null` (ADR-0017). */
+    private var currentFallbackSource: MediaSource? = null
+
+    /** HLS → progressive düşüşünün hangi nesilde denendiği (ADR-0017). */
+    private var progressiveFallbackGeneration: Long? = null
 
     /**
      * Tek video. Kuyruk varsa **bırakılır** (yoksa `STATE_ENDED` eski listeyi sürdürürdü);
@@ -1114,6 +1135,12 @@ class PlaybackService : MediaSessionService() {
             // nesilde bir kez der; yenilenen akış da hata verirse aşağıdaki kart çıkar.
             if (tryRefreshExpiredStreams(httpStatus)) return
 
+            // **HLS → progressive düşüşü** (ADR-0017): HLS yolu seçiliyken oynatma hatası
+            // alınırsa (adres süresi dolmadığı için yukarıdaki yenilemeye girmeyen ya da
+            // yenilemenin de başarısız olduğu durum) aynı yanıttan gelen progresif itag 18'e
+            // bir kez düşülür. Döngü yoktur; o da başarısızsa kart çıkar.
+            if (tryProgressiveFallback()) return
+
             // Buradan `Refused` üretilemez: eşleyici yalnızca iki teknik sonuç bilir.
             val outcome = PlaybackErrorClassifier.classify(
                 error.errorCode,
@@ -1212,6 +1239,40 @@ class PlaybackService : MediaSessionService() {
                 }
             }
         }
+        return true
+    }
+
+    /**
+     * **HLS → progressive düşüş** (ADR-0017) — `onPlayerError`'dan (main thread).
+     *
+     * Yedek kaynak hazırlamada zaten kuruldu (`resolveStreams` → `StreamSources.progressiveFallback`);
+     * burada yalnız oynatıcıya konum + `playWhenReady` korunarak uygulanır. Karar
+     * [StreamFallbackPolicy]'de: yedek varsa ve aynı hazırlama neslinde ilk kez.
+     */
+    private fun tryProgressiveFallback(): Boolean {
+        val fallback = currentFallbackSource ?: return false
+        val videoId = currentVideoId ?: return false
+        if (!StreamFallbackPolicy.shouldFallbackToProgressive(
+                hasFallbackSource = true,
+                generation = prepareGeneration.current(),
+                usedGeneration = progressiveFallbackGeneration,
+            )
+        ) {
+            return false
+        }
+        val exoPlayer = player ?: return false
+        val frame = lastGoodFrame.frameFor(videoId) ?: return false
+        progressiveFallbackGeneration = prepareGeneration.current()
+        val wasPlaying = exoPlayer.playWhenReady
+        Log.w(
+            TAG,
+            "HLS hatası → progressive yedeğe düşülüyor: video=${LogRef.of(videoId)} " +
+                "konum=${frame.positionMs}ms",
+        )
+        exoPlayer.setMediaSource(fallback, frame.positionMs)
+        exoPlayer.prepare()
+        exoPlayer.playWhenReady = wasPlaying
+        lastGoodFrame.forget()
         return true
     }
 
