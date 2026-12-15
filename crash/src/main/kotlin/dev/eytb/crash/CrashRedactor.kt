@@ -16,14 +16,25 @@ package dev.eytb.crash
  * |---|---|---|
  * | `exception.message` | `HttpURLConnection`, fırlattığı `IOException`'a **tam URL'i** koyar: `…googlevideo.com/videoplayback?…&id=o-Ax7…&sig=…` | [URL] → `<url>` (tüm URL), sonra [QUERY_PARAM] → `=<redacted>` |
  * | Kanal kimliği | `UC` + 22 karakter bir mesaja/URL'e girer | [CHANNEL_ID] → `<channel-id>` |
- * | Video kimliği | 11 karakter base64url; URL dışında da (ör. `PlayerFailure` metni) görünür | [VIDEO_ID] → `<video-id>` |
+ * | Video kimliği | 11 karakter base64url; URL dışında da (ör. `PlayerFailure` metni) görünür | **serbest metinde** [VIDEO_ID_TEXT] → `<video-id>`; kare satırlarında **dokunulmaz** |
  * | Dosya yolu | `filesDir` `IOException`'ın içinde: `/data/data/dev.eytb/files/…` | [FILE_PATH] → `<path>` |
  * | E-posta | Bir 3. parti istisnası kullanıcı hesabını mesaja koyabilir | [EMAIL] → `<email>` |
+ * | Kanal handle'ı | `@kanal-adı` serbest metinde | [HANDLE] → `<handle>` |
  * | Extractor istisnası | `YoutubeParserException` mesajı video kimliği/JSON parçası taşır | [message] → `<message withheld: extractor>`, **her zaman** |
+ * | Yığın başlığı / `Caused by` | `printStackTrace` mesajı **kare listesine** de yazar | [frames] yalnız sınıf + kare yazar, mesaj **atılır** |
  *
- * Video kimliği kuralı **dar** tutuldu (aşağıya bak), çünkü geniş bir "11 karakter" kuralı
- * yığın izini çöpe çevirir ve "redakte ettim" iddiasını kanıtsız bırakır: `Redactor.kt`
- * 11 karakterdir ama **rakam içermez**, dolayısıyla dokunulmaz.
+ * ## İki bağlam, iki kural kümesi
+ *
+ * Tek "11 karakter" kuralı iki isteği birlikte karşılayamıyordu: rakam şartı kare
+ * satırlarını (`CrashReport`, `IllegalArgu`) kurtarıyor ama **rakamsız** kimlikleri
+ * (gerçek YouTube kimliklerinin ~%11–15'i) kaçırıyordu. Bu yüzden bağlamlar ayrıldı:
+ *
+ * - **Kare satırları** (`at …`, `… N more`): [redactFrame] — yol/URL/kanal/sorgu kuralları.
+ *   Tanımlayıcılar (`dev.eytb.CrashReport`) okunur kalır; tanılama bunlara bağlı.
+ * - **Serbest metin** (istisna mesajı, `threadName`, `causes`, `ExitInfo` açıklaması):
+ *   [redactText] — kare kuralları + **rakam şartsız** video kimliği + handle. Burada bir
+ *   yanlış pozitifin maliyeti "bir dize maskelendi"; yanlış negatifin maliyeti "bir
+ *   kimlik cihazdan çıktı". Asimetri serbest metinde **bilinçli** olarak katı tarafı seçer.
  */
 object CrashRedactor {
     private const val URL_MASK = "<url>"
@@ -31,31 +42,52 @@ object CrashRedactor {
     private const val VIDEO_MASK = "<video-id>"
     private const val PATH_MASK = "<path>"
     private const val EMAIL_MASK = "<email>"
+    private const val HANDLE_MASK = "<handle>"
 
     /** Extractor istisnasının mesajının **tek** temsili. */
     const val EXTRACTOR_WITHHELD = "<message withheld: extractor>"
 
     /**
-     * Extractor'ın yaşadığı paketler. `:crash` `:data-extractor`'a **bağlanmaz** (ve
-     * bağlanamaz — `ModuleIsolationTest`), o yüzden sınıf adı düz metin olarak eşleştirilir.
-     * NewPipeExtractor'ın kök paketi `org.schabi.newpipe.extractor`.
+     * Extractor'a dayanan kodun yaşadığı paketler — mesaj **her zaman** gizlenir.
+     *
+     * `:crash` `:data-extractor`'a **bağlanmaz** (ve bağlanamaz — `ModuleIsolationTest`),
+     * o yüzden sınıf adı düz metin olarak eşleştirilir. NewPipeExtractor'ın kök paketi
+     * `org.schabi.newpipe.extractor`; bizim adaptör modülümüz `:data-extractor` ise
+     * **tamamen** `dev.eytb.data` paketindedir (`NewPipeContentSource`, `DashManifests`,
+     * `HttpFetcher`…) ve mesajlarına `video.value`/JSON parçası gömer. (Eski liste
+     * `dev.eytb.extractor.` diyordu — öyle bir paket yoktu; sentinel test bunu tutuyor.)
      */
     private val EXTRACTOR_PACKAGES =
         listOf(
             "org.schabi.newpipe.extractor.",
             "com.github.TeamNewPipe.",
-            "dev.eytb.extractor.",
+            "dev.eytb.data.",
         )
 
-    /** `[?&]sig=…`, `&expire=…`, `&pot=…`, `&id=…`, `&itag=…` — şema yoksa da yakalanır. */
+    /** Sorgu parametresi adları — ham (`?v=`) ve percent-kodlu (`%3Fv%3D`) biçimlerde aynı liste. */
+    private const val PARAM_NAMES =
+        "sig|expire|pot|id|v|video_id|videoid|itag|n|mn|mt|mv|mvi|pl|ei|ip|cpn|ratebypass|sparams|range|requiressl|lsparams|redirect_counter|playlist_id|channel_id"
+
+    /** `[?&]sig=…`, `&expire=…`, `&v=…`, `&id=…` … — şema yoksa da yakalanır. */
     private val QUERY_PARAM =
-        Regex(
-            "([?&])(sig|expire|pot|id|itag|n|mn|mt|mv|mvi|pl|ei|ip|cpn|ratebypass|sparams|range|requiressl|lsparams|redirect_counter)=[^&\\s]*",
-            RegexOption.IGNORE_CASE,
-        )
+        Regex("([?&])($PARAM_NAMES)=[^&\\s]*", RegexOption.IGNORE_CASE)
+
+    /**
+     * Percent-kodlu sorgu: `watch%3Fv%3D<id>%26…`. Ayraçlar kodlu olduğu için [QUERY_PARAM]
+     * ve [URL] burayı göremez; değer `%`'de durur (`%26` = `&`), böylece maskelenen kısım
+     * yalnız değerdir, geri kalan metin okunur.
+     */
+    private val ENCODED_QUERY_PARAM =
+        Regex("(%3F|%26)($PARAM_NAMES)%3D[^&\\s%]*", RegexOption.IGNORE_CASE)
 
     /** `\w+://\S+` — §8.4 #1'in birebir kuralı; şemadan sonra boşluğa kadar **her şey** gider. */
     private val URL = Regex("""[A-Za-z][A-Za-z0-9+.\-]*://\S+""")
+
+    /**
+     * JSON-kaçışlı URL: `https:\/\/host\/path?…` (`\/` yerine `/`). Şema kuralı `://`
+     * istediği için bu biçim ondan kaçardı. `"` ve boşlukta durur (JSON dize sınırı).
+     */
+    private val ESCAPED_URL = Regex("""[A-Za-z][A-Za-z0-9+.\-]*:(?:\\?/){2}[^\s"]*""")
 
     private val EMAIL = Regex("""[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}""")
 
@@ -75,56 +107,140 @@ object CrashRedactor {
     private val CHANNEL_ID = Regex("""(?<![A-Za-z0-9])UC[A-Za-z0-9_\-]{22}(?![A-Za-z0-9])""", RegexOption.IGNORE_CASE)
 
     /**
-     * 11 karakter base64url; aday [looksLikeVideoId] ile daraltılır.
-     *
-     * Sınırlar bilinçli olarak **yalnız harf/rakam**: `-`/`_` de kimliğin alfabesinde.
-     * `dQw4w9WgXcQ--` veya `id_dQw4w9WgXcQ` gibi tire/alt çizgiyle bitişik yazılmış bir
-     * kimlik sızmamalı (metamorfik test bunu böyle buldu). Uzun bir token'ın **ortasına**
-     * denk gelen 11'lik pencere eşleşmez, çünkü komşusu harf/rakamdır.
+     * Kanal handle'ı: `@` + en az 3 karakter (harf, rakam, `.`, `-`, `_`). `@Override`,
+     * `@param` gibi ek açıklamalar **serbest metinde** kare satırında olmadığından ve
+     * [redactFrame]'in handle kuralını çalıştırmaması yüzünden sorun değil; e-posta kuralı
+     * **önce** çalışır, `veli@example.com` handle sayılmaz (`@`'in önünde harf var).
      */
-    private val VIDEO_CANDIDATE = Regex("""(?<![A-Za-z0-9])[A-Za-z0-9_\-]{11}(?![A-Za-z0-9])""")
+    private val HANDLE = Regex("""(?<![A-Za-z0-9._%+\-])@[A-Za-z0-9][A-Za-z0-9.\-_]{2,}""")
+
+    /**
+     * Video kimliği — **serbest metin** kuralı: 11 karakter base64url, **rakam şartsız**.
+     *
+     * Sınırlar bilinçli:
+     * - **solda** harf/rakam yasak; noktalı tanımlayıcı yolu (`dev.eytb.CrashReport`)
+     *   korunur (`CrashReport` 11 harf ama önünde `.` var). `_` ve `-` **serbest**, böylece
+     *   `id_dQw4w9WgXcQ` ve `x-dQw4w9WgXcQ` da maskelenir.
+     * - **sağda** harf/rakam yasak (`.`/`-`/`_` serbest: `dQw4w9WgXcQ.mp4`, `dQw4w9WgXcQ--`
+     *   maskelenir) — tek istisna bir **kaynak dosya uzantısı**: serbest metinde geçen bir
+     *   dosya konumu (`CrashReport.kt:85`) kimlik sanılmaz.
+     *
+     * Uzun bir token'ın **ortasına** denk gelen 11'lik pencere eşleşmez (komşusu harf/rakam).
+     * Tamamen küçük harf 11'lik sözcükler istisna: aday filtresi [isVideoIdCandidate].
+     */
+    private val VIDEO_ID_TEXT =
+        Regex(
+            """(?<![A-Za-z0-9])(?<![A-Za-z0-9]\.)[A-Za-z0-9_\-]{11}(?![A-Za-z0-9])(?!\.(?:kt|java|xml|json|txt|db|properties|pro|gradle|kts)\b)""",
+        )
+
+    /**
+     * Aday bir video kimliği **olabilir mi?**
+     *
+     * Olamaz: tümü rakam (`17356896000` — zaman damgası / sayaç) ve tümü aynı karakter.
+     * Sayılmaz: tamamı **küçük harf** sözcük (`dispatching`, `information`). Gerçek bir
+     * kimlik base64url alfabesinde (64 karakter) yalnız küçük harflerden oluşursa bu
+     * ~29.000'de bir görülür; karşılığında ANR metinleri (`Input dispatching timed out`)
+     * okunur kalır. Rakam, büyük harf ya da `-`/`_` içeren her aday maskelenir.
+     */
+    private fun isVideoIdCandidate(token: String): Boolean {
+        if (token.all { it.isDigit() }) return false
+        if (token.toSet().size <= 1) return false
+        return token.any { it.isUpperCase() } || token.any { it.isDigit() } || token.any { it == '-' || it == '_' }
+    }
+
+    /**
+     * `printStackTrace` başlığı / `Caused by:` / `Suppressed:`:
+     * `[Exception in thread "x" ][Caused by: ]<sınıf>[: mesaj]`.
+     *
+     * Bilinçli daraltma: başlık ya **mesaj kısmı** (`: …`) ya da bilinen bir önek taşır.
+     * Mesajsız tek token'luk bir satır (`failed`) başlık **sayılmaz** ve [redactText]'e düşer —
+     * yoksa `dQw4w9WgXcQ` gibi tek token'lık bir mesaj "sınıf adı" sanılıp masking'siz geçerdi.
+     */
+    private val STACK_HEADER =
+        Regex(
+            """^((?:Exception in thread "[^"]*" )?(?:Caused by: |Suppressed: )?)([\w$.]+?)(?::\s?(.*))$""",
+        )
+
+    /** Bilinen önekli başlık (mesaj olmasa da): `Caused by: java.lang.X`. */
+    private val STACK_HEADER_PREFIX = Regex("""^(?:Exception in thread "[^"]*" |Caused by: |Suppressed: )[\w$.]+$""")
+
+    /** Kare satırı: `at …` ya da `… N more`. Tanımlayıcılar dokunulmaz. */
+    private val FRAME_LINE = Regex("""^\s*(at\s|…\s*\d+\s+more)""")
 
     /**
      * Sıra **önemli**: URL'i önce silmek, içindeki `?id=`/`sig=` parametrelerinin ayrı ayrı
      * aranmasına gerek bırakmaz — ama şemasız `&sig=` metinleri için ikinci kural kalıyor.
+     * Bu küme **iki bağlamda da** çalışır (ortak zemin).
      */
-    fun redact(input: String?): String? {
-        if (input.isNullOrEmpty()) return input
+    private fun redactCommon(input: String): String {
         var out = input
-
         out = URL.replace(out) { URL_MASK }
-        out =
-            QUERY_PARAM.replace(out) { m ->
-                m.groupValues[1] + m.groupValues[2] + "=<redacted>"
-            }
+        out = ESCAPED_URL.replace(out) { URL_MASK }
+        out = QUERY_PARAM.replace(out) { m ->
+            m.groupValues[1] + m.groupValues[2] + "=<redacted>"
+        }
         out = EMAIL.replace(out) { EMAIL_MASK }
         out = FILE_PATH.replace(out) { PATH_MASK }
         out = CHANNEL_ID.replace(out) { CHANNEL_MASK }
-        out =
-            VIDEO_CANDIDATE.replace(out) { m ->
-                if (looksLikeVideoId(m.value)) VIDEO_MASK else m.value
-            }
         return out
+    }
+
+    /** Kare satırları: ortak kurallar; **video kimliği ve handle dokunulmaz**. */
+    fun redactFrame(input: String?): String? {
+        if (input.isNullOrEmpty()) return input
+        return redactCommon(input)
+    }
+
+    /**
+     * Serbest metin: ortak kurallar + percent-kodlu sorgu + handle + video kimliği
+     * (rakam şartsız). `Exception in thread`/`Caused by` başlıkları buraya gelmez
+     * (onları [redact] yakalar ve mesajı atar) — ama gelse bile mesaj aynı kurallardan geçer.
+     */
+    fun redactText(input: String?): String? {
+        if (input.isNullOrEmpty()) return input
+        var out = redactCommon(input)
+        out = ENCODED_QUERY_PARAM.replace(out) { m -> m.groupValues[1] + m.groupValues[2] + "=<redacted>" }
+        out = HANDLE.replace(out) { HANDLE_MASK }
+        out = VIDEO_ID_TEXT.replace(out) { m -> if (isVideoIdCandidate(m.value)) VIDEO_MASK else m.value }
+        return out
+    }
+
+    /**
+     * Tek giriş — satırın **türüne** karar verir:
+     *  - yığın başlığı → sınıf adı, mesaj **atılır** ([stackHeader]);
+     *  - kare satırı → [redactFrame] (tanımlayıcılar korunur);
+     *  - diğer her şey → [redactText] (katı kural).
+     *
+     * Kare satırı bir URL/path taşıyorsa yine maskelenir; `redactText`'e hiç düşmez,
+     * yani `at dev.eytb.crash.CrashReport.capture(CrashReport.kt:85)` aynen kalır.
+     */
+    fun redact(input: String?): String? {
+        if (input.isNullOrEmpty()) return input
+        stackHeaderOf(input)?.let { return stackHeader(it) }
+        // Bilinen önekli ama mesajsız başlık (`Caused by: java.lang.X`): sınıf adı zaten tek.
+        if (STACK_HEADER_PREFIX.matches(input)) return input
+        if (FRAME_LINE.matches(input)) return redactFrame(input)
+        return redactText(input)
     }
 
     /**
      * Aynı işi her satıra uygular. Yığın izi **okunur kalmalı**: `at dev.eytb.gate.Gate
      * .check(Gate.kt:42)` satırı `at …(Gate.kt:42)` olarak aynen çıkar; kırpma yalnız
-     * gizli dizilerde olur (sentinel testi ikinci yönü de doğrular).
+     * gizli dizilerde vurur.
      */
     fun redactLines(lines: List<String>): List<String> = lines.map { redact(it) ?: "" }
 
     /**
      * İstisna mesajı: extractor'dan geliyorsa **her zaman** gizlenir — mesajı okumak yerine
      * sınıf adına bakmak bilinçli, çünkü o mesajların biçimi bizim denetimimizde değil.
-     * Aksi hâlde redakte edilir ve 200 karakterde kesilir.
+     * Aksi hâlde [redactText] ile redakte edilir ve 200 karakterde kesilir.
      */
     fun message(
         exceptionClass: String,
         raw: String?,
     ): String? {
         if (isExtractorException(exceptionClass)) return EXTRACTOR_WITHHELD
-        val redacted = redact(raw) ?: return null
+        val redacted = redactText(raw) ?: return null
         return redacted.take(CrashReport.MAX_MESSAGE_CHARS)
     }
 
@@ -136,6 +252,11 @@ object CrashRedactor {
     /**
      * Throwable'ı redakte edilmiş kare listesine çevirir. `… N more` satırı Flow'un
      * `topStackFrames` fikrinin yerini alır (Flow bunu yapmıyor; §8.1 "40 kare, sonra N more").
+     *
+     * **Mesaj yığına girmez**: `printStackTrace` başlığı (`sınıf: mesaj`) ve her `Caused by:`
+     * satırı yalnız **sınıf adına** indirilir. Mesajın serbest metni yalnız `exceptionMessage`
+     * alanında, [message] üzerinden yer (extractor'sa gizlenir, değilse [redactText]).
+     * Kare satırları [redactFrame]: tanımlayıcılar okunur kalır.
      */
     fun frames(
         throwable: Throwable,
@@ -152,13 +273,29 @@ object CrashRedactor {
     }
 
     /**
-     * 11 karakterlik adayın video kimliği olma olasılığı: **rakam ve harf birlikte**.
-     *
-     * Neden bu kadar dar: geniş bir "11 karakter" kuralı yığın izini çöpe çevirir ve
-     * "redakte ettim" iddiasını kanıtsız bırakır. `IllegalArgu`, `Redactor.kt`,
-     * `CrashStore` gibi tanımlayıcılar rakamsız → dokunulmaz. `dQw4w9WgXcQ` rakamlı → maskelenir.
-     * Harf **ve** rakam koşulu bilinçli: kimliğin büyük/küçük harf dağılımına güvenilmez
-     * (küçük harfe indirilmiş bir kimlik de sızmamalı).
+     * Yığın başlığı: sınıf adı kalır, mesaj **atılır**.
+     * `Exception in thread "main" java.lang.RuntimeException: mesaj` →
+     * `Exception in thread "main" java.lang.RuntimeException`.
      */
-    private fun looksLikeVideoId(candidate: String): Boolean = candidate.any { it.isDigit() } && candidate.any { it.isLetter() }
+    private fun stackHeader(match: MatchResult): String = match.groupValues[1] + match.groupValues[2]
+
+    /** Sınıf görünümü: `…Exception` / `…Error` / `…Throwable` ile biten (paket alan) ad. */
+    private val CLASS_SUFFIX = Regex("""(?:Exception|Error|Throwable)$""")
+
+    /**
+     * Satır **yığın başlığı mı**? İki nokta **zorunlu**; ayrıca bilinen bir önek ya da sınıf
+     * görünümü (noktalı ad ya da `…Exception`/`…Error`) gerekir.
+     *
+     * Neden bu kadar sıkı: başlık sanılan satırın mesajı **atılır**. Tek token'lık bir satır
+     * (`failed`, `dQw4w9WgXcQ`) başlık olsaydı kimlik maskesiz geçerdi; `Hata: …` gibi sınıf
+     * görünümü olmayan bir metin başlık olsaydı mesajı kaybolurdu. İkisi de [redactText]'e
+     * düşer: mesaj korunur, sırlar maskelenir.
+     */
+    private fun stackHeaderOf(line: String): MatchResult? {
+        val m = STACK_HEADER.matchEntire(line) ?: return null
+        if (m.groupValues[3].isEmpty()) return null
+        val cls = m.groupValues[2]
+        val classLike = '.' in cls || CLASS_SUFFIX.containsMatchIn(cls)
+        return if (m.groupValues[1].isNotEmpty() || classLike) m else null
+    }
 }

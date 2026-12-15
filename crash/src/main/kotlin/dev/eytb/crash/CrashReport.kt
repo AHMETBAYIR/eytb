@@ -32,7 +32,7 @@ data class CrashReport(
     val deviceMaker: String,
     /** İlk desteklenen ABI — kodek hatalarını ayırt etmek için. */
     val deviceAbi: String,
-    /** Çöken thread, 48 karakterde kesik. Thread adları sabittir (`eytb-io` gibi). */
+    /** Çöken thread, 48 karakterde kesik. Thread adları sabittir (`eytb-io` gibi); yine de **redaktörden geçer** — ad `Thread.name`'den gelir, kapalı alan listesi içeriği kısıtlamaz. */
     val threadName: String,
     val exceptionClass: String,
     /**
@@ -92,7 +92,9 @@ data class CrashReport(
                 deviceModel = env.deviceModel,
                 deviceMaker = env.deviceMaker,
                 deviceAbi = env.deviceAbi,
-                threadName = threadName.take(MAX_THREAD_CHARS),
+                // Serbest metin: thread adı çağırandan gelir (`Thread.name`); kapalı alan
+                // listesi adı kısıtlamaz, redaktör kısıtlar. Kesme **redaksiyondan sonra**.
+                threadName = (CrashRedactor.redactText(threadName) ?: threadName).take(MAX_THREAD_CHARS),
                 exceptionClass = exceptionClass,
                 exceptionMessage = message,
                 stack = frames,
