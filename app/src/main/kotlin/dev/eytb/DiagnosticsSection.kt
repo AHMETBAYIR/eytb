@@ -1,5 +1,5 @@
 /*
- * eytb — GPL-3.0. Veli ekranının **Tanılama** kartı (ticket 76), kaynak:
+ * eytb — GPL-3.0. Veli ekranının **Tanılama** kartı (ticket 76 · 80), kaynak:
  * docs/research/crash-reporting-privacy.md §8.3–§8.4, §8.7.
  *
  * **Tek çağrı yeri**: `ParentScreen.kt`, `Tanıtım` kartından hemen sonra. Çocuk modunda bu
@@ -10,6 +10,8 @@
  * **Dışa aktarma**: `FileProvider` + `ACTION_SEND` — hedefi **veli** seçer. Uygulamanın
  * bildiği bir adres, bir uç nokta, bir yükleme yolu yok; bu yüzden "Hiçbir şey otomatik
  * gönderilmez" bir temenni değil, kodun **yapısı** (ağ bağımlılığı olmayan `:crash`).
+ * Ticket 80'den sonra dışa aktarma **tek düz metin rapor** yazar (sürüm, cihaz, kanal
+ * adı/kimliği, bütçe, sayaçlar); çökme kaydı olmasa da rapor üretilebilir.
  *
  * Metinler [DiagnosticsTexts] içinde **saf** duruyor: cihazsız test edilebilir
  * (`DiagnosticsCardTest`).
@@ -170,8 +172,8 @@ internal fun DiagnosticsCard(
             )
 
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                // Ticket 80: rapor sürüm/cihaz/kanal/ayar/sayaç taşır; çökme kaydı olmasa da açık.
                 OutlinedButton(
-                    enabled = hasRecords,
                     onClick = {
                         scope.launch {
                             val file = withContext(Dispatchers.IO) { container.exportDiagnostics() }

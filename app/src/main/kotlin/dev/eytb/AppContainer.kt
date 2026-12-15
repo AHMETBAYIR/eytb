@@ -653,7 +653,12 @@ class AppContainer(internal val context: Context) {
     fun failureSummary(): Map<dev.eytb.playback.FailureKind, Int> =
         dev.eytb.playback.PlayerFailureCounts.weekly()
 
-    // ------------------------------------------------------------- tanılama (76)
+    // ------------------------------------------------------------- tanılama (76 · 80)
+
+    /** Dışa aktarma dizini — `res/xml/crash_paths.xml` ile aynı yol, tek sabitten. */
+    private val diagnosticsExportDir by lazy {
+        java.io.File(context.filesDir, dev.eytb.crash.Diagnostics.EXPORT_DIR)
+    }
 
     /**
      * Veli kartının tek arka ucu: çökme kayıtları (`crash/`) + dışa aktarma dizini.
@@ -663,15 +668,101 @@ class AppContainer(internal val context: Context) {
     private val diagnostics by lazy {
         dev.eytb.crash.Diagnostics(
             store = CrashRecorder.store(context),
-            exportDir = java.io.File(context.filesDir, dev.eytb.crash.Diagnostics.EXPORT_DIR),
+            exportDir = diagnosticsExportDir,
         )
     }
 
     /** Kartın satırı: kayıt sayısı, toplam görülme, en son ne zaman (ticket 76). */
     fun diagnosticsSummary(): dev.eytb.crash.CrashDigest = diagnostics.digest()
 
-    /** Tek **redakte** dosya üretir; kayıt yoksa `null`. `FileProvider` bunu paylaşır. */
-    fun exportDiagnostics(): java.io.File? = diagnostics.write()
+    /** Çıkış nedenleri özeti: `crash/` dosyalarındaki `ProcessExit:<SEBEP>` başlıklarından. */
+    private fun exitReasonCounts(): Map<String, Int> {
+        val counts = sortedMapOf<String, Int>()
+        for (file in runCatching { diagnostics.files() }.getOrDefault(emptyList())) {
+            val text = runCatching { file.readText(Charsets.UTF_8) }.getOrNull() ?: continue
+            val header = text.substringBefore("---")
+            var reason: String? = null
+            var seen = 1
+            for (line in header.lineSequence()) {
+                when {
+                    line.startsWith("exception: ProcessExit:") ->
+                        reason = line.removePrefix("exception: ProcessExit:").trim().ifBlank { "OTHER" }
+                    line.startsWith("count: ") ->
+                        seen =
+                            line.removePrefix("count: ").trim().removePrefix("×")
+                                .toIntOrNull()?.coerceAtLeast(1) ?: 1
+                }
+            }
+            reason?.let { counts.merge(it, seen, Int::plus) }
+        }
+        return counts
+    }
+
+    /**
+     * Tek düz metin raporun girdisi (ticket 80). Yalnız **sayılar ve ayarlar**: izleme
+     * geçmişi, video başlığı, arama terimi buraya hiç okunmaz.
+     */
+    internal fun diagnosticsReportInput(): ReportInput {
+        val env = CrashRecorder.environment(context)
+        val digest = diagnosticsSummary()
+        val usage = usageToday()
+        val window = window()
+        val index = runCatching { indexStatus() }.getOrNull()
+        val rows = runCatching { downloadRows() }.getOrDefault(emptyList())
+        val failures =
+            failureSummary()
+                .filterValues { it > 0 }
+                .mapKeys { DiagnosticsTexts.label(it.key) }
+        return ReportInput(
+            packageName = context.packageName,
+            versionName = env.appVersionName,
+            versionCode = env.appVersionCode,
+            buildType = env.appBuildType,
+            deviceModel = env.deviceModel,
+            androidRelease = env.androidRelease,
+            sdkInt = env.sdkInt,
+            profileCount = store.profileIds().size,
+            channels = allowlist().map { id -> ChannelEntry(name = channelLabel(id), id = id.value) },
+            windowStart = window?.start?.toString(),
+            windowEnd = window?.end?.toString(),
+            dailyBudgetMinutes = budget()?.value,
+            usedTodayMinutes = usage.total.value,
+            remainingTodayMinutes = usage.remaining?.value,
+            crashFileCount = digest.fileCount,
+            crashTotalSeen = digest.totalSeen,
+            crashLastSeenMs = digest.lastSeenMs,
+            exitReasons = exitReasonCounts(),
+            indexedChannels = index?.trackedChannels ?: 0,
+            indexedVideos = index?.videoCount ?: 0,
+            downloadsReady = rows.count { it.status == DownloadStatus.READY },
+            downloadsFailed = rows.count { it.status == DownloadStatus.FAILED },
+            downloadsActive = rows.count { it.status == DownloadStatus.ACTIVE },
+            downloadsHidden = runCatching { hiddenDownloadCount() }.getOrDefault(0),
+            failureCounts = failures,
+            nowMs = System.currentTimeMillis(),
+        )
+    }
+
+    /**
+     * Tek dosya düz metin rapor (UTF-8) yazar; çökme kaydı olmasa da mümkün (ticket 80).
+     * Önceki dışa aktarmaları siler; `FileProvider` yalnız bu dosyayı paylaşır.
+     */
+    fun exportDiagnostics(): java.io.File? {
+        val report = buildDiagnosticsReport(diagnosticsReportInput())
+        val exportDir = diagnosticsExportDir
+        if (!exportDir.exists() && !exportDir.mkdirs()) return null
+        exportDir.listFiles()?.forEach { it.delete() }
+        val target = java.io.File(exportDir, dev.eytb.crash.Diagnostics.EXPORT_NAME)
+        val tmp = java.io.File(exportDir, dev.eytb.crash.Diagnostics.EXPORT_NAME + ".tmp")
+        return runCatching {
+            tmp.writeText(report, Charsets.UTF_8)
+            if (!tmp.renameTo(target)) {
+                target.writeText(report, Charsets.UTF_8)
+                tmp.delete()
+            }
+            target
+        }.getOrNull()
+    }
 
     /** "Sil": çökme dosyaları + dışa aktarma kopyaları. Silinen dosya sayısı döner. */
     fun deleteDiagnostics(): Int = diagnostics.clear()
