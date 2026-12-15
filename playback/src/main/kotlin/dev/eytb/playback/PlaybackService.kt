@@ -17,11 +17,13 @@ import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.MediaSource
+import androidx.media3.session.CommandButton
 import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionResult
+import com.google.common.collect.ImmutableList
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import com.google.common.util.concurrent.SettableFuture
@@ -218,14 +220,34 @@ class PlaybackService : MediaSessionService() {
             }
             .build()
 
-        // Bildirim: Media3'ün varsayılanı. Eylemler (oynat/duraklat/ileri/geri)
-        // hazır gelir; biz yalnızca kanal adını veriyoruz.
+        // Bildirim: Media3'ün varsayılanı (oynat/duraklat + ileri/geri hazır gelir) +
+        // **durdur** (ticket 84, ADR-0013). Durdur aynı `ACTION_STOP` komutunu gönderir:
+        // oynatma biter, bildirim kalkar.
         setMediaNotificationProvider(
-            DefaultMediaNotificationProvider.Builder(this)
-                .setNotificationId(NOTIFICATION_ID)
-                .setChannelId(CHANNEL_ID)
-                .setChannelName(R.string.eytb_playback_channel_name)
-                .build(),
+            object : DefaultMediaNotificationProvider(
+                this@PlaybackService,
+                DefaultMediaNotificationProvider.NotificationIdProvider { NOTIFICATION_ID },
+                CHANNEL_ID,
+                R.string.eytb_playback_channel_name,
+            ) {
+                override fun getMediaButtons(
+                    session: MediaSession,
+                    playerCommands: Player.Commands,
+                    mediaButtons: ImmutableList<CommandButton>,
+                    showPauseButton: Boolean,
+                ): ImmutableList<CommandButton> =
+                    ImmutableList.builder<CommandButton>()
+                        .addAll(
+                            super.getMediaButtons(
+                                session,
+                                playerCommands,
+                                mediaButtons,
+                                showPauseButton,
+                            ),
+                        )
+                        .add(stopNotificationButton())
+                        .build()
+            },
         )
 
         // Android 12+: arka plandan ön plan servisi başlatılamazsa çökme değil,
@@ -422,12 +444,17 @@ class PlaybackService : MediaSessionService() {
     }
 
     /** Main thread'de yapılan kısım: oynatıcıya dokunan tek yer burası. */
-    private fun install(videoId: String, resolution: Resolution, playWhenReady: Boolean): SessionResult {
+    private fun install(
+        videoId: String,
+        resolution: Resolution,
+        playWhenReady: Boolean,
+        newPlayback: Boolean,
+    ): SessionResult {
         when (resolution) {
             is Resolution.Failed -> return PlaybackOutcomes.encode(resolution.outcome)
 
             is Resolution.Ready -> {
-                applyResolution(videoId, resolution, playWhenReady)
+                applyResolution(videoId, resolution, playWhenReady, newPlayback)
                 return PlaybackOutcomes.encode(resolution.outcome)
             }
         }
@@ -438,8 +465,24 @@ class PlaybackService : MediaSessionService() {
         videoId: String,
         resolution: Resolution.Ready,
         playWhenReady: Boolean = true,
+        /**
+         * Yeni oynatma mı (yeni video / kuyruk adımı), yoksa aynı videonun kalite değişimi mi?
+         * Yeni oynatmada arka planda yalnız ses modu kapanır ve video izi açılır (ticket 84).
+         */
+        newPlayback: Boolean = true,
     ): Boolean {
         val exoPlayer = player ?: return false
+
+        if (newPlayback) {
+            // **Oynatma başına** kural (ADR-0013): düğme kalıcı değil; her yeni video/oynatma
+            // kapalı bayrakla ve açık video iziyle başlar.
+            PlaybackRuntime.resetBackgroundAudio()
+            exoPlayer.trackSelectionParameters =
+                exoPlayer.trackSelectionParameters
+                    .buildUpon()
+                    .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, false)
+                    .build()
+        }
 
         exoPlayer.setMediaSource(resolution.source, resolution.startMs)
         exoPlayer.prepare()
@@ -644,7 +687,14 @@ class PlaybackService : MediaSessionService() {
                 }
                 // Başlangıç kararı `streams()` içinde, kapıda verildi: kapı kanal
                 // allowlist, bütçe ve program penceresine birlikte bakar.
-                settled.set(install(videoId, resolution, playWhenReady))
+                settled.set(
+                    install(
+                        videoId,
+                        resolution,
+                        playWhenReady,
+                        newPlayback = option == null,
+                    ),
+                )
             }
         }
         return settled
@@ -835,6 +885,13 @@ class PlaybackService : MediaSessionService() {
      * `VideoPlayerService.onTaskRemoved` → `stop()` + `stopSelf()`).
      */
     override fun onTaskRemoved(rootIntent: Intent?) {
+        // **Arka planda yalnız ses** açıkken görev kaldırma oynatmayı durdurmaz (ticket 84):
+        // ses ekran kapalıyken/uygulama arka plandayken sürmeye devam eder. Kapalıyken
+        // bugünkü davranış korunur.
+        if (PlaybackRuntime.backgroundAudioActive) {
+            Log.i(TAG, "görev kaldırıldı: arka planda ses açık, oynatma sürüyor")
+            return
+        }
         stopFunnel("görev kaldırıldı")
     }
 
@@ -877,6 +934,8 @@ class PlaybackService : MediaSessionService() {
                 // Arıza kartı da oynatmayla yaşar: çıkıştan sonra açılan ekranda eski hata
                 // görünmesin.
                 PlaybackRuntime.publishPlayerFailure(null)
+                // Arka planda yalnız ses modu oynatmayla yaşar: duran oynatmanın düğmesi olmaz.
+                PlaybackRuntime.resetBackgroundAudio()
                 // Bildirim foreground servisin malı: `STATE_NONE` ile oturum susar ama
                 // bildirim `stopForeground` olmadan kalır (cihazda ölçüldü, 2026-12-13).
                 stopForeground(STOP_FOREGROUND_REMOVE)
@@ -972,7 +1031,13 @@ class PlaybackService : MediaSessionService() {
                     // Biten videonun karesi kalmasın: liste yoksa sıradaki hazırlama gelmeyecek,
                     // kalan kare sonraki videonun hatasına "bitmiş" yazabilirdi.
                     lastGoodFrame.forget()
-                    advanceQueue()
+                    // **Arka planda yalnız ses** (ticket 84, ADR-0013): video bitince oynatma
+                    // durur, bildirim kalkar; otomatik oynatma/kuyruk ilerlemesi yoktur.
+                    if (PlaybackRuntime.backgroundAudioActive) {
+                        stopFunnel("video bitti")
+                    } else {
+                        advanceQueue()
+                    }
                 }
             }
             Log.i(TAG, "state=$playbackState position=${player?.currentPosition ?: -1}")
@@ -1099,6 +1164,10 @@ class PlaybackService : MediaSessionService() {
         Log.w(TAG, "KAPI: oynatma durduruluyor → ${LogRef.redact(outcome.toString())}")
         pausePlayer()
         publishStop(outcome)
+        // Bütçe/pencere/ret: oynatma durur **ve bildirim kalkar** (ADR-0013; ticket 84).
+        // Temizliğin gövdesi tek: [stopFunnel] (konum yazılır, öğeler boşalır, ön plan
+        // servisi durur, arka plan ses bayrağı sıfırlanır).
+        stopFunnel("politika reddi")
     }
 
     private fun pausePlayer() {
@@ -1292,6 +1361,18 @@ class PlaybackService : MediaSessionService() {
             mainHandler.postDelayed(this, WATCH_WRITE_INTERVAL_MS)
         }
     }
+
+    /**
+     * Bildirimdeki **Durdur** düğmesi (ticket 84): Media3'ün varsayılan bildirimi yalnız
+     * oynat/duraklat verir; durdur özel komutuyla ([Playback.ACTION_STOP]) aynı huniye
+     * ([stopFunnel]) düşer — oynatma biter, bildirim kalkar.
+     */
+    private fun stopNotificationButton(): CommandButton =
+        CommandButton.Builder(CommandButton.ICON_STOP)
+            .setDisplayName(BackgroundAudioMode.STOP_BUTTON_LABEL)
+            .setSessionCommand(SessionCommand(Playback.ACTION_STOP, Bundle.EMPTY))
+            .setSlots(CommandButton.SLOT_OVERFLOW)
+            .build()
 
     /** Bildirime dokununca açılacak ekran: uygulamanın başlatıcı etkinliği. */
     private fun launchIntent(): PendingIntent? {

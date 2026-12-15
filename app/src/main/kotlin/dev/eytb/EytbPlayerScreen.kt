@@ -236,8 +236,18 @@ internal fun EytbPlayerScreen(
     var retryFromMs by remember { mutableLongStateOf(Playback.START_FROM_RESUME) }
     var retryOption by remember { mutableStateOf<String?>(null) }
 
-    // Bağlantı bir kez kurulur. Ekran kapanınca oynatma **durdurulur** (ürün kararı:
-    // oynatıcıdan çıkınca arka planda ses çalmaz), sonra bağlantı bırakılır.
+    // **Arka planda oynat** (ticket 84, ADR-0013) — yalnız ses, oynatma başına.
+    // Aynı video arka planda çalıyorsa ekran yeniden açıldığında düğme açık başlar;
+    // yeni videoda servis bayrağı sıfırlar (`PlaybackService.applyResolution`).
+    var backgroundAudio by remember(videoId) {
+        mutableStateOf(
+            container.backgroundPlaybackAllowed &&
+                PlaybackRuntime.nowPlaying?.videoId == videoId,
+        )
+    }
+
+    // Bağlantı bir kez kurulur. Ekran kapanınca oynatma **varsayılan olarak durdurulur**;
+    // arka planda yalnız ses düğmesi açıksa bağlantı durdurmadan bırakılır (ses sürer).
     DisposableEffect(Unit) {
         val connection =
             Playback.connect(
@@ -248,7 +258,23 @@ internal fun EytbPlayerScreen(
                 },
                 onEnforced = { outcome = it },
             )
-        onDispose { connection.stopAndRelease(context) }
+        onDispose {
+            // Arka planda ses açıksa ya da başka bir video oynatıcıya geçtiyse eski ekranın
+            // çıkışı yeni oynatmayı durdurmaz; bağlantı sessizce bırakılır.
+            val playingOther = PlaybackRuntime.nowPlaying?.videoId?.let { it != videoId } == true
+            if (container.backgroundPlaybackAllowed || playingOther) {
+                connection.release(context)
+            } else {
+                connection.stopAndRelease(context)
+            }
+        }
+    }
+
+    // Servis bayrağı sıfırlarsa (video bitti, bütçe/pencere, bildirimden durdur) düğme de kapanır.
+    DisposableEffect(Unit) {
+        val listener: (Boolean) -> Unit = { active -> backgroundAudio = active }
+        PlaybackRuntime.addBackgroundAudioListener(listener)
+        onDispose { PlaybackRuntime.removeBackgroundAudioListener(listener) }
     }
 
     // **Parlaklık geri verilir** (denetim `player-ui.md` #4; kopya: Flow
@@ -264,6 +290,15 @@ internal fun EytbPlayerScreen(
     // geçirir; atlanan öğe [PlaybackRuntime.lastSkip] + dinleyicilerle buraya düşer.
     LaunchedEffect(controller, videoId, attempt) {
         val ready = controller ?: return@LaunchedEffect
+        // Aynı video arka planda çalıyorsa yeniden hazırlama: ses kesilmesin; görüntü
+        // düğmeyle geri gelir (ticket 84). Yeniden deneme (`attempt > 0`) hazırlar.
+        if (
+            attempt == 0 &&
+            container.backgroundPlaybackAllowed &&
+            PlaybackRuntime.nowPlaying?.videoId == videoId
+        ) {
+            return@LaunchedEffect
+        }
         val option = retryOption
         if (queue != null && option == null) {
             Playback.prepareQueue(
@@ -409,6 +444,8 @@ internal fun EytbPlayerScreen(
         isLooping = ready.repeatMode == Player.REPEAT_MODE_ONE
         // Tercih açıksa oynatma başlamadan uygula.
         Playback.setSkipSilence(ready, skipSilence)
+        // Arka planda yalnız ses açıkken video izi kapalı kalır (yeniden bağlanmada da).
+        if (backgroundAudio) Playback.setVideoTrackDisabled(ready, true)
         onDispose { ready.removeListener(listener) }
     }
 
@@ -572,6 +609,18 @@ internal fun EytbPlayerScreen(
                 .clearOverridesOfType(C.TRACK_TYPE_TEXT)
                 .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, disabled)
                 .build()
+    }
+
+    /**
+     * **Arka planda oynat** (ticket 84, ADR-0013): açıkken video izi kapanır, bayrak açılır;
+     * ikinci basışta aynı videonun görüntüsü geri gelir. Oynatma başına, kalıcı değil.
+     */
+    fun toggleBackgroundAudio() {
+        val next = !backgroundAudio
+        backgroundAudio = next
+        container.backgroundPlaybackAllowed = next
+        controller?.let { Playback.setVideoTrackDisabled(it, next) }
+        interactionTick++
     }
 
     /**
@@ -1099,6 +1148,17 @@ internal fun EytbPlayerScreen(
                     actionSpacing = 4.dp,
                     actions = actions,
                     modifier = Modifier.align(Alignment.TopCenter).systemBarsPadding(),
+                )
+
+                // **Arka planda oynat** — üst barın hemen altında, sol üstte (ticket 84).
+                BackgroundAudioButton(
+                    active = backgroundAudio,
+                    onToggle = { toggleBackgroundAudio() },
+                    modifier =
+                        Modifier
+                            .align(Alignment.TopStart)
+                            .systemBarsPadding()
+                            .padding(top = 56.dp, start = 12.dp),
                 )
 
                 PlayerTransportControls(

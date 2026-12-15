@@ -156,6 +156,43 @@ object PlaybackRuntime {
         preparedQuality?.takeIf { mediaId != null && it.videoId == mediaId }
 
     private val playingListeners = CopyOnWriteArrayList<(Boolean) -> Unit>()
+
+    /**
+     * **Arka planda yalnız ses modu** (ticket 84, ADR-0013) — oynatma başına, kalıcı değil.
+     *
+     * Tek durum burada: `:app` düğmeye basınca yazar ([setBackgroundAudioActive]), servis
+     * okur (yeni oynatma/bitiş/durdurma sıfırlar, görev kaldırma ve çıkış kararı buna bakar).
+     * `AppContainer.backgroundPlaybackAllowed` bu bayrağa delege eder.
+     */
+    private val backgroundAudio = BackgroundAudioMode()
+
+    private val backgroundAudioListeners = CopyOnWriteArrayList<(Boolean) -> Unit>()
+
+    /** Oynatıcıdaki düğme açık mı (arka planda ses izni)? */
+    val backgroundAudioActive: Boolean
+        get() = backgroundAudio.active
+
+    /** `:app` düğmesi / servis sıfırlaması: tek yazma noktası, dinleyicileri uyarır. */
+    fun setBackgroundAudioActive(active: Boolean) {
+        if (backgroundAudio.active == active) return
+        backgroundAudio.set(active)
+        for (listener in backgroundAudioListeners) {
+            runCatching { listener(active) }
+        }
+    }
+
+    /** Yeni oynatma/durdurma: bayrak kapanır (oynatma başına kural). */
+    fun resetBackgroundAudio() {
+        setBackgroundAudioActive(false)
+    }
+
+    fun addBackgroundAudioListener(listener: (Boolean) -> Unit) {
+        backgroundAudioListeners.add(listener)
+    }
+
+    fun removeBackgroundAudioListener(listener: (Boolean) -> Unit) {
+        backgroundAudioListeners.remove(listener)
+    }
     /**
      * Durdurma emri: `:app` "politika reddetti" der, servis uygular.
      *

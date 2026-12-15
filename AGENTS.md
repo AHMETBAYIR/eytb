@@ -38,14 +38,20 @@ Kapsam ve kararlar: `.scratch/eytb-v1/spec.md`, `docs/adr/`, `GLOSSARY.md`.
 - **Geçmiş silme ebeveynin işidir.** Çocuk geçmişini **görebilir**, silemez: ne tek öğe,
   ne tümü. Silme yalnız veli ekranında (PIN arkasında) ve onay diyaloğuyla. Uzun basma
   menüsünde "geçmişten kaldır" eylemi **yoktur**. Gerekçe: geçmiş, veliye ait bir kayıt.
-- **Arka planda ses yok.** İki yoldan durur: (1) oynatıcı ekranından çıkış — `Connection.stopAndRelease`
-  → özel komut `ACTION_STOP`; (2) **uygulamanın tamamı** arka plana düşmesi — `ProcessLifecycleOwner.onStop`
-  → `AppContainer.stopPlaybackIfBackgroundDisallowed()` → niyet `ACTION_STOP`. İkisinde de oynatma durur
-  ve bildirim kalkar. İleride "arka planda oynat" düğmesi `backgroundPlaybackAllowed` bayrağını açar
-  (ticket 32). Bu, Media3'te iki tuzağı var ve ikisi de
-  bu projede ısırdı: (1) komut gönderildikten **sonra** denetleyici bırakılmalı, yoksa komut
-  servise ulaşmaz; (2) özel komut `onConnect`'te **ilan edilmeli**, yoksa Media3 onu sessizce
-  düşürür. Bütçe muhasebesi artık pratikte yalnız önplan süresini sayar.
+- **Arka planda ses yalnız açık düğmeyle ve oynatma başına.** Varsayılan iki yoldan durur:
+  (1) oynatıcı ekranından çıkış — `Connection.stopAndRelease` → özel komut `ACTION_STOP`;
+  (2) **uygulamanın tamamı** arka plana düşmesi — `ProcessLifecycleOwner.onStop` →
+  `AppContainer.stopPlaybackIfBackgroundDisallowed()` → niyet `ACTION_STOP`; ikisinde de oynatma durur
+  ve bildirim kalkar. Oynatıcıdaki **"Arka planda oynat"** düğmesi (ticket 84, ADR-0013) yalnız ses
+  modunu açar: video izi `setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, true)` ile kapatılır,
+  `backgroundPlaybackAllowed` (`PlaybackRuntime.backgroundAudio`) açılır, ekrandan çıkış bağlantıyı
+  durdurmadan bırakır (`Connection.release`), uygulama arka plana düşünce oynatma sürer; bildirimde
+  **duraklat** ve **durdur** vardır. Düğmeye tekrar basınca aynı videonun görüntüsü geri gelir.
+  Süre **günlük bütçeye sayılır**; bütçe veya program penceresi bitince oynatma durur ve bildirim
+  kalkar. Video bitince durur; otomatik oynatma yoktur. Bayrak **kalıcı değildir**: her yeni video/
+  oynatma başında kapalıdır ve video izi açıktır. Media3'te iki tuzak geçerli: (1) komut gönderildikten
+  **sonra** denetleyici bırakılmalı, yoksa komut servise ulaşmaz; (2) özel komut `onConnect`'te **ilan
+  edilmeli**, yoksa Media3 onu sessizce düşürür.
 - **Reklam yok — yapısal, tesadüf değil.** YouTube reklamı **oynatıcıya** enjekte edilir; biz
   YouTube'un oynatıcısını kullanmıyoruz. `YoutubeProgressiveDashManifestCreator` ham ses/video
   akışlarını veriyor ve MPD'yi **biz** üretiyoruz (tek `Representation`, yalnız `googlevideo.com`).

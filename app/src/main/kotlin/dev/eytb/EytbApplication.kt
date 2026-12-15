@@ -156,8 +156,10 @@ class EytbApplication : Application() {
                     foregroundNow = false
                     container?.session?.onProcessStop()
                     container?.onForegroundChanged(false)
-                    // Ürün kararı: uygulamadan çıkılınca ses **durur**. İleride "arka planda
-                    // oynat" düğmesi gelince bu çağrı bayrağa bağlanır.
+                    // Varsayılan: uygulamadan çıkılınca ses **durur**. Oynatıcıdaki "Arka
+                    // planda oynat" düğmesi açıksa (ticket 84, ADR-0013: yalnız ses,
+                    // oynatma başına) bu çağrı oynatmayı durdurmaz; süre bütçeye sayılmaya
+                    // devam eder ve süpervizör arka planda da döner.
                     container?.stopPlaybackIfBackgroundDisallowed()
                 }
             },

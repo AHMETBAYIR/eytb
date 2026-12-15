@@ -3,6 +3,7 @@ package dev.eytb.playback
 import android.content.ComponentName
 import android.content.Context
 import android.os.Bundle
+import androidx.media3.common.C
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionResult
@@ -83,6 +84,20 @@ object Playback {
 
     /** `Int` — kuyrukta hangi öğeden başlanacak. */
     const val EXTRA_QUEUE_START_INDEX = "dev.eytb.playback.extra.QUEUE_START_INDEX"
+
+    /**
+     * **Video izini kapatır/açar** — arka planda **yalnız ses** (ticket 84, ADR-0013).
+     *
+     * Altyazı anahtarıyla aynı mekanizma (`setTrackTypeDisabled`): kaynak yeniden
+     * hazırlanmaz; seçici video izini seçmez, kapatılınca aynı videonun görüntüsü geri gelir.
+     */
+    fun setVideoTrackDisabled(controller: MediaController, disabled: Boolean) {
+        controller.trackSelectionParameters =
+            controller.trackSelectionParameters
+                .buildUpon()
+                .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, disabled)
+                .build()
+    }
 
     /** Sessiz atlama (bkz. [ACTION_SET_SKIP_SILENCE]). Denetleyici elde varsa buradan çağrılır. */
     fun setSkipSilence(controller: MediaController, enabled: Boolean) {
