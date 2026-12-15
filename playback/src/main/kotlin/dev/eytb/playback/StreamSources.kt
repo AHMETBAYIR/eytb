@@ -80,8 +80,12 @@ internal class StreamSources(private val dataSourceFactory: DataSource.Factory) 
     fun build(streams: VideoStreams, mediaItem: MediaItem): Built {
         // Canlı yayın: tek manifest (HLS), yedek yol yok (yukarıdaki KDoc).
         if (streams.isLive) return Built(hls(streams, mediaItem), SourcePath.HLS_LIVE)
-        // Tek dosyalık (muxed) progressive akış: `web_embedded` yedeğinden (YouTube oturum
-        // kapısı). DASH/progressive-çift denenmez; tek `ProgressiveMediaSource` yeterli.
+        // Kayıt (VOD) HLS'i: `web_embedded` yedeğinden (YouTube oturum kapısı). Playlist ve
+        // parça adreslerindeki `n` (nsig) değerleri okuma sırasında `hlsNsig` ile değiştirilir.
+        if (streams.hlsUrl != null) {
+            return Built(hlsVod(streams, mediaItem), SourcePath.HLS_VOD)
+        }
+        // Tek dosyalık (muxed) progressive akış: yedeğin HLS'siz hali.
         if (streams.progressiveUrl != null) {
             return Built(singleProgressive(streams.progressiveUrl, streams, mediaItem), SourcePath.PROGRESSIVE_SINGLE)
         }
@@ -112,6 +116,24 @@ internal class StreamSources(private val dataSourceFactory: DataSource.Factory) 
      * burada üretilen bir adres yok (ADR-0001). Altyazı canlıda da eklenir: HLS'in kendi
      * metin izleri yok, ayrı `timedtext` parçaları var.
      */
+    /**
+     * **Kayıt (VOD) HLS'i** — yedek yolun (web_embedded) seçilen varyant playlist'i.
+     *
+     * `HlsMediaSource`'a giden `DataSource.Factory` [NsigRewriteDataSource] ile sarılır:
+     * playlist metinlerindeki ve parça adreslerindeki `n` değerleri `streams.hlsNsig`
+     * eşlemesiyle değiştirilir (ham değerle googlevideo 403 döner). Varyant seçimi yedeği
+     * üreten katmanda yapılır; burada tek playlist vardır (DASH yolundaki tek temsil gibi).
+     */
+    private fun hlsVod(streams: VideoStreams, mediaItem: MediaItem): MediaSource {
+        val url = checkNotNull(streams.hlsUrl?.takeIf { it.isNotBlank() }) {
+            "${LogRef.of(streams.videoId.value)}: HLS yedeği ama manifest adresi yok"
+        }
+        val rewriting = NsigRewriteDataSource.Factory(dataSourceFactory, streams.hlsNsig)
+        val base = HlsMediaSource.Factory(rewriting)
+            .createMediaSource(mediaItem.buildUpon().setUri(Uri.parse(url)).build())
+        return SubtitleSources.merge(base, streams.subtitles, dataSourceFactory)
+    }
+
     /**
      * **Tek dosyalık (muxed) progressive akış** — yedek yolun (web_embedded) formatı.
      * Dosya sesi ve görüntüyü birlikte taşır; `ProgressiveMediaSource` ikisini de sunar,

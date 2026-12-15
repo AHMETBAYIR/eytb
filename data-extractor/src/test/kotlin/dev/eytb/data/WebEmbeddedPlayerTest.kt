@@ -13,8 +13,8 @@ import org.junit.jupiter.api.Test
  * `web_embedded` yedeğinin sözleşmesi (ölçülmüş tarif, yt-dlp `_video.py`):
  * embed sayfası `Referer` + `html5=1` ile istenir, `Set-Cookie` çerezleri toplanır,
  * `signatureTimestamp` player JS'inden, `encryptedHostFlags` ytcfg'den gelir, player
- * isteği `thirdParty.embedUrl` + `hl=en` + `timeZone=UTC` ile kurulur ve akış adresindeki
- * `n` (nsig) player JS'iyle çözülür.
+ * isteği `thirdParty.embedUrl` + `hl=en` + `timeZone=UTC` ile kurulur, akış adreslerindeki
+ * `n` (nsig) player JS'iyle çözülür ve HLS master manifestinden varyantlar ayrıştırılır.
  */
 class WebEmbeddedPlayerTest {
 
@@ -41,8 +41,10 @@ class WebEmbeddedPlayerTest {
 
     private class FakeJs(private val output: String?) : JsEvaluator {
         var script: String? = null
+        var calls = 0
         override fun evaluate(script: String, filename: String): String? {
             this.script = script
+            calls += 1
             return output
         }
     }
@@ -61,14 +63,35 @@ class WebEmbeddedPlayerTest {
     private val playerOk = """
         {"playabilityStatus":{"status":"OK"},
          "streamingData":{"formats":[{"itag":18,
-           "url":"https://rr7---sn.googlevideo.com/videoplayback?expire=1\u0026itag=18\u0026n=RAW_N\u0026sig=abc",
+           "url":"https://rr7---sn.googlevideo.com/videoplayback?expire=1\u0026itag=18\u0026n=RAW_P\u0026sig=abc",
            "mimeType":"video/mp4; codecs=\"avc1.42001E, mp4a.40.2\"",
            "width":640,"height":360,"fps":30,"bitrate":450000}]},
          "videoDetails":{"videoId":"j6F-bXTR2K0","title":"Ornek Video","lengthSeconds":"321",
            "channelId":"UCLVKHszr1tVpK-lZdQrWjEw"}}
     """.trimIndent()
 
-    private val solvedOutput = """{"type":"result","responses":[{"type":"result","data":{"RAW_N":"SOLVED_N"}}]}"""
+    private val masterPlaylist = """
+        #EXTM3U
+        #EXT-X-INDEPENDENT-SEGMENTS
+        #EXT-X-STREAM-INF:BANDWIDTH=729005,CODECS="mp4a.40.2,avc1.4D401E",RESOLUTION=640x360,FRAME-RATE=30
+        https://manifest.googlevideo.com/api/manifest/hls_playlist/itag/93/source/youtube/n/RAW_N/x.m3u8
+        #EXT-X-STREAM-INF:BANDWIDTH=2781517,CODECS="mp4a.40.2,avc1.640020",RESOLUTION=1280x720,FRAME-RATE=60
+        https://manifest.googlevideo.com/api/manifest/hls_playlist/itag/300/source/youtube/n/RAW_N/x.m3u8
+    """.trimIndent()
+
+    private val playerWithHls = """
+        {"playabilityStatus":{"status":"OK"},
+         "streamingData":{"hlsManifestUrl":"https://manifest.googlevideo.com/api/manifest/hls_variant/expire/1/n/RAW_N/itag/0/playlist_type/DVR",
+           "formats":[{"itag":18,
+           "url":"https://rr7---sn.googlevideo.com/videoplayback?expire=1\u0026itag=18\u0026n=RAW_P\u0026sig=abc",
+           "mimeType":"video/mp4; codecs=\"avc1.42001E, mp4a.40.2\"",
+           "width":640,"height":360,"fps":30,"bitrate":450000}]},
+         "videoDetails":{"videoId":"j6F-bXTR2K0","title":"Ornek Video","lengthSeconds":"321",
+           "channelId":"UCLVKHszr1tVpK-lZdQrWjEw"}}
+    """.trimIndent()
+
+    private val solvedOutput =
+        """{"type":"result","responses":[{"type":"result","data":{"RAW_N":"SOLVED_N","RAW_P":"SOLVED_P","RAW_SEG":"SOLVED_SEG"}}]}"""
 
     private fun responder(call: Call): HttpResult = when {
         call.url.startsWith("https://www.youtube.com/embed/") -> HttpResult(
@@ -96,9 +119,10 @@ class WebEmbeddedPlayerTest {
 
         assertNotNull(result)
         // n ham değerle kalırsa googlevideo 403 döner; çözülmüş değer adreste olmalı.
-        assertFalse(result!!.progressiveUrl.contains("n=RAW_N"))
-        assertTrue(result.progressiveUrl.contains("n=SOLVED_N"))
-        assertTrue(result.progressiveUrl.contains("sig=abc"))
+        val progressive = result!!.progressiveUrl!!
+        assertFalse(progressive.contains("n=RAW_P"))
+        assertTrue(progressive.contains("n=SOLVED_P"))
+        assertTrue(progressive.contains("sig=abc"))
         assertEquals(18, result.itag)
         assertEquals("video/mp4", result.mimeType)
         assertEquals(640, result.width)
@@ -108,14 +132,16 @@ class WebEmbeddedPlayerTest {
         assertEquals("UCLVKHszr1tVpK-lZdQrWjEw", result.channelId)
         assertEquals("Ornek Video", result.title)
         assertEquals(321L, result.durationSeconds)
+        // HLS manifesti yok → varyant yok.
+        assertTrue(result.hlsVariants.isEmpty())
 
         // Çözücü scripti: player JS + n değeri + gerçek ejs kütüphaneleri (kaynaklardan).
         val script = js.script
         assertNotNull(script)
         assertTrue(script!!.contains("signatureTimestamp:20796001"))
-        assertTrue(script.contains("RAW_N"))
+        assertTrue(script.contains("RAW_P"))
         assertTrue(script.contains("jsc.default("))
-        assertTrue(script.contains("deobfuscate_n_param") || script.contains("challenge") || script.length > 100_000)
+        assertTrue(script.length > 100_000)
 
         // 1) embed sayfasi
         val embed = fetcher.calls[0]
@@ -154,14 +180,139 @@ class WebEmbeddedPlayerTest {
     }
 
     @Test
-    fun `JS motoru yoksa n cozulemez ve yedek akis uretilmez`() {
-        val fetcher = FakeFetcher(::responder)
-        // solver yok: URL'de n var, cozulemez → null (ham adresle 403 alinirdi).
-        assertNull(WebEmbeddedPlayer(fetcher).fetch(VideoId("j6F-bXTR2K0")))
+    fun `HLS master manifesti cekilir, varyantlar n cozulmus adreslerle ayrıştırılır`() {
+        val fetcher = FakeFetcher { call ->
+            when {
+                call.url.startsWith("https://www.youtube.com/embed/") ->
+                    HttpResult(200, emptyMap(), embedHtml.toByteArray(), call.url)
+                call.url.endsWith("/base.js") -> HttpResult(200, emptyMap(), playerJs.toByteArray(), call.url)
+                call.url.startsWith("https://www.youtube.com/youtubei/v1/player") ->
+                    HttpResult(200, emptyMap(), playerWithHls.toByteArray(), call.url)
+                call.url.startsWith("https://manifest.googlevideo.com/api/manifest/hls_variant/") ->
+                    HttpResult(200, emptyMap(), masterPlaylist.toByteArray(), call.url)
+                else -> HttpResult(404, emptyMap(), ByteArray(0), call.url)
+            }
+        }
+        val result = WebEmbeddedPlayer(fetcher, YoutubeNsigSolver(FakeJs(solvedOutput))).fetch(VideoId("j6F-bXTR2K0"))
+        assertNotNull(result)
+        val variants = result!!.hlsVariants
+        assertEquals(2, variants.size)
+        assertEquals(listOf(93, 300), variants.map { it.itag })
+        assertEquals(listOf(360, 720), variants.map { it.height })
+        assertEquals(listOf(640, 1280), variants.map { it.width })
+        assertEquals(listOf(30, 60), variants.map { it.fps })
+        assertEquals(listOf(729005, 2781517), variants.map { it.bitrate })
+        assertTrue(variants.all { it.codec.startsWith("avc1") })
+        // Varyant adreslerindeki n çözülmüş olmalı.
+        assertTrue(variants.all { it.url.contains("/n/SOLVED_N/") })
+        assertFalse(variants.any { it.url.contains("RAW_N") })
+        // Eşleme hem master/varyant n'sini hem progresif n'sini taşır.
+        assertEquals("SOLVED_N", result.nsig["RAW_N"])
+        assertEquals("SOLVED_P", result.nsig["RAW_P"])
+        // Master isteği n çözülmüş adrese gitmeli.
+        val masterCall = fetcher.calls.first { it.url.contains("hls_variant") }
+        assertTrue(masterCall.url.contains("/n/SOLVED_N/"))
+        assertFalse(masterCall.url.contains("RAW_N"))
     }
 
     @Test
-    fun `status OK degilse ya da format URL yoksa yedek null doner - asil hata cagiranda kalir`() {
+    fun `completeNsig varyant playlist metnindeki yeni segment n degerini cozer`() {
+        val variantPlaylist = """
+            #EXTM3U
+            #EXT-X-VERSION:3
+            #EXTINF:5.0,
+            https://rr7---sn.googlevideo.com/videoplayback/id/x/n/RAW_SEG/itag/300/a
+        """.trimIndent()
+        val fetcher = FakeFetcher { call ->
+            when {
+                call.url.contains("hls_playlist") -> HttpResult(200, emptyMap(), variantPlaylist.toByteArray(), call.url)
+                else -> HttpResult(404, emptyMap(), ByteArray(0), call.url)
+            }
+        }
+        val nsig = mutableMapOf("RAW_N" to "SOLVED_N")
+        val ok = WebEmbeddedPlayer(fetcher, YoutubeNsigSolver(FakeJs(solvedOutput)))
+            .completeNsig("player-js", "https://manifest.googlevideo.com/api/manifest/hls_playlist/itag/300/n/RAW_N/x", nsig)
+        assertTrue(ok)
+        assertEquals("SOLVED_SEG", nsig["RAW_SEG"])
+        assertEquals("SOLVED_N", nsig["RAW_N"])
+    }
+
+    @Test
+    fun `sunucunun dondugu cozulmus n tekrar cozulmez - ikinci cozum cagrisi olmaz`() {
+        // Olculdu: cozulmus n ile istenen playlist metni varyant adreslerini de cozulmus n ile tasir.
+        val masterSolved = """
+            #EXTM3U
+            #EXT-X-STREAM-INF:BANDWIDTH=729005,CODECS="mp4a.40.2,avc1.4D401E",RESOLUTION=640x360,FRAME-RATE=30
+            https://manifest.googlevideo.com/api/manifest/hls_playlist/itag/93/source/youtube/n/SOLVED_N/x.m3u8
+        """.trimIndent()
+        val fetcher = FakeFetcher { call ->
+            when {
+                call.url.startsWith("https://www.youtube.com/embed/") ->
+                    HttpResult(200, emptyMap(), embedHtml.toByteArray(), call.url)
+                call.url.endsWith("/base.js") -> HttpResult(200, emptyMap(), playerJs.toByteArray(), call.url)
+                call.url.startsWith("https://www.youtube.com/youtubei/v1/player") ->
+                    HttpResult(200, emptyMap(), playerWithHls.toByteArray(), call.url)
+                call.url.startsWith("https://manifest.googlevideo.com/api/manifest/hls_variant/") ->
+                    HttpResult(200, emptyMap(), masterSolved.toByteArray(), call.url)
+                else -> HttpResult(404, emptyMap(), ByteArray(0), call.url)
+            }
+        }
+        val js = FakeJs(solvedOutput)
+        val result = WebEmbeddedPlayer(fetcher, YoutubeNsigSolver(js)).fetch(VideoId("j6F-bXTR2K0"))
+        assertNotNull(result)
+        assertEquals(1, js.calls, "yalnız ilk ham n değerleri çözülmeli; çözülmüş değer tekrar çözülmemeli")
+        assertEquals(1, result!!.hlsVariants.size)
+        assertTrue(result.hlsVariants.single().url.contains("/n/SOLVED_N/"))
+        assertNull(result.nsig["SOLVED_N"], "çözülmüş değer eşlemede ham anahtar olarak yer almamalı")
+        assertEquals("SOLVED_N", result.nsig["RAW_N"])
+    }
+
+    @Test
+    fun `completeNsig playlist zaten cozulmus n tasiyorsa ek cozum cagirmaz`() {
+        val variantPlaylist = """
+            #EXTM3U
+            #EXTINF:5.0,
+            https://rr7---sn.googlevideo.com/videoplayback/id/x/n/SOLVED_N/itag/300/a
+        """.trimIndent()
+        val fetcher = FakeFetcher { call ->
+            if (call.url.contains("hls_playlist")) {
+                HttpResult(200, emptyMap(), variantPlaylist.toByteArray(), call.url)
+            } else {
+                HttpResult(404, emptyMap(), ByteArray(0), call.url)
+            }
+        }
+        val nsig = mutableMapOf("RAW_N" to "SOLVED_N")
+        // Motor sonucu null (çözüm yapılamaz) olsa bile: bilinmeyen n yok → true, eşleme değişmez.
+        val ok = WebEmbeddedPlayer(fetcher, YoutubeNsigSolver(FakeJs(null)))
+            .completeNsig("player-js", "https://manifest.googlevideo.com/api/manifest/hls_playlist/itag/300/n/SOLVED_N/x", nsig)
+        assertTrue(ok)
+        assertEquals(mapOf("RAW_N" to "SOLVED_N"), nsig)
+    }
+
+    @Test
+    fun `parseMasterPlaylist yorum satirlarini ve ses kodekini dogru ayiklar`() {
+        val player = WebEmbeddedPlayer(FakeFetcher { HttpResult(404, emptyMap(), ByteArray(0), it.url) })
+        val variants = player.parseMasterPlaylist(
+            """
+            #EXTM3U
+            #EXT-X-STREAM-INF:BANDWIDTH=5391548,CODECS="mp4a.40.2,avc1.64002A",RESOLUTION=1920x1080,FRAME-RATE=60,VIDEO-RANGE=SDR
+            https://manifest.googlevideo.com/api/manifest/hls_playlist/itag/301/source/youtube/n/X/x.m3u8
+            #EXTINF:5.0,
+            #EXT-X-ENDLIST
+            """.trimIndent(),
+        )
+        assertEquals(1, variants.size)
+        val v = variants.single()
+        assertEquals(301, v.itag)
+        assertEquals(1080, v.height)
+        assertEquals(1920, v.width)
+        assertEquals(60, v.fps)
+        assertEquals("avc1.64002A", v.codec)
+        assertEquals(5391548, v.bitrate)
+    }
+
+    @Test
+    fun `status OK degilse yedek null doner - asil hata cagiranda kalir`() {
         val loginRequired = """
             {"playabilityStatus":{"status":"LOGIN_REQUIRED","reason":"Oturum acin"},
              "videoDetails":{"videoId":"j6F-bXTR2K0","channelId":"UCx"}}

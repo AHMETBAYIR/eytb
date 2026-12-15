@@ -62,9 +62,16 @@ enum class SourcePath {
     /**
      * **Tek dosyalık (muxed) progressive akış**: `web_embedded` yedeğinin itag 18 (360p) URL'i →
      * tek `ProgressiveMediaSource` ([StreamSources.build]). Extractor'ın asıl istemcisi akış
-     * veremediğinde (LOGIN_REQUIRED) kullanılan yedek yol.
+     * veremediğinde (LOGIN_REQUIRED) kullanılan yedek yolun **HLS'siz** hali.
      */
     PROGRESSIVE_SINGLE,
+
+    /**
+     * **Kayıt (VOD) HLS'i**: `web_embedded` yedeğinin seçilen varyant playlist'i →
+     * `HlsMediaSource` ([StreamSources.build]); playlist/parça adreslerindeki `n` değerleri
+     * `VideoStreams.hlsNsig` eşlemesiyle okuma sırasında değiştirilir.
+     */
+    HLS_VOD,
 }
 
 /**

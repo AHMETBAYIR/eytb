@@ -3,6 +3,7 @@ package dev.eytb.data
 import com.grack.nanojson.JsonObject
 import com.grack.nanojson.JsonParser
 import com.grack.nanojson.JsonWriter
+import dev.eytb.gate.NsigUrls
 import dev.eytb.policy.VideoId
 
 /**
@@ -25,9 +26,12 @@ import dev.eytb.policy.VideoId
  * 4. `POST /youtubei/v1/player?prettyPrint=false` — `WEB_EMBEDDED_PLAYER` bağlamı +
  *    `thirdParty.embedUrl`, `contentPlaybackContext` (html5Preference, sts, encryptedHostFlags),
  *    `contentCheckOk`, `racyCheckOk`; `X-Goog-Visitor-Id` ve çerezler taşınır.
- * 5. `streamingData.formats`'tan progresif format (itag 18, 360p, ses+görüntü birlikte) alınır;
- *    adresteki `n` (nsig) parametresi player JS'iyle çözülür — ham değerle googlevideo 403
- *    döner (bkz. [YoutubeNsigSolver]).
+ * 5. `streamingData`: **HLS** master manifesti (`hlsManifestUrl`) ve **progresif** format
+ *    (itag 18, 360p, ses+görüntü birlikte). Adreslerdeki `n` (nsig) parametreleri player JS'iyle
+ *    çözülür (ham değerle googlevideo 403 döner; bkz. [YoutubeNsigSolver]).
+ * 6. HLS varsa: master manifesti çekilir, varyantlar (144p…1080p) ayrıştırılır, varyant
+ *    adreslerindeki `n` değerleri de çözülür. **Seçilen varyantın** playlist metnindeki
+ *    segment `n` değerleri çağıran tarafta [completeNsig] ile çözülür.
  *
  * Her istek [HttpFetcher]'dan geçer: `Offline` bayrağı, imzalı URL gizliliği (loglama yok) ve
  * zaman sayacı (`ServerTimeFetcher`) yedeğe de uygulanır. Adresler loglanmaz; çözülmüş akış
@@ -38,9 +42,25 @@ internal class WebEmbeddedPlayer(
     private val solver: YoutubeNsigSolver? = null,
 ) {
 
-    /** Yedeğin verdiği akış bilgisi. [progressiveUrl] imzalı (n çözülmüş) adrestir — loglanmaz. */
+    /** HLS varyantı — master manifestteki `#EXT-X-STREAM-INF` satırından. */
+    data class Variant(
+        val itag: Int,
+        val width: Int,
+        val height: Int,
+        val fps: Int,
+        /** Video kodek ailesi (ör. `avc1.640020`); ses kodeki ayıklanır. */
+        val codec: String,
+        val bitrate: Int,
+        /** Varyant playlist adresi; `n` değerleri çözülmüş. */
+        val url: String,
+    )
+
+    /**
+     * Yedeğin verdiği akış bilgisi. Adresler imzalıdır (n çözülmüş) — loglanmaz.
+     * [progressiveUrl] itag 18 (360p) tek dosyalık akıştır; HLS yoksa kullanılır.
+     */
     data class Embedded(
-        val progressiveUrl: String,
+        val progressiveUrl: String?,
         val itag: Int,
         val mimeType: String,
         val width: Int,
@@ -50,6 +70,11 @@ internal class WebEmbeddedPlayer(
         val channelId: String,
         val title: String,
         val durationSeconds: Long,
+        val hlsVariants: List<Variant> = emptyList(),
+        /** `n` eşlemesi (`ham → çözülmüş`); oynatıcı playlist/parça adreslerini bununla değiştirir. */
+        val nsig: Map<String, String> = emptyMap(),
+        /** Player JS'i — seçilen varyantın playlist n değerlerini çözmek için [completeNsig]. */
+        val playerJs: String = "",
     )
 
     /** Asla istisna fırlatmaz: yedek yol başarısızsa `null` (çağıran asıl hatayı kullanır). */
@@ -137,49 +162,163 @@ internal class WebEmbeddedPlayer(
             ?.firstOrNull { it.getInt("itag") == 18 && it.getString("url")?.isNotBlank() == true }
             ?: formats?.filterIsInstance<JsonObject>()
                 ?.firstOrNull { it.getString("url")?.isNotBlank() == true }
-            ?: return null
-        val rawUrl = format.getString("url")?.takeIf { it.isNotBlank() } ?: return null
-        val url = deobfuscate(playerJs, rawUrl) ?: return null
+        val rawProgressive = format?.getString("url")?.takeIf { it.isNotBlank() }
+        val rawHls = streaming.getString("hlsManifestUrl")?.takeIf { it.isNotBlank() }
+
+        // n (nsig): progresif URL + HLS manifesti (varsa) tek çözüm çağrısında.
+        val nsig = LinkedHashMap<String, String>()
+        solveBestEffort(playerJs, listOfNotNull(rawProgressive, rawHls), nsig)
+
+        val progressiveUrl = rawProgressive
+            ?.takeIf { usable(it, nsig) }
+            ?.let { NsigUrls.rewrite(it, nsig) }
+
+        val variants = if (rawHls != null && usable(rawHls, nsig)) {
+            loadHlsVariants(playerJs, NsigUrls.rewrite(rawHls, nsig), nsig)
+        } else {
+            emptyList()
+        }
+
+        if (progressiveUrl == null && variants.isEmpty()) return null
 
         return Embedded(
-            progressiveUrl = url,
-            itag = format.getInt("itag"),
-            mimeType = format.getString("mimeType").orEmpty().substringBefore(';').trim(),
-            width = format.getInt("width"),
-            height = format.getInt("height"),
-            fps = format.getInt("fps"),
-            bitrate = format.getInt("bitrate"),
+            progressiveUrl = progressiveUrl,
+            itag = format?.getInt("itag") ?: 0,
+            mimeType = format?.getString("mimeType").orEmpty().substringBefore(';').trim(),
+            width = format?.getInt("width") ?: 0,
+            height = format?.getInt("height") ?: 0,
+            fps = format?.getInt("fps") ?: 0,
+            bitrate = format?.getInt("bitrate") ?: 0,
             channelId = channelId,
             title = details.getString("title").orEmpty(),
             durationSeconds = details.getString("lengthSeconds")?.toLongOrNull() ?: 0L,
+            hlsVariants = variants,
+            nsig = nsig,
+            playerJs = playerJs,
         )
     }
 
     /**
-     * Adresteki `n` (nsig) parametresini player JS'iyle çözer.
-     * Sorgu biçimi (`?n=` / `&n=`) ve yol biçimi (`/n/<değer>/`, HLS adresleri) desteklenir.
-     * Adreste `n` yoksa adres olduğu gibi döner; `n` var ama çözülemezse `null` (ham adresle
-     * googlevideo zaten 403 verir — uydurma değer konmaz).
+     * HLS master manifestini indirip varyantları ayrıştırır ve varyant adreslerindeki `n`
+     * değerlerini çözer (genelde master URL'yle aynı değerdir; yine de yeni değerler çözülür).
+     * İndirilemez/boşsa boş liste (çağıran progresif yedeğe düşer).
      */
-    private fun deobfuscate(playerJs: String, url: String): String? {
-        val query = N_QUERY.find(url)
-        if (query != null) {
-            val raw = query.groupValues[1]
-            val solved = solve(playerJs, raw) ?: return null
-            val prefix = query.value.dropLast(raw.length)
-            return url.substring(0, query.range.first) + prefix + solved + url.substring(query.range.last + 1)
-        }
-        val path = N_PATH.find(url)
-        if (path != null) {
-            val raw = path.groupValues[1]
-            val solved = solve(playerJs, raw) ?: return null
-            return url.replace("/n/$raw/", "/n/$solved/")
-        }
-        return url
+    private fun loadHlsVariants(
+        playerJs: String,
+        masterUrl: String,
+        nsig: MutableMap<String, String>,
+    ): List<Variant> {
+        val response = fetcher.execute(
+            method = "GET",
+            url = masterUrl,
+            headers = mapOf("User-Agent" to listOf(UA)),
+            body = null,
+        )
+        if (response.code !in 200..299 || response.body.isEmpty()) return emptyList()
+        val parsed = parseMasterPlaylist(String(response.body, Charsets.UTF_8))
+        if (parsed.isEmpty()) return emptyList()
+        solveBestEffort(playerJs, parsed.map { it.url }, nsig)
+        return parsed
+            .filter { usable(it.url, nsig) }
+            .map { it.copy(url = NsigUrls.rewrite(it.url, nsig)) }
     }
 
-    private fun solve(playerJs: String, raw: String): String? =
-        solver?.solve(playerJs, listOf(raw))?.get(raw)
+    /**
+     * Seçilen varyantın playlist metnindeki (segment URL'leri) bilinmeyen `n` değerlerini
+     * çözer ve [nsig]'e ekler. Playlist indirilemezse `false`.
+     */
+    fun completeNsig(playerJs: String, playlistUrl: String, nsig: MutableMap<String, String>): Boolean {
+        val response = fetcher.execute(
+            method = "GET",
+            url = NsigUrls.rewrite(playlistUrl, nsig),
+            headers = mapOf("User-Agent" to listOf(UA)),
+            body = null,
+        )
+        if (response.code !in 200..299 || response.body.isEmpty()) return false
+        val text = String(response.body, Charsets.UTF_8)
+        val unknown = text.split('\n')
+            .map { it.trim() }
+            .filter { it.startsWith("http") }
+            .flatMap { NsigUrls.values(it) }
+            .filter { !covered(it, nsig) }
+            .distinct()
+        if (unknown.isEmpty()) return true
+        val solved = solver?.solve(playerJs, unknown) ?: return false
+        nsig.putAll(solved)
+        return unknown.all { it in nsig }
+    }
+
+    /** Adres(ler)deki bilinmeyen `n` değerlerini çözer; çözülemeyen olursa sessiz kalır (usable süzer). */
+    private fun solveBestEffort(playerJs: String, urls: List<String>, nsig: MutableMap<String, String>) {
+        val raws = urls.flatMap { NsigUrls.values(it) }.filter { !covered(it, nsig) }.distinct()
+        if (raws.isEmpty()) return
+        val solved = solver?.solve(playerJs, raws) ?: return
+        nsig.putAll(solved)
+    }
+
+    /**
+     * `n` değeri ya ham haliyle eşlemede (çözülecek) ya da **çözülmüş haliyle** (adreste hazır).
+     *
+     * Ölçüldü (2026-12-15): YouTube, çözülmüş `n` ile istenen playlist metninde varyant/segment
+     * adreslerini **çözülmüş değerle** döndürüyor. Çözülmüş değeri "yeni ham değer" sanıp bir
+     * daha çözmek yanlış değer üretir ve segment 403 yer.
+     */
+    private fun covered(value: String, nsig: Map<String, String>): Boolean =
+        value in nsig || value in nsig.values
+
+    /** Adresteki tüm `n` değerleri çözülmüş (ya da ham ve çözülebilir) mı? (hiç yoksa da evet) */
+    private fun usable(url: String, nsig: Map<String, String>): Boolean =
+        NsigUrls.values(url).all { covered(it, nsig) }
+
+    /**
+     * HLS master playlist metninden varyantları ayrıştırır:
+     * `#EXT-X-STREAM-INF:BANDWIDTH=…,CODECS="…",RESOLUTION=WxH,FRAME-RATE=…` satırının ardından
+     * gelen adres satırı. Video kodeki ses kodekinden (`mp4a`/`opus`) ayrılır; itag adresteki
+     * `/itag/<n>/` parçasından okunur (YouTube master URL'leri itag taşır).
+     */
+    internal fun parseMasterPlaylist(text: String): List<Variant> {
+        val out = ArrayList<Variant>()
+        var bandwidth = 0
+        var width = 0
+        var height = 0
+        var fps = 0
+        var codec = ""
+        for (rawLine in text.split('\n')) {
+            val line = rawLine.trim()
+            if (line.isEmpty()) continue
+            if (line.startsWith("#EXT-X-STREAM-INF:")) {
+                val attrs = line.removePrefix("#EXT-X-STREAM-INF:")
+                bandwidth = BANDWIDTH.find(attrs)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
+                val res = RESOLUTION.find(attrs)
+                width = res?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
+                height = res?.groupValues?.getOrNull(2)?.toIntOrNull() ?: 0
+                fps = FRAME_RATE.find(attrs)?.groupValues?.getOrNull(1)?.toDoubleOrNull()?.toInt() ?: 0
+                val codecs = CODECS.find(attrs)?.groupValues?.getOrNull(1).orEmpty()
+                codec = codecs.split(',')
+                    .map { it.trim() }
+                    .firstOrNull {
+                        it.isNotEmpty() &&
+                            !it.contains("mp4a", ignoreCase = true) &&
+                            !it.contains("opus", ignoreCase = true)
+                    }
+                    .orEmpty()
+            } else if (!line.startsWith("#") && line.startsWith("http")) {
+                val itag = ITAG.find(line)?.groupValues?.getOrNull(1)?.toIntOrNull()
+                if (itag != null && height > 0) {
+                    out += Variant(
+                        itag = itag,
+                        width = width,
+                        height = height,
+                        fps = fps,
+                        codec = codec,
+                        bitrate = bandwidth,
+                        url = line,
+                    )
+                }
+            }
+        }
+        return out
+    }
 
     /** Player JS'ini indirir; indirilemezse `null`. */
     private fun fetchPlayerJs(jsUrl: String): String? {
@@ -211,8 +350,11 @@ internal class WebEmbeddedPlayer(
         private const val CLIENT_NUMBER = "56"
 
         private val STS = Regex("""(?:signatureTimestamp|sts)\s*:\s*(\d{5,8})""")
-        private val N_QUERY = Regex("""[?&]n=([^&]+)""")
-        private val N_PATH = Regex("""/n/([^/]+)/""")
+        private val BANDWIDTH = Regex("""BANDWIDTH=(\d+)""")
+        private val RESOLUTION = Regex("""RESOLUTION=(\d+)x(\d+)""")
+        private val FRAME_RATE = Regex("""FRAME-RATE=([\d.]+)""")
+        private val CODECS = Regex("""CODECS="([^"]*)"""")
+        private val ITAG = Regex("""/itag/(\d+)/""")
 
         /** `"KEY":"değer"` biçimindeki düz alanı okur (kaçışsız; sayı/URL alanları). */
         internal fun stringField(html: String, key: String): String? =

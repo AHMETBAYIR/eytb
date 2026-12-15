@@ -5,6 +5,7 @@ import dev.eytb.gate.ChannelPlaylist
 import dev.eytb.gate.ChannelSummary
 import dev.eytb.gate.ContentSource
 import dev.eytb.gate.DownloadOption
+import dev.eytb.gate.NsigUrls
 import dev.eytb.gate.StreamTrack
 import dev.eytb.gate.UploadsCursor
 import dev.eytb.gate.UploadsPage
@@ -201,13 +202,13 @@ class NewPipeContentSource(
         val info = try {
             StreamInfo.getInfo(watchUrl(video))
         } catch (e: ContentNotAvailableException) {
-            embeddedPlayer.fetch(video)?.let { return embeddedStreams(video, it) }
+            embeddedPlayer.fetch(video)?.let { return embeddedStreams(video, it, option) }
             if (isSignInRequired(e.message)) {
                 throw dev.eytb.gate.SignInRequiredException(e.message ?: "LOGIN_REQUIRED", e)
             }
             throw e
         } catch (e: SignInConfirmNotBotException) {
-            embeddedPlayer.fetch(video)?.let { return embeddedStreams(video, it) }
+            embeddedPlayer.fetch(video)?.let { return embeddedStreams(video, it, option) }
             throw dev.eytb.gate.SignInRequiredException(e.message ?: "SIGN_IN_CONFIRM_NOT_BOT", e)
         }
 
@@ -578,14 +579,93 @@ class NewPipeContentSource(
     /**
      * `web_embedded` yedeğinin cevabını kapının beklediği [VideoStreams]'e çevirir.
      *
-     * Yol tek dosyalık (muxed) progressive'dir ([VideoStreams.progressiveUrl]): DASH
-     * manifestleri, ayrı ses parçası, kalite seçenekleri, altyazı ve indirme bu yolda
-     * **kullanılmaz/sunulmaz** — `videoOptions`/`downloadOptions` boş kalır ("seçenek
-     * sunulmuyor"). Süre/başlık/kanal `videoDetails`'ten gelir; `channelId` kapının
-     * allowlist kararı için **zorumludur**.
+     * **HLS varsa** ([WebEmbeddedPlayer.Embedded.hlsVariants]): varyantlar kalite menüsüne
+     * ([VideoOption], kimlik `video-<itag>`) dönüşür; seçim `streams(video, option)` ile geri
+     * gelir (normal yoldaki DASH temsili seçimiyle aynı sözleşme — `TrackSelector`). Seçilen
+     * varyantın playlist adresi + `n` eşlemesi ([VideoStreams.hlsUrl]/[VideoStreams.hlsNsig])
+     * döner; playlist metnindeki segment `n` değerleri de burada çözülür (`completeNsig`).
+     *
+     * **HLS yoksa** tek dosyalık (muxed) progressive itag 18 (360p) döner.
+     * İki yolda da altyazı ve indirme **sunulmaz**; süre/başlık/kanal `videoDetails`'tendir,
+     * `channelId` kapının allowlist kararı için **zorumludur**.
      */
-    private fun embeddedStreams(video: VideoId, e: WebEmbeddedPlayer.Embedded): VideoStreams {
+    internal fun embeddedStreams(
+        video: VideoId,
+        e: WebEmbeddedPlayer.Embedded,
+        option: String? = null,
+    ): VideoStreams {
         val durationMs = e.durationSeconds * 1000
+        if (e.hlsVariants.isNotEmpty()) {
+            val candidates = e.hlsVariants.map {
+                TrackSelector.Candidate(
+                    itag = it.itag,
+                    codec = it.codec,
+                    height = it.height,
+                    bitrate = it.bitrate,
+                )
+            }
+            val options = TrackSelector.videoOptions(candidates, videoHeightCap(), supportedVideoCodecs)
+            val requested = option?.let { id -> options.firstOrNull { it.id == id } }
+            val chosenIndex = requested?.let { chosen ->
+                candidates.indexOfFirst { VideoOption.idOf(it.itag) == chosen.id }.takeIf { it >= 0 }
+            } ?: TrackSelector.pickVideoIndex(candidates, videoHeightCap(), supportedVideoCodecs)
+            if (chosenIndex != null) {
+                val chosen = e.hlsVariants[chosenIndex]
+                // Seçilen varyantın playlist metnindeki segment n değerleri (genelde master ile
+                // aynı çıkar; yine de bilinmeyen varsa çözülür).
+                val nsig = e.nsig.toMutableMap()
+                embeddedPlayer.completeNsig(e.playerJs, chosen.url, nsig)
+                val hlsUrl = NsigUrls.rewrite(chosen.url, nsig)
+                return VideoStreams(
+                    videoId = video,
+                    channelId = ChannelId(e.channelId),
+                    title = e.title,
+                    durationSeconds = e.durationSeconds,
+                    // HLS yolunda ses/video parça alanları kullanılmaz (tek playlist).
+                    audio = StreamTrack(
+                        url = "",
+                        itag = 0,
+                        mimeType = "audio/mp4",
+                        codecs = "",
+                        bitrate = 0,
+                        durationMs = durationMs,
+                        initRange = null,
+                        indexRange = null,
+                        isVideoOnly = false,
+                    ),
+                    video = StreamTrack(
+                        url = hlsUrl,
+                        itag = chosen.itag,
+                        mimeType = "video/mp4",
+                        codecs = chosen.codec,
+                        bitrate = chosen.bitrate,
+                        durationMs = durationMs,
+                        initRange = null,
+                        indexRange = null,
+                        isVideoOnly = false,
+                        width = chosen.width,
+                        height = chosen.height,
+                        fps = chosen.fps,
+                    ),
+                    audioDashManifest = "",
+                    videoDashManifest = "",
+                    subtitles = emptyList(),
+                    videoOptions = options,
+                    selectedVideoOption = VideoOption.idOf(chosen.itag),
+                    downloadOptions = emptyList(),
+                    isLive = false,
+                    isDvr = false,
+                    liveHlsUrl = null,
+                    hlsUrl = hlsUrl,
+                    hlsNsig = nsig,
+                    progressiveUrl = null,
+                )
+            }
+        }
+        val progressiveUrl = e.progressiveUrl
+            ?: throw IllegalStateException(
+                "${LogRef.of(video.value)}: yedek akış yok (ne HLS varyantı ne progressive)",
+            )
         // Tek dosyalık (muxed) progressive: ses ve görüntü aynı URL'de. `audio` parçası bu
         // yolda kullanılmaz (DASH/progressive-çift dalına girilmez); alanlar boş kalır.
         val audio = StreamTrack(
@@ -600,7 +680,7 @@ class NewPipeContentSource(
             isVideoOnly = false,
         )
         val videoTrack = StreamTrack(
-            url = e.progressiveUrl,
+            url = progressiveUrl,
             itag = e.itag,
             mimeType = e.mimeType.ifBlank { "video/mp4" },
             codecs = "",
@@ -630,7 +710,7 @@ class NewPipeContentSource(
             isLive = false,
             isDvr = false,
             liveHlsUrl = null,
-            progressiveUrl = e.progressiveUrl,
+            progressiveUrl = progressiveUrl,
         )
     }
 }

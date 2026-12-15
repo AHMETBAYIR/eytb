@@ -35,9 +35,17 @@ muxed) + `hlsManifestUrl`. İsteğin tarifi:
   `SignInConfirmNotBotException`) yakaladığında önce **web_embedded yedeği** denenir
   (`WebEmbeddedPlayer`). Yedek başarısızsa asıl hata / `SignInRequiredException` korunur
   (oynatıcı ekranındaki "oturum doğrulaması" kartı yine gösterilir).
-- Yedek akış **tek dosyalık (muxed) progressive** olarak döner: `VideoStreams.progressiveUrl`
-  (itag 18, 360p). Oynatma `StreamSources.singleProgressive` → tek `ProgressiveMediaSource`,
-  `SourcePath.PROGRESSIVE_SINGLE`.
+- **HLS yol**: yanıttaki `hlsManifestUrl` (master) çekilir, varyantlar (`#EXT-X-STREAM-INF` →
+  itag/yükseklik/kodek/bant genişliği) ayrıştırılır. Varyantlar `TrackSelector` üzerinden kalite
+  menüsüne (`VideoOption.idOf(itag)`, öl. `video-300` 720p) dönüşür; seçim `streams(video, option)`
+  ile geri gelir. Oynatma **seçilen varyantın playlist'i** + `VideoStreams.hlsUrl`/`hlsNsig`
+  ile `SourcePath.HLS_VOD`'a gider; playlist metnindeki ve parça adreslerindeki `n` değerleri
+  `:playback/NsigRewriteDataSource` ile okuma sırasında `hlsNsig` eşlemesiyle değiştirilir.
+  Varyant yoksa **tek dosyalık (muxed) progressive** itag 18 (360p) döner:
+  `VideoStreams.progressiveUrl` → `SourcePath.PROGRESSIVE_SINGLE`.
+- **Çözülmüş `n` tekrar çözülmez** (ölçüldü 2026-12-15): YouTube, çözülmüş `n` ile istenen
+  playlist metninde varyant/segment adreslerini çözülmüş değerle döndürüyor; bu değeri yeni
+  "ham" sanıp ikinci kez çözmek yanlış değer üretir ve segment 403 yer (`covered()` kuralı).
 - `n` çözümü `:data-extractor/YoutubeNsigSolver` (yt-dlp-ejs protokolü, scriptler modül
   kaynaklarında) + `:data-extractor/JsEvaluator` arayüzü üzerinden yapılır; `:app` bunu
   `WebViewJsEvaluator` (WebView/V8) ile uygular. `:data-extractor` hiçbir JS motoruna bağlı
@@ -48,19 +56,25 @@ muxed) + `hlsManifestUrl`. İsteğin tarifi:
 
 ## Sınırlar
 
-- Yedek akış **360p**'dir; kalite seçenekleri (`videoOptions`), indirme (`downloadOptions`) ve
-  altyazı **sunulmaz** (boş liste = "seçenek sunulmuyor").
-- HLS manifesti yedekte de gelir, ancak HLS parçaları da `n` çözümü ister; playlist'lerin
-  çalışma anında yeniden yazılması gerekir — ilk sürümde progressive itag 18 yeterli görüldü.
+- HLS varyantları 144p…1080p gelir; **ürün tavanı** uygulanır (`TrackSelector.MAX_VIDEO_HEIGHT=720`,
+  veri tasarrufunda 480) — yedek videolarda 720p ve altı sunulur.
+- Bu videolarda **indirme yoktur** (`downloadOptions` boş) ve **altyazı sunulmaz**.
+- HLS yoksa/başarısızsa 360p progressive itag 18 oynar.
 - Yedek başarısız olursa (ağ, motor yok, `status != OK`) davranış eskisiyle aynıdır:
   `SignInRequired` kartı.
 
 ## Consequences
 
-- `:gate/VideoStreams`'a `progressiveUrl` alanı, `:playback/SourcePath`'e `PROGRESSIVE_SINGLE`
-  eklendi; `PlaybackService` logu `tek=` alanını yazıyor.
+- `:gate/VideoStreams`'a alanlar (`progressiveUrl`, `hlsUrl`, `hlsNsig`) ve saf
+  `gate/NsigUrls` (sorgu `n=` + yol `/n/…/` + playlist metni yeniden yazımı) eklendi;
+  `:playback/SourcePath`'e `PROGRESSIVE_SINGLE` ve `HLS_VOD`, `:playback/NsigRewriteDataSource`
+  (playlist metnini belleğe alıp yeniden yazar, segmentleri akıtır) eklendi; `PlaybackService`
+  logu `hlsVod=` ve `tek=` alanlarını yazıyor.
 - `:data-extractor` bağımlılıklarına `nanojson` (compile) girdi; ejs scriptleri
   `dev/eytb/data/ejs/` altında (lisansları `docs/ATTRIBUTION.md`).
-- Cihaz kanıtı (2026-12-15, OnePlus Android 16): `op tracks j6F-bXTR2K0` →
-  `itag 18, 640x360, mime video/mp4`; oynatma `path=PROGRESSIVE_SINGLE`, `isPlaying=true`,
-  `position` ilerliyor; çözücü `webview yt-solver: 2174415 B → 588 ms`.
+- Cihaz kanıtı (2026-12-15, OnePlus Android 16): `op tracks j6F-bXTR2K0` → 3 varyant
+  (`video-300` 720p, `video-93` 360p, `video-91` 144p), seçili `video-300`; oynatma
+  `path=HLS_VOD itag=95 res=1280x720 avc1.64001F`, `isPlaying=true`, `position` ilerliyor
+  (ekran görüntüsü); `option=video-93` ile 360p (`avc1.4D401E`) seçiliyor. Çözücü iki çağrı
+  (player yanıtı + varyant playlist segmenti) `webview yt-solver: ~2.17 MB → 522/540 ms`.
+  Progressive yol (HLS'siz) önceki sürümde kanıtlanmıştı (`PROGRESSIVE_SINGLE`, 640x360).

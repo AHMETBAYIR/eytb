@@ -85,6 +85,7 @@ class WebViewJsEvaluator(private val context: Context) : JsEvaluator {
         }
 
         val finished = runCatching { latch.await(TIMEOUT_MS, TimeUnit.MILLISECONDS) }.getOrDefault(false)
+        if (!finished) Log.w(TAG, "webview: ZAMAN AŞIMI ($filename)")
         val out = if (finished) result.get() else null
         main.post { runCatching { webViewRef.get()?.destroy() } }
         Log.i(

@@ -283,6 +283,25 @@ data class VideoStreams(
      * indirme **sunulmaz** (boş liste), süre/başlık/kimlik `videoDetails`'ten gelir.
      */
     val progressiveUrl: String? = null,
+    /**
+     * **Kayıt (VOD) HLS manifesti** — `web_embedded` yedeğinden (seçilen **tek varyantın**
+     * playlist adresi, `n` değerleri çözülmüş).
+     *
+     * Yedekte master manifesti varyantlara ayrılır (144p…1080p, hepsi `avc1`); kalite menüsü
+     * bu varyantlardan kurulur ve secim `streams(video, option)` ile geri gelir (normal
+     * yoldaki DASH temsili seçimiyle aynı sözleşme). Doluysa oynatma HLS yolundan
+     * (`HLS_VOD`) gider; `progressiveUrl` yalnız HLS yoksa kullanılır. Altyazı ve indirme bu
+     * yolda **sunulmaz** (boş liste).
+     */
+    val hlsUrl: String? = null,
+    /**
+     * [hlsUrl] yolunun `n` (nsig) eşlemesi: `ham → çözülmüş`.
+     *
+     * Playlist **metni** ve parça adresleri oynatma sırasında okunurken bu eşlemeyle
+     * değiştirilir (`:playback/NsigRewriteDataSource`): varyant playlist'inin içindeki
+     * segment URL'leri ham `n` taşır, segmentler de 403 istemez. Boş eşleme = değişiklik yok.
+     */
+    val hlsNsig: Map<String, String> = emptyMap(),
 ) {
     /**
      * İndirme sunulabilir mi? Canlı yayın **hayır** (ticket 37): akış bitmez, numaralı
