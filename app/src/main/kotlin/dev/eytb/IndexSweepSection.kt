@@ -77,8 +77,9 @@ internal fun IndexSweepSection(container: AppContainer) {
 
             Text(
                 text = "Arama yalnız bu indekste çalışır. Kanal başına en fazla " +
-                    "${IndexSweeper.BOUND_PER_CHANNEL} video indekslenir; sınır dolduğunda " +
-                    "kanalın daha eski videoları aranmaz.",
+                    "${IndexSweeper.BOUND_PER_CHANNEL} video indekslenir; kanalda " +
+                    "${IndexSweeper.BOUND_PER_CHANNEL}'den fazla video varsa sınırı dolduran " +
+                    "kanal `2000+` rozetiyle işaretlenir ve daha eski videoları aranmaz.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 20.dp),
@@ -100,7 +101,7 @@ internal fun IndexSweepSection(container: AppContainer) {
             for (sweep in rows) {
                 FlowNavRow(
                     title = sweep.name,
-                    supportingText = sweep.statusLine(),
+                    supportingText = sweepStatusLine(sweep),
                     // Satır bir gezinme değil; dokunmak hiçbir şey yapmaz (yanlış bir
                     // vaat vermemek için `showChevron = false`).
                     onClick = {},
@@ -110,11 +111,7 @@ internal fun IndexSweepSection(container: AppContainer) {
                     } else {
                         null
                     },
-                    trailingText = when {
-                        sweep.running -> "${sweep.indexedCount}/${sweep.target}"
-                        sweep.state == BackfillState.FAILED -> "yeniden dene"
-                        else -> null
-                    },
+                    trailingText = sweepTrailingText(sweep),
                 )
             }
 
@@ -122,6 +119,16 @@ internal fun IndexSweepSection(container: AppContainer) {
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
+                // **Sınır uyarısı** (ticket 28): >2000 videolu kanallar sessizce kırpılmaz —
+                // hangi kanalların sınırı doldurduğu ve neyin aranamadığı burada yazılır.
+                boundedSummary(rows)?.let { summary ->
+                    Text(
+                        text = summary,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+
                 Text(
                     text = "İndekste ${status?.videoCount ?: 0} video · ${status?.trackedChannels ?: 0} kanal",
                     style = MaterialTheme.typography.bodySmall,
@@ -149,37 +156,3 @@ internal fun IndexSweepSection(container: AppContainer) {
     }
 }
 
-/**
- * Bir kanalın tek satırlık durumu — **yalan söylemeyen** metin.
- *
- * Sayıların hepsi depodan: `indexedCount` gerçekten yazılmış satır sayısı, `target` plan.
- * "Kanalın toplamı" diye bir sayı yok, o yüzden hiçbir metinde yüzde geçmiyor.
- */
-private fun ChannelSweep.statusLine(): String = buildString {
-    when {
-        running -> {
-            append("$indexedCount/$target video indeksleniyor")
-        }
-        state == BackfillState.FAILED -> {
-            append("hata: ")
-            append(error?.takeIf { it.isNotBlank() } ?: "bilinmeyen")
-        }
-        state == BackfillState.READY && bounded -> {
-            append("hazır · $indexedCount video · sınır doldu ($target) — daha eski videolar aranmaz")
-        }
-        state == BackfillState.READY -> {
-            append("hazır · $indexedCount video")
-        }
-        indexedCount > 0 -> {
-            append("duraklatıldı · $indexedCount/$target video · sonraki açılışta sürer")
-        }
-        else -> {
-            append("sırada · 0/$target video")
-        }
-    }
-    if (degraded && state != BackfillState.FAILED) {
-        append(" · kısmi (bozuk sayfa)")
-    }
-    // Konumsal duvar (`lastSeen`) **bilinçli olarak yazılmıyor**: ebeveyn ekranında video
-    // kimliği gürültü; duvar dump'ta ve logcat'te (`EytbIndex`) duruyor.
-}
