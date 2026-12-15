@@ -235,7 +235,9 @@ class LocalFtsIndexDeviceTest {
         assertEquals(3, index.status().videoCount)
         val scoped = searchWith(allowList = setOf(channel))
 
-        assertEquals(listOf("Kılıç Ustası", "Kılıçlar Vadisi"), titlesOf(scoped, "kilic"))
+        // Sıra sözleşmesi bu testin konusu değil (filtre süzgeci): `uploadedAt = null` olan iki
+        // satırda SQL `uploaded_at DESC, id DESC` son ekleneni öne alır. Küme karşılaştır.
+        assertEquals(setOf("Kılıç Ustası", "Kılıçlar Vadisi"), titlesOf(scoped, "kilic").toSet())
 
         // Diğer profilin allowlist'i: aynı indeks, yalnız kendi kanalı.
         val other = searchWith(allowList = setOf(neighbour))

@@ -131,3 +131,16 @@ tools/device-proofs.sh install                      # assembleDebug + install -r
 Köprü çağrıları `state.json` **değişene kadar** bekler (nanosaniye mtime + içerik özeti;
 `before` broadcast'ten önce alınır — önbellekli hızlı yanıtlar kaçmasın diye). `op ui` tabanlı
 eylemler `tools/ui.sh`'ta kalır (etiket-eşleşme kuralları tek yerde).
+
+## `emulator-test.sh` — instrumentation testleri emülatörde (ADR-0024)
+
+```bash
+tools/emulator-test.sh                              # :index-room LocalFtsIndexDeviceTest (14)
+tools/emulator-test.sh index-room 'dev.eytb.index.room.*'
+```
+
+Neden `connectedDebugAndroidTest` değil: Gradle'ın `$ANDROID_HOME/platform-tools/adb`'si bu
+Termux ortamında çalışmıyor (`Could not determine adb version`) ve bağlı fiziksel telefon +
+wifi takma adları + emülatör birlikte görülünce testler kullanıcının telefonuna kurulmaya
+çalışıyor (`INSTALL_FAILED_DUPLICATE_PACKAGE`). Betik yalnız `emulator-5554`'e `assembleDebugAndroidTest`
+APK'sını kurar ve `am instrument` ile koşar (ölçüldü: **14 test, 0 hata, 0.16 sn**).
