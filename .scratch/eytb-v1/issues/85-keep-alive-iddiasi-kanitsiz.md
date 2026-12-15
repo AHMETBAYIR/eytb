@@ -7,7 +7,7 @@ için `HttpsFetcher` KDoc'unda ve denetim notlarında **kanıtlanmamış** olara
 
 **Blocked by:** — (belge düzeltmesi; sürüm kapısı değil)
 
-**Status:** backlog
+**Status:** done (2026-12-15)
 
 ## Neden
 
@@ -32,11 +32,14 @@ başına 6 çağrı × 100–250 ms el sıkışma" iddiası JVM'de üretilemiyor
 
 ## Kabul
 
-- [ ] `HttpsFetcher.kt` KDoc tuzak 5'te iddia "kanıtlanmamış" olarak işaretlendi; "her istek TCP +
-      TLS el sıkışması öder" ifadesi kalmadı (grep).
-- [ ] Denetim notlarında/iddiayı tekrarlayan notlarda (grep) "kanıtlanmamış" ibaresi var;
-      "cihazda ölçülmeli" ifadesi yok.
-- [ ] `HttpsFetcher.kt` üretim kodu değişmedi (`git diff` yalnız yorum/KDoc satırları; `execute`
-      mantığı aynı).
-- [ ] `HttpsFetcherTest` yeşil (`:app:testDebugUnitTest --tests dev.eytb.HttpsFetcherTest`).
-- [ ] Cihaz ölçümü yapılmadı (bilinçli karar; ticket kapanışında bu yazılır).
+- [x] `HttpsFetcher.kt` KDoc tuzak 5'te iddia "kanıtlanmamış" olarak işaretlendi; "her istek TCP +
+      TLS el sıkışması öder" ifadesi kalmadı (grep: yalnız "kanıtlanmamıştır" ve JDK 21'in eski/yeni
+      kodu ayırt etmediği notu var).
+- [x] Denetim notlarında/iddiayı tekrarlayan notlarda (grep: `docs/v1-kapanis.md:173`,
+      `HttpsFetcherTest` KDoc) "kanıtlanmamış" ibaresi var; "cihazda ölçülmeli" ifadesi yok.
+- [x] `HttpsFetcher.kt` üretim kodu değişmedi (`execute` mantığı aynı; bu kapanışta üretim dosyasına
+      dokunulmadı).
+- [x] `HttpsFetcherTest` yeşil — `ardisik istekler tek baglantiyi yeniden kullanir`: 8 POST,
+      kontrol (yarı okuyup disconnect) = 8 bağlantı, konu (HttpsFetcher) = **1 bağlantı**.
+- [x] Cihaz ölçümü yapılmadı (bilinçli karar; ürün sahibi talimatı). Cronet/:net **geri eklenmedi**:
+      bağımlılık/APK boyutu getirisi kanıtlanmış bir kazanç yok.
