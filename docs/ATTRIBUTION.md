@@ -530,6 +530,18 @@ Flow `21/22/12` kullanıyordu) ve `ClientAbrState.playerTimeMs` int64 olarak kod
 `serverAbrStreamingUrl`/`videoPlaybackUstreamerConfig`/`adaptiveFormats`) bu depoda yazıldı;
 Flow'un Android'e bağlı `SabrStreamController`/`SabrDataSource` kodundan parça alınmadı.
 
+### WebPO / BotGuard PO-token akışı (`:app`)
+
+**Kaynak: `bgutils-js` 4.0.3 (MIT, LuanRT) — `ChallengeFetcher` / `BotGuardClient` /
+`WebPoMinter` / `constants` ve `references/youtubei-js/examples/browser/web/src/main.ts`.**
+Akışın sırası ve sabitleri (WAA `Create` + `GenerateIT` uç noktaları, `requestKey`
+`O43z0dpjhgX20SCx4KAo`, public API anahtarı, `application/json+protobuf` /
+`grpc-web-javascript/0.1` başlıkları, `vm.a(...)` → `asyncSnapshotFunction` →
+`webPoSignalOutput[0]` → `mint` zinciri) buradan uyarlandı; Kotlin/WebView kodu bu depoda
+yazıldı (`app/…/WebPoTokenProvider.kt`, `app/…/WebViewPoEvaluator.kt`). NewPipe
+`PoTokenWebView.kt` yalnız WebView oturum deseni ve streaming tokenin visitorData'ya
+bağlanması için referans alındı (bağımsız yazıldı, kod kopyalanmadı).
+
 ### Lisans sonucu
 
 LibreTube ve Flow **GPL-3.0 (yalnız v3)** olduğu için eytb'nin lisansı **`GPL-3.0`**

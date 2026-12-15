@@ -86,6 +86,11 @@ class NewPipeContentSource(
      * verir; JVM testlerinde `null` (yedek yol denenir ama `n` çözülemezse başarısız olur).
      */
     jsEvaluator: JsEvaluator? = null,
+    /**
+     * WebPO (BotGuard) PO-token tedarikçisi — `:app` sağlar. `null` ise SABR token'sız
+     * çalışır (60 s önizleme). Tedarikçi hata verirse akış yine kurulur, `poToken` `null` kalır.
+     */
+    private val poTokenProvider: PoTokenProvider? = null,
     /** Testte zamanı ilerletmek için; üründe duvar saati (ADR-0018 önbellek TTL'leri). */
     private val nowMs: () -> Long = { System.currentTimeMillis() },
     /** `preprocessed_player` kalıcı deposu (ADR-0027); varsayılan yalnız bellek. */
@@ -878,6 +883,16 @@ class NewPipeContentSource(
         ): VideoStreams {
             val videoUrl = e.sabrUrl!!
             val configB64 = e.sabrConfigB64!!
+            // WebPO streaming tokeni visitorData'ya bağlanır; sağlayıcı yoksa/hata verirse
+            // SABR yine kurulur (60 s önizleme davranışı korunur). Önbellek burada YOK.
+            val poToken = e.visitorData
+                ?.takeIf { it.isNotBlank() }
+                ?.let { visitor ->
+                    poTokenProvider?.let { provider ->
+                        runCatching { provider.token(visitor, video.value) }.getOrNull()
+                    }
+                }
+                ?.takeIf { it.isNotBlank() }
             val videoMime = selectedVideo.mimeType.substringBefore(';').trim().ifBlank { "video/webm" }
             val audioMime = audioFormat.mimeType.substringBefore(';').trim().ifBlank { "audio/webm" }
             return VideoStreams(
@@ -938,6 +953,7 @@ class NewPipeContentSource(
                     audioSampleRate = audioFormat.audioSampleRate ?: 0,
                     audioChannels = audioFormat.audioChannels ?: 0,
                     userAgent = WebEmbeddedPlayer.SABR_USER_AGENT,
+                    poToken = poToken,
                 ),
             )
         }

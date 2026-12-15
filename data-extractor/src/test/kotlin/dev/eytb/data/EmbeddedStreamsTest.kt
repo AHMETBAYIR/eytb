@@ -80,6 +80,7 @@ class EmbeddedStreamsTest {
         sabrConfigB64: String? = null,
         sabrVideoFormats: List<SabrFormatInfo> = emptyList(),
         sabrAudioFormats: List<SabrFormatInfo> = emptyList(),
+        visitorData: String? = null,
     ) = WebEmbeddedPlayer.Embedded(
         progressiveUrl = progressive,
         itag = 18,
@@ -101,6 +102,7 @@ class EmbeddedStreamsTest {
         sabrClientVersion = if (sabrUrl != null) "2.20261214.00.00" else "",
         sabrVideoFormats = sabrVideoFormats,
         sabrAudioFormats = sabrAudioFormats,
+        visitorData = visitorData,
         subtitles = listOf(
             dev.eytb.gate.SubtitleTrack(
                 id = "tr|Turkish (auto-generated)|auto",
@@ -116,6 +118,7 @@ class EmbeddedStreamsTest {
     private fun source(
         maxHeight: Int = 720,
         supportedCodecs: Set<String> = setOf(TrackSelector.VP9, TrackSelector.H264),
+        poTokenProvider: PoTokenProvider? = null,
     ): NewPipeContentSource {
         // Varyant playlist isteği: segment adresi RAW_SEG taşır (completeNsig çözmeli).
         val playlist = """
@@ -136,6 +139,7 @@ class EmbeddedStreamsTest {
             videoHeightCap = { maxHeight },
             supportedVideoCodecs = supportedCodecs,
             jsEvaluator = FakeJs(solvedSeg),
+            poTokenProvider = poTokenProvider,
         )
     }
 
@@ -312,6 +316,67 @@ class EmbeddedStreamsTest {
         assertEquals(251, selected.audio.itag)
         assertEquals(1, selected.subtitles.size)
         assertEquals("single-18", selected.downloadOptions.single().id)
+    }
+
+    @Test
+    fun `SABR secilince po token saglayici visitorData ve videoId ile bir kez cagrilir`() {
+        val calls = ArrayList<Pair<String, String>>()
+        val source = source(
+            poTokenProvider = PoTokenProvider { visitor, video ->
+                calls += visitor to video
+                "WEBPO_TOKEN_ABC"
+            },
+        )
+        val withSabr = embedded(
+            sabrUrl = sabrUrl,
+            sabrConfigB64 = sabrConfig,
+            sabrVideoFormats = listOf(sabrVideo),
+            sabrAudioFormats = listOf(sabrAudio),
+            visitorData = "VISITOR_DATA_1",
+        )
+
+        // Varsayılan HLS seçimi SABR kurmaz: sağlayıcı çağrılmamalı.
+        source.embeddedStreams(VideoId("j6F-bXTR2K0"), withSabr, null)
+        assertTrue(calls.isEmpty())
+
+        val selected = source.embeddedStreams(VideoId("j6F-bXTR2K0"), withSabr, "video-243")
+        assertEquals(listOf("VISITOR_DATA_1" to "j6F-bXTR2K0"), calls)
+        assertEquals("WEBPO_TOKEN_ABC", selected.sabr!!.poToken)
+    }
+
+    @Test
+    fun `po token saglayici hata verirse veya null donerse SABR token'siz yine kurulur`() {
+        val withSabr = embedded(
+            sabrUrl = sabrUrl,
+            sabrConfigB64 = sabrConfig,
+            sabrVideoFormats = listOf(sabrVideo),
+            sabrAudioFormats = listOf(sabrAudio),
+            visitorData = "VISITOR_DATA_1",
+        )
+        val failing = source(
+            poTokenProvider = PoTokenProvider { _, _ -> throw IllegalStateException("boom") },
+        )
+        val fromFailing = failing.embeddedStreams(VideoId("j6F-bXTR2K0"), withSabr, "video-243")
+        assertEquals(243, fromFailing.sabr!!.videoItag)
+        assertNull(fromFailing.sabr!!.poToken)
+
+        val nullProvider = source(poTokenProvider = PoTokenProvider { _, _ -> null })
+        val fromNull = nullProvider.embeddedStreams(VideoId("j6F-bXTR2K0"), withSabr, "video-243")
+        assertEquals(243, fromNull.sabr!!.videoItag)
+        assertNull(fromNull.sabr!!.poToken)
+
+        // visitorData yoksa sağlayıcı hiç çağrılmaz.
+        var called = false
+        val noVisitor = source(
+            poTokenProvider = PoTokenProvider { _, _ -> called = true; "TOKEN" },
+        )
+        val fromNoVisitor = noVisitor.embeddedStreams(
+            VideoId("j6F-bXTR2K0"),
+            withSabr.copy(visitorData = null),
+            "video-243",
+        )
+        assertNull(fromNoVisitor.sabr!!.poToken)
+        assertFalse(called)
     }
 
     @Test

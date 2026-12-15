@@ -95,6 +95,9 @@ dependencies {
     // ile tuttuğu için extractor tipleri buraya **derleme zamanında** sızmaz.
     implementation(project(":gate"))
     implementation(project(":data-extractor"))
+    // WebPO/BotGuard challenge & integrity-token JSON ayrıştırması (same artifact
+    // already used by :data-extractor; pure-JVM so JVM tests work).
+    implementation(libs.nanojson)
 
     // Yerel oynatma listeleri (ticket 21): saf veri modeli + kurallar. SQLite uyarlaması
     // burada (`SqlitePlaylistStore`); `:lists` Android görmez, bu yüzden JVM testli.

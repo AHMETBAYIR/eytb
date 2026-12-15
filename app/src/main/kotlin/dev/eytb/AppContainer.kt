@@ -416,6 +416,16 @@ class AppContainer(internal val context: Context) {
      * çözme kuralı) doğmaz. Ayrı olan şey kaynak değil, **arayüz**: künye yolu videoya
      * ulaşan bir metot taşımaz (`:gate/ChannelDirectory.kt`).
      */
+    /** WebPO (BotGuard) PO-token üretimi için oturumluk WebView değerlendiricisi. */
+    private val webPoEvaluator = WebViewPoEvaluator(context)
+
+    /** WebPO PO-token tedarikçisi: aynı `fetcher` (Offline/sayaç katları) + WebView JS. */
+    private val poTokenProvider = WebPoTokenProvider(
+        fetch = { method, url, headers, body -> fetcher.execute(method, url, headers, body) },
+        jsEval = webPoEvaluator::evaluate,
+        closeJs = webPoEvaluator::close,
+    )
+
     private val extractor =
         NewPipeContentSource(
             fetcher = fetcher,
@@ -427,6 +437,9 @@ class AppContainer(internal val context: Context) {
             // web_embedded yedeğinin n-sig çözücüsü: yt-dlp-ejs scriptleri WebView'un V8
             // motorunda çalışır (JS motoru olmadan yedek akışların URL'i 403 dönüyor).
             jsEvaluator = WebViewJsEvaluator(context),
+            // WebPO PO-token (SABR 60 s sonrası attestation): `web_embedded` visitorData'ya bağlı
+            // streaming tokeni WebView BotGuard akışıyla üretir; sağlayıcı yokken akış 60 s'de durur.
+            poTokenProvider = poTokenProvider,
             // `preprocessed_player` kalıcılığı (ADR-0027): süreç yeniden başlayınca ~2.9 MB
             // ön-işlenmiş player yeniden üretilmez (filesDir/yt-preprocessed, sha256 ad).
             preprocessedStore =

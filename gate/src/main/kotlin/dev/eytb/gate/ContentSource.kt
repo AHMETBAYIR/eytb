@@ -189,9 +189,10 @@ data class VideoOption(
  * bayt akışını `SabrDataSource` ile ister; istek başına `StreamerContext` istemci kimliği
  * (client 56) ve `videoPlaybackUstreamerConfig` zorunludur.
  *
- * `poToken` şimdilik `null`: tokens-free SABR ilk 60 saniyede çalışır; 60 s'de sunucu
- * `StreamProtectionStatus=3` (attestation required) döndürür ve akış durur. Token daha
- * sonraki bir görevde aynı alana yazılacak.
+ * `poToken` WebPO (BotGuard) streaming tokenidir (base64url, visitorData'ya bağlı) ve
+ * `StreamerContext` alan 2'ye ham bayt olarak gider. `null` ise tokens-free SABR yalnız
+ * ilk 60 saniyede çalışır; 60 s'de sunucu `StreamProtectionStatus=3` (attestation required)
+ * döndürür ve akış durur.
  */
 data class SabrStreams(
     /** `n` (nsig) değeri çözülmüş `serverAbrStreamingUrl`. Ham değerle googlevideo 403 döner. */

@@ -135,6 +135,7 @@ class WebEmbeddedPlayerTest {
         assertEquals(30, result.fps)
         assertEquals(450000, result.bitrate)
         assertEquals("UCLVKHszr1tVpK-lZdQrWjEw", result.channelId)
+        assertEquals("VD123", result.visitorData)
         assertEquals("Ornek Video", result.title)
         assertEquals(321L, result.durationSeconds)
         // HLS manifesti yok → varyant yok.

@@ -79,6 +79,8 @@ internal class WebEmbeddedPlayer(
         val playerJs: String = "",
         /** Akışı hangi istemci verdi (`web_embedded`, `android_vr`, `ios`, `tv`, `mweb`). */
         val client: String = "web_embedded",
+        /** Embed bağlamındaki `INNERTUBE_CONTEXT.client.visitorData` — WebPO streaming token bağlaması. */
+        val visitorData: String? = null,
         /** Altyazı parçaları (`captions…captionTracks` → TTML; ADR-0020). Boş olabilir. */
         val subtitles: List<SubtitleTrack> = emptyList(),
         /**
@@ -133,6 +135,7 @@ internal class WebEmbeddedPlayer(
         val sabrClientVersion: String = "",
         val sabrVideoFormats: List<SabrFormatInfo> = emptyList(),
         val sabrAudioFormats: List<SabrFormatInfo> = emptyList(),
+        val visitorData: String? = null,
     )
 
     /**
@@ -216,7 +219,7 @@ internal class WebEmbeddedPlayer(
                 body = JsonWriter.string(embedBody).toByteArray(Charsets.UTF_8),
             )
         }.getOrNull()
-        parseResponse(embedResponse, playerJs, clientVersion)?.let { parsed ->
+        parseResponse(embedResponse, playerJs, clientVersion, visitorData)?.let { parsed ->
             return toEmbedded(parsed, playerJs, client = "web_embedded")
         }
 
@@ -226,7 +229,7 @@ internal class WebEmbeddedPlayer(
         // gün web_embedded takılıp bunlardan biri akış verirse yedek yine çalışır.
         for (extra in EXTRA_CLIENTS) {
             val response = runCatching { requestAsClient(extra, video, visitorData, sts) }.getOrNull()
-            val parsed = runCatching { parseResponse(response, playerJs, extra.version) }.getOrNull() ?: continue
+            val parsed = runCatching { parseResponse(response, playerJs, extra.version, visitorData) }.getOrNull() ?: continue
             return toEmbedded(parsed, playerJs, client = extra.key)
         }
         return null
@@ -282,7 +285,12 @@ internal class WebEmbeddedPlayer(
      * en az bir kullanılabilir akış (HLS varyantı ya da progressive) ve adreslerdeki
      * `n` değerleri çözülebilmiş.
      */
-    private fun parseResponse(response: HttpResult?, playerJs: String, clientVersion: String): Parsed? {
+    private fun parseResponse(
+        response: HttpResult?,
+        playerJs: String,
+        clientVersion: String,
+        visitorData: String = "",
+    ): Parsed? {
         if (response == null || response.code !in 200..299 || response.body.isEmpty()) return null
         val json = JsonParser.`object`().from(String(response.body, Charsets.UTF_8))
         val status = json.getObject("playabilityStatus")?.getString("status")
@@ -363,6 +371,7 @@ internal class WebEmbeddedPlayer(
             } else {
                 emptyList()
             },
+            visitorData = visitorData.takeIf { it.isNotBlank() },
         )
     }
 
@@ -409,6 +418,7 @@ internal class WebEmbeddedPlayer(
             nsig = parsed.nsig,
             playerJs = playerJs,
             client = client,
+            visitorData = parsed.visitorData,
             subtitles = parsed.subtitles,
             isLive = parsed.isLive,
             hlsMasterUrl = parsed.hlsMasterUrl,
