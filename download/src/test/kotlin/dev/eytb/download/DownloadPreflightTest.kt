@@ -83,9 +83,15 @@ class DownloadPreflightTest {
         val tight = decide(video = 300 * mb, audio = 10 * mb, free = 310 * mb - 1)
         assertTrue(tight is DownloadPreflight.Verdict.Refused, "toplam tam sınır olmalı: $tight")
 
-        // Tam gereken kadar boş alan → geç. (2× istenseydi 310 MB'lık bir indirme reddedilirdi.)
-        val exact = decide(video = 300 * mb, audio = 10 * mb, free = 310 * mb)
+        // Tam gereken + rezerv kadar boş alan → geç. (2× istenseydi 310 MB'lık bir indirme reddedilirdi.)
+        // Rezerv şart: indirici ([RangeDownloader.reserveBytes]) her parçadan önce aynı 32 MB'ı sorar.
+        val exact = decide(video = 300 * mb, audio = 10 * mb, free = 310 * mb + DownloadBudget.MIN_FREE_BYTES)
         assertEquals(DownloadPreflight.Verdict.Proceed, exact)
+
+        // Rezervin bir bayt altı → reddet: eskiden `max(required, 32 MB)` geçiyordu ve indirme
+        // son parçada "yer yok" diye düşüyordu (ön kontrol ile indirici aynı kuralı söylemeli).
+        val noReserve = decide(video = 300 * mb, audio = 10 * mb, free = 310 * mb + DownloadBudget.MIN_FREE_BYTES - 1)
+        assertTrue(noReserve is DownloadPreflight.Verdict.Refused, "rezerv şart: $noReserve")
     }
 
     @Test

@@ -37,8 +37,8 @@ class StagingArea(val root: File) {
     }
 
     /** İndirilmekte olan ses/video parçası. */
-    fun part(videoId: String, kind: TrackKind, attempt: Int): File =
-        File(tmp, "$videoId.$attempt${kind.partSuffix}")
+    fun part(videoId: String, kind: TrackKind, attempt: Int, sourceKey: String? = null): File =
+        File(tmp, "$videoId.$attempt${sourceKey?.let { ".$it" }.orEmpty()}${kind.partSuffix}")
 
     /**
      * Eski (mux'lı) hattın yarım çıktısı: `<id>.<n>.mp4.part`.

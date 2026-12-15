@@ -219,7 +219,7 @@ class DownloadPipelineTest {
         assertTrue(record.error!!.contains("yer yok"), "gerekçe Türkçe: ${record.error}")
         assertEquals(0, server.dataCalls, "tek bayt bile istenmemeli")
         assertEquals(2, server.probes, "karar iki boyut sorgusundan sonra")
-        assertFalse(library.staging.part("jNQXAC9IVRw", TrackKind.VIDEO, 1).exists())
+        assertFalse(library.staging.part("jNQXAC9IVRw", TrackKind.VIDEO, 1, "i136").exists())
         assertFalse(videoFile().exists())
         assertFalse(audioFile().exists())
     }
@@ -256,7 +256,7 @@ class DownloadPipelineTest {
         assertFalse(videoFile().exists())
         assertFalse(library.files(record).any { it.isFile })
         // `.part` duruyor: devam edilebilir.
-        assertTrue(library.staging.part("jNQXAC9IVRw", TrackKind.VIDEO, 1).length() > 0)
+        assertTrue(library.staging.part("jNQXAC9IVRw", TrackKind.VIDEO, 1, "i136").length() > 0)
     }
 
     @Test
@@ -272,7 +272,7 @@ class DownloadPipelineTest {
 
         assertEquals(DownloadState.FAILED, record.state)
         assertTrue(record.error!!.contains("HTTP_PERMANENT"))
-        assertFalse(library.staging.part("jNQXAC9IVRw", TrackKind.VIDEO, 1).exists())
+        assertFalse(library.staging.part("jNQXAC9IVRw", TrackKind.VIDEO, 1, "i136").exists())
         assertFalse(videoFile().exists())
     }
 
@@ -326,7 +326,8 @@ class DownloadPipelineTest {
         val library = library()
         // Önceki oturumdan 20 KB inmiş olsun (`attempt = 1`, defterde satır yok: ilk deneme).
         library.ensure()
-        library.staging.part("jNQXAC9IVRw", TrackKind.VIDEO, 1)
+        // `.part` adı **kaynağa bağlı** (video itag 136 → `i136`): başka itagtan kalan yarım dosya sürdürülmez.
+        library.staging.part("jNQXAC9IVRw", TrackKind.VIDEO, 1, "i136")
             .writeBytes(videoMp4.bytes.copyOfRange(0, 20_000))
         val server = Server()
 
@@ -355,7 +356,7 @@ class DownloadPipelineTest {
         assertEquals(DownloadState.QUEUED, record.state)
         assertTrue(record.tracks.isEmpty())
         assertFalse(videoFile().exists())
-        assertTrue(library.staging.part("jNQXAC9IVRw", TrackKind.VIDEO, 1).length() > 0)
+        assertTrue(library.staging.part("jNQXAC9IVRw", TrackKind.VIDEO, 1, "i136").length() > 0)
     }
 
     @Test
@@ -376,8 +377,8 @@ class DownloadPipelineTest {
         assertEquals(DownloadState.FAILED, record.state)
         assertTrue(record.error!!.contains("izin geri alındı"))
         assertFalse(videoFile().exists())
-        assertFalse(library.staging.part("jNQXAC9IVRw", TrackKind.VIDEO, 1).exists())
-        assertFalse(library.staging.part("jNQXAC9IVRw", TrackKind.AUDIO, 1).exists())
+        assertFalse(library.staging.part("jNQXAC9IVRw", TrackKind.VIDEO, 1, "i136").exists())
+        assertFalse(library.staging.part("jNQXAC9IVRw", TrackKind.AUDIO, 1, "i140").exists())
         assertFalse(record.state.isPlayable)
     }
 

@@ -30,8 +30,11 @@ object DownloadErrors {
      */
     fun fromWrite(e: Throwable): Mapped = classify(e.message)
 
+    /** İstisna tanımı — kullanıcıya/kayıta giden tek biçim: `Sınıf: mesaj` (adres ayıklanır). */
+    fun describe(e: Throwable): String = "${e.javaClass.simpleName}: ${redact(e.message)}"
+
     fun classify(message: String?): Mapped {
-        val text = message.orEmpty()
+        val text = redact(message)
         val upper = text.uppercase()
 
         return when {
@@ -41,6 +44,18 @@ object DownloadErrors {
             else -> Mapped(DownloadFailure.IO, text.ifEmpty { "yerel yazma hatası" })
         }
     }
+
+    /**
+     * İmzalı adres mesajdan çıkarılır. Android'in `HttpURLConnection.getInputStream()`'ı 4xx'te
+     * `FileNotFoundException(url)` fırlatır ve URL `sig=`/`expire=` taşır; bu metin kayıt
+     * satırına, bildirime ve logcat'e gidiyor. Adres **hiçbir yola** giremez.
+     */
+    fun redact(message: String?): String {
+        val text = message.orEmpty()
+        return ADDRESS.replace(text, "<adres>")
+    }
+
+    private val ADDRESS = Regex("""(https?://|videoplayback\?)[^\s""'<>]*""", RegexOption.IGNORE_CASE)
 
     private fun isNoSpace(upper: String): Boolean =
         upper.contains("ENOSPC") ||

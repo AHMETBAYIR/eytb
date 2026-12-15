@@ -111,9 +111,24 @@ class LocalLibrary(
      * Kayıt defterindeki `bytes` alanına güvenmiyoruz: "dosya var" ile "kayıt var" iki ayrı
      * şeydir ve kullanıcıya "şu kadar yer kaplıyor" derken doğru olan diskteki gerçek.
      */
-    fun usedBytes(): Long = all().sumOf { record ->
-        files(record).sumOf { if (it.isFile) it.length() else 0L }
+    fun usedBytes(): Long =
+        all().sumOf { record -> files(record).sumOf { if (it.isFile) it.length() else 0L } } +
+            orphans().sumOf { it.length() }
+
+    /**
+     * Kayıtların **referans vermediği** iz dosyaları (`<id>.<rol>.<konteyner>`): iki iz
+     * commit'i arasındaki çöküşün ya da yarı kalan bir demetin artığı. Silinmeleri
+     * [recover]/[sweep] kararır; burada yalnız **sayılır**: diskte duran her bayt yer kaplıyor.
+     */
+    fun orphans(): List<File> {
+        val referenced = all().flatMap { it.tracks }.map { it.path }.toSet()
+        return root.listFiles().orEmpty().filter { it.isFile && isTrackName(it.name) && it.name !in referenced }
     }
+
+    private fun isTrackName(name: String): Boolean =
+        TrackKind.entries.any { kind ->
+            TrackContainer.entries.any { container -> name.endsWith(".${kind.name.lowercase()}.${container.suffix}") }
+        }
 
     fun freeBytes(freeSpace: () -> Long): Long = freeSpace()
 
@@ -161,6 +176,13 @@ class LocalLibrary(
             if (!plan.keepParts) parts.forEach { runCatching { it.delete() } }
             recovered += plan.record
         }
+
+        // Terminal **olmayan** kaydın kökteki iz dosyası: kayıt referans vermiyor, yani bu bir
+        // yarı commit artığı (süreç iki rename arasında öldü). Yeniden deneme zaten baştan
+        // iniyor; dosya yalnız yer kaplıyor.
+        val live = all().filterNot { it.state.isTerminal }.map { "${it.videoId.value}." }.toList()
+        orphans().filter { file -> live.any { file.name.startsWith(it) } }
+            .forEach { runCatching { it.delete() } }
         return recovered
     }
 
@@ -179,11 +201,18 @@ class LocalLibrary(
             .map { it.videoId.value }
             .toSet()
 
-        return staging.sweep(
+        val swept = staging.sweep(
             now = now(),
             maxAgeMs = maxAgeMs,
             isLive = { file -> resumable.any { id -> file.name.startsWith("$id.") } },
         )
+
+        // Kaydı **hiç olmayan** yetim iz dosyası da yaş kuralıyla süpürülür.
+        val known = all().map { "${it.videoId.value}." }.toList()
+        val orphanSwept = orphans()
+            .filter { file -> known.none { file.name.startsWith(it) } && now() - file.lastModified() > maxAgeMs }
+            .filter { it.delete() }
+        return swept + orphanSwept
     }
 
     private companion object {

@@ -130,11 +130,13 @@ object DownloadPreflight {
             )
         }
 
-        // Boş alan: tepe tüketim **ve** alt sınır (`DownloadBudget.MIN_FREE_BYTES`).
-        val needed = maxOf(required, DownloadBudget.MIN_FREE_BYTES)
-        if (freeBytes < needed) {
+        // Boş alan: izlerin toplamı **artı** dokunulmayacak rezerv. İndirici her parçadan önce
+        // aynı rezervi soruyor (`RangeDownloader.reserveBytes`); eskiden `max(required, 32 MB)`
+        // diyorduk ve 32 MB eşiğinde başlayan küçük bir indirme son parçada "yer yok" diye
+        // düşüyordu. İki kural artık aynı sayıyı söylüyor ([DownloadBudget.fits]).
+        if (!DownloadBudget.fits(freeBytes, required)) {
             return Verdict.Refused(
-                "yer yok: gereken ~${formatBytes(needed)} (izlerin toplamı), " +
+                "yer yok: gereken ~${formatBytes(required)} + ${formatBytes(DownloadBudget.MIN_FREE_BYTES)} pay, " +
                     "boş ${formatBytes(freeBytes)} — yer açıp tekrar dene",
             )
         }

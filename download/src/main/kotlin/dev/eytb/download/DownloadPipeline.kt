@@ -115,8 +115,10 @@ class DownloadPipeline(
         library.put(record)
         report(onProgress, record, DownloadProgress(DownloadState.QUEUED, 0, -1))
 
-        val videoPart = library.staging.part(spec.videoId.value, TrackKind.VIDEO, attempt)
-        val audioPart = library.staging.part(spec.videoId.value, TrackKind.AUDIO, attempt)
+        // `.part` **kaynağa** bağlı: aynı videonun başka itagtı (kalite değişimi) eskiden
+        // aynı `.part`'ı sürdürüyordu — 8 KB eski iz + kalanı yeni iz = bozuk dosya, READY.
+        val videoPart = library.staging.part(spec.videoId.value, TrackKind.VIDEO, attempt, sourceKey(spec, TrackKind.VIDEO))
+        val audioPart = library.staging.part(spec.videoId.value, TrackKind.AUDIO, attempt, sourceKey(spec, TrackKind.AUDIO))
 
         val downloader = RangeDownloader(
             http = http,
@@ -235,7 +237,7 @@ class DownloadPipeline(
                         part = part,
                         shouldContinue = { stop() == Stop.CONTINUE },
                         onProgress = progress,
-                        refreshUrl = { refreshUrl(kind) ?: ranged.url },
+                        refreshUrl = { refreshUrl(kind) },
                     )
                 }
             }
@@ -262,7 +264,11 @@ class DownloadPipeline(
 
                     log("${kind} indirilemedi: ${result.failure} — ${result.detail} (${result.bytes} B)")
 
-                    if (result.failure == DownloadFailure.CANCELLED && stopNow == Stop.CANCEL) {
+                    // **İptal kararı kazanır** (`stop() == CANCEL`): bağlantı kesilirken bloklanmış
+                    // okuma `IOException` verir ve sonuç `CANCELLED` değil `NETWORK` görünür.
+                    // Eskiden `failure == CANCELLED` şartı aranıyor ve kullanıcı iptali FAILED
+                    // oluyordu (kuyruğa dönmezdi).
+                    if (stopNow == Stop.CANCEL) {
                         // Kullanıcı iptali: kayıt kuyruğa döner, `.part` korunur (devam edebilir).
                         val queued = record.withState(DownloadState.QUEUED, now()).copy(error = null)
                         library.putTerminal(queued)
@@ -310,8 +316,12 @@ class DownloadPipeline(
             val bytes = runCatching { library.staging.commit(part, target) }
                 .getOrElse { error ->
                     discard(videoPart, audioPart)
-                    log("commit başarısız ($kind): ${error.message}")
-                    return fail(library, record, onProgress, "iz kaydedilemedi: ${error.message}")
+                    // Bu turda **zaten taşınmış** izler geri alınır: kayıt `FAILED` + izsiz
+                    // kalıyor, referanssız dosya kökte yetim kalırdı (`usedBytes` saymıyordu).
+                    tracks.forEach { committed -> runCatching { File(library.root, committed.path).delete() } }
+                    tracks.clear()
+                    log("commit başarısız ($kind): ${DownloadErrors.describe(error)}")
+                    return fail(library, record, onProgress, "iz kaydedilemedi: ${DownloadErrors.describe(error)}")
                 }
             tracks += DownloadTrack(
                 role = kind,
@@ -338,6 +348,15 @@ class DownloadPipeline(
         library.putTerminal(terminal)
         report(onProgress, terminal, DownloadProgress(terminal.state, terminal.bytes, terminal.bytes))
         return terminal
+    }
+
+    /**
+     * `.part` adının **kaynak anahtarı**: bayt aralıklı izde itag (kalite), DVR'da parça
+     * aralığı. Başka kaynağın yarım dosyası hiçbir zaman sürdürülmez.
+     */
+    private fun sourceKey(spec: DownloadSpec, kind: TrackKind): String {
+        val plan = spec.segmentsFor(kind)
+        return if (plan != null) "s${plan.first}-${plan.last}" else "i${spec.trackOf(kind).itag}"
     }
 
     /**

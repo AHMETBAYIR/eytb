@@ -4,6 +4,8 @@ import dev.eytb.gate.ByteRange
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
+import java.io.InputStream
+import java.io.OutputStream
 import java.io.RandomAccessFile
 
 /**
@@ -35,12 +37,14 @@ class SegmentDownloader(
     private val freeBytes: () -> Long = { Long.MAX_VALUE },
     private val reserveBytes: Long = DownloadBudget.MIN_FREE_BYTES,
     private val log: (String) -> Unit = {},
+    /** `.part` çıktı akışı — testte yazma hatası (ENOSPC) buradan enjekte edilir. */
+    private val output: (File) -> OutputStream = { FileOutputStream(it, true) },
 ) {
 
     /**
      * @param plan hangi parçalar, hangi adresten.
      * @param part hedef `.part` dosyası (yoksa oluşturulur).
-     * @param shouldContinue her parça öncesi sorulur; `false` → `CANCELLED`, `.part` korunur.
+     * @param shouldContinue her parça öncesi **ve gövde içinde** sorulur; `false` → `CANCELLED`, `.part` korunur.
      * @param onProgress `(diskteki bayt, tahmini toplam|−1)`.
      */
     fun download(
@@ -95,70 +99,86 @@ class SegmentDownloader(
                 fetch(plan.urlOf(number))
             } catch (e: IOException) {
                 return TrackDownload.Stopped(
-                    DownloadFailure.NETWORK, offset, total, "${e.javaClass.simpleName}: ${e.message}",
+                    DownloadFailure.NETWORK, offset, total, DownloadErrors.describe(e),
                 )
             }
             requests++
 
-            when (piece.status) {
-                206, 200 -> {
-                    // 206'da gelen aralık baştan başlamalı: parça **tek** kaynak, ofset yok.
-                    val first = piece.contentRange?.first
-                    if (first != null && first != 0L) {
+            // Yanıt **her** yolda kapanır (`onClose`: `inflight` temizlenir, bağlantı bırakılır).
+            // Eskiden 403/5xx dalları kapatmıyordu: bağlantı sızıyordu.
+            piece.use { response ->
+                when (response.status) {
+                    206, 200 -> {
+                        // 206'da gelen aralık baştan başlamalı: parça **tek** kaynak, ofset yok.
+                        val first = response.contentRange?.first
+                        if (first != null && first != 0L) {
+                            return TrackDownload.Stopped(
+                                DownloadFailure.HTTP_PERMANENT, offset, total,
+                                "parça $number beklenmeyen ofsetten geldi: $first",
+                            )
+                        }
+
+                        val written = when (val appended = append(response.body, part, shouldContinue)) {
+                            AppendResult.Cancelled -> {
+                                truncate(part, offset)
+                                return TrackDownload.Stopped(
+                                    DownloadFailure.CANCELLED, offset, total,
+                                    "parça $number: iptal edildi",
+                                )
+                            }
+
+                            is AppendResult.Stopped -> {
+                                truncate(part, offset)
+                                return TrackDownload.Stopped(
+                                    appended.failure, offset, total,
+                                    "parça $number: ${appended.detail}",
+                                )
+                            }
+
+                            is AppendResult.Done -> appended.written
+                        }
+
+                        // Kısa gövde: parça eksik. Ofseti **son tamamlanmış parçaya** geri al ve
+                        // geçici hata bildir — aynı parça yeniden iner, dosyada çöp kalmaz.
+                        val expected = response.contentRange?.total?.takeIf { it > 0 } ?: response.contentLength
+                        if (expected > 0 && written != expected) {
+                            truncate(part, offset)
+                            return TrackDownload.Stopped(
+                                DownloadFailure.HTTP_TRANSIENT, offset, total,
+                                "parça $number eksik indi: $written / $expected B",
+                            )
+                        }
+
+                        offset += written
+                        writeState(state, number + 1, offset)
+                        onProgress(offset, total)
+                    }
+
+                    403, 410, 401 -> {
+                        // URL ömrü bitti (googlevideo `expire`). Yeniden deneme **yeni plan** ister:
+                        // parça numaraları sabit olduğu için taze URL ile kaldığı yerden sürer.
+                        truncate(part, offset)
                         return TrackDownload.Stopped(
                             DownloadFailure.HTTP_PERMANENT, offset, total,
-                            "parça $number beklenmeyen ofsetten geldi: $first",
+                            "parça $number: HTTP ${response.status} — adresin ömrü bitti, yeniden dene",
                         )
                     }
 
-                    val written = try {
-                        append(piece, part)
-                    } catch (e: IOException) {
-                        return TrackDownload.Stopped(
-                            DownloadFailure.IO, offset, total, "${e.javaClass.simpleName}: ${e.message}",
-                        )
-                    }
-
-                    // Kısa gövde: parça eksik. Ofseti **son tamamlanmış parçaya** geri al ve
-                    // geçici hata bildir — aynı parça yeniden iner, dosyada çöp kalmaz.
-                    val expected = piece.contentRange?.total?.takeIf { it > 0 } ?: piece.contentLength
-                    if (expected > 0 && written != expected) {
+                    in 500..599, 429 -> {
                         truncate(part, offset)
                         return TrackDownload.Stopped(
                             DownloadFailure.HTTP_TRANSIENT, offset, total,
-                            "parça $number eksik indi: $written / $expected B",
+                            "parça $number: HTTP ${response.status}",
                         )
                     }
 
-                    offset += written
-                    writeState(state, number + 1, offset)
-                    onProgress(offset, total)
-                }
-
-                403, 410, 401 -> {
-                    // URL ömrü bitti (googlevideo `expire`). Yeniden deneme **yeni plan** ister:
-                    // parça numaraları sabit olduğu için taze URL ile kaldığı yerden sürer.
-                    truncate(part, offset)
-                    return TrackDownload.Stopped(
-                        DownloadFailure.HTTP_PERMANENT, offset, total,
-                        "parça $number: HTTP ${piece.status} — adresin ömrü bitti, yeniden dene",
-                    )
-                }
-
-                in 500..599, 429 -> {
-                    truncate(part, offset)
-                    return TrackDownload.Stopped(
-                        DownloadFailure.HTTP_TRANSIENT, offset, total,
-                        "parça $number: HTTP ${piece.status}",
-                    )
-                }
-
-                else -> {
-                    truncate(part, offset)
-                    return TrackDownload.Stopped(
-                        DownloadFailure.HTTP_PERMANENT, offset, total,
-                        "parça $number: HTTP ${piece.status}",
-                    )
+                    else -> {
+                        truncate(part, offset)
+                        return TrackDownload.Stopped(
+                            DownloadFailure.HTTP_PERMANENT, offset, total,
+                            "parça $number: HTTP ${response.status}",
+                        )
+                    }
                 }
             }
         }
@@ -178,24 +198,58 @@ class SegmentDownloader(
     private fun fetch(url: String): RangeHttpResponse =
         http.get(url, ByteRange(0, Long.MAX_VALUE))
 
-    /** Yanıt gövdesini `.part`'ın sonuna ekler; kaç bayt yazdığını döner. */
-    private fun append(piece: RangeHttpResponse, part: File): Long {
+    private sealed interface AppendResult {
+        data class Done(val written: Long) : AppendResult
+        data class Stopped(val failure: DownloadFailure, val detail: String) : AppendResult
+        data object Cancelled : AppendResult
+    }
+
+    /**
+     * Yanıt gövdesini `.part`ın sonuna ekler. Hata **sınıfı** kaynağına göre: okuma →
+     * `NETWORK` (geçici, yeniden denenebilir), yazma → `errno`'dan ([DownloadErrors.fromWrite]:
+     * `ENOSPC` → `NO_SPACE`), iptal → gövde **içinde** de görülür (baytlar yazılmaz).
+     *
+     * Eskiden ağ ve disk hatası birlikte kalıcı `IO`'ya iniyordu (0 yeniden deneme, `ENOSPC`
+     * `NO_SPACE` sayılmıyordu) ve `shouldContinue()` hiç sorulmuyordu.
+     */
+    private fun append(
+        body: InputStream,
+        part: File,
+        shouldContinue: () -> Boolean,
+    ): AppendResult {
         var written = 0L
-        piece.use { res ->
-            res.body.use { input ->
-                FileOutputStream(part, true).use { out ->
-                    val buffer = ByteArray(COPY_BUFFER_BYTES)
-                    while (true) {
-                        val read = input.read(buffer)
-                        if (read < 0) break
-                        if (read == 0) continue
-                        out.write(buffer, 0, read)
-                        written += read
-                    }
-                }
-            }
+        val out = try {
+            output(part)
+        } catch (e: IOException) {
+            val mapped = DownloadErrors.fromWrite(e)
+            return AppendResult.Stopped(mapped.failure, "açılamadı: ${mapped.detail}")
         }
-        return written
+
+        return out.use { stream ->
+            val buffer = ByteArray(COPY_BUFFER_BYTES)
+            while (true) {
+                if (!shouldContinue()) return@use AppendResult.Cancelled
+                val read = try {
+                    body.read(buffer)
+                } catch (e: IOException) {
+                    if (!shouldContinue()) return@use AppendResult.Cancelled
+                    return@use AppendResult.Stopped(DownloadFailure.NETWORK, DownloadErrors.describe(e))
+                }
+                if (read < 0) break
+                if (read == 0) continue
+                try {
+                    stream.write(buffer, 0, read)
+                } catch (e: IOException) {
+                    val mapped = DownloadErrors.fromWrite(e)
+                    return@use AppendResult.Stopped(
+                        mapped.failure,
+                        "${e.javaClass.simpleName}: ${mapped.detail}",
+                    )
+                }
+                written += read
+            }
+            AppendResult.Done(written)
+        }
     }
 
     private fun truncate(part: File, length: Long) {

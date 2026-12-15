@@ -163,8 +163,8 @@ class RangeDownloader(
         val response = try {
             http.get(track.url, ByteRange(0, 0))
         } catch (e: IOException) {
-            log("boyut sorgusu düştü (${track.kind}): ${e.javaClass.simpleName}: ${e.message}")
-            return TrackProbe.Failed(DownloadFailure.NETWORK, "${e.javaClass.simpleName}: ${e.message}")
+            log("boyut sorgusu düştü (${track.kind}): ${DownloadErrors.describe(e)}")
+            return TrackProbe.Failed(DownloadFailure.NETWORK, DownloadErrors.describe(e))
         }
 
         response.use { res ->
@@ -204,7 +204,8 @@ class RangeDownloader(
         part: File,
         shouldContinue: () -> Boolean = { true },
         onProgress: (Long, Long) -> Unit = { _, _ -> },
-        refreshUrl: (() -> String)? = null,
+        /** 403/410'da yeni URL üretir; `null` dönerse yenileme yok ve indirme **burada** biter. */
+        refreshUrl: (() -> String?)? = null,
     ): TrackDownload {
         part.parentFile?.let { if (!it.isDirectory) check(it.mkdirs() || it.isDirectory) }
         if (!part.exists() && !part.createNewFile()) {
@@ -220,22 +221,27 @@ class RangeDownloader(
         while (true) {
             if (!shouldContinue()) return cancelled(part, total)
 
+            val have = part.length()
+
+            // 1) Diskteki dosya sunucunun dosyasından **uzun**: başka kaynağın (seçenek/itag
+            //    değişimi) kalıntısı. Tamamlanma kontrolünden **önce** sorulur — sonra olsaydı
+            //    `have >= total` eski baytları "bitti" sayıp aynen işlerdi (P0).
+            if (total > 0 && have > total + RESUME_TOLERANCE_BYTES) {
+                if (!reset(part)) {
+                    return TrackDownload.Stopped(DownloadFailure.IO, 0, total, "sıfırlanamadı")
+                }
+                continue
+            }
+
+            // 2) Tamamlandı mı? Boş alan kontrolünden **once**: son parçadan sonra rezervin
+            //    altına düşmüş olabilir — baytlar tamamsa "yer yok" denmez (kararı ön kontrol verir).
+            if (total > 0 && have >= total) break
+
             if (freeBytes() < reserveBytes) {
                 return TrackDownload.Stopped(
                     DownloadFailure.NO_SPACE, part.length(), total,
                     "boş alan ${freeBytes()} B < ${reserveBytes} B",
                 )
-            }
-
-            val have = part.length()
-            if (total > 0 && have >= total) break
-
-            // Diskteki dosya sunucunun dosyasından uzun: bozuk/eski kalıntı. Baştan.
-            if (total > 0 && have > total) {
-                if (!part.delete() && !part.createNewFile()) {
-                    return TrackDownload.Stopped(DownloadFailure.IO, 0, total, "sıfırlanamadı")
-                }
-                continue
             }
 
             val range = RangePlan.next(have, track.initRange, track.indexRange, total, chunkBytes)
@@ -244,7 +250,7 @@ class RangeDownloader(
             val response = try {
                 http.get(url, range)
             } catch (e: IOException) {
-                return TrackDownload.Stopped(DownloadFailure.NETWORK, have, total, "${e.javaClass.simpleName}: ${e.message}")
+                return TrackDownload.Stopped(DownloadFailure.NETWORK, have, total, DownloadErrors.describe(e))
             }
 
             response.use { res ->
@@ -320,6 +326,14 @@ class RangeDownloader(
                         }
                         refreshes++
                         val fresh = refresh()
+                        if (fresh == null) {
+                            // Tazeleyici adres üretemedi (kapı reddetti / extractor yok): **aynı
+                            // adresle** tekrar denemek ölü adrese 3 istek daha demek. Burada biter.
+                            return TrackDownload.Stopped(
+                                DownloadFailure.HTTP_PERMANENT, have, total,
+                                "HTTP ${res.status}: adres tazelenemedi (yeniden çözme reddedildi)",
+                            )
+                        }
                         log("URL tazelendi (HTTP ${res.status}, $refreshes. deneme): ${track.kind}")
                         url = fresh
                         continue
@@ -339,9 +353,17 @@ class RangeDownloader(
                             if (have > total) truncate(part, total)
                             break
                         }
-                        if (total > 0 && have >= total) break
+                        if (have == 0L) {
+                            // Sıfırdan istenen aralık bile karşılanmıyor: kaynak boş/erişilmez.
+                            return TrackDownload.Stopped(
+                                DownloadFailure.HTTP_PERMANENT, have, total,
+                                "HTTP 416: kaynak boş ya da erişilmez",
+                            )
+                        }
 
-                        // Değilse konum bozuk (başka bir kaynağın kalıntısı): baştan.
+                        // Toleransın dışında: diskteki dosya bu kaynaktan kalıntı (kalite
+                        // değişimi — **uzun** ise eskiden "bitti" sayılıp aynen işleniyordu).
+                        // Baştan.
                         if (!reset(part)) {
                             return TrackDownload.Stopped(DownloadFailure.IO, 0, total, "sıfırlanamadı")
                         }
@@ -515,8 +537,11 @@ class RangeDownloader(
                 val read = try {
                     body.read(buffer)
                 } catch (e: IOException) {
+                    // İptal uçuştaki bağlantıyı kesti (`disconnect`): bu bir ağ hatası değil,
+                    // **iptal** — `NETWORK` sayılırsa satır FAILED olur, kuyruğa dönmezdi.
+                    if (!shouldContinue()) return CopyResult.Cancelled
                     // Ağ koptu: yazılan baytlar diskte kalır, devam edilebilir.
-                    return CopyResult.Failed(DownloadFailure.NETWORK, "${e.javaClass.simpleName}: ${e.message}")
+                    return CopyResult.Failed(DownloadFailure.NETWORK, DownloadErrors.describe(e))
                 }
                 if (read < 0) break
                 if (read == 0) continue

@@ -43,11 +43,12 @@ object DownloadBudget {
     /**
      * İndirme başlamadan önce sorulan soru.
      *
-     * `required = null` → hayır (ölçülemiyorsa başlatma). Aksi hâlde hem tepe tüketim hem
-     * alt sınır karşılanmalı.
+     * `required = null` → hayır (ölçülemiyorsa başlatma). Aksi hâlde indirilecek baytlar
+     * **ve** rezerv ([MIN_FREE_BYTES]) sığmalı: indirici her parçadan önce aynı rezervi
+     * soruyor, yani `free >= required` yetmez — son parçada "yer yok" düşerdi.
      */
     fun fits(freeBytes: Long, required: Long?): Boolean {
         if (required == null) return false
-        return freeBytes >= maxOf(required, MIN_FREE_BYTES)
+        return freeBytes >= required + MIN_FREE_BYTES
     }
 }

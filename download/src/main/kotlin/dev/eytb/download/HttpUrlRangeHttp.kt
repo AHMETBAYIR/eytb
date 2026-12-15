@@ -2,6 +2,7 @@ package dev.eytb.download
 
 import android.util.Log
 import dev.eytb.gate.ByteRange
+import java.io.ByteArrayInputStream
 import java.io.IOException
 import java.io.InputStream
 import java.net.HttpURLConnection
@@ -29,6 +30,8 @@ class HttpUrlRangeHttp(
     private val userAgent: String = DEFAULT_USER_AGENT,
     private val connectTimeoutMs: Int = 20_000,
     private val readTimeoutMs: Int = 30_000,
+    /** Bağlantı fabrikası — testte sahte `HttpURLConnection` enjekte edilir. */
+    private val open: (URL) -> HttpURLConnection = { it.openConnection() as HttpURLConnection },
 ) : RangeHttp {
 
     /**
@@ -48,7 +51,7 @@ class HttpUrlRangeHttp(
     }
 
     override fun get(url: String, range: ByteRange): RangeHttpResponse {
-        val connection = (URL(url).openConnection() as HttpURLConnection).apply {
+        val connection = open(URL(url)).apply {
             requestMethod = "GET"
             connectTimeout = connectTimeoutMs
             readTimeout = readTimeoutMs
@@ -74,10 +77,13 @@ class HttpUrlRangeHttp(
 
         return try {
             val status = connection.responseCode
-            val stream: InputStream = if (status in 200..299) {
-                connection.inputStream
-            } else {
-                connection.errorStream ?: connection.inputStream
+            // Tuzak 3: 4xx/5xx gövdesi `errorStream`'de. **Null ise boş akış** — `inputStream`
+            // 4xx'te `FileNotFoundException(url)` fırlatır: imzalı googlevideo adresi istisna
+            // mesajına (log, bildirim, kayıt) sızar ve indiricinin 403 tazeleme yolu (durum
+            // kodu) `NETWORK` hatasına dönüşüp bypass edilirdi.
+            val stream: InputStream = when {
+                status in 200..299 -> connection.inputStream
+                else -> connection.errorStream ?: ByteArrayInputStream(ByteArray(0))
             }
 
             RangeHttpResponse(
@@ -96,7 +102,8 @@ class HttpUrlRangeHttp(
         } catch (e: IOException) {
             inflight = null
             runCatching { connection.disconnect() }
-            throw e
+            // İstisna mesajı imzalı adres taşıyabilir (bazı uygulamalar URL'i gömer): taşımaz.
+            throw IOException(DownloadErrors.describe(e), e)
         }
     }
 
@@ -108,12 +115,7 @@ class HttpUrlRangeHttp(
 
         private const val TAG = "EytbRangeHttp"
 
-        /** Teşhis için: bağlantı kurulamadığında hangi URL/neden. */
-        fun describe(e: IOException): String = "${e.javaClass.simpleName}: ${e.message}"
-
-        init {
-            // Sınıf yüklenirken bir kez: logcat'te taşıyıcının seçildiği görünsün.
-            Log.i(TAG, "aralık indirici taşıyıcısı: HttpURLConnection (identity, Range)")
-        }
+        /** Teşhis için: bağlantı kurulamadığında hangi sınıf/neden — **adres olmadan**. */
+        fun describe(e: IOException): String = DownloadErrors.describe(e)
     }
 }
