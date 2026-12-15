@@ -67,4 +67,26 @@ class NsigUrlsTest {
         assertFalse(NsigUrls.isPlaylist("https://rr7---sn.googlevideo.com/videoplayback/id/1/itag/300", "video/mp2t"))
         assertFalse(NsigUrls.isPlaylist("https://rr7---sn.googlevideo.com/videoplayback?itag=18", null))
     }
+
+    @Test
+    fun `filterMasterByHeight tavan ustu varyant satiri ve adresini atar`() {
+        val master = listOf(
+            "#EXTM3U",
+            "#EXT-X-STREAM-INF:BANDWIDTH=2781517,RESOLUTION=1280x720,CODECS=\"avc1.640020\"",
+            "https://x/hls_playlist/itag/300/a.m3u8",
+            "#EXT-X-STREAM-INF:BANDWIDTH=729005,RESOLUTION=640x360,CODECS=\"avc1.4D401E\"",
+            "https://x/hls_playlist/itag/93/a.m3u8",
+            "#EXT-X-STREAM-INF:BANDWIDTH=170502,RESOLUTION=256x144,CODECS=\"avc1.4D400C\"",
+            "https://x/hls_playlist/itag/91/a.m3u8",
+        ).joinToString("\n")
+        val out = NsigUrls.filterMasterByHeight(master, 480)
+        assertFalse(out.contains("itag/300"), "720p satırı ve adresi atılmalı")
+        assertTrue(out.contains("itag/93"))
+        assertTrue(out.contains("itag/91"))
+        assertEquals(2, out.lines().count { it.startsWith("#EXT-X-STREAM-INF") })
+        // Tavan ≤ 0 / çözünürlüksüz satır: korunur.
+        assertEquals(master, NsigUrls.filterMasterByHeight(master, 0))
+        val noRes = "#EXT-X-STREAM-INF:BANDWIDTH=1\nhttps://x/a.m3u8"
+        assertEquals(noRes, NsigUrls.filterMasterByHeight(noRes, 100).trimEnd())
+    }
 }

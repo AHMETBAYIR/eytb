@@ -781,11 +781,61 @@ class NewPipeContentSource(
                     bitrate = it.bitrate,
                 )
             }
-            val options = TrackSelector.videoOptions(candidates, videoHeightCap(), supportedVideoCodecs)
+            val baseOptions = TrackSelector.videoOptions(candidates, videoHeightCap(), supportedVideoCodecs)
+            // **Otomatik (ABR)** (ADR-0026): master playlist varsa ve birden çok varyant
+            // varsa menünün başına "Otomatik" eklenir; seçilirse Media3 bant genişliğine
+            // göre varyant seçer, tavan (`hlsMaxHeight`) master süzülerek uygulanır.
+            val hasAuto = e.hlsMasterUrl != null && e.hlsVariants.size > 1
+            val autoOption = VideoOption(id = VideoOption.AUTO_ID, height = 0, codec = "", bitrate = 0)
+            val options = if (hasAuto) listOf(autoOption) + baseOptions else baseOptions
+            val wantsAuto = option == VideoOption.AUTO_ID && hasAuto
             val requested = option?.let { id -> options.firstOrNull { it.id == id } }
             val chosenIndex = requested?.let { chosen ->
                 candidates.indexOfFirst { VideoOption.idOf(it.itag) == chosen.id }.takeIf { it >= 0 }
             } ?: TrackSelector.pickVideoIndex(candidates, videoHeightCap(), supportedVideoCodecs)
+            if (wantsAuto && chosenIndex != null) {
+                val master = e.hlsMasterUrl!!
+                val nsig = nsigCache
+                // Master'daki varyant URL'leri zaten n'si çözülmüş; her varyant playlist'inin
+                // segment n'leri de okuma sırasında çözülebilsin diye hepsi çözülür (bir kez).
+                for (v in e.hlsVariants) {
+                    if (v.url !in checkedPlaylists &&
+                        embeddedPlayer.completeNsig(e.playerJs, v.url, nsig)
+                    ) {
+                        checkedPlaylists += v.url
+                    }
+                }
+                val rep = e.hlsVariants[chosenIndex]
+                return VideoStreams(
+                    videoId = video,
+                    channelId = ChannelId(e.channelId),
+                    title = e.title,
+                    durationSeconds = e.durationSeconds,
+                    audio = StreamTrack(
+                        url = "", itag = 0, mimeType = "audio/mp4", codecs = "", bitrate = 0,
+                        durationMs = durationMs, initRange = null, indexRange = null, isVideoOnly = false,
+                    ),
+                    video = StreamTrack(
+                        url = master, itag = rep.itag, mimeType = "video/mp4", codecs = rep.codec,
+                        bitrate = rep.bitrate, durationMs = durationMs, initRange = null,
+                        indexRange = null, isVideoOnly = false, width = rep.width, height = rep.height,
+                        fps = rep.fps,
+                    ),
+                    audioDashManifest = "",
+                    videoDashManifest = "",
+                    subtitles = e.subtitles,
+                    videoOptions = options,
+                    selectedVideoOption = VideoOption.AUTO_ID,
+                    downloadOptions = emptyList(),
+                    isLive = false,
+                    isDvr = false,
+                    liveHlsUrl = null,
+                    hlsUrl = master,
+                    hlsNsig = nsig.toMap(),
+                    hlsMaxHeight = videoHeightCap(),
+                    progressiveUrl = e.progressiveUrl,
+                )
+            }
             if (chosenIndex != null) {
                 val chosen = e.hlsVariants[chosenIndex]
                 // Seçilen varyantın playlist metnindeki segment n değerleri (genelde master ile

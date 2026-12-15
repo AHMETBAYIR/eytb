@@ -171,6 +171,13 @@ data class VideoOption(
          * iki ayrı extraction'da aynı çıkar — yeniden hazırlama bunu varsayıyor.
          */
         fun idOf(itag: Int): String = "video-$itag"
+
+        /**
+         * **Otomatik (ABR)** seçenek kimliği: HLS master playlist sunulur, Media3 bant
+         * genişliğine göre varyant seçer; tavan [VideoStreams.hlsMaxHeight] ile master
+         * filtrelenerek uygulanır (ADR-0026).
+         */
+        const val AUTO_ID: String = "video-auto"
     }
 }
 
@@ -302,6 +309,12 @@ data class VideoStreams(
      * segment URL'leri ham `n` taşır, segmentler de 403 istemez. Boş eşleme = değişiklik yok.
      */
     val hlsNsig: Map<String, String> = emptyMap(),
+    /**
+     * Otomatik (ABR) HLS'te üst sınır (piksel yüksekliği): master playlist bu yükseklikten
+     * yüksek `RESOLUTION` satırlarından arındırılır (veri tasarrufu 480p tavanı dahil).
+     * `null` = süzme yok. Yalnız `AUTO_ID` seçildiğinde doludur (ADR-0026).
+     */
+    val hlsMaxHeight: Int? = null,
 ) {
     /**
      * İndirme sunulabilir mi? Canlı yayın **hayır** (ticket 37): akış bitmez, numaralı

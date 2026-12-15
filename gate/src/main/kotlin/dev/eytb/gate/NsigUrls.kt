@@ -74,4 +74,36 @@ object NsigUrls {
         return path.contains("hls_playlist") || path.contains("hls_variant") ||
             path.contains("hls_master") || path.endsWith(".m3u8")
     }
+
+    /**
+     * **Master playlist'i yükseklik tavanına göre süzer** (ADR-0026, otomatik ABR):
+     * `#EXT-X-STREAM-INF` satırı `RESOLUTION=WxH` taşıyıp `H > maxHeight` ise o satır ve
+     * ardından gelen URI satırı atılır. `RESOLUTION` yoksa satır korunur; çözünürlük tavanı
+     * bilinmeden elemek yanlış olurdu. Tavan ≤ 0 ise metin aynen döner.
+     */
+    fun filterMasterByHeight(text: String, maxHeight: Int): String {
+        if (maxHeight <= 0) return text
+        val out = StringBuilder()
+        var skipNextUri = false
+        for (line in text.split('\n')) {
+            if (line.startsWith("#")) {
+                if (line.startsWith("#EXT-X-STREAM-INF")) {
+                    val h = RESOLUTION.find(line)?.groupValues?.getOrNull(1)?.toIntOrNull()
+                    val keep = h == null || h <= maxHeight
+                    skipNextUri = !keep
+                    if (keep) out.append(line).append('\n')
+                } else {
+                    skipNextUri = false
+                    out.append(line).append('\n')
+                }
+            } else {
+                if (!skipNextUri) out.append(line).append('\n')
+                skipNextUri = false
+            }
+        }
+        return out.toString().removeSuffix("\n")
+    }
+
+    private val RESOLUTION = Regex("""RESOLUTION=\d+x(\d+)""")
+
 }

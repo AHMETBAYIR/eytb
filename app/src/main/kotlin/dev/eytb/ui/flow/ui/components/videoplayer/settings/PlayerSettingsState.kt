@@ -197,7 +197,9 @@ data class PlayerSettingsState(
             videoOptions.map { option ->
                 QualityOption(
                     height = option.height,
-                    label = "${option.height}p",
+                    // Otomatik (ABR) satırı: yükseklik 0 gönderilir, etiketi "Otomatik"tir
+                    // (ADR-0026). Kalite rozeti/özeti height<=0'ı zaten Otomatik gösterir.
+                    label = if (option.id == VideoOption.AUTO_ID) "Otomatik" else "${option.height}p",
                     streamKey = option.id,
                     codecKey = option.codec,
                 )

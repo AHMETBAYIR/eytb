@@ -139,7 +139,8 @@ internal class StreamSources(private val dataSourceFactory: DataSource.Factory) 
         val url = checkNotNull(streams.hlsUrl?.takeIf { it.isNotBlank() }) {
             "${LogRef.of(streams.videoId.value)}: HLS yedeği ama manifest adresi yok"
         }
-        val rewriting = NsigRewriteDataSource.Factory(dataSourceFactory, streams.hlsNsig)
+        val rewriting =
+            NsigRewriteDataSource.Factory(dataSourceFactory, streams.hlsNsig, streams.hlsMaxHeight)
         val base = HlsMediaSource.Factory(rewriting)
             .createMediaSource(mediaItem.buildUpon().setUri(Uri.parse(url)).build())
         return SubtitleSources.merge(base, streams.subtitles, dataSourceFactory)

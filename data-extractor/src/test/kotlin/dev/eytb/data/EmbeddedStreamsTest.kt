@@ -198,4 +198,27 @@ class EmbeddedStreamsTest {
         assertEquals(360, streams.video.height)
         assertEquals(640, streams.video.width)
     }
+
+    @Test
+    fun `master varsa Otomatik (ABR) secenegi basa eklenir ve master playlist dondurur`() {
+        val master = "https://manifest.googlevideo.com/api/manifest/hls_variant/expire/1/n/SOLVED_N/x.m3u8"
+        val source = source(maxHeight = 480)
+        // Master varken seçenek listesi: Otomatik (0) + tavan altındaki varyantlar.
+        val def = source.embeddedStreams(VideoId("j6F-bXTR2K0"), embedded(hlsMasterUrl = master), null)
+        assertEquals(listOf("video-auto", "video-93", "video-91"), def.videoOptions.map { it.id })
+        assertEquals(0, def.videoOptions.first().height, "Otomatik satırı height=0 (etiket ayrı)")
+        // Varsayılan seçim yine en yüksek uygun varyant (davranış değişmez).
+        assertEquals("video-93", def.selectedVideoOption)
+
+        val auto = source.embeddedStreams(VideoId("j6F-bXTR2K0"), embedded(hlsMasterUrl = master), "video-auto")
+        assertEquals("video-auto", auto.selectedVideoOption)
+        assertEquals(master, auto.hlsUrl, "Otomatik seçilince master playlist sunulur")
+        assertEquals(480, auto.hlsMaxHeight, "tavan master süzme için taşınır")
+        // Tüm varyant playlist'lerinin segment n'si çözülmüş (Media3 hangi varyantı seçerse).
+        assertEquals("SOLVED_SEG", auto.hlsNsig["RAW_SEG"])
+        assertEquals(source.progressiveFallbackCheck(auto), true)
+    }
+
+    private fun NewPipeContentSource.progressiveFallbackCheck(s: dev.eytb.gate.VideoStreams): Boolean =
+        s.progressiveUrl != null
 }

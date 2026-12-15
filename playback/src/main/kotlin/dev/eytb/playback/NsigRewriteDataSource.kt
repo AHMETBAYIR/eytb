@@ -29,6 +29,8 @@ import java.io.ByteArrayOutputStream
 internal class NsigRewriteDataSource(
     private val upstream: DataSource,
     private val nsig: Map<String, String>,
+    /** Otomatik (ABR) HLS tavanı: master playlist bu yükseklikten yüksek varyantlardan süzülür. */
+    private val maxHeight: Int? = null,
 ) : DataSource {
 
     private var playlistBytes: ByteArray? = null
@@ -48,9 +50,10 @@ internal class NsigRewriteDataSource(
         val contentType = upstream.responseHeaders?.entries
             ?.firstOrNull { it.key.equals("Content-Type", ignoreCase = true) }
             ?.value?.firstOrNull()
-        if (nsig.isNotEmpty() && NsigUrls.isPlaylist(spec.uri.toString(), contentType)) {
+        if ((nsig.isNotEmpty() || maxHeight != null) && NsigUrls.isPlaylist(spec.uri.toString(), contentType)) {
             val text = String(readFully(), Charsets.UTF_8)
-            val rewrittenText = NsigUrls.rewritePlaylist(text, nsig)
+            val filtered = maxHeight?.let { NsigUrls.filterMasterByHeight(text, it) } ?: text
+            val rewrittenText = NsigUrls.rewritePlaylist(filtered, nsig)
             val bytes = rewrittenText.toByteArray(Charsets.UTF_8)
             playlistBytes = bytes
             playlistPos = 0
@@ -97,7 +100,9 @@ internal class NsigRewriteDataSource(
     class Factory(
         private val upstream: DataSource.Factory,
         private val nsig: Map<String, String>,
+        private val maxHeight: Int? = null,
     ) : DataSource.Factory {
-        override fun createDataSource(): DataSource = NsigRewriteDataSource(upstream.createDataSource(), nsig)
+        override fun createDataSource(): DataSource =
+            NsigRewriteDataSource(upstream.createDataSource(), nsig, maxHeight)
     }
 }
