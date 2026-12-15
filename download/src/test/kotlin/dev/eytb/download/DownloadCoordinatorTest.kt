@@ -253,6 +253,53 @@ class DownloadCoordinatorTest {
         assertEquals(1, ports.stopped, "servis yalnız B bittikten sonra durur")
     }
 
+    /**
+     * İptalden sonra servis ön plandan çıkarken `foreground.reset()` çağrılır; ardından gelen
+     * `QUEUED` raporu **yeni bir ön plana geçiş** açmamalı. Cihazda ölçüldü: açıyordu;
+     * `startForeground` ile yazılan ilerleme bildirimi, hemen ardından gelen terminal
+     * bildirimini ezip 209'u "sırada + dönen halka + İptal" olarak ONGOING bırakıyordu.
+     */
+    @Test
+    fun `iptal edilen isin QUEUED raporu servisi yeniden on plana sokmaz`() {
+        val library = library()
+        val ports = FakePorts()
+        val http = BlockingHttp()
+        val started = CountDownLatch(1)
+        val reported = CountDownLatch(1)
+        val coordinator = DownloadCoordinator(
+            ports = ports,
+            queue = DownloadQueue(),
+            deps = { deps(library, http) },
+            plan = { _, v, _ -> spec(v) },
+            download = { _, s, stop, onProgress ->
+                started.countDown()
+                // DOWNLOADING raporu: gaz kelebeği iptal sonrası QUEUED'ı geçirsin (gerçekte
+                // de öyle: durum değişir). Geçmezse test düzeltmeden önce de yeşil kalırdı.
+                onProgress(DownloadProgress(DownloadState.DOWNLOADING, 1, 100))
+                reported.countDown()
+                http.gate.await(5, TimeUnit.SECONDS)
+                if (stop() == Stop.CANCEL) {
+                    // Gerçek boru hattı iptalde önce QUEUED raporu verir, sonra kaydı döner.
+                    onProgress(DownloadProgress(DownloadState.QUEUED, 0, -1))
+                    finish(library, s.videoId.value, DownloadState.QUEUED)
+                } else {
+                    finish(library, s.videoId.value, DownloadState.READY)
+                }
+            },
+        )
+
+        coordinator.onStartCommand(DownloadCoordinator.ACTION_START, videoId = "AAAAAAAAAAA")
+        assertTrue(started.await(5, TimeUnit.SECONDS), "iş başlamalı")
+        assertTrue(reported.await(5, TimeUnit.SECONDS), "DOWNLOADING raporu gelmeli")
+        val onceki = ports.entered
+        coordinator.onStartCommand(DownloadCoordinator.ACTION_CANCEL, videoId = null)
+        ports.tasks[0].get(5, TimeUnit.SECONDS)
+
+        assertEquals(onceki, ports.entered, "iptal sonrası QUEUED raporu ön plana geçiş açmamalı")
+        assertEquals(DownloadState.QUEUED, library.get(VideoId("AAAAAAAAAAA"))?.state)
+        assertTrue(ports.stopped >= 1, "servis kapanmalı")
+    }
+
     @Test
     fun `siradaki isin bildirimi is baslayinca kaldirilir`() {
         val library = library()

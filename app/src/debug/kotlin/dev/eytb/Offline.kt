@@ -3,6 +3,8 @@ package dev.eytb
 import dev.eytb.data.HttpFetcher
 import dev.eytb.data.HttpResult
 import dev.eytb.download.RangeHttp
+import dev.eytb.download.RangeHttpResponse
+import dev.eytb.gate.ByteRange
 import java.net.URL
 import java.net.UnknownHostException
 
@@ -49,9 +51,17 @@ internal object Offline {
     }
 
     /** İndirme hattı (`RangeHttp`). Aynı bayrak, aynı anında hata. */
-    fun rangeHttp(delegate: RangeHttp): RangeHttp = RangeHttp { url, range ->
-        if (enabled) throw offlineError(url)
-        delegate.get(url, range)
+    fun rangeHttp(delegate: RangeHttp): RangeHttp = object : RangeHttp {
+        override fun get(url: String, range: ByteRange): RangeHttpResponse {
+            if (enabled) throw offlineError(url)
+            return delegate.get(url, range)
+        }
+
+        // İptal **uçuştaki bağlantıyı** keser. Lambda sarmalayıcı bu çağrıyı delege etmiyordu:
+        // cihazda ölçüldü, iptal 24 s (30 s okuma zaman aşımı) bekliyordu. Release'te sarmalayıcı
+        // hiç yok (`rangeHttp(delegate) = delegate`); fark yalnız debug'daydı ve cihaz testi
+        // debug'la yapılıyor.
+        override fun disconnect() = delegate.disconnect()
     }
 
     /**

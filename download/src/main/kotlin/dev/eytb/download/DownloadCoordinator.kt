@@ -388,7 +388,12 @@ class DownloadCoordinator(
             runCatching {
                 val notification =
                     ports.progressNotification(title.ifBlank { "video" }, progress.state, progress)
-                if (foreground.shouldEnter(progress.state)) {
+                // QUEUED bir **ön plan durumu değildir**: `enterForegroundNow` işi başlatırken
+                // zaten ön plana geçer. İptal `foreground.reset()` çağırır; ardından gelen
+                // QUEUED raporu `startForeground`'u yeniden çağırınca (cihazda ölçüldü) hemen
+                // sonra yazılan terminal bildirimini ezip 209'u "sırada + dönen halka + İptal"
+                // olarak ONGOING bırakıyordu. QUEUED'da yalnız `notify` ile tazelenir.
+                if (progress.state != DownloadState.QUEUED && foreground.shouldEnter(progress.state)) {
                     ports.enterForeground(notification)
                 } else {
                     ports.notify(NOTIFICATION_ID, notification)

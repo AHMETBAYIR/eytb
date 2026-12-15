@@ -129,4 +129,33 @@ class OfflineFlagTest {
             return HttpResult(code = 200, headers = emptyMap(), body = ByteArray(0), url = url)
         }
     }
+
+    /**
+     * İptal, uçuştaki bağlantıyı **keser** (`RangeHttp.disconnect`). Sarmalayıcı bu çağrıyı
+     * delege etmezse (lambda ile kurulunca etmiyordu) debug derlemesinde iptal 30 s soket
+     * zaman aşımını bekler — cihazda ölçüldü: 24 s. Release'te sarmalayıcı yok; ama cihaz testi
+     * debug'la yapıldığı için fark burada kapanır.
+     */
+    @Test
+    fun `sarmalayici iptal cagrisini delegasyona iletiyor`() {
+        var kesilen = 0
+        val sahte = object : RangeHttp {
+            override fun get(url: String, range: dev.eytb.gate.ByteRange) =
+                RangeHttpResponse(
+                    status = 206,
+                    contentRange = null,
+                    contentLength = 0,
+                    body = ByteArrayInputStream(ByteArray(0)),
+                )
+
+            override fun disconnect() {
+                kesilen++
+            }
+        }
+        val korunan = Offline.rangeHttp(sahte)
+
+        korunan.disconnect()
+
+        assertEquals(1, kesilen, "iptal uçuştaki bağlantıyı kesebilmeli (debug sarmalayıcısı dahil)")
+    }
 }
