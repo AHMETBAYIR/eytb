@@ -88,6 +88,13 @@ class TrustedClock private constructor(
     private var lastValidatedAt: Instant?,
     /** Hiç doğrulanmamışken kabul edilen taban gün (ilk açılış günü). */
     private var baselineDay: LocalDate,
+    /**
+     * Şimdiye dek görülen **en büyük** sunucu zamanı (monoton taban). Sunucu zamanı gerçekte
+     * geri gitmez; tabandan fazla geride gelen bir `Date` bayat/önbellek yanıtıdır ve güvenilir
+     * saati geri çekmemelidir (ölçüldü 2026-12-15: bazı yanıtların `Date`'i ~1 gün gerideydi).
+     * Uygulama bunu `ParentStore.clockServerSeen` ile kalıcı tutar.
+     */
+    private var lastServerSeen: Instant? = null,
 ) {
 
     @Volatile
@@ -130,6 +137,12 @@ class TrustedClock private constructor(
         val validatedDay: LocalDate,
         val previousValidatedDay: LocalDate?,
         val previouslyValidated: Boolean,
+        /**
+         * Sunucu `Date`'i daha önce görülen doğrulanmış server zamanından **tolerance'tan
+         * fazla geride** olduğu için yok sayıldı (bayat/CDN/önbellek yanıtı). Durum değişmedi;
+         * güvenilir saat geri çekilmedi. Ayrıntı: [observeServerTime].
+         */
+        val stale: Boolean = false,
     ) {
         val dayChanged: Boolean
             get() = !previouslyValidated || previousValidatedDay != validatedDay
@@ -157,11 +170,27 @@ class TrustedClock private constructor(
         advanceLocked()
         val previousValidated = lastValidatedAt != null
         val previousDay = lastValidatedAt?.atZone(zoneValue)?.toLocalDate()
+        val floor = lastServerSeen
+        if (floor != null && server < floor.minus(tolerance)) {
+            // **Bayat sunucu zamanı** (önbellek/CDN/saat sapması): daha önce görülen sunucu
+            // zamanından fazla geride. Güvenilir saati geri çekmek bütçeyi geri verir ve günü
+            // geri alır; bu yüzden yok sayılır — durum hiç değişmez.
+            return ServerObservation(
+                trusted = trusted,
+                correctedBy = Duration.ZERO,
+                anomaly = null,
+                validatedDay = lastValidatedAt?.atZone(zoneValue)?.toLocalDate() ?: baselineDay,
+                previousValidatedDay = previousDay,
+                previouslyValidated = previousValidated,
+                stale = true,
+            )
+        }
         val delta = Duration.between(server, trusted) // eski - sunucu
         trusted = server
         lastElapsed = elapsedNow()
         wallOffset = Duration.between(trusted, wallNow())
         lastValidatedAt = server
+        if (floor == null || server > floor) lastServerSeen = server
         val day = server.atZone(zoneValue).toLocalDate()
         val anomaly = if (delta > tolerance || delta < tolerance.negated()) {
             ClockAnomaly.ServerCorrection(delta)
@@ -308,6 +337,7 @@ class TrustedClock private constructor(
             tolerance: Duration = Duration.ofSeconds(2),
             baselineDay: LocalDate? = null,
             lastValidatedAt: Instant? = null,
+            lastServerSeen: Instant? = null,
         ): TrustedClock = TrustedClock(
             initialZone = zone,
             wallNow = wallNow,
@@ -320,6 +350,7 @@ class TrustedClock private constructor(
             wallOffset = anchor.wallOffset,
             lastValidatedAt = lastValidatedAt,
             baselineDay = baselineDay ?: anchor.trusted.atZone(zone).toLocalDate(),
+            lastServerSeen = lastServerSeen,
         )
 
         /**
@@ -336,6 +367,7 @@ class TrustedClock private constructor(
             tolerance: Duration = Duration.ofSeconds(2),
             baselineDay: LocalDate? = null,
             lastValidatedAt: Instant? = null,
+            lastServerSeen: Instant? = null,
         ): TrustedClock {
             val wall = wallNow()
             return TrustedClock(
@@ -350,6 +382,7 @@ class TrustedClock private constructor(
                 wallOffset = Duration.ZERO,
                 lastValidatedAt = lastValidatedAt,
                 baselineDay = baselineDay ?: wall.atZone(zone).toLocalDate(),
+                lastServerSeen = lastServerSeen,
             )
         }
     }

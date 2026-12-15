@@ -240,6 +240,7 @@ class AppContainer(internal val context: Context) {
         val baseline = store.clockBaselineDay()
             ?: LocalDate.now(zone).also { store.saveClockBaselineDay(it) }
         val validatedAt = store.clockValidatedAt()
+        val serverSeen = store.clockServerSeen()
         restored.firstOrNull()?.anchor?.toAnchor()?.let { anchor ->
             TrustedClock.fromAnchor(
                 anchor = anchor,
@@ -249,6 +250,7 @@ class AppContainer(internal val context: Context) {
                 bootNow = { bootCount() },
                 baselineDay = baseline,
                 lastValidatedAt = validatedAt,
+                lastServerSeen = serverSeen,
             )
         } ?: TrustedClock.fresh(
             zone = zone,
@@ -257,6 +259,7 @@ class AppContainer(internal val context: Context) {
             bootNow = { bootCount() },
             baselineDay = baseline,
             lastValidatedAt = validatedAt,
+            lastServerSeen = serverSeen,
         )
     }
 
@@ -292,7 +295,21 @@ class AppContainer(internal val context: Context) {
         val observation = runCatching { clock.observeServerTime(server) }
             .onFailure { android.util.Log.w("EytbApp", "sunucu saati uygulanamadı", it) }
             .getOrNull() ?: return
+        if (observation.stale) {
+            android.util.Log.d("EytbApp", "bayat sunucu saati yok sayıldı: $server")
+        }
         observation.anomaly?.let { android.util.Log.i("EytbApp", "saat düzeltmesi: $it") }
+
+        // Monoton sunucu tabanı diske en çok dakikada bir yazılır (ADR-0019): bayat Date'ler
+        // süreç yeniden başladıktan sonra da yok sayılsın. Saniyeye yuvarlanır (taban geriye
+        // yuvarlanır — muhafazakâr yön).
+        if (!observation.stale) {
+            val persisted = store.clockServerSeen()
+            val candidate = Instant.ofEpochSecond(server.epochSecond)
+            if (persisted == null || candidate.isAfter(persisted.plusSeconds(60))) {
+                store.saveClockServerSeen(candidate)
+            }
+        }
 
         if (backward) {
             for (profile in profiles) {

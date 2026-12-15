@@ -264,6 +264,22 @@ class ParentStore(context: Context) : ParentPinStore {
         prefs.edit().putLong(KEY_CLOCK_VALIDATED_AT, at.toEpochMilli()).commit()
     }
 
+    /**
+     * Şimdiye dek görülen **en büyük** sunucu zamanı (monoton taban; ADR-0019). Bayat `Date`
+     * yanıtları (bir gün geride CDN/önbellek) süreç yeniden başladıktan sonra da yok sayılsın
+     * diye kalıcıdır. Yoksa `null`.
+     */
+    fun clockServerSeen(): Instant? =
+        if (prefs.contains(KEY_CLOCK_SERVER_SEEN)) {
+            Instant.ofEpochMilli(prefs.getLong(KEY_CLOCK_SERVER_SEEN, 0L))
+        } else {
+            null
+        }
+
+    fun saveClockServerSeen(at: Instant) {
+        prefs.edit().putLong(KEY_CLOCK_SERVER_SEEN, at.toEpochMilli()).commit()
+    }
+
     /** Hiç doğrulanmamışken kabul edilen taban gün (ilk açılış günü). */
     fun clockBaselineDay(): LocalDate? =
         if (prefs.contains(KEY_CLOCK_BASELINE_DAY)) {
@@ -772,6 +788,8 @@ class ParentStore(context: Context) : ParentPinStore {
 
         /** Son sunucu/vanası doğrulamasının anı (epoch ms); yoksa anahtar yok = doğrulanmadı. */
         const val KEY_CLOCK_VALIDATED_AT = "clock_validated_at"
+        /** Monoton sunucu zamanı tabanı (ADR-0019) — bayat Date'leri yok saymak için. */
+        const val KEY_CLOCK_SERVER_SEEN = "clock_server_seen"
 
         /** Hiç doğrulanmamışken taban gün (epoch day, sabit dilimde). */
         const val KEY_CLOCK_BASELINE_DAY = "clock_baseline_day"
