@@ -880,6 +880,44 @@ class DebugBridge : BroadcastReceiver() {
                 //
                 // `--es op tracks --es video <id>`; `--es option video-137` verilirse o
                 // temsilin seçildiği de doğrulanır (kapı yine karar verir: ADR-0001).
+                // **WebPO token kanıtı** (0.9.1): `op po --es video <id>` — sayfa akışıyla
+                // token üretir (ağ + WebView); yalnız **var/yok + uzunluk + süre** yazar,
+                // token'ın kendisini asla dökmez. İkinci çağrı önbellekten gelir (hız farkı
+                // kanıtı). `visitorData` videoyun yedek yanıtından alınır.
+                "po" -> {
+                    val raw = intent.getStringExtra("video")
+                    if (raw.isNullOrBlank()) {
+                        respond(context, container, "{\"error\":\"video eksik\"}")
+                    } else {
+                        val pending = goAsync()
+                        Thread {
+                            try {
+                                val streams = container.content.streams(dev.eytb.policy.VideoId(raw), "video-243")
+                                val visitor = streams.sabr?.visitorData
+                                val t0 = android.os.SystemClock.elapsedRealtime()
+                                val token = visitor?.let { container.poTokenProvider.token(it, raw) }
+                                val ms = android.os.SystemClock.elapsedRealtime() - t0
+                                val json =
+                                    if (visitor == null) {
+                                        "{\"video\":\"${esc(raw)}\",\"visitor\":false,\"token\":false}"
+                                    } else {
+                                        "{\"video\":\"${esc(raw)}\",\"visitor\":true," +
+                                            "\"token\":${token != null},\"tokenLen\":${token?.length ?: 0}," +
+                                            "\"ms\":$ms}"
+                                    }
+                                respond(context, container, json)
+                            } catch (t: Throwable) {
+                                respond(
+                                    context,
+                                    container,
+                                    "{\"error\":\"${esc(t.message ?: t.javaClass.simpleName ?: "bilinmeyen")}\"}",
+                                )
+                            } finally {
+                                pending.finish()
+                            }
+                        }.start()
+                    }
+                }
                 "tracks" -> {
                     val raw = intent.getStringExtra("video")
                     if (raw.isNullOrBlank()) {
@@ -933,6 +971,18 @@ class DebugBridge : BroadcastReceiver() {
                                         append("\"isLive\":${streams.isLive},")
                                         append("\"isDvr\":${streams.isDvr},")
                                         append("\"downloadable\":${streams.downloadable}},")
+                                        // SABR durumu (0.9.1): yalnız `sabr != null` iken anlamlı.
+                                        // `token` değeri **yazılmaz** (sır değil ama gereksiz);
+                                        // var/yok ve uzunluk yeterli.
+                                        streams.sabr?.let { sabr ->
+                                            append(
+                                                "\"sabr\":{\"videoItag\":${sabr.videoItag}," +
+                                                    "\"audioItag\":${sabr.audioItag}," +
+                                                    "\"token\":${sabr.poToken != null}," +
+                                                    "\"tokenLen\":${sabr.poToken?.length ?: 0}," +
+                                                    "\"visitor\":${sabr.visitorData != null}}," ,
+                                            )
+                                        }
                                         append("\"subtitles\":${streams.subtitles.size},")
                                         append("\"subtitleList\":[")
                                         append(

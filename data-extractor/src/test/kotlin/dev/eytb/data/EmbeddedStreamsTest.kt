@@ -270,12 +270,13 @@ class EmbeddedStreamsTest {
 
     @Test
     fun `SABR secenegi menude gorunur, varsayilan HLS kalir, secilince SABR alanlari doner`() {
-        val source = source()
+        val source = source(poTokenProvider = PoTokenProvider { _, _ -> "WEBPO_TOKEN_T" })
         val withSabr = embedded(
             sabrUrl = sabrUrl,
             sabrConfigB64 = sabrConfig,
             sabrVideoFormats = listOf(sabrVideo),
             sabrAudioFormats = listOf(sabrAudio),
+            visitorData = "VISITOR_DATA_1",
         )
 
         // Varsayılan seçim değişmez: HLS'nin en yükseği (video-300), SABR alanı yok.
@@ -309,7 +310,7 @@ class EmbeddedStreamsTest {
         assertEquals("opus", sabr.audioCodec)
         assertEquals(48_000, sabr.audioSampleRate)
         assertEquals(2, sabr.audioChannels)
-        assertNull(sabr.poToken)
+        assertEquals("WEBPO_TOKEN_T", sabr.poToken)
         assertEquals("video/webm", selected.video.mimeType)
         assertEquals("audio/webm", selected.audio.mimeType)
         assertEquals(243, selected.video.itag)
@@ -319,7 +320,7 @@ class EmbeddedStreamsTest {
     }
 
     @Test
-    fun `SABR secilince po token saglayici visitorData ve videoId ile bir kez cagrilir`() {
+    fun `po token saglayici SABR bilgisi olan her yanit icin bir kez, visitorData ve videoId ile cagrilir`() {
         val calls = ArrayList<Pair<String, String>>()
         val source = source(
             poTokenProvider = PoTokenProvider { visitor, video ->
@@ -335,17 +336,31 @@ class EmbeddedStreamsTest {
             visitorData = "VISITOR_DATA_1",
         )
 
-        // Varsayılan HLS seçimi SABR kurmaz: sağlayıcı çağrılmamalı.
-        source.embeddedStreams(VideoId("j6F-bXTR2K0"), withSabr, null)
-        assertTrue(calls.isEmpty())
-
-        val selected = source.embeddedStreams(VideoId("j6F-bXTR2K0"), withSabr, "video-243")
+        // Menüde SABR satırı görünebilmesi için token bu aşamada üretilir; sağlayıcıya
+        // girdi her zaman (visitorData, videoId).
+        val def = source.embeddedStreams(VideoId("j6F-bXTR2K0"), withSabr, null)
         assertEquals(listOf("VISITOR_DATA_1" to "j6F-bXTR2K0"), calls)
-        assertEquals("WEBPO_TOKEN_ABC", selected.sabr!!.poToken)
+        assertTrue(def.videoOptions.any { it.id == "video-243" })
+
+        // **Önbellekli yol** (üründe `streams()` bu yoldan geçer): aynı video için ikinci
+        // çözümde token **yeniden üretilmez** — `CachedEmbedded.poToken` kullanılır.
+        val cachedCalls = ArrayList<Pair<String, String>>()
+        val cachedSource = source(
+            poTokenProvider = PoTokenProvider { visitor, video ->
+                cachedCalls += visitor to video
+                "WEBPO_TOKEN_CACHED"
+            },
+        )
+        val entry = cachedSource.rememberEmbedded(VideoId("j6F-bXTR2K0"), withSabr)
+        val first = cachedSource.embeddedStreams(VideoId("j6F-bXTR2K0"), entry, null)
+        val second = cachedSource.embeddedStreams(VideoId("j6F-bXTR2K0"), entry, "video-243")
+        assertEquals(1, cachedCalls.size, "önbellek girişi başına tek üretim")
+        assertTrue(first.videoOptions.any { it.id == "video-243" })
+        assertEquals("WEBPO_TOKEN_CACHED", second.sabr!!.poToken)
     }
 
     @Test
-    fun `po token saglayici hata verirse veya null donerse SABR token'siz yine kurulur`() {
+    fun `po token yoksa (saglayici yok, hata, null, visitorData yok) SABR secenegi sunulmaz`() {
         val withSabr = embedded(
             sabrUrl = sabrUrl,
             sabrConfigB64 = sabrConfig,
@@ -353,30 +368,38 @@ class EmbeddedStreamsTest {
             sabrAudioFormats = listOf(sabrAudio),
             visitorData = "VISITOR_DATA_1",
         )
-        val failing = source(
-            poTokenProvider = PoTokenProvider { _, _ -> throw IllegalStateException("boom") },
-        )
-        val fromFailing = failing.embeddedStreams(VideoId("j6F-bXTR2K0"), withSabr, "video-243")
-        assertEquals(243, fromFailing.sabr!!.videoItag)
-        assertNull(fromFailing.sabr!!.poToken)
+        // Sağlayıcı yok → menüde SABR satırı yok, HLS yedeği yerinde.
+        val noProvider = source().embeddedStreams(VideoId("j6F-bXTR2K0"), withSabr, null)
+        assertEquals(listOf("video-300", "video-93", "video-91"), noProvider.videoOptions.map { it.id })
+        assertNull(noProvider.sabr)
 
+        // Sağlayıcı patlıyor → aynı: satır yok, istisna dışarı sızmaz.
+        val failing = source(poTokenProvider = PoTokenProvider { _, _ -> throw IllegalStateException("boom") })
+        val fromFailing = failing.embeddedStreams(VideoId("j6F-bXTR2K0"), withSabr, null)
+        assertEquals(listOf("video-300", "video-93", "video-91"), fromFailing.videoOptions.map { it.id })
+        assertNull(fromFailing.sabr)
+
+        // Sağlayıcı null dönüyor → satır yok.
         val nullProvider = source(poTokenProvider = PoTokenProvider { _, _ -> null })
-        val fromNull = nullProvider.embeddedStreams(VideoId("j6F-bXTR2K0"), withSabr, "video-243")
-        assertEquals(243, fromNull.sabr!!.videoItag)
-        assertNull(fromNull.sabr!!.poToken)
+        val fromNull = nullProvider.embeddedStreams(VideoId("j6F-bXTR2K0"), withSabr, null)
+        assertFalse(fromNull.videoOptions.any { it.id == "video-243" })
+        assertNull(fromNull.sabr)
+
+        // Açıkça `video-243` istenmişse bile token yoksa SABR kurulmaz: HLS'ye düşer.
+        val requested = nullProvider.embeddedStreams(VideoId("j6F-bXTR2K0"), withSabr, "video-243")
+        assertNull(requested.sabr)
+        assertTrue(requested.hlsUrl != null)
 
         // visitorData yoksa sağlayıcı hiç çağrılmaz.
         var called = false
-        val noVisitor = source(
-            poTokenProvider = PoTokenProvider { _, _ -> called = true; "TOKEN" },
-        )
+        val noVisitor = source(poTokenProvider = PoTokenProvider { _, _ -> called = true; "TOKEN" })
         val fromNoVisitor = noVisitor.embeddedStreams(
             VideoId("j6F-bXTR2K0"),
             withSabr.copy(visitorData = null),
-            "video-243",
+            null,
         )
-        assertNull(fromNoVisitor.sabr!!.poToken)
         assertFalse(called)
+        assertFalse(fromNoVisitor.videoOptions.any { it.id == "video-243" })
     }
 
     @Test
@@ -395,14 +418,18 @@ class EmbeddedStreamsTest {
             sabrConfigB64 = sabrConfig,
             sabrVideoFormats = listOf(avc, av1),
             sabrAudioFormats = listOf(opusLow, mp4a, sabrAudio),
+            visitorData = "VISITOR_DATA_1",
         )
+        val token = PoTokenProvider { _, _ -> "T" }
         // Yalnız H.264 destekleyen cihazda SABR (vp9/av01) seçeneği hiç sunulmaz.
-        val h264Only = source(supportedCodecs = setOf(TrackSelector.H264))
+        val h264Only = source(supportedCodecs = setOf(TrackSelector.H264), poTokenProvider = token)
             .embeddedStreams(VideoId("j6F-bXTR2K0"), withSabr, null)
         assertTrue(h264Only.videoOptions.none { it.codec == "vp9" || it.codec == "av01" })
 
-        val both = source(supportedCodecs = setOf(TrackSelector.AV1, TrackSelector.VP9, TrackSelector.H264))
-            .embeddedStreams(VideoId("j6F-bXTR2K0"), withSabr, "video-248")
+        val both = source(
+            supportedCodecs = setOf(TrackSelector.AV1, TrackSelector.VP9, TrackSelector.H264),
+            poTokenProvider = token,
+        ).embeddedStreams(VideoId("j6F-bXTR2K0"), withSabr, "video-248")
         assertEquals("video-248", both.selectedVideoOption)
         assertEquals("av01", both.videoOptions.single { it.id == "video-248" }.codec)
         assertEquals(251, both.sabr!!.audioItag, "opus 251 diğerlerine tercih edilir")
@@ -418,8 +445,9 @@ class EmbeddedStreamsTest {
             sabrConfigB64 = sabrConfig,
             sabrVideoFormats = listOf(sabrVideo),
             sabrAudioFormats = listOf(sabrAudio),
+            visitorData = "VISITOR_DATA_1",
         )
-        val source = source()
+        val source = source(poTokenProvider = PoTokenProvider { _, _ -> "T" })
         val def = source.embeddedStreams(VideoId("j6F-bXTR2K0"), withSabr, null)
         assertEquals(listOf("video-243"), def.videoOptions.map { it.id })
         assertNull(def.selectedVideoOption)
@@ -429,5 +457,10 @@ class EmbeddedStreamsTest {
         val selected = source.embeddedStreams(VideoId("j6F-bXTR2K0"), withSabr, "video-243")
         assertEquals("video-243", selected.selectedVideoOption)
         assertEquals(sabrUrl, selected.sabr!!.url)
+
+        // Token yoksa HLS'siz videoda tek seçenek progressive kalır (satır yok).
+        val tokenless = source().embeddedStreams(VideoId("j6F-bXTR2K0"), withSabr, null)
+        assertTrue(tokenless.videoOptions.isEmpty())
+        assertEquals(18, tokenless.video.itag)
     }
 }

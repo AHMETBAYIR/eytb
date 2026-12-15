@@ -420,7 +420,7 @@ class AppContainer(internal val context: Context) {
     private val webPoEvaluator = WebViewPoEvaluator(context)
 
     /** WebPO PO-token tedarikçisi: aynı `fetcher` (Offline/sayaç katları) + WebView JS. */
-    private val poTokenProvider = WebPoTokenProvider(
+    val poTokenProvider = WebPoTokenProvider(
         fetch = { method, url, headers, body -> fetcher.execute(method, url, headers, body) },
         jsEval = webPoEvaluator::evaluate,
         closeJs = webPoEvaluator::close,

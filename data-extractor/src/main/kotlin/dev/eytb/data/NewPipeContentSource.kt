@@ -87,8 +87,10 @@ class NewPipeContentSource(
      */
     jsEvaluator: JsEvaluator? = null,
     /**
-     * WebPO (BotGuard) PO-token tedarikçisi — `:app` sağlar. `null` ise SABR token'sız
-     * çalışır (60 s önizleme). Tedarikçi hata verirse akış yine kurulur, `poToken` `null` kalır.
+     * WebPO (BotGuard) PO-token tedarikçisi — `:app` sağlar. `null` ise ya da üretim
+     * başarısızsa **SABR seçenekleri sunulmaz**: tokensız SABR 60. saniyede
+     * `attestation required` ile kesilir, bu yüzden "bir dakika sonra donan" bir kalite
+     * satırı menüye konmaz (0.9.1 kararı). HLS/progressive yedekleri etkilenmez.
      */
     private val poTokenProvider: PoTokenProvider? = null,
     /** Testte zamanı ilerletmek için; üründe duvar saati (ADR-0018 önbellek TTL'leri). */
@@ -123,6 +125,10 @@ class NewPipeContentSource(
         val nsig: MutableMap<String, String>,
         val checkedPlaylists: MutableSet<String>,
         val atMs: Long,
+        /** SABR WebPO token'ı (yalnız önbellekli yolda, bir kez üretilir; yoksa `null`). */
+        var poToken: String? = null,
+        /** Token üretimi bir kez denendi mi (başarısızlıkta tekrar denemesin). */
+        var poTokenTried: Boolean = false,
     )
 
     private val embeddedCache = LinkedHashMap<String, CachedEmbedded>(8, 0.75f, true)
@@ -732,21 +738,63 @@ class NewPipeContentSource(
         video: VideoId,
         e: WebEmbeddedPlayer.Embedded,
         option: String? = null,
-    ): VideoStreams = buildEmbeddedStreams(video, e, option, e.nsig.toMutableMap(), mutableSetOf())
+    ): VideoStreams =
+        buildEmbeddedStreams(
+            video,
+            e,
+            option,
+            e.nsig.toMutableMap(),
+            mutableSetOf(),
+            mintPoToken(e, video),
+        )
 
-    /** Önbellekli yedekten akış üretir: paylaşılan `nsig` + çözülmüş playlist kümesi (ADR-0018). */
-    private fun embeddedStreams(
+    /**
+     * Önbellekli yedekten akış üretir: paylaşılan `nsig` + çözülmüş playlist kümesi (ADR-0018)
+     * ve **bir kez üretilen** WebPO token. Token yoksa SABR satırı sunulmaz; başarısız
+     * üretim önbellek ömründe (10 dk) tekrar denenmez — üretim ana sayfa + WebView
+     * (ağır) olduğundan her kalite listesi çiziminde yinelenmemeli.
+     */
+    internal fun embeddedStreams(
         video: VideoId,
         entry: CachedEmbedded,
         option: String?,
-    ): VideoStreams = buildEmbeddedStreams(video, entry.embedded, option, entry.nsig, entry.checkedPlaylists)
+    ): VideoStreams {
+        if (!entry.poTokenTried) {
+            entry.poTokenTried = true
+            entry.poToken = mintPoToken(entry.embedded, video)
+        }
+        return buildEmbeddedStreams(
+            video,
+            entry.embedded,
+            option,
+            entry.nsig,
+            entry.checkedPlaylists,
+            entry.poToken,
+        )
+    }
 
+
+    /**
+     * SABR için WebPO token: sağlayıcı yoksa, `visitorData` yoksa ya da üretim başarısızsa
+     * `null` — o durumda SABR seçenekleri hiç sunulmaz (60 s'de kesilme yaşanmasın).
+     * Üretim yavaş olabilir (ana sayfa + WebView); yalnız SABR alanları olan yanıt için
+     * ve yalnız bir kez çağrılır, sağlayıcı kendi önbelleğini tutar. Hata yutulur: token
+     * yokluğu bir oynatma arızası değil, "SABR yok" kararıdır.
+     */
+    private fun mintPoToken(e: WebEmbeddedPlayer.Embedded, video: VideoId): String? {
+        val visitor = e.visitorData?.takeIf { it.isNotBlank() } ?: return null
+        val provider = poTokenProvider ?: return null
+        return runCatching { provider.token(visitor, video.value) }
+            .getOrNull()
+            ?.takeIf { it.isNotBlank() }
+    }
     private fun buildEmbeddedStreams(
         video: VideoId,
         e: WebEmbeddedPlayer.Embedded,
         option: String?,
         nsigCache: MutableMap<String, String>,
         checkedPlaylists: MutableSet<String>,
+        poToken: String?,
     ): VideoStreams {
         val durationMs = e.durationSeconds * 1000
         // **Tek dosyalık (muxed) indirme** (ADR-0028): progressive akış varsa (HLS dalında
@@ -802,11 +850,21 @@ class NewPipeContentSource(
                 )
             }
         }
-        // **SABR adaptif seçenekleri** (tokens-free <60 s): `web_embedded` yanıtının
-        // URL'siz `adaptiveFormats` listesinden VP9/AV1 video + Opus ses çifti. Yalnız
-        // H.264 olmayan ve cihazın çözebildiği aileler sunulur; varsayılan seçim HLS
-        // varyantı (ör. `video-300`) olarak kalır, SABR ancak menüden seçilirse oynar.
-        val sabrAudio: SabrFormatInfo? = if (e.sabrUrl != null && e.sabrConfigB64 != null) {
+        // **SABR adaptif seçenekleri**: `web_embedded` yanıtının URL'siz `adaptiveFormats`
+        // listesinden VP9/AV1 video + Opus ses çifti. Yalnız H.264 olmayan ve cihazın
+        // çözebildiği aileler sunulur; varsayılan seçim HLS varyantı (ör. `video-300`)
+        // olarak kalır, SABR ancak menüden seçilirse oynar.
+        //
+        // **Token yoksa seçenek sunulmaz** (0.9.1): tokensiz SABR 60. saniyede
+        // `attestation required` ile kesilir ve oynatma yedeğe düşer — bu, kullanıcıya
+        // "(vp9) bir dakika sonra donuyor" olarak görünür. Token akışı başarısızsa
+        // (`poToken == null`) SABR satırı menüde **hiç çıkmaz**; HLS/progressive
+        // yedekleri zaten yerinde. Token önbellekli yolda `CachedEmbedded.poToken`'da
+        // bir kez üretilip tutulur; önbelleksiz test yolunda doğrudan üretilir.
+        val sabrPoToken: String? =
+            if (e.sabrUrl != null && e.sabrConfigB64 != null) poToken else null
+        val sabrAudio: SabrFormatInfo? =
+            if (e.sabrUrl != null && e.sabrConfigB64 != null && sabrPoToken != null) {
             e.sabrAudioFormats
                 .filter {
                     it.itag > 0 &&
@@ -822,7 +880,7 @@ class NewPipeContentSource(
             null
         }
         val sabrVideos: List<SabrFormatInfo> = if (
-            e.sabrUrl != null && e.sabrConfigB64 != null && sabrAudio != null
+            e.sabrUrl != null && e.sabrConfigB64 != null && sabrAudio != null && sabrPoToken != null
         ) {
             e.sabrVideoFormats
                 .filter {
@@ -883,16 +941,8 @@ class NewPipeContentSource(
         ): VideoStreams {
             val videoUrl = e.sabrUrl!!
             val configB64 = e.sabrConfigB64!!
-            // WebPO streaming tokeni visitorData'ya bağlanır; sağlayıcı yoksa/hata verirse
-            // SABR yine kurulur (60 s önizleme davranışı korunur). Önbellek burada YOK.
-            val poToken = e.visitorData
-                ?.takeIf { it.isNotBlank() }
-                ?.let { visitor ->
-                    poTokenProvider?.let { provider ->
-                        runCatching { provider.token(visitor, video.value) }.getOrNull()
-                    }
-                }
-                ?.takeIf { it.isNotBlank() }
+            // Token yukarıda (`sabrPoToken`) tek seferde üretildi; burada yalnız kullanılır.
+            val poToken = sabrPoToken
             val videoMime = selectedVideo.mimeType.substringBefore(';').trim().ifBlank { "video/webm" }
             val audioMime = audioFormat.mimeType.substringBefore(';').trim().ifBlank { "audio/webm" }
             return VideoStreams(

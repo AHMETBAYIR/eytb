@@ -35,8 +35,9 @@ class BridgeOpsReleaseTest {
     private val app = File(repoRoot(), "app/src")
     private val kopru = app.resolve("debug/kotlin/dev/eytb/debug/DebugBridge.kt")
 
-    /** 70 sonrası eklenen op'lar. `ui` ve `offline` kendi testlerinde korunuyor. */
-    private val yeniOplar = listOf("\"crash\" ->", "\"diagnostics\" ->", "\"probe\" ->")
+    /** 70 sonrası eklenen op'lar. `ui` ve `offline` kendi testlerinde korunuyor.
+     *  `po` (0.9.1) WebPO token kanıtı: token üretimi + süre ölçümü, yalnız debug. */
+    private val yeniOplar = listOf("\"crash\" ->", "\"diagnostics\" ->", "\"probe\" ->", "\"po\" ->")
 
     /** Köprünün kasıtlı çökme dizesindeki sırlar — `:crash` sentinel testleriyle aynı aile. */
     private val sentineller = listOf("SENTINEL-ID", "SENTINEL-SIG44", "SENTINEL@example.com")
