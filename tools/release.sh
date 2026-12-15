@@ -89,7 +89,7 @@ BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
 grep -q "Verifies" .release-verify.log || fail "APK doğrulanmadı"
 grep -q "v2 scheme (APK Signature Scheme v2): true" .release-verify.log || fail "v2 imza yok"
 grep -q "v3 scheme (APK Signature Scheme v3): true" .release-verify.log || fail "v3 imza yok"
-CERT=$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' .release-verify.log | head -1)
+CERT=$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' .release-verify.log)
 [ "$CERT" = "$EXPECTED_CERT" ] || fail "sertifika FARKLI: $CERT (beklenen $EXPECTED_CERT) — yayınlanmamalı"
 AAPT2=""
 # Termux'un yerel aapt2'si önce (SDK'daki build-tools aapt2'si x86_64 olabilir — exec edilemez).
@@ -97,7 +97,10 @@ for c in /data/data/com.termux/files/usr/bin/aapt2 "$ANDROID_HOME"/build-tools/*
     if [ -x "$c" ] && "$c" version >/dev/null 2>&1; then AAPT2=$c; break; fi
 done
 [ -n "$AAPT2" ] || fail "aapt2 bulunamadı"
-BADGE=$("$AAPT2" dump badging "$APK" 2>/dev/null | head -1)
+# DİKKAT: `| head -1` YASAK — `set -o pipefail` altında aapt2 SIGPIPE (141) alır ve `set -e`
+# betiği sessizce öldürür (ölçüldü 2026-12-15, ilk gerçek koşu "doğrulama" adımında çıktısız
+# durdu). `sed -n 1p` girdiyi sonuna kadar okur.
+BADGE=$("$AAPT2" dump badging "$APK" 2>/dev/null | sed -n 1p)
 echo "$BADGE" | grep -q "versionCode='$CODE'" || fail "APK versionCode eşleşmiyor: $BADGE"
 echo "$BADGE" | grep -q "versionName='$VERSION'" || fail "APK versionName eşleşmiyor: $BADGE"
 SHA=$(sha256sum "$APK" | awk '{print $1}')
