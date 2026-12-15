@@ -98,3 +98,36 @@ odak kuralı). Bitirişte `am force-stop dev.eytb` alışkanlığı korunur.
 ## `copyflow.sh` / `vendored.sh`
 
 Flow kaynağından kod kopyalama ve vendor'lanmış dosya yenileme; kendi başlıklarında anlatılıyor.
+
+## `release.sh` — sürüm adımlarını tek komuta al (ADR-0023)
+
+```bash
+tools/release.sh 0.6.0 11                        # testler → bump → imzalı release → doğrula → tag/push/gh release → sha256sum -c
+tools/release.sh 0.6.0 11 --notes-file notes.md  # özel release notu
+tools/release.sh 0.6.0 11 --skip-tests           # test adımını atla
+tools/release.sh 0.6.0 11 --no-push              # yalnız yerel: bump commit + doğrulama
+```
+
+Durdurucu kontroller: temiz ağaç, master dalı, `~/.eytb-keys/passwords.env` varlığı (değerler
+**yazdırılmaz**), `release signing ENABLED` satırı (daemon ortamı taşımadığı için `--no-daemon`
+şart), `apksigner` v2+v3 `true`, sertifika `dba0b010…` (farklıysa durur), `aapt2` sürüm
+eşleşmesi, indirilen varlığın `sha256sum -c` doğrulaması. Elle sürüm adımlarının yerini alır
+(`docs/release-runbook.md` ilkeleri aynen geçerli).
+
+## `device-proofs.sh` — cihaz kanıtı primitifleri (ADR-0023)
+
+```bash
+tools/device-proofs.sh state                        # son state.json
+tools/device-proofs.sh dbg dump                     # genel köprü çağrısı (op + ekstralar)
+tools/device-proofs.sh tracks j6F-bXTR2K0           # op tracks → state.json değişince bas
+tools/device-proofs.sh tracks j6F-bXTR2K0 video-93  # seçili kaliteyle
+tools/device-proofs.sh appearance datasaver off
+tools/device-proofs.sh ui tap "Kanallar"            # tools/ui.sh'a devreder
+tools/device-proofs.sh logs "kaynak hazır"          # Eytb* log süzgeci
+tools/device-proofs.sh screenshot /…/shot.png
+tools/device-proofs.sh install                      # assembleDebug + install -r -t
+```
+
+Köprü çağrıları `state.json` **değişene kadar** bekler (nanosaniye mtime + içerik özeti;
+`before` broadcast'ten önce alınır — önbellekli hızlı yanıtlar kaçmasın diye). `op ui` tabanlı
+eylemler `tools/ui.sh`'ta kalır (etiket-eşleşme kuralları tek yerde).
