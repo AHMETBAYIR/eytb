@@ -32,7 +32,7 @@ internal fun refusalText(reason: DenyReason, window: Window? = null): String = w
     DenyReason.CHANNEL_NOT_ALLOWED -> "Bu video izinli kanallarda yok."
 
     DenyReason.NO_BUDGET_CONFIGURED, DenyReason.NO_SCHEDULE_CONFIGURED ->
-        "Kurulum tamamlanmamış. Bir ebeveynin ayarları açması gerekiyor."
+        "Kurulum tamamlanmamış: günlük süre ve izleme saati ayarlanmalı; bunu bir ebeveyn Ebeveyn modundan ayarlar."
 
     DenyReason.UNDECIDABLE -> "Şu an karar veremedim. Birazdan tekrar dene."
 }

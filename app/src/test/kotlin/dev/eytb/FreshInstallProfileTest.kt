@@ -65,4 +65,56 @@ class FreshInstallProfileTest {
             "seçici ('Kim izliyor?') yalnız birden fazla profilde çıkmalı",
         )
     }
+
+    /**
+     * **Yeni profil de varsayılanlarla doğar** (saha raporu: PIN var, kanal eklenmiş, ama tek
+     * profilde bütçe/pencere tanımsız → "Kurulum tamamlanmamış" kilidi). `addProfile` boş
+     * bütçe/pencereyle profil açsaydı ebeveyn kanal eklediği hâlde kilitte kalırdı.
+     */
+    @Test
+    fun `yeni profil varsayilanlarla dogar`() {
+        val store = appSource("ParentStore.kt")
+        val start = store.indexOf("fun addProfile(name: String)")
+        assertTrue(start >= 0, "addProfile bulunamadı")
+        val block = store.substring(start, minOf(store.length, start + 1800))
+        assertTrue(
+            block.contains("putInt(key(id, KEY_BUDGET), DEFAULT_BUDGET_MINUTES)"),
+            "yeni profil varsayılan günlük bütçeyle doğmalı",
+        )
+        assertTrue(
+            block.contains("putInt(key(id, KEY_WINDOW_START), DEFAULT_WINDOW_START_HHMM)"),
+            "yeni profil varsayılan pencere başlangıcıyla doğmalı",
+        )
+        assertTrue(
+            block.contains("putInt(key(id, KEY_WINDOW_END), DEFAULT_WINDOW_END_HHMM)"),
+            "yeni profil varsayılan pencere bitişiyle doğmalı",
+        )
+    }
+
+    /** PIN kurulu ama bütçe/pencere eksik kalmış bozuk kurulum açılışta onarılır. */
+    @Test
+    fun `eksik varsayilanlar acilista tamamlanir`() {
+        val store = appSource("ParentStore.kt")
+        assertTrue(store.contains("ensureProfileDefaults()"), "ParentStore açılışta onarımı çağırmalı")
+        assertTrue(
+            store.contains("private fun ensureProfileDefaults()"),
+            "onarım fonksiyonu bulunmalı",
+        )
+        assertTrue(
+            store.contains("if (!prefs.contains(KEY_PIN_RECORD)) return"),
+            "PIN kaydı yoksa (kurulum yapılmamış) onarım dokunmamalı",
+        )
+    }
+
+    /** Varsayılanlar PIN kaydından **önce** yazılır: arada süreç ölürse yarım kalmaz. */
+    @Test
+    fun `varsayilanlar pin kaydindan once yazilir`() {
+        val holder = appSource("PinHolder.kt")
+        val budgetAt = holder.indexOf("saveBudget(ParentStore.DEFAULT_BUDGET)")
+        val windowAt = holder.indexOf("saveWindow(ParentStore.DEFAULT_WINDOW)")
+        val pinAt = holder.indexOf("c.store.savePin(result.record)")
+        assertTrue(budgetAt >= 0 && windowAt >= 0 && pinAt >= 0, "completeSetup adımları bulunamadı")
+        assertTrue(budgetAt < pinAt, "günlük bütçe PIN kaydından önce yazılmalı")
+        assertTrue(windowAt < pinAt, "program penceresi PIN kaydından önce yazılmalı")
+    }
 }

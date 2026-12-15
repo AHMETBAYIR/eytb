@@ -73,6 +73,7 @@ class ParentStore(context: Context) : ParentPinStore {
     init {
         migrateIfNeeded()
         migrateClockSettingsIfNeeded()
+        ensureProfileDefaults()
     }
 
     // ------------------------------------------------------------------- profiller
@@ -123,6 +124,13 @@ class ParentStore(context: Context) : ParentPinStore {
             .putString(KEY_ORDER, order.joinToString(SEPARATOR))
             .putString(key(id, KEY_NAME), name.trim())
             .putStringSet(key(id, KEY_ALLOWLIST), emptySet())
+            // Yeni profil de taze kurulumun varsayılanlarıyla doğar: bütçe/pencere olmadan
+            // `PolicyEngine` hiçbir şeye izin vermez ve ebeveyn kanal eklediği hâlde
+            // "Kurulum tamamlanmamış" kilidine takılırdı (saha raporu). Ebeveyn ekrandan
+            // değiştirebilir; silmek mümkün değil, yani varsayılan "hiç yazılmamış" hâli kapatır.
+            .putInt(key(id, KEY_BUDGET), DEFAULT_BUDGET_MINUTES)
+            .putInt(key(id, KEY_WINDOW_START), DEFAULT_WINDOW_START_HHMM)
+            .putInt(key(id, KEY_WINDOW_END), DEFAULT_WINDOW_END_HHMM)
             .commit()
         return readProfile(id, position = order.lastIndex) ?: defaultProfile()
     }
@@ -660,6 +668,35 @@ class ParentStore(context: Context) : ParentPinStore {
      * Eski anahtarlar **silinmez** (bkz. sınıf KDoc'u). İşaret (`profiles_migrated`)
      * yazıldığı anda göç biter; okuma tarafı bir daha eski anahtarlara bakmaz.
      */
+    /**
+     * **Varsayılanları tamamla** — PIN kurulu bir kurulumda günlük bütçesi ya da program
+     * penceresi eksik kalmış profil(ler) varsa kurulum varsayılanlarını yazar.
+     *
+     * Neden: `PolicyEngine` bütçe ya da pencere yokken hiçbir şeye izin vermez. 0.2.0'da
+     * ebeveyn kanal eklemiş, PIN kurulu, ama tek profilinde bütçe/pencere tanımsız kalan bir
+     * cihaz raporlandı ("Kurulum tamamlanmamış" kilidi). Yeni profiller artık varsayılanla
+     * doğuyor ([addProfile]) ve varsayılanlar PIN'den önce yazılıyor ([PinHolder.completeSetup]);
+     * bu onarım **eski/bozuk** durumu da açar. Ekrandan bütçe/pencere silme yolu yok, yani
+     * `null` burada her zaman "hiç yazılmamış" demektir.
+     */
+    private fun ensureProfileDefaults() {
+        if (!prefs.contains(KEY_PIN_RECORD)) return
+        val editor = prefs.edit()
+        var dirty = false
+        for (id in profileIds()) {
+            if (budget(id) == null) {
+                editor.putInt(key(id, KEY_BUDGET), DEFAULT_BUDGET_MINUTES)
+                dirty = true
+            }
+            if (window(id) == null) {
+                editor.putInt(key(id, KEY_WINDOW_START), DEFAULT_WINDOW_START_HHMM)
+                editor.putInt(key(id, KEY_WINDOW_END), DEFAULT_WINDOW_END_HHMM)
+                dirty = true
+            }
+        }
+        if (dirty) editor.commit()
+    }
+
     private fun migrateIfNeeded() {
         if (prefs.getBoolean(KEY_MIGRATED, false)) return
 
@@ -711,6 +748,17 @@ class ParentStore(context: Context) : ParentPinStore {
          */
         const val PREFS_FILE = "eytb_parent"
         const val KEY_PIN_RECORD = "pin_record"
+
+        /**
+         * **Kurulum varsayılanları** (tek kaynak): ilk PIN kurulumu, yeni profil ve eksik
+         * kalmış profilin onarımı aynı değerleri yazar. Ebeveyn ekrandan değiştirebilir —
+         * gizli bir varsayılan değil, ekranda yazar. (07:00–22:00, 120 dk.)
+         */
+        const val DEFAULT_BUDGET_MINUTES = 120
+        const val DEFAULT_WINDOW_START_HHMM = 700
+        const val DEFAULT_WINDOW_END_HHMM = 2200
+        val DEFAULT_BUDGET: Minutes = Minutes(DEFAULT_BUDGET_MINUTES.toLong())
+        val DEFAULT_WINDOW: Window = Window(TimeOfDay(7, 0), TimeOfDay(22, 0))
 
         const val KEY_SKIP_SILENCE = "skip_silence"
         const val KEY_SETUP_DONE = "setup_done"

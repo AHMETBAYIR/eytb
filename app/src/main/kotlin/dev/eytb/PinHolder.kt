@@ -3,9 +3,6 @@ package dev.eytb
 import dev.eytb.auth.PinChangeResult
 import dev.eytb.auth.PinSetup
 import dev.eytb.auth.PinSetupResult
-import dev.eytb.policy.Minutes
-import dev.eytb.policy.TimeOfDay
-import dev.eytb.policy.Window
 import kotlinx.coroutines.runBlocking
 
 /**
@@ -72,9 +69,13 @@ internal class PinHolder(private val c: AppContainer) {
         // [PinSetupResult.Weak] olarak dönüyor ki ekran hangi kurala takıldığını söylesin.
         if (result !is PinSetupResult.Saved) return result
 
+        // Varsayılanlar PIN kaydından **önce** yazılır: arada süreç ölürse kayıt yoktur
+        // (kurulum yeniden yapılır). Ters sırada (PIN yazılı, varsayılanlar eksik) ebeveyn
+        // "Kurulum tamamlanmamış" kilidine takılırdı — saha raporu; onarım: ParentStore
+        // `ensureProfileDefaults` + yeni profiller `addProfile` içinde varsayılanla doğar.
+        if (c.store.budget() == null) c.store.saveBudget(ParentStore.DEFAULT_BUDGET)
+        if (c.store.window() == null) c.store.saveWindow(ParentStore.DEFAULT_WINDOW)
         c.store.savePin(result.record)
-        if (c.store.budget() == null) c.store.saveBudget(DEFAULT_BUDGET)
-        if (c.store.window() == null) c.store.saveWindow(DEFAULT_WINDOW)
         // Ticket 78: sabit cihaz saat dilimi PIN kurulumunda kalıcılaştı (`ParentStore.savePin`);
         // çalışan saat de o dilime geçer ve doğrulanmamış taban günü aynı dilimde tazelenir.
         c.clock.setZone(c.store.deviceZone())
@@ -85,12 +86,4 @@ internal class PinHolder(private val c: AppContainer) {
         return result
     }
 
-    private companion object {
-        /** Ebeveyn değiştirebilir; gizli değil, ekranda görünüyor. */
-        val DEFAULT_BUDGET = Minutes(120)
-        val DEFAULT_WINDOW = Window(
-            TimeOfDay(7, 0),
-            TimeOfDay(22, 0),
-        )
-    }
 }
