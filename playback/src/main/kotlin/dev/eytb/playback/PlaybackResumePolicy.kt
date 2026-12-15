@@ -153,3 +153,16 @@ object PlaybackResumePolicy {
         return positionMs * 100L >= durationMs * END_PERCENT
     }
 }
+
+/**
+ * Yazma kararını depoya verilecek konuma çevirir — **tek** çevirim, tek kullanıcılı değildir:
+ * servisin `persistResume`'ü ve durdurma hunisinin JVM testi aynı fonksiyonu çağırır.
+ *
+ * [ResumeWrite.Skip] → `null`: "konumu 0 yap" değil, "dokunma". [ResumeWrite.Finished] →
+ * süre: satır bitmiş olarak yazılır (`WatchRow.isFinished`).
+ */
+fun ResumeWrite.positionOrNull(): Long? = when (this) {
+    ResumeWrite.Skip -> null
+    is ResumeWrite.Position -> positionMs
+    is ResumeWrite.Finished -> durationMs
+}

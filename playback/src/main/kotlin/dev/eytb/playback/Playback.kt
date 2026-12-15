@@ -116,7 +116,7 @@ object Playback {
             },
             MoreExecutors.directExecutor(),
         )
-        return Connection(future)
+        return Connection(MediaControllerFuture(future))
     }
 
     /**
@@ -143,52 +143,66 @@ object Playback {
 
     /** Bağlantı tutamacı: ekran kapanırken bırakılır, **oynatma durdurulmaz**. */
     class Connection internal constructor(
-        private val controller: ListenableFuture<MediaController>,
+        private val controller: ControllerFuture,
     ) {
-        /**
-         * Yalnızca denetleyici bırakılır; oynatıcı serviste yaşamaya devam eder.
-         * `MediaController.release()` çağırmak arka plan oynatmasını öldürmemeli —
-         * Media3'te öldürmez, servis oynatmayı sürdürür (ticket-07 §2.1).
-         */
         /**
          * Oynatmayı **durdurur** ve servisi kapatır.
          *
          * Ürün kararı: oynatıcı ekranından çıkılınca ses devam etmez — arka planda çalan ses
          * yok. Bu yüzden `onDispose` artık `release` değil, bu metot.
+         *
+         * Gövde [StopSequence] (sözleşme orada, kanıt `StopSequenceTest`): ana thread
+         * **asla beklemez** — denetleyici henüz bağlanmadıysa dizi bağlanınca koşar, bağlantı
+         * hatalı biterse yalnız bırakılır. Oynatıcıyı durduran servisin hunisidir
+         * ([StopFunnel]), istemci değil.
          */
         fun stopAndRelease(context: Context) {
-            val c = runCatching { controller.get() }.getOrNull()
-            if (c == null) {
-                release(context)
-                return
-            }
-            runCatching { c.stop() }
-            // Komut **asynchronous**: denetleyiciyi hemen bırakırsak komut servise hiç
-            // ulaşmaz (cihazda ölçüldü 2026-12-13: ses durdu ama bildirim kaldı).
-            // Bu yüzden bırakma, komutun future'ı tamamlanınca yapılır.
-            val sent = runCatching {
-                c.sendCustomCommand(SessionCommand(ACTION_STOP, Bundle.EMPTY), Bundle.EMPTY)
-            }.getOrNull()
-            if (sent == null) {
-                release(context)
-                return
-            }
-            val main = java.util.concurrent.Executor { r -> android.os.Handler(android.os.Looper.getMainLooper()).post(r) }
-            sent.addListener({ MediaController.releaseFuture(controller) }, main)
+            StopSequence(controller, mainExecutor).run()
         }
 
-        /** Sessiz atlamayı açar/kapatır (oynatma kesilmez). */
+        /** Sessiz atlamayı açar/kapatır (oynatma kesilmez). Bağlanmamışsa sessizce hiçbir şey yapmaz. */
         fun setSkipSilence(enabled: Boolean) {
-            val c = runCatching { controller.get() }.getOrNull() ?: return
-            runCatching {
-                val args = Bundle().apply { putBoolean(EXTRA_SKIP_SILENCE, enabled) }
-                c.sendCustomCommand(SessionCommand(ACTION_SET_SKIP_SILENCE, Bundle.EMPTY), args)
-            }
+            if (!controller.isDone) return
+            runCatching { controller.completedOrNull()?.setSkipSilence(enabled) }
         }
 
         fun release(context: Context) {
-            MediaController.releaseFuture(controller)
+            controller.release()
         }
+    }
+
+    /** Komut bittikten sonraki bırakma aynı (ana) looper'a geri döner. */
+    private val mainExecutor: java.util.concurrent.Executor =
+        java.util.concurrent.Executor { r -> android.os.Handler(android.os.Looper.getMainLooper()).post(r) }
+
+    /** `ListenableFuture<MediaController>` için üretim adaptörü ([ControllerFuture]). */
+    private class MediaControllerFuture(
+        private val future: ListenableFuture<MediaController>,
+    ) : ControllerFuture {
+        override val isDone: Boolean
+            get() = future.isDone
+
+        // Sözleşmeye göre yalnız `isDone` iken çağrılır; `get()` o zaman beklemez.
+        override fun completedOrNull(): ControllerLink? =
+            runCatching { future.get() }.getOrNull()?.let(::MediaControllerLink)
+
+        override fun whenComplete(listener: () -> Unit) {
+            // Future ana looper'da tamamlanır (Media3 `buildAsync`); dinleyici de orada koşar —
+            // `connect`'teki `onReady` dinleyicisiyle aynı yürütücü.
+            future.addListener({ listener() }, MoreExecutors.directExecutor())
+        }
+
+        override fun release() {
+            MediaController.releaseFuture(future)
+        }
+    }
+
+    /** `MediaController` için üretim adaptörü ([ControllerLink]). */
+    private class MediaControllerLink(private val controller: MediaController) : ControllerLink {
+        override fun sendStop() =
+            controller.sendCustomCommand(SessionCommand(ACTION_STOP, Bundle.EMPTY), Bundle.EMPTY)
+
+        override fun setSkipSilence(enabled: Boolean) = Playback.setSkipSilence(controller, enabled)
     }
 
     /**

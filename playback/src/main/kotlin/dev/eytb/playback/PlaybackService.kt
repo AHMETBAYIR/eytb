@@ -140,14 +140,14 @@ class PlaybackService : MediaSessionService() {
      * **Hata anındaki son sağlam kare** (parity #10).
      *
      * `onPlayerError` çalıştığında media3 oynatıcıyı zaten **IDLE**'a düşürmüştür: ne konum
-     * ne `playbackState` o anda "çocuk nerede bıraktı" sorusunun cevabı. Bu iki alan, her
-     * [recordResume] turunda (oynatma başlangıcı, duraklama, arama, 10 sn'lik yazma) IDLE
-     * dışı bir durumdan tazelenir; hata yolu kararı bunlardan verir.
+     * ne `playbackState` o anda "çocuk nerede bıraktı" sorusunun cevabı. Son sağlam kare
+     * ([LastGoodFrame]) her [recordResume] turunda (oynatma başlangıcı, duraklama, arama,
+     * 10 sn'lik yazma) IDLE dışı bir durumdan tazelenir; hata yolu kararı bundan verir.
+     * Karar JVM'de test edilir (`LastGoodFrameTest`); servis burada yalnız uygular.
      *
      * Ana thread'de yazılıp ana thread'de okunuyor (`ExoPlayer` erişimi zaten öyle).
      */
-    private var lastGoodPositionMs: Long = 0L
-    private var lastGoodPlaybackState: Int = Player.STATE_IDLE
+    private val lastGoodFrame = LastGoodFrame()
 
     /**
      * Etkin **kuyruk** (ticket 21) — yalnız kimlikler + imleç.
@@ -452,6 +452,10 @@ class PlaybackService : MediaSessionService() {
         currentTitle = resolution.title
         currentDurationMs = resolution.durationMs
         currentIsLive = resolution.isLive
+        // Yeni öğe = yeni kare: önceki videonun "son sağlam karesi" bu videonun hata yoluna
+        // sızamaz (P0). Kalite değişimi de buradan geçer: aynı video yeniden hazırlanınca
+        // eski kare de atılır — yeniden hazırlanan oynatma kendi karesini yeniden kazanır.
+        lastGoodFrame.forget()
         // "Listeye ekle" yüzeyi için künye: kanal kimliği burada, oynatıcı ekranında değil.
         PlaybackRuntime.publishNowPlaying(
             PlaybackRuntime.NowPlaying(
@@ -847,25 +851,37 @@ class PlaybackService : MediaSessionService() {
     private fun stopFunnel(reason: String) {
         // 1. Süren hazırlık: tek sayaç, iki hazırlama yolu. IO'dan dönen sonuç artık düşer.
         prepareGeneration.invalidate()
-        // 2. Konum, oynatıcı durmadan **önce** yazılır. Sonra yazmak `stop()` +
-        //    `clearMediaItems()` sonrası tanımsız bir konuma bakmak olurdu (`lifecycle.md` #2).
-        stopWatchWrites()
-        recordResume()
-        flushResume()
-        // 3. Oynatıcı durur, medya boşalır. **Kuyruk da boşalır**: `queue` kalsaydı gecikmiş
-        //    bir `STATE_ENDED` (ya da yeniden hazırlama) eski listeyi sürdürürdü.
-        player?.stop()
-        player?.clearMediaItems()
-        queue = null
-        advancing = false
-        // Kalite listesi oynatmayla yaşar: duran oynatmanın menüsü olmaz.
-        PlaybackRuntime.publishPreparedQuality(null)
-        // Arıza kartı da oynatmayla yaşar: çıkıştan sonra açılan ekranda eski hata görünmesin.
-        PlaybackRuntime.publishPlayerFailure(null)
-        // 4. Bildirim foreground servisin malı: `STATE_NONE` ile oturum susar ama bildirim
-        //    `stopForeground` olmadan kalır (cihazda ölçüldü, 2026-12-13).
-        stopForeground(STOP_FOREGROUND_REMOVE)
-        stopSelf()
+        // 2–4. Sıra tek yerde: [StopFunnel] (karar tablosu `StopFunnelTest`). Konum, oynatıcı
+        //    durmadan **önce** yazılır. Sonra yazmak `stop()` + `clearMediaItems()` sonrası
+        //    tanımsız bir konuma bakmak olurdu (`lifecycle.md` #2).
+        StopFunnel(
+            recordPosition = {
+                stopWatchWrites()
+                recordResume()
+                flushResume()
+            },
+            stopPlayer = {
+                // Oynatıcı durur, medya boşalır. **Kuyruk da boşalır**: `queue` kalsaydı
+                // gecikmiş bir `STATE_ENDED` (ya da yeniden hazırlama) eski listeyi sürdürürdü.
+                player?.stop()
+                player?.clearMediaItems()
+                queue = null
+                advancing = false
+                // Duran oynatmanın karesi kalmasın: sonraki hazırlama sıfırdan başlar.
+                lastGoodFrame.forget()
+            },
+            teardown = {
+                // Kalite listesi oynatmayla yaşar: duran oynatmanın menüsü olmaz.
+                PlaybackRuntime.publishPreparedQuality(null)
+                // Arıza kartı da oynatmayla yaşar: çıkıştan sonra açılan ekranda eski hata
+                // görünmesin.
+                PlaybackRuntime.publishPlayerFailure(null)
+                // Bildirim foreground servisin malı: `STATE_NONE` ile oturum susar ama
+                // bildirim `stopForeground` olmadan kalır (cihazda ölçüldü, 2026-12-13).
+                stopForeground(STOP_FOREGROUND_REMOVE)
+                stopSelf()
+            },
+        ).run()
         Log.i(TAG, "durdurma hunisi: $reason")
     }
 
@@ -952,6 +968,9 @@ class PlaybackService : MediaSessionService() {
                     // **Kuyruk** (ticket 21): liste varsa sıradaki öğeye geç. Atlanacaksa
                     // kararı `PlaybackQueue.step` verir ve gerekçeyi yayınlar. `advancing`
                     // mandalı, aynı ENDED'in iki kez ilerletmesini engeller (brief §6 risk 2).
+                    // Biten videonun karesi kalmasın: liste yoksa sıradaki hazırlama gelmeyecek,
+                    // kalan kare sonraki videonun hatasına "bitmiş" yazabilirdi.
+                    lastGoodFrame.forget()
                     advanceQueue()
                 }
             }
@@ -1190,11 +1209,7 @@ class PlaybackService : MediaSessionService() {
             videoId = videoId,
             channel = channel,
             durationMs = durationMs,
-            write = PlaybackResumePolicy.writeOnError(
-                positionMs = lastGoodPositionMs,
-                durationMs = durationMs,
-                lastPlaybackState = lastGoodPlaybackState,
-            ),
+            write = lastGoodFrame.writeOnError(videoId = videoId, durationMs = durationMs),
         )
         flushResume()
     }
@@ -1206,10 +1221,7 @@ class PlaybackService : MediaSessionService() {
      * "son bilinen konum" diye saklamak hata yolunu baştan başlatırdı.
      */
     private fun rememberLastGood(exoPlayer: ExoPlayer) {
-        val state = exoPlayer.playbackState
-        if (state == Player.STATE_IDLE) return
-        lastGoodPositionMs = exoPlayer.currentPosition
-        lastGoodPlaybackState = state
+        lastGoodFrame.remember(currentVideoId, exoPlayer.currentPosition, exoPlayer.playbackState)
     }
 
     /** Kararı uygular: `Skip` ise **hiç yazmaz** (0 yazmak "sildim" demek olurdu). */
@@ -1220,13 +1232,8 @@ class PlaybackService : MediaSessionService() {
         durationMs: Long,
         write: ResumeWrite,
     ) {
-        val positionMs = when (write) {
-            // 0 / IDLE / ENDED: **hiç yazma**. "Konumu 0 yap" değil, "dokunma".
-            ResumeWrite.Skip -> return
-            is ResumeWrite.Position -> write.positionMs
-            // Sonun toleransı: satır bitmiş olarak yazılır (konum = süre).
-            is ResumeWrite.Finished -> write.durationMs
-        }
+        // 0 / IDLE / ENDED: **hiç yazma**. "Konumu 0 yap" değil, "dokunma" (`positionOrNull`).
+        val positionMs = write.positionOrNull() ?: return
 
         PlaybackRuntime.watch.record(
             profile = profile,
