@@ -1,5 +1,6 @@
 package dev.eytb
 
+import androidx.compose.foundation.shape.RoundedCornerShape
 import android.graphics.BitmapFactory
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -804,6 +805,66 @@ internal fun ParentScreen(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                }
+            }
+
+            // ----------------------------------------------------------- kullanım karnesi
+            // **Son 7 günün kanal bazlı süresi** (#26) — bütçe defterinden (gerçek yazılan
+            // dakikalar). Çubuk en yüksek kanala göre normalize; feed'de gezinme/arka plan
+            // sesi toplamda var ama kanal dağılımında yok (kimlik bilinmez) — not yazılır.
+            val usageRows = remember(revision) { container.usageReport(7) }
+            EytbCard {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    EytbSectionTitle("Kullanım karnesi")
+                    Text(
+                        text = "Son 7 günün kanal bazlı izleme süresi (bütçe defterinden). " +
+                            "Feed'de gezinme ve arka plan sesi toplama dahildir; kanalı " +
+                            "bilinmeyen süre bu dağılımda görünmez.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    if (usageRows.isEmpty()) {
+                        Text(
+                            text = "Henüz izleme yok — izleme başlayınca kanal bazlı süre burada birikir.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    } else {
+                        for (row in usageRows) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text(
+                                    text = row.name,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Text(
+                                    text = "${row.minutes} dk",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(8.dp)
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .background(MaterialTheme.colorScheme.surfaceVariant),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth(row.fraction.coerceIn(0f, 1f))
+                                        .height(8.dp)
+                                        .clip(RoundedCornerShape(4.dp))
+                                        .background(MaterialTheme.colorScheme.primary),
+                                )
+                            }
+                        }
+                    }
                 }
             }
 

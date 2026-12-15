@@ -939,6 +939,22 @@ class AppContainer(internal val context: Context) {
         return true
     }
 
+    /**
+     * **Kullanım karnesi** (#26): aktif profilin son [days] gününde kanal bazlı dakikalar.
+     * Kaynak bütçe defteridir (`journal`) — gerçekten yazılan süre; feed'de gezinme/arka plan
+     * sesi toplamda vardır ama kanala dağılımı yoktur (kanal kimliği bilinmez). IO'dadır;
+     * çağıran `remember`/`Dispatchers.IO` içinden çağırır.
+     */
+    fun usageReport(days: Int = 7): List<ChannelUsage> {
+        val profile = store.activeProfile()
+        val local = clock.policyLocalAt(now())
+        val since =
+            local.toLocalDate().minusDays((days - 1).coerceAtLeast(0).toLong())
+                .atStartOfDay(clock.zone).toInstant().toEpochMilli()
+        val rows = runCatching { journal.usageSince(profile.id.value, since) }.getOrElse { emptyList() }
+        return buildUsageReport(rows, nameOf = { id -> channelLabel(ChannelId(id)) })
+    }
+
     fun engineFor(profile: Profile): PolicyEngine {
         val bonus = bonusToday(profile)
         val effective = if (bonus.value > 0) profile.withBonus(bonus) else profile

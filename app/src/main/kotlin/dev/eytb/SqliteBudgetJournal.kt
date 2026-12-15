@@ -120,6 +120,26 @@ class SqliteBudgetJournal(context: Context) :
      * (`BudgetLedger` harcamayı bundan hesaplıyor). `beginTransactionNonExclusive`
      * (DEFERRED) seçildi: okuma yazma kilidi almaz, WAL'da okuma anını sabitler.
      */
+    /**
+     * Kullanım karnesi (#26): [profile]'ın [sinceMs] sonrası döngü satırları (döngü
+     * başlangıcı, kanal, dakika). **Okuma** — karar girdisi değil; `read()` gibi tek
+     * transaction gerekmez, tek SELECT. Bozuk satır yok sayılmaz, olduğu gibi döner.
+     */
+    fun usageSince(profile: String, sinceMs: Long): List<UsageRow> {
+        val out = ArrayList<UsageRow>()
+        val db = readableDatabase
+        db.rawQuery(
+            "SELECT cycle_start_ms, channel, minutes FROM $TABLE_USAGE " +
+                "WHERE profile = ? AND cycle_start_ms >= ? ORDER BY cycle_start_ms DESC",
+            arrayOf(profile, sinceMs.toString()),
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                out += UsageRow(cursor.getLong(0), cursor.getString(1), cursor.getLong(2))
+            }
+        }
+        return out
+    }
+
     override fun read(): List<BudgetSnapshot> {
         val db = readableDatabase
         db.beginTransactionNonExclusive()
