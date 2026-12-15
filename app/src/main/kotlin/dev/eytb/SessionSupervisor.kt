@@ -57,6 +57,8 @@ internal class SessionSupervisor(
     private val countsAsChildForeground: () -> Boolean,
     private val elapsedNow: () -> Long = { SystemClock.elapsedRealtime() },
     private val flushIntervalMs: Long = FLUSH_INTERVAL_MS,
+    /** Sıfırlamada kapanan süreç ömrülük geç yazma kapısı (`ResetGate`). */
+    private val writeGate: ResetGate = ResetGate.process,
 ) {
 
     private var thread: HandlerThread? = null
@@ -64,6 +66,10 @@ internal class SessionSupervisor(
 
     @Volatile
     private var running = false
+
+    /** `shutdown()` sonrası: süpervizör bir daha **hiçbir** defter yazması başlatmaz. */
+    @Volatile
+    private var closed = false
 
     /**
      * Ham önplan bayrağı — **kilitliyken de** true.
@@ -114,9 +120,11 @@ internal class SessionSupervisor(
      * fırsattır: o anki durumu örnekle, aralığı kapat, diske yaz.
      */
     fun flushNow(reason: String = "kenar") {
+        if (closed) return
         val worker = handler
         if (running && worker != null) {
             worker.post {
+                if (closed) return@post
                 sample()
                 flush(reason)
             }
@@ -125,17 +133,25 @@ internal class SessionSupervisor(
         }
     }
 
+    /**
+     * Durdurma **serttir**: kapı kapanır (uçuştaki yazmayı bekler), kuyruktaki mesajlar
+     * atılır ve iş parçacığı `quitSafely` değil `quit` ile bırakılır. `quitSafely` bekleyen
+     * flush mesajlarını çalıştırıp silinmiş defteri geri yaratabilirdi.
+     */
     fun shutdown() {
+        closed = true
+        writeGate.close()
         running = false
         handler?.removeCallbacks(tick)
-        thread?.quitSafely()
+        handler?.removeCallbacksAndMessages(null)
+        thread?.quit()
         thread = null
         handler = null
     }
 
     private val tick = object : Runnable {
         override fun run() {
-            if (!running) return
+            if (!running || closed) return
 
             val now = elapsedNow()
             sample()
@@ -211,11 +227,14 @@ internal class SessionSupervisor(
     }
 
     private fun flush(reason: String) {
+        if (closed) return
         lastFlushAt = elapsedNow()
         val snapshot = clock.tick().instant
-        val wrote = runCatching { persister.flush(snapshot) }
-            .onFailure { Log.e(TAG, "bütçe yazılamadı", it) }
-            .getOrDefault(false)
+        val wrote = writeGate.guard {
+            runCatching { persister.flush(snapshot) }
+                .onFailure { Log.e(TAG, "bütçe yazılamadı", it) }
+                .getOrDefault(false)
+        } ?: false
 
         if (!wrote) return
         Log.i(

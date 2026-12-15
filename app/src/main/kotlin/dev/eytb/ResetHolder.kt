@@ -33,13 +33,18 @@ internal class ResetHolder(private val c: AppContainer) {
      * (`exitAfterReset`): sıfırlama *uygulamayı ilk kuruluma döndürmek*tir.
      */
     fun resetAllData(): ResetReport {
-        c.session.lock()
-        runCatching { c.playback.stopForReset() }
-        runCatching { c.downloads.cancel() }
-        runCatching { c.indexer.cancel() }
-        runCatching { c.supervisor.shutdown() }
-
-        val outcomes = ResetRunner.run { target -> wipeStore(target) }
+        val sequence = ResetSequence(
+            gate = ResetGate.process,
+            stopWriters = {
+                c.session.lock()
+                runCatching { c.playback.stopForReset() }
+                runCatching { c.downloads.cancel() }
+                runCatching { c.indexer.cancel() }
+                runCatching { c.supervisor.shutdown() }
+            },
+            wipe = { target -> wipeStore(target) },
+        )
+        val outcomes = sequence.run()
 
         var files = 0
         for (root in downloadRootsToWipe()) files += deleteTree(root)

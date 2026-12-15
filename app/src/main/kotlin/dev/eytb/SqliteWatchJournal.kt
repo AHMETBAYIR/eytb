@@ -127,22 +127,26 @@ class SqliteWatchJournal(context: Context) :
     }
 
     override fun write(row: WatchRow) {
-        val values = ContentValues().apply {
-            put("profile_id", row.profile.value)
-            put("video_id", row.video.value)
-            put("channel_id", row.channel.value)
-            put("title", row.title)
-            put("duration_ms", row.durationMs)
-            put("position_ms", row.positionMs)
-            put("updated_at_ms", row.updatedAtMs)
+        // Sıfırlama kapısı: oynatma servisinin duruş flush'ı silmeden sonra gelirse
+        // kapanmış `SQLiteOpenHelper`'ı yeniden açıp `eytb_watch.db`'yi geri yaratmasın.
+        ResetGate.process.guard {
+            val values = ContentValues().apply {
+                put("profile_id", row.profile.value)
+                put("video_id", row.video.value)
+                put("channel_id", row.channel.value)
+                put("title", row.title)
+                put("duration_ms", row.durationMs)
+                put("position_ms", row.positionMs)
+                put("updated_at_ms", row.updatedAtMs)
+            }
+            // Çakışmada REPLACE: (profil, video) birincil anahtar, yani satır sayısı artmaz.
+            writableDatabase.insertWithOnConflict(
+                TABLE_WATCH,
+                null,
+                values,
+                SQLiteDatabase.CONFLICT_REPLACE,
+            )
         }
-        // Çakışmada REPLACE: (profil, video) birincil anahtar, yani satır sayısı artmaz.
-        writableDatabase.insertWithOnConflict(
-            TABLE_WATCH,
-            null,
-            values,
-            SQLiteDatabase.CONFLICT_REPLACE,
-        )
     }
 
     override fun count(profile: ProfileId): Int =
@@ -152,16 +156,20 @@ class SqliteWatchJournal(context: Context) :
         ).use { cursor -> if (cursor.moveToFirst()) cursor.getInt(0) else 0 }
 
     override fun deleteProfile(profile: ProfileId) {
-        writableDatabase.delete(TABLE_WATCH, "profile_id = ?", arrayOf(profile.value))
+        ResetGate.process.guard {
+            writableDatabase.delete(TABLE_WATCH, "profile_id = ?", arrayOf(profile.value))
+        }
     }
 
     /** Tek satır: `(profil, video)` birincil anahtarın yarısı kadar silme. */
     override fun delete(profile: ProfileId, video: VideoId) {
-        writableDatabase.delete(
-            TABLE_WATCH,
-            "profile_id = ? AND video_id = ?",
-            arrayOf(profile.value, video.value),
-        )
+        ResetGate.process.guard {
+            writableDatabase.delete(
+                TABLE_WATCH,
+                "profile_id = ? AND video_id = ?",
+                arrayOf(profile.value, video.value),
+            )
+        }
     }
 
     /**
@@ -172,7 +180,9 @@ class SqliteWatchJournal(context: Context) :
      * sıfırlamaz" iddiası bir dikkat meselesi değil, şema ayrılığıdır.
      */
     override fun clear(profile: ProfileId) {
-        writableDatabase.delete(TABLE_WATCH, "profile_id = ?", arrayOf(profile.value))
+        ResetGate.process.guard {
+            writableDatabase.delete(TABLE_WATCH, "profile_id = ?", arrayOf(profile.value))
+        }
     }
 
     private fun android.database.Cursor.toRow(): WatchRow =
