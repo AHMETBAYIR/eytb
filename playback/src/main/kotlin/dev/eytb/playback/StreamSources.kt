@@ -11,6 +11,7 @@ import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.source.MergingMediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import dev.eytb.gate.VideoStreams
+import dev.eytb.policy.LogRef
 import java.io.ByteArrayInputStream
 
 /**
@@ -88,7 +89,11 @@ internal class StreamSources(private val dataSourceFactory: DataSource.Factory) 
         } catch (e: Exception) {
             // Sessiz düşüş yok: hangi yolun kullanıldığı ve DASH'in neden kurulamadığı
             // hem logda hem sonuçta görünür (SourcePath).
-            android.util.Log.w(TAG, "DASH kaynağı kurulamadı, progressive'e düşülüyor", e)
+            android.util.Log.w(
+                TAG,
+                "DASH kaynağı kurulamadı, progressive'e düşülüyor: " +
+                    "${e.javaClass.simpleName}: ${LogRef.redact(e.message.orEmpty())}",
+            )
             progressive(streams, mediaItem) to SourcePath.PROGRESSIVE_MERGED
         }
 
@@ -104,7 +109,7 @@ internal class StreamSources(private val dataSourceFactory: DataSource.Factory) 
      */
     private fun hls(streams: VideoStreams, mediaItem: MediaItem): MediaSource {
         val url = checkNotNull(streams.liveHlsUrl?.takeIf { it.isNotBlank() }) {
-            "${streams.videoId.value}: canlı yayın ama HLS manifesti yok"
+            "${LogRef.of(streams.videoId.value)}: canlı yayın ama HLS manifesti yok"
         }
         val base = HlsMediaSource.Factory(dataSourceFactory)
             .createMediaSource(mediaItem.buildUpon().setUri(Uri.parse(url)).build())

@@ -2,6 +2,7 @@ package dev.eytb.playback
 
 import dev.eytb.policy.ChannelId
 import dev.eytb.policy.DenyReason
+import dev.eytb.policy.LogRef
 import dev.eytb.policy.PolicyDecision
 
 /**
@@ -76,7 +77,7 @@ class PlaybackEnforcer(
     } catch (e: Exception) {
         // Karar yolundaki arıza ret değildir; sadece durdurmak için yeter sebeptir.
         EnforcementVerdict.Failed(
-            "yeniden karar verilemedi: ${e.javaClass.simpleName}: ${e.message}",
+            "yeniden karar verilemedi: ${e.javaClass.simpleName}: ${LogRef.redact(e.message.orEmpty())}",
         )
     }
 }

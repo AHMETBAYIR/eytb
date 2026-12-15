@@ -67,6 +67,7 @@ import dev.eytb.playback.PlaybackRuntime
 import dev.eytb.playback.PlayerSeekPolicy
 import dev.eytb.playback.QualitySwitch
 import dev.eytb.playback.SeekTarget
+import dev.eytb.policy.LogRef
 import dev.eytb.ui.flow.ui.components.shared.BrightnessOverlay
 import dev.eytb.ui.flow.ui.components.shared.VolumeOverlay
 import dev.eytb.ui.flow.ui.components.shared.playbackSpeedLabel
@@ -239,7 +240,9 @@ internal fun EytbPlayerScreen(
             Playback.connect(
                 context = context,
                 onReady = { controller = it },
-                onError = { connectionError = "${it.javaClass.simpleName}: ${it.message}" },
+                onError = {
+                    connectionError = "${it.javaClass.simpleName}: ${LogRef.redact(it.message.orEmpty())}"
+                },
                 onEnforced = { outcome = it },
             )
         onDispose { connection.stopAndRelease(context) }
@@ -1275,10 +1278,10 @@ internal fun EytbPlayerScreen(
             ?: PlayerFailures.ofOutcome(current, lowerOption = lowerQuality, hasDownloads = hasDownloads)
 
         if (current is PlaybackOutcome.Unavailable) {
-            Log.w(TAG, "oynatılamıyor: ${current.detail}")
+            Log.w(TAG, "oynatılamıyor: ${LogRef.redact(current.detail)}")
         }
         if (connectionError != null) {
-            Log.w(TAG, "oturum bağlantısı kurulamadı: $connectionError")
+            Log.w(TAG, "oturum bağlantısı kurulamadı: ${LogRef.redact(connectionError.orEmpty())}")
         }
 
         if (refusal != null) {

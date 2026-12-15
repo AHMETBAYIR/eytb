@@ -122,6 +122,22 @@ class PlaybackErrorClassifierTest {
     }
 
     @Test
+    fun `exception detail hides urls and raw video ids`() {
+        val outcome = PlaybackErrorClassifier.classifyThrowable(
+            IllegalStateException(
+                "jNQXAC9IVRw: https://rr1.googlevideo.com/videoplayback?sig=SECRET düştü",
+            ),
+        )
+
+        val unavailable = assertIs<PlaybackOutcome.Unavailable>(outcome)
+        assertEquals(false, unavailable.detail.contains("jNQXAC9IVRw"), unavailable.detail)
+        assertEquals(false, unavailable.detail.contains("https://"), unavailable.detail)
+        assertEquals(false, unavailable.detail.contains("sig="), unavailable.detail)
+        assertEquals(false, unavailable.detail.contains("SECRET"), unavailable.detail)
+        assertEquals(true, unavailable.detail.contains("düştü"), unavailable.detail)
+    }
+
+    @Test
     fun `refusal is unreachable from any media3 error code`() {
         // Tüm bilinen kodlar + tanınmayanlar: hiçbiri Refused değil.
         val codes = listOf(

@@ -1,5 +1,7 @@
 package dev.eytb.download
 
+import dev.eytb.policy.LogRef
+
 /**
  * Yerel yazma hatasının **errno**'dan sınıflanması.
  *
@@ -46,16 +48,12 @@ object DownloadErrors {
     }
 
     /**
-     * İmzalı adres mesajdan çıkarılır. Android'in `HttpURLConnection.getInputStream()`'ı 4xx'te
-     * `FileNotFoundException(url)` fırlatır ve URL `sig=`/`expire=` taşır; bu metin kayıt
-     * satırına, bildirime ve logcat'e gidiyor. Adres **hiçbir yola** giremez.
+     * İmzalı adres ve ham video kimliği mesajdan çıkarılır. Android'in
+     * `HttpURLConnection.getInputStream()`'ı 4xx'te `FileNotFoundException(url)` fırlatır ve
+     * URL `sig=`/`expire=` taşır; bu metin kayıt satırına, bildirime ve logcat'e gidiyor.
+     * Adres **hiçbir yola** giremez; kural tek yerde: [LogRef.redact].
      */
-    fun redact(message: String?): String {
-        val text = message.orEmpty()
-        return ADDRESS.replace(text, "<adres>")
-    }
-
-    private val ADDRESS = Regex("""(https?://|videoplayback\?)[^\s""'<>]*""", RegexOption.IGNORE_CASE)
+    fun redact(message: String?): String = LogRef.redact(message.orEmpty())
 
     private fun isNoSpace(upper: String): Boolean =
         upper.contains("ENOSPC") ||

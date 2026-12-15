@@ -1,6 +1,7 @@
 package dev.eytb.playback
 
 import androidx.media3.common.PlaybackException
+import dev.eytb.policy.LogRef
 
 /**
  * `PlaybackException` + extractor istisnalarını üç sonuçtan **ikisine** eşler.
@@ -92,8 +93,11 @@ object PlaybackErrorClassifier {
         }
         if (network) return PlaybackOutcome.NetworkUnavailable
 
-        val detail = chain.firstOrNull()?.let { "${it.javaClass.simpleName}: ${it.message}" }
-            ?: error.javaClass.simpleName
+        // İstisna metni imzalı adres ya da ham video kimliği taşıyabilir: sonuç `detail`'i
+        // loga ve hata kartına gidiyor, bu yüzden kaynağında gizlenir.
+        val detail = chain.firstOrNull()?.let {
+            "${it.javaClass.simpleName}: ${LogRef.redact(it.message.orEmpty())}"
+        } ?: error.javaClass.simpleName
         return PlaybackOutcome.Unavailable(detail)
     }
 }

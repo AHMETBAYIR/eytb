@@ -11,6 +11,7 @@ import dev.eytb.gate.VideoOption
 import dev.eytb.gate.VideoStreams
 import dev.eytb.gate.VideoSummary
 import dev.eytb.policy.ChannelId
+import dev.eytb.policy.LogRef
 import dev.eytb.policy.VideoId
 import org.schabi.newpipe.extractor.InfoItem
 import org.schabi.newpipe.extractor.ListExtractor
@@ -192,7 +193,7 @@ class NewPipeContentSource(
             // Canlı yayında HLS yoksa oynatılacak bir yol **yoktur**: DASH üreticileri
             // `sq=0` ister ve canlı yayında o parça sunulmuyor (bkz. StreamRouting KDoc'u).
             throw IllegalStateException(
-                "${video.value}: canlı yayın HLS manifesti sunmuyor — oynatılamıyor",
+                "${LogRef.of(video.value)}: canlı yayın HLS manifesti sunmuyor — oynatılamıyor",
             )
         }
 
@@ -260,9 +261,9 @@ class NewPipeContentSource(
             ?: TrackSelector.pickVideoIndex(candidates, videoHeightCap(), supportedVideoCodecs)
 
         val videoTrackSource = videoIndex?.let { info.videoOnlyStreams[it] }
-            ?: throw IllegalStateException("${video.value}: video akışı yok")
+            ?: throw IllegalStateException("${LogRef.of(video.value)}: video akışı yok")
 
-        val audio = audioStream ?: throw IllegalStateException("${video.value}: ses akışı yok")
+        val audio = audioStream ?: throw IllegalStateException("${LogRef.of(video.value)}: ses akışı yok")
 
         val creator = StreamRouting.creatorFor(nature, deliveryOf(videoTrackSource))
 

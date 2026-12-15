@@ -29,6 +29,7 @@ import dev.eytb.gate.VideoOption
 import dev.eytb.gate.VideoStreams
 import dev.eytb.policy.ChannelId
 import dev.eytb.policy.DenyReason
+import dev.eytb.policy.LogRef
 import dev.eytb.policy.ProfileId
 import dev.eytb.policy.VideoId
 import java.util.concurrent.Executors
@@ -373,7 +374,7 @@ class PlaybackService : MediaSessionService() {
 
         Log.i(
             TAG,
-            "kaynak hazır: video=$videoId path=${built.path} " +
+            "kaynak hazır: video=${LogRef.of(videoId)} path=${built.path} " +
                 "itag video=${streams.video.itag} ses=${streams.audio.itag} " +
                 "res=${streams.video.width}x${streams.video.height} codec=${streams.video.codecs} " +
                 // Altyazı sayısı sonuç türünü değiştirmez (`PlaybackOutcome.SourcePath` tel
@@ -598,7 +599,7 @@ class PlaybackService : MediaSessionService() {
         // Cihaz kanıtı (ticket 40): "Tekrar dene" gerçekten **yeniden hazırlıyor** mu?
         // Kanıt bu satır: her hazırlama yeni bir nesil açar, art arda iki dokunuşta `nesil=`
         // iki kez artar. Oynatıcı yeniden kurulmaz — yalnız kaynak yeniden çözülür.
-        Log.i(TAG, "hazırlama başladı video=$videoId nesil=$generation")
+        Log.i(TAG, "hazırlama başladı video=${LogRef.of(videoId)} nesil=$generation")
 
         // Kalite seçimi: kimlik, **yetki değil**; `streams()` içinde kapı yeniden karar verir.
         // `null` = kaynağın kendi seçimi (menü hiç açılmadı) — davranış eskisiyle aynı.
@@ -937,7 +938,7 @@ class PlaybackService : MediaSessionService() {
                     // yok, ve kuyrukta sıradaki öğeye geçmek, çocuğun izlediği yayın
                     // bitti diye başka bir videoya atlamak demekti (otomatik oynatma yasak).
                     if (currentIsLive) {
-                        Log.i(TAG, "CANLI: yayın sona erdi video=$video")
+                        Log.i(TAG, "CANLI: yayın sona erdi video=${video?.let { LogRef.of(it) } ?: "-"}")
                         currentChannel = null
                         currentProfile = null
                         PlaybackRuntime.publishPlaying(isPlaying = false, channel = null)
@@ -998,7 +999,10 @@ class PlaybackService : MediaSessionService() {
             // Ölçüm ve karar orada; burada yalnızca rapor var.
             PlaybackRuntime.publishPlaying(isPlaying, currentChannel)
 
-            Log.i(TAG, "isPlaying=$isPlaying channel=${currentChannel?.value ?: "-"}")
+            Log.i(
+                TAG,
+                "isPlaying=$isPlaying channel=${currentChannel?.let { LogRef.of(it.value) } ?: "-"}",
+            )
         }
 
         override fun onPositionDiscontinuity(
@@ -1048,11 +1052,14 @@ class PlaybackService : MediaSessionService() {
             // yukarıda yapıldı; burada yalnız hazır sonucu yazıyoruz (ikinci sınıflandırma yok).
             PlayerFailureCounts.record(failure.kind)
             // Log satırı cihaz kanıtının dayanağı: tür Türkçe metne değil, buraya yazılır.
+            // Ham istisna metni imzalı adres taşıyabilir: yalnız sınıf + gizlenmiş özet yazılır.
             Log.e(
                 TAG,
-                "OYNAMA HATASI: tur=${failure.kind} video=$currentVideoId " +
-                    "nesil=${prepareGeneration.current()} | $outcome (${error.errorCodeName})",
-                error,
+                "OYNAMA HATASI: tur=${failure.kind} " +
+                    "video=${currentVideoId?.let { LogRef.of(it) } ?: "-"} " +
+                    "nesil=${prepareGeneration.current()} | ${LogRef.redact(outcome.toString())} " +
+                    "(${error.errorCodeName}) | sebep=${error.javaClass.simpleName}: " +
+                    LogRef.redact(error.message.orEmpty()),
             )
             PlaybackRuntime.publishPlayerFailure(
                 PlaybackRuntime.PlayerFailureNotice(
@@ -1089,7 +1096,7 @@ class PlaybackService : MediaSessionService() {
         // (`Refused`) `null` döner, yani reddin sayacı **yok**: o bir kapı kararı, arıza değil.
         PlayerFailures.ofOutcome(outcome)?.let { PlayerFailureCounts.record(it.kind) }
         // Log satırı cihaz kanıtının dayanağı: gerekçe adı burada yazılı.
-        Log.w(TAG, "KAPI: oynatma durduruluyor → $outcome")
+        Log.w(TAG, "KAPI: oynatma durduruluyor → ${LogRef.redact(outcome.toString())}")
         pausePlayer()
         publishStop(outcome)
     }

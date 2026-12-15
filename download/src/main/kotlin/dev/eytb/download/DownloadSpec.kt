@@ -4,6 +4,7 @@ import dev.eytb.gate.DownloadOption
 import dev.eytb.gate.StreamTrack
 import dev.eytb.gate.VideoStreams
 import dev.eytb.policy.ChannelId
+import dev.eytb.policy.LogRef
 import dev.eytb.policy.VideoId
 
 /**
@@ -97,7 +98,7 @@ data class DownloadSpec(
     fun requestFor(kind: TrackKind): RangeDownloader.TrackRequest {
         val track = trackOf(kind)
         check(track.hasByteRanges) {
-            "${videoId.value}: ${kind.name} parçası bayt aralığı taşımıyor — " +
+            "${LogRef.of(videoId.value)}: ${kind.name} parçası bayt aralığı taşımıyor — " +
                 "DVR'da parça planı kullanılır ([segmentsFor])"
         }
         return RangeDownloader.TrackRequest(
@@ -105,8 +106,8 @@ data class DownloadSpec(
             // `from` aralıkların varlığını doğruluyor (`hasByteRanges`): burada okunan değerler
             // kesin, ama tip hâlâ `ByteRange?` olduğu için açıkça daraltılıyor — `!!` değil,
             // çünkü "hangi parça" bilgisi hata metnine girsin.
-            initRange = checkNotNull(track.initRange) { "${videoId.value}: init aralığı yok" },
-            indexRange = checkNotNull(track.indexRange) { "${videoId.value}: index aralığı yok" },
+            initRange = checkNotNull(track.initRange) { "${LogRef.of(videoId.value)}: init aralığı yok" },
+            indexRange = checkNotNull(track.indexRange) { "${LogRef.of(videoId.value)}: index aralığı yok" },
             kind = kind,
         )
     }
@@ -139,7 +140,7 @@ data class DownloadSpec(
          */
         fun from(streams: VideoStreams, option: DownloadOption? = null): DownloadSpec {
             require(!streams.isLive) {
-                "${streams.videoId.value}: canlı yayın indirilemez — akış biter, indirilecek dosya yok"
+                "${LogRef.of(streams.videoId.value)}: canlı yayın indirilemez — akış biter, indirilecek dosya yok"
             }
 
             val kinds = kindsOf(option)
@@ -151,23 +152,23 @@ data class DownloadSpec(
             // demette iniyor, yani yalnız-ses indirmesinde video parçasının etiketi/aralığı
             // **sorulmaz** — indirilmeyecek bir parçayı doğrulamak sahte bir ret üretirdi.
             if (wantsVideo) {
-                require(video.isVideoOnly) { "${streams.videoId.value}: video parçası video-only değil" }
+                require(video.isVideoOnly) { "${LogRef.of(streams.videoId.value)}: video parçası video-only değil" }
                 // ADR-0010: konteyner serbest (webm dahil), **tip** değil: rolü yanlış etiketlenmiş
                 // bir parça indirilir ama oynatılamazdı. (KDoc'lar iç içe yorum tuzağına düşmesin
                 // diye `video/…` yazılıyor, `video/*` değil: Kotlin yorumları iç içe geçer.)
                 require(video.mimeType.startsWith("video/", ignoreCase = true)) {
-                    "${streams.videoId.value}: video mimeType ${video.mimeType} — `video/*` gerekli"
+                    "${LogRef.of(streams.videoId.value)}: video mimeType ${video.mimeType} — `video/*` gerekli"
                 }
             }
-            require(!audio.isVideoOnly) { "${streams.videoId.value}: ses parçası video-only" }
+            require(!audio.isVideoOnly) { "${LogRef.of(streams.videoId.value)}: ses parçası video-only" }
             require(audio.mimeType.startsWith("audio/", ignoreCase = true)) {
-                "${streams.videoId.value}: ses mimeType ${audio.mimeType} — `audio/*` gerekli"
+                "${LogRef.of(streams.videoId.value)}: ses mimeType ${audio.mimeType} — `audio/*` gerekli"
             }
 
             // ---- DVR: bayt aralığı yok, numaralı parçalar var (ticket 43) ------------------
             if ((wantsVideo && !video.hasByteRanges) || !audio.hasByteRanges) {
                 require(streams.isDvr) {
-                    "${streams.videoId.value}: segment tabanlı akış indirilemez " +
+                    "${LogRef.of(streams.videoId.value)}: segment tabanlı akış indirilemez " +
                         "(video ${video.initRange}/${video.indexRange}, ses ${audio.initRange}/${audio.indexRange})"
                 }
 
@@ -186,7 +187,7 @@ data class DownloadSpec(
                     durationSeconds = streams.durationSeconds,
                 )
                 require(audioPlan != null && (!wantsVideo || videoPlan != null)) {
-                    "${streams.videoId.value}: DVR manifesti parça planı vermedi " +
+                    "${LogRef.of(streams.videoId.value)}: DVR manifesti parça planı vermedi " +
                         "(video ${videoPlan != null}, ses ${audioPlan != null}) — indirme başlatılmadı"
                 }
 
@@ -209,20 +210,20 @@ data class DownloadSpec(
             val audioInit = requireNotNull(audio.initRange)
             val audioIndex = requireNotNull(audio.indexRange)
             require(audioInit.start == 0L) {
-                "${streams.videoId.value}: ses init $audioInit sıfırdan başlamıyor"
+                "${LogRef.of(streams.videoId.value)}: ses init $audioInit sıfırdan başlamıyor"
             }
             require(audioIndex.start > audioInit.endInclusive) {
-                "${streams.videoId.value}: ses index $audioIndex init ile çakışıyor"
+                "${LogRef.of(streams.videoId.value)}: ses index $audioIndex init ile çakışıyor"
             }
 
             if (wantsVideo) {
                 val videoInit = requireNotNull(video.initRange)
                 val videoIndex = requireNotNull(video.indexRange)
                 require(videoInit.start == 0L) {
-                    "${streams.videoId.value}: video init $videoInit sıfırdan başlamıyor"
+                    "${LogRef.of(streams.videoId.value)}: video init $videoInit sıfırdan başlamıyor"
                 }
                 require(videoIndex.start > videoInit.endInclusive) {
-                    "${streams.videoId.value}: video index $videoIndex init ile çakışıyor"
+                    "${LogRef.of(streams.videoId.value)}: video index $videoIndex init ile çakışıyor"
                 }
             }
 

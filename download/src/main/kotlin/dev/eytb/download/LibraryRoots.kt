@@ -1,5 +1,7 @@
 package dev.eytb.download
 
+import dev.eytb.policy.LogRef
+
 import java.io.File
 
 /**
@@ -73,10 +75,10 @@ object LibraryRoots {
             // kayıtların yarısını sessizce yok etmek olurdu.
             val target = File(dir, legacy.name)
             if (target.exists()) {
-                log("devralma: ${legacy.name} hedefte var, yerinde bırakıldı")
+                log("devralma: ${LogRef.of(legacy.name)} hedefte var, yerinde bırakıldı")
                 return@forEach
             }
-            if (legacy.renameTo(target)) moved++ else log("devralma başarısız: ${legacy.name}")
+            if (legacy.renameTo(target)) moved++ else log("devralma başarısız: ${LogRef.of(legacy.name)}")
         }
 
         // Yarım kalan `.part` dosyaları da sahipleriyle taşınır: yoksa "devam eden indirme"
@@ -90,7 +92,7 @@ object LibraryRoots {
             }
             val target = File(targetTmp, legacy.name)
             if (target.exists() || !legacy.renameTo(target)) {
-                log("devralma: ${legacy.name} taşınamadı")
+                log("devralma: ${LogRef.of(legacy.name)} taşınamadı")
             }
         }
         legacyTmp.delete()

@@ -1,5 +1,6 @@
 package dev.eytb.download
 
+import dev.eytb.policy.LogRef
 import dev.eytb.policy.VideoId
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -212,7 +213,7 @@ class DownloadCoordinator(
 
         val existing = d.library.get(video)
         if (existing?.state?.isTerminal == true) {
-            log("${video.value} zaten indirilmiş, yeniden indirilmiyor")
+            log("${LogRef.of(video.value)} zaten indirilmiş, yeniden indirilmiyor")
             // Kuyruğa ve süren işe dokunulmaz (değişmez 2). Boştaysa haber verilip kapanılır.
             if (isIdle()) {
                 ports.onMain { runCatching { ports.notify(NOTIFICATION_ID, ports.terminalNotification(existing)) } }
@@ -224,12 +225,12 @@ class DownloadCoordinator(
         val request = DownloadJob(video, optionId)
         when (val decision = queue.submit(request)) {
             SubmitResult.Started -> {
-                log("indirme başladı: ${video.value}")
+                log("indirme başladı: ${LogRef.of(video.value)}")
                 start(d, request)
             }
 
             is SubmitResult.Queued -> {
-                log("sıraya alındı (${decision.position}): ${video.value}")
+                log("sıraya alındı (${decision.position}): ${LogRef.of(video.value)}")
                 if (existing != null && existing.state != DownloadState.QUEUED) {
                     runCatching {
                         d.library.putTerminal(
@@ -242,7 +243,7 @@ class DownloadCoordinator(
             }
 
             SubmitResult.AlreadyRunning, SubmitResult.AlreadyWaiting -> log(
-                "${video.value} isteği yinelenmiş — yeni hat açılmadı",
+                "${LogRef.of(video.value)} isteği yinelenmiş — yeni hat açılmadı",
             )
         }
     }
@@ -286,7 +287,7 @@ class DownloadCoordinator(
             return
         }
 
-        log("sıradaki indirme başlıyor: ${next.video.value}")
+        log("sıradaki indirme başlıyor: ${LogRef.of(next.video.value)}")
         enterForegroundNow(next.video.value)
         start(d, next)
     }
@@ -328,7 +329,7 @@ class DownloadCoordinator(
 
         // Kayıt bitti: canlı ilerleme düşer, satır defterdeki durumdan okunur.
         d.progress.clear(video)
-        log("indirme bitti: ${video.value} ${record?.state} ${record?.bytes} B")
+        log("indirme bitti: ${LogRef.of(video.value)} ${record?.state} ${record?.bytes} B")
         complete(run, record, null)
     }
 
@@ -350,7 +351,7 @@ class DownloadCoordinator(
                 ports.exitForeground()
                 ports.stopService()
             } else {
-                log("${video.value} iptal edilmişti: kuyruk dokunulmadı")
+                log("${LogRef.of(video.value)} iptal edilmişti: kuyruk dokunulmadı")
             }
         }
     }

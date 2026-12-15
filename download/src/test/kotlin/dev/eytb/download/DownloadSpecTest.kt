@@ -5,6 +5,7 @@ import dev.eytb.gate.DownloadOption
 import dev.eytb.gate.StreamTrack
 import dev.eytb.gate.VideoStreams
 import dev.eytb.policy.ChannelId
+import dev.eytb.policy.LogRef
 import dev.eytb.policy.VideoId
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -159,6 +160,9 @@ class DownloadSpecTest {
         }
 
         assertTrue(error.message!!.contains("canlı yayın indirilemez"), error.message!!)
+        // Ham video kimliği hata metnine (log/bildirim/kayıt) girmez; opak etiket girer.
+        assertFalse(error.message!!.contains("vid1"), error.message!!)
+        assertTrue(error.message!!.contains(LogRef.of("vid1")), error.message!!)
     }
 
     @Test

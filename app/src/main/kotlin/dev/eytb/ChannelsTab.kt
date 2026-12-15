@@ -31,6 +31,7 @@ import dev.eytb.gate.ContentDenied
 import dev.eytb.gate.VideoSummary
 import dev.eytb.gate.uploadedAtText
 import dev.eytb.policy.ChannelId
+import dev.eytb.policy.LogRef
 import dev.eytb.ui.flow.ui.components.channel.ChannelRow
 import dev.eytb.ui.flow.ui.components.shared.FlowEmptyState
 import dev.eytb.ui.flow.ui.components.shared.animateMediaListItem
@@ -182,7 +183,7 @@ internal fun ChannelsTab(
         for ((id, result) in fetched) {
             if (result.isFailure) {
                 failures++
-                Log.w(TAG, "kanal tazelenemedi: ${id.value}", result.exceptionOrNull())
+                Log.w(TAG, "kanal tazelenemedi: ${LogRef.of(id.value)}", result.exceptionOrNull())
             }
             fresh[id] = result.getOrNull()?.firstOrNull()?.uploadedAt
         }

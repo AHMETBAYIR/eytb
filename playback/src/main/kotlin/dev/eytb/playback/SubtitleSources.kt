@@ -19,6 +19,7 @@ import androidx.media3.exoplayer.source.SingleSampleMediaSource
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import dev.eytb.gate.SubtitleTrack
+import dev.eytb.policy.LogRef
 
 /*
  * Özellik çıkarımı (Flow → eytb):
@@ -87,7 +88,11 @@ internal object SubtitleSources {
         }.getOrElse { error ->
             // Kurulumun kendisi patlarsa (pratikte beklenmiyor) altyazısız devam: bir metin
             // izi yüzünden videoyu açmamak, en ağır hata sınıfı olurdu.
-            Log.w(TAG, "altyazı kaynakları birleştirilemedi; altyazısız devam", error)
+            Log.w(
+                TAG,
+                "altyazı kaynakları birleştirilemedi; altyazısız devam: " +
+                    "${error.javaClass.simpleName}: ${LogRef.redact(error.message.orEmpty())}",
+            )
             container
         }
     }
@@ -124,7 +129,11 @@ internal object SubtitleSources {
                 // dosyasının süresi video süresini kesmez.
                 .createMediaSource(configuration, C.TIME_UNSET)
         }.getOrElse { error ->
-            Log.w(TAG, "altyazı parçası kurulamadı: ${track.languageTag}/${track.mimeType}", error)
+            Log.w(
+                TAG,
+                "altyazı parçası kurulamadı: ${track.languageTag}/${track.mimeType} " +
+                    "(${error.javaClass.simpleName}: ${LogRef.redact(error.message.orEmpty())})",
+            )
             null
         }
 

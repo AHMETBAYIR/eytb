@@ -11,6 +11,7 @@ import dev.eytb.index.room.ChannelSweep
 import dev.eytb.index.room.ContentSourcePages
 import dev.eytb.index.room.RoomVideoSearchIndex
 import dev.eytb.policy.ChannelId
+import dev.eytb.policy.LogRef
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.locks.ReentrantLock
 
@@ -135,7 +136,7 @@ class IndexSweeper(
         for (sweep in index.sweeps()) {
             if (sweep.channel !in wanted) {
                 runCatching { index.removeChannel(sweep.channel) }
-                    .onFailure { Log.e(TAG, "kanal indeksten çıkarılamadı: ${sweep.channel.value}", it) }
+                    .onFailure { Log.e(TAG, "kanal indeksten çıkarılamadı: ${LogRef.of(sweep.channel.value)}", it) }
             }
         }
 
@@ -174,13 +175,13 @@ class IndexSweeper(
                 tally.toPreparation()
 
                 if (!force && skipByFreshness(channel, progress)) {
-                    Log.i(TAG, "rss: ${channel.value} yeni video yok, tarama atlandı")
+                    Log.i(TAG, "rss: ${LogRef.of(channel.value)} yeni video yok, tarama atlandı")
                     continue
                 }
                 runner.run(channel)
             } catch (t: Throwable) {
                 // Tek kanalın hatası turu bitirmez: diğer kanallar indekslenmeye devam eder.
-                Log.e(TAG, "kanal taranamadı: ${channel.value}", t)
+                Log.e(TAG, "kanal taranamadı: ${LogRef.of(channel.value)}", t)
             }
         }
     }
@@ -210,8 +211,9 @@ class IndexSweeper(
         tally.stop()?.let { phases -> Log.i(TAG, phases.report(tally.observedMs())) }
         Log.i(
             TAG,
-            "indeks ${progress.channel.value}: ${progress.state.stored} " +
-                "${progress.indexedCount}/${progress.target} duvar=${progress.lastSeenVideoId ?: "-"} " +
+            "indeks ${LogRef.of(progress.channel.value)}: ${progress.state.stored} " +
+                "${progress.indexedCount}/${progress.target} " +
+                "duvar=${progress.lastSeenVideoId?.let { LogRef.of(it) } ?: "-"} " +
                 "sayfa=${progress.sweptPages} bozuk=${progress.degraded}",
         )
         onChanged()
