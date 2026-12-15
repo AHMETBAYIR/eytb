@@ -183,7 +183,12 @@ class PagePoTokenFlowTest {
         assertEquals(2, pageGets)
         assertEquals(2, mints)
 
+        // Ömür sunucudan (43200 sn = 12 sa): 30 dk sonrası hâlâ önbellekten.
         now = WebPoTokenProvider.TOKEN_TTL_MS + 1
+        assertEquals("TOKEN_1", provider.token("V1", "video1"))
+        assertEquals(2, mints, "sunucu ömrü dolmadı: yeniden mint yok")
+
+        now = 1_000L + 43_200L * 1000L + 1
         assertEquals("TOKEN_3", provider.token("V1", "video1"))
         assertEquals(3, mints)
     }

@@ -175,10 +175,51 @@ class WebPoTokenProviderTest {
         assertEquals(4, fetchCount)
         assertEquals(2, mintCount)
 
+        // Ömür artık sunucudan: 43200 sn = 12 sa. 30 dk sonrası hâlâ önbellekten gelir.
         now = WebPoTokenProvider.TOKEN_TTL_MS + 1
+        assertEquals("TOKEN_1", provider.token("VISITOR_A", "video1"))
+        assertEquals(4, fetchCount, "sunucu ömrü dolmadı: ağa çıkılmaz")
+
+        now = 43_200L * 1000L + 1
         assertEquals("TOKEN_3", provider.token("VISITOR_A", "video1"))
         assertEquals(6, fetchCount)
         assertEquals(3, mintCount)
+    }
+
+    @Test
+    fun `GenerateIT omur alani yoksa ya da anlamsizsa ontanimli 30 dk kullanilir`() {
+        var now = 0L
+        var ttlJson = """["IT"]"""
+        var mintCount = 0
+        val provider = WebPoTokenProvider(
+            fetch = { _, url, _, _ ->
+                if (url == WebPoTokenProvider.CREATE_URL) {
+                    HttpResult(200, emptyMap(), scrambledChallengeResponse().toByteArray(), url)
+                } else {
+                    HttpResult(200, emptyMap(), ttlJson.toByteArray(), url)
+                }
+            },
+            jsEval = { _, filename ->
+                if (filename == WebPoTokenProvider.FILENAME_INIT) "BG" else { mintCount += 1; "TOKEN_$mintCount" }
+            },
+            nowMs = { now },
+            pageAttestationEnabled = false,
+        )
+        // Alan yok → 30 dk.
+        assertEquals("TOKEN_1", provider.token("V", "vid"))
+        now = WebPoTokenProvider.TOKEN_TTL_MS + 1
+        assertEquals("TOKEN_2", provider.token("V", "vid"))
+
+        // Aşırı değer (24 sa üstü) → öntanımlı; 0 → öntanımlı.
+        now = 0L
+        ttlJson = """["IT", 99999999]"""
+        assertEquals("TOKEN_3", provider.token("V2", "vid"))
+        now = WebPoTokenProvider.TOKEN_TTL_MS + 1
+        assertEquals("TOKEN_4", provider.token("V2", "vid"))
+        ttlJson = """["IT", 0]"""
+        assertEquals("TOKEN_5", provider.token("V3", "vid"))
+        now = WebPoTokenProvider.TOKEN_TTL_MS * 2 + 1
+        assertEquals("TOKEN_6", provider.token("V3", "vid"))
     }
 
     @Test

@@ -282,6 +282,38 @@ class NewPipeContentSource(
         )
     }
 
+    /**
+     * **SABR kanıt verisi** (canary; 0.9.1): yedek yanıtının SABR alanlarını değer olarak
+     * verir — adres, `ustreamerConfig` ve URL'siz adaptive formatlar. Token **üretilmez**;
+     * canary tokensız sınırı (60 s'ye kadar medya, sonra `status=3`) ölçer. Yedek yanıt
+     * alınamazsa ya da SABR alanları yoksa `null`.
+     */
+    fun sabrProbe(video: VideoId): SabrProbe? {
+        val e = cachedEmbedded(video)?.embedded
+            ?: embeddedPlayer.fetch(video)?.also { rememberEmbedded(video, it) }
+            ?: return null
+        val url = e.sabrUrl ?: return null
+        val config = e.sabrConfigB64 ?: return null
+        return SabrProbe(
+            url = url,
+            ustreamerConfigB64 = config,
+            clientVersion = e.sabrClientVersion,
+            userAgent = WebEmbeddedPlayer.SABR_USER_AGENT,
+            videoItags = e.sabrVideoFormats.map { it.itag },
+            audioItags = e.sabrAudioFormats.map { it.itag },
+        )
+    }
+
+    /** [sabrProbe] sonucu — imzalı adres içerir, loglanmaz. */
+    data class SabrProbe(
+        val url: String,
+        val ustreamerConfigB64: String,
+        val clientVersion: String,
+        val userAgent: String,
+        val videoItags: List<Int>,
+        val audioItags: List<Int>,
+    )
+
     /** Önbellekte taze yedek varsa döndürür (ADR-0018); süresi geçmişse atar. */
     internal fun cachedEmbedded(video: VideoId): CachedEmbedded? {
         synchronized(embeddedCache) {

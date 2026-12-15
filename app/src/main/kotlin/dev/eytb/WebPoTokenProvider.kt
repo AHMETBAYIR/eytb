@@ -31,8 +31,9 @@ import java.util.Base64
  *    kalmamak için korunur.
  *
  * Token **bellekte** önbelleklenir: sayfa token'ı videoId'ye bağlı olabildiğinden anahtar
- * `visitorData|videoId`'dir; jnn yedeği `visitorData` başına önbelleklenir (varsayılan 30 dk).
- * Hatalar kısa süre (1 dk) negatif önbelleklenir. Üretim `synchronized` tek uçuştur.
+ * `visitorData|videoId`'dir; jnn yedeği `visitorData` başına önbelleklenir. Ömür **sunucunun
+ * `GenerateIT` yanıtındaki `estimatedTtlSecs`** (gerçekte ~12 sa; üst sınır 24 sa); alan yoksa
+ * ya da anlamsızsa öntanımlı 30 dk. Hatalar kısa süre (1 dk) negatif önbelleklenir. Üretim `synchronized` tek uçuştur.
  * Ağ ve JS yan etkileri enjekte edilir: JVM testleri `fetch`/`jsEval` sahteleriyle akışı
  * emülatörsüz doğrular; üründe `fetch` `AppContainer.fetcher`'a, `jsEval` Android WebView
  * oturumuna ([WebViewPoEvaluator]) bağlanır. Hata mesajları/loglar token/yanıt gövdesi
@@ -63,7 +64,22 @@ class WebPoTokenProvider(
         val prelude: String = "",
     )
 
-    private data class PageResult(val token: String, val binding: PageBootstrap.Binding)
+    private data class PageResult(
+        val token: String,
+        val binding: PageBootstrap.Binding,
+        /** Sunucunun bildirdiği integrity-token ömrü (sn); yoksa [TOKEN_TTL_MS] kullanılır. */
+        val ttlSecs: Long? = null,
+    ) {
+        /** Ömrü ms'ye çevirir; geçersiz/aşırı değerlerde [fallback] (güvenli öntanımlı). */
+        fun ttlMs(fallback: Long): Long =
+            ttlSecs?.takeIf { it > 0 && it <= MAX_TTL_SECS }?.let { it * 1000L } ?: fallback
+    }
+
+    /** JNN yedeği üretim sonucu — token + sunucu ömrü. */
+    private data class JnnResult(val token: String, val ttlSecs: Long? = null) {
+        fun ttlMs(fallback: Long): Long =
+            ttlSecs?.takeIf { it > 0 && it <= MAX_TTL_SECS }?.let { it * 1000L } ?: fallback
+    }
 
     private val lock = Any()
     private val cache = LinkedHashMap<String, CacheEntry>(16, 0.75f, true)
@@ -100,23 +116,30 @@ class WebPoTokenProvider(
                 }
             val token: String?
             val key: String
+            var ttlMs = tokenTtlMs
             if (page != null) {
                 token = page.token
                 key = pageKey
-                onDebug("page token hazır: binding=${page.binding} uzunluk=${page.token.length}")
+                ttlMs = page.ttlMs(tokenTtlMs)
+                onDebug(
+                    "page token hazır: binding=${page.binding} uzunluk=${page.token.length} " +
+                        "ttl=${ttlMs / 1000}s",
+                )
             } else {
                 if (pageAttestationEnabled) onDebug("page token yok, jnn yedeğine düşülüyor")
-                token =
+                val jnn =
                     runCatching { generateFromJnn(visitorData) }
                         .onFailure { onDebug("jnn akışı hata: ${it.javaClass.simpleName}") }
                         .getOrNull()
+                token = jnn?.token
                 key = jnnKey
+                ttlMs = jnn?.ttlMs(tokenTtlMs) ?: tokenTtlMs
                 if (token != null) {
-                    onDebug("jnn token hazır: uzunluk=${token.length}")
+                    onDebug("jnn token hazır: uzunluk=${token.length} ttl=${ttlMs / 1000}s")
                 }
             }
             if (token != null) {
-                cache[key] = CacheEntry(token = token, expiresAtMs = now + tokenTtlMs)
+                cache[key] = CacheEntry(token = token, expiresAtMs = now + ttlMs)
                 cache.remove(negativeKey)
                 trimCache()
                 return token
@@ -170,13 +193,13 @@ class WebPoTokenProvider(
                 jsEval(buildInitScript(challenge), FILENAME_INIT)
                     ?.takeIf { it.isNotBlank() }
                     ?: return null
-            val integrityToken = fetchIntegrityToken(botguardResponse) ?: return null
+            val integrity = fetchIntegrityToken(botguardResponse) ?: return null
             val minted =
-                jsEval(buildMintScript(integrityToken, bindingIdentifier), FILENAME_MINT)
+                jsEval(buildMintScript(integrity.token, bindingIdentifier), FILENAME_MINT)
                     ?.trim()
                     ?.takeIf { it.isNotEmpty() && it != "null" && it != "undefined" }
                     ?: return null
-            PageResult(minted, boot.binding)
+            PageResult(minted, boot.binding, integrity.ttlSecs)
         } finally {
             runCatching { closeJs() }
         }
@@ -218,22 +241,22 @@ class WebPoTokenProvider(
 
     // ---- jnn Waa/Create yedeği ----
 
-    private fun generateFromJnn(visitorData: String): String? {
+    private fun generateFromJnn(visitorData: String): JnnResult? {
         return try {
             val challenge = fetchChallenge() ?: return null
             val botguardResponse =
                 jsEval(buildInitScript(challenge), FILENAME_INIT)
                     ?.takeIf { it.isNotBlank() }
                     ?: return null
-            val integrityToken = fetchIntegrityToken(botguardResponse) ?: return null
+            val integrity = fetchIntegrityToken(botguardResponse) ?: return null
             // GVS, streaming token'ı visitorData blob'unun içindeki 11 karakterlik kimliğe
             // bağlar; blob'un tamamına bağlamak 60 s sonra reddedilir (Flow `VisitorId`).
             val minted =
-                jsEval(buildMintScript(integrityToken, gvsBinding(visitorData)), FILENAME_MINT)
+                jsEval(buildMintScript(integrity.token, gvsBinding(visitorData)), FILENAME_MINT)
                     ?.trim()
                     ?.takeIf { it.isNotEmpty() && it != "null" && it != "undefined" }
                     ?: return null
-            minted
+            JnnResult(minted, integrity.ttlSecs)
         } finally {
             runCatching { closeJs() }
         }
@@ -245,13 +268,22 @@ class WebPoTokenProvider(
         return parseChallenge(text)
     }
 
-    private fun fetchIntegrityToken(botguardResponse: String): String? {
+    private data class IntegrityToken(val token: String, val ttlSecs: Long?)
+
+    /**
+     * `POST WAA/GenerateIT` → `[integrityToken, estimatedTtlSecs, …]`. Sunucu ömrü
+     * **kullanılır** (0.9.1; önceden sabit 30 dk sayılıyordu, gerçekte ~12 saatti — her
+     * 30 dakikada bir gereksiz ana-sayfa + WebView turu demekti). Ömür alanı yoksa ya da
+     * anlamsızsa (≤0 ya da [MAX_TTL_SECS] üstü) sabit öntanımlıya düşülür.
+     */
+    private fun fetchIntegrityToken(botguardResponse: String): IntegrityToken? {
         val body = "[" + JsonWriter.string(requestKey) + "," + JsonWriter.string(botguardResponse) + "]"
         val response = post(GENERATE_IT_URL, body) ?: return null
         val text = String(response.body, Charsets.UTF_8)
         val root = runCatching { JsonParser.array().from(text) }.getOrNull() ?: return null
-        val token = runCatching { root.getString(0) }.getOrNull()
-        return token?.takeIf { it.isNotBlank() }
+        val token = runCatching { root.getString(0) }.getOrNull()?.takeIf { it.isNotBlank() } ?: return null
+        val ttl = runCatching { root.getLong(1) }.getOrNull()
+        return IntegrityToken(token, ttl)
     }
 
     private fun post(url: String, body: String): HttpResult? {
@@ -394,6 +426,9 @@ class WebPoTokenProvider(
             "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36(KHTML, like Gecko)"
         const val TOKEN_TTL_MS = 30 * 60 * 1000L
         const val NEGATIVE_TTL_MS = 60 * 1000L
+
+        /** Sunucunun bildirdiği ömür için üst sınır (sn): 24 sa. Üstü anlamsız → öntanımlı. */
+        const val MAX_TTL_SECS = 24 * 60 * 60L
         private const val CACHE_MAX = 32
         const val FILENAME_INIT = "webpo-init"
         const val FILENAME_MINT = "webpo-mint"

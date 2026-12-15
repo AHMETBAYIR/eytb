@@ -2,6 +2,10 @@ package dev.eytb.canary
 
 import dev.eytb.data.DashManifestAudit
 import dev.eytb.data.NewPipeContentSource
+import dev.eytb.data.SabrAbrRequest
+import dev.eytb.data.SabrClient
+import dev.eytb.data.StreamProtectionStatus
+import java.util.Base64
 import dev.eytb.data.RssChannelFeed
 import dev.eytb.gate.ContentDenied
 import dev.eytb.gate.GatedContentSource
@@ -226,7 +230,10 @@ internal object CanaryCheck {
         // 7b) **Kalite seçimi**: menüdeki en düşük varyantı ısrarla iste → seçilen akış o
         //     varyanta düşmeli (kimlik yetki değil; kapı `streams(video, option)` çağrısında
         //     yeniden karar verir). Varsayılan seçimle aynı videonun farklı varyantını kanıtlar.
-        val altOption = fallback.videoOptions.minByOrNull { it.height }
+        // "Otomatik" (ABR, ADR-0026) satırı yükseklik 0 taşır; seçim kanıtı için **somut
+        // varyantlar** arasında en düşüğü seçilir (0.9.1: bu satır canary'yi yanlış kırmızıya
+        // çeviriyordu — `beklenen=0 gelen=720`).
+        val altOption = fallback.videoOptions.filter { it.height > 0 }.minByOrNull { it.height }
             ?: throw IllegalStateException("HLS kalite seçenekleri yok")
         val alt = fallbackSource.streams(VideoId(GATED_VIDEO_ID), altOption.id)
         check(alt.selectedVideoOption == altOption.id) {
@@ -237,6 +244,15 @@ internal object CanaryCheck {
         }
         check(alt.hlsUrl != null) { "kalite seçiminde HLS adresi yok" }
         val ejsReport = checkYtDlpEjs(fetcher)
+
+        // 8) **SABR protokolü** (ADR-0033): yedek yanıtının `serverAbrStreamingUrl` +
+        //    `ustreamerConfig` ile tokensız UMP isteği. Token'sız SABR ilk 60 s medya verir,
+        //    sonra `status=3` (attestation required) — canary **bu iki sınırı da** ölçer:
+        //    (a) t=0 → HTTP 200 + `application/vnd.yt-ump` + medya > 0 + status ∈ {1,2};
+        //    (b) t=60000 → status=3 ve medya=0 (sınır kaydıysa sunucu davranışı değişti).
+        //    Protobuf/UMP şeması bozulduysa (a) kırılır: `sabrError`/`http`/`media=0`.
+        //    Token üretimi (BotGuard/WebView) JVM'de yok; o yüzden attested akış cihazda kanıtlı.
+        val sabrReport = checkSabrProtocol(fallbackSource, fetcher)
 
         // Kayıtlı fixture üretimi için (yalnız bu ortam değişkeni verilirse).
         System.getenv("EYTB_CANARY_RECORD")?.let { path ->
@@ -267,9 +283,74 @@ internal object CanaryCheck {
             append("fallback=${fallback.videoId.value} variants=${fallback.videoOptions.size} ")
             append("selected=${fallback.selectedVideoOption ?: "-"} nsig=${fallback.hlsNsig.size} ")
             append("segment=${segment.code} alt=${altOption.id}→${alt.video.itag} $ejsReport ")
+            append("$sabrReport ")
             append("denied=${(denied.exceptionOrNull() as ContentDenied).reason} ")
             append("requests=${fetcher.requests.get()} pot=false")
         }
+    }
+
+    /**
+     * **SABR/UMP protokol denetimi** (ADR-0033 bakım yükü): yedek yanıtından SABR alanlarını
+     * alır, tokensız iki istek atar ve bekçileri kontrol eder:
+     *
+     * - t=0: `http=200`, `content-type application/vnd.yt-ump` (UMP çerçeveleme + protobuf
+     *   şeması bozuksa burada kırılır), `media > 0`, `status ∈ {1,2}`.
+     * - t=60000: tokensız sınır — `status=3` beklenir. Buradaki **değişim** (status ≠ 3 ya da
+     *   medya gelmesi) hata değil, `sınır=değişti` notudur: o zaman token'sız akış tam video
+     *   oynatabilir demektir ve `WebPoTokenProvider`'ın gerekliliği yeniden değerlenir.
+     *
+     * Yalnız sayılar döner; adres/imza yazılmaz.
+     */
+    private fun checkSabrProtocol(source: NewPipeContentSource, fetcher: JvmHttpFetcher): String {
+        val probe = source.sabrProbe(VideoId(GATED_VIDEO_ID))
+            ?: return "sabr=yok"
+        val client = SabrClient(fetcher, probe.userAgent)
+        fun ustreamer(): ByteArray =
+            Base64.getUrlDecoder().decode(probe.ustreamerConfigB64.padEnd(
+                probe.ustreamerConfigB64.length + (4 - probe.ustreamerConfigB64.length % 4) % 4, '=',
+            ))
+        val videoItag = probe.videoItags.firstOrNull()
+        val audioItag = probe.audioItags.firstOrNull()
+        if (videoItag == null || audioItag == null) return "sabr=format-yok"
+
+        val first = client.send(
+            probe.url,
+            SabrAbrRequest(
+                ustreamerConfig = ustreamer(),
+                clientVersion = probe.clientVersion,
+                playerTimeMs = 0L,
+                videoItags = listOf(videoItag),
+                audioItags = listOf(audioItag),
+            ),
+        )
+        val status0 = first.streamProtectionStatus?.status
+        val media0 = first.mediaBytes.values.sumOf { it.size.toLong() }
+        check(first.httpCode == 200) { "SABR t=0 HTTP ${first.httpCode} (UMP/protokol bozuk olabilir)" }
+        check(first.error == null) { "SABR t=0 hata: type=${first.error?.type} code=${first.error?.code}" }
+        check(media0 > 0) { "SABR t=0 medya yok (parts=${first.partCount} status=$status0)" }
+        check(status0 == StreamProtectionStatus.STATUS_OK ||
+            status0 == StreamProtectionStatus.STATUS_ATTESTATION_PENDING) {
+            "SABR t=0 beklenmeyen status=$status0"
+        }
+
+        // Tokensız sınır: 60 s ve sonrası. İstek aynı oturumun devamı gibi (cookie geri gönderilir).
+        val limit = client.send(
+            probe.url,
+            SabrAbrRequest(
+                ustreamerConfig = ustreamer(),
+                clientVersion = probe.clientVersion,
+                playerTimeMs = 60_000L,
+                videoItags = listOf(videoItag),
+                audioItags = listOf(audioItag),
+                playbackCookie = first.nextCookie,
+                selectedFormatItags = listOf(videoItag, audioItag),
+            ),
+        )
+        val status60 = limit.streamProtectionStatus?.status
+        val media60 = limit.mediaBytes.values.sumOf { it.size.toLong() }
+        val boundaryMoved = !(status60 == StreamProtectionStatus.STATUS_ATTESTATION_REQUIRED && media60 == 0L)
+        return "sabr=t0:http=${first.httpCode},media=$media0,status=$status0 " +
+            "t60:status=$status60,media=$media60" + if (boundaryMoved) ",sınır=değişti" else ""
     }
 
     /**
