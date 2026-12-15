@@ -85,10 +85,23 @@ data class PageOutcome(
  */
 object BackfillRules {
 
-    /** Önerilen varsayılan derinlik (≈17 istek). */
-    const val DEFAULT_DEPTH = 500
+    /**
+     * Varsayılan derinlik — **tavan kadar** (2 000 ≈ 67 istek).
+     *
+     * 2026-12-14'e dek 500'dü (≈17 istek; `docs/research/ticket-06-local-index.md` ilk ekleme
+     * süresi ve günlük istek bütçesi gerekçesiyle önermişti). Ürün sahibi cihazda şunu gördü:
+     * 500'den fazla videolu iki kanal tam 500'de duruyor, eski videolar **aranamıyor** — ve
+     * bunu değiştirecek bir ebeveyn ayarı yoktu (kısıt görünmezdi). Dolum **ilerleyici**
+     * (satırlar sayfa sayfa yazılır): derinlik ilk kullanılabilirliği geciktirmez, yalnız
+     * "hazır" durumunu geciktirir. Not: notadaki "300 istek/gün" bütçesi kodda hiç yok;
+     * istek maliyetini sınırlayan tek şey bu tavan.
+     *
+     * Mevcut kanallar: [dev.eytb.index.room.RoomVideoSearchIndex.track] hazır kanalın
+     * hedefi yükseltilince durumu `pending`'e çekip doldurmayı kaldığı sayıdan sürdürür.
+     */
+    const val DEFAULT_DEPTH = 2000
 
-    /** Sert tavan: 2 000 ≈ 67 istek. Üstü yalnızca ebeveyn isterse (v1'de yok). */
+    /** Sert tavan: 2 000 ≈ 67 istek. Üstü için arayüz yok (v1). */
     const val MAX_DEPTH = 2000
 
     /** Kanal başına tazeleme aralığı. */

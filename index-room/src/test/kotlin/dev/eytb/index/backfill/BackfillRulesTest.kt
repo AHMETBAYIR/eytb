@@ -56,10 +56,14 @@ class BackfillRulesTest {
     // --- derinlik ---------------------------------------------------------
 
     @Test
-    fun `derinlik 500 varsayilan 2000 tavan`() {
+    fun `derinlik varsayilan tavan kadardir 2000`() {
+        // 2026-12-14'e dek varsayılan 500'dü; ürün sahibi eski videoların aranamadığını
+        // cihazda görünce tavana çekildi (BackfillRules.DEFAULT_DEPTH KDoc'u). Açıkça
+        // istenen daha küçük derinlik yine sayılır: yükseltme yolu buna dayanır.
         assertAll(
-            { assertEquals(500, BackfillRules.depth()) },
-            { assertEquals(BackfillRules.DEFAULT_DEPTH, BackfillRules.depth(500)) },
+            { assertEquals(2_000, BackfillRules.depth()) },
+            { assertEquals(BackfillRules.MAX_DEPTH, BackfillRules.depth()) },
+            { assertEquals(500, BackfillRules.depth(500)) },
             { assertEquals(2_000, BackfillRules.depth(99_999)) },
             { assertEquals(1, BackfillRules.depth(0)) },
             { assertEquals(1, BackfillRules.depth(-5)) },
@@ -461,10 +465,14 @@ class BackfillRulesTest {
 
     @Test
     fun `sinir uygulandiginda bounded dogru`() {
+        // Hedef **açıkça** verilmiş: `bounded` plan sınırına bağlı, varsayılan derinliğe değil.
         assertAll(
-            { assertFalse(progress(state = BackfillState.READY, indexed = 499).bounded) },
-            { assertTrue(progress(state = BackfillState.READY, indexed = 500).bounded) },
-            { assertFalse(progress(state = BackfillState.INDEXING, indexed = 900).bounded) },
+            { assertFalse(progress(state = BackfillState.READY, target = 500, indexed = 499).bounded) },
+            { assertTrue(progress(state = BackfillState.READY, target = 500, indexed = 500).bounded) },
+            { assertFalse(progress(state = BackfillState.INDEXING, target = 500, indexed = 900).bounded) },
+            // Ürün sahibinin vakası: varsayılan derinlikte 500 videoya ulaşmış "hazır" kanal
+            // artık sınırda DEĞİL — yeni hedefe kadar doldurulması gerekir.
+            { assertFalse(progress(state = BackfillState.READY, indexed = 500).bounded) },
         )
     }
 }

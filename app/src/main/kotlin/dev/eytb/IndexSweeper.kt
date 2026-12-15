@@ -221,11 +221,15 @@ class IndexSweeper(
 
     companion object {
         /**
-         * **Açık sınır**: kanal başına en fazla bu kadar video (ticket 29 önerisi: 500).
+         * **Açık sınır**: kanal başına en fazla bu kadar video — [BackfillRules.DEFAULT_DEPTH].
          *
-         * Sınır sessiz değil: ebeveyn ekranı "hazır · 500/500 (sınır)" yazar ve arama
-         * ekranı indeksin kısmi olabileceğini söyler. 500 ≈ 17 sayfa; 2 000'e çıkarmak
-         * isteyen bir ebeveyn için arayüz yok — bu bilinçli (v1 kapsamı).
+         * 2026-12-14'e dek 500'di (ticket 29 önerisi; ≈17 sayfa). Ürün sahibi cihazda 500'den
+         * fazla videolu iki kanalın tam 500'de durduğunu, eski videoların **aranamadığını**
+         * gördü; bunu değiştirecek bir ebeveyn ayarı olmadığı için varsayılan tavana (2 000 ≈
+         * 67 sayfa) çekildi. Sınır yine sessiz değil: ebeveyn ekranı "hazır · 2000/2000
+         * (sınır)" yazar ve arama ekranı indeksin kısmi olabileceğini söyler. Daha derine
+         * çıkmak için arayüz hâlâ yok — bu bilinçli (v1 kapsamı). Mevcut kanallar `track()`'in
+         * "derinlik artırıldıysa hazır kanal yeniden doldurulur" yoluyla yeni hedefe yürür.
          */
         const val BOUND_PER_CHANNEL: Int = BackfillRules.DEFAULT_DEPTH
 

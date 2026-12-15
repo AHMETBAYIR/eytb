@@ -1,5 +1,13 @@
 # Ticket 06 — Yerel arama indeksi: depolama, Türkçe, backfill
 
+> **Sonradan karar (2026-12-14):** derinlik varsayılanı **500 → 2000** (sert tavan). Ürün sahibi
+> cihazda 500'den fazla videolu iki kanalın tam 500'de durduğunu, eski videoların aranamadığını
+> gördü; değiştirecek bir ebeveyn ayarı yoktu. Dolum ilerleyici olduğu için ilk kullanılabilirlik
+> değişmez, yalnız "hazır" durumu gecikir (büyük kanalda ≈67 istek). Mevcut kanallar `track()`'teki
+> "derinlik artırıldıysa hazır kanal yeniden doldurulur" yoluyla yeni hedefe yürür. Bu belirtideki
+> 500 önerisi ve "300 istek/gün" bütçesi (kodda hiç uygulanmadı) tarihseldir.
+
+
 **Tarih:** 2026-12-12
 **Kapsam:** `.scratch/eytb-v1/issues/06-yerel-arama-indeksi.md`, ADR-0003 (arama yerel indekste), ADR-0001 (fail-closed kapı)
 **Yöntem:** iddia edilen her sayı bu oturumda çalıştırılarak üretildi; çalıştırılamayan şeyler `(unverified)` ile işaretlendi. Ölçüm cihazı: OnePlus PJZ110, Android 16 (API 36), `/system/lib64/libsqlite.so` = SQLite **3.50.6**, veritabanı `:memory:`. AOSP kaynak iddiaları ilgili tag'in build dosyasından okundu.

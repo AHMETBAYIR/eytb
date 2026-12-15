@@ -35,7 +35,7 @@ data class ChannelEntity(
     /** [BackfillState.stored]: `pending` | `indexing` | `ready` | `error` | `removed`. */
     @ColumnInfo(name = "index_state")
     val indexState: String,
-    /** Plan: kaç video hedefliyoruz. Varsayılan 500, sert tavan 2000 (rapor §4.2). */
+    /** Plan: kaç video hedefliyoruz. Varsayılan ve tavan 2000 (2026-12-14'e dek 500; bkz. `BackfillRules.DEFAULT_DEPTH`). */
     @ColumnInfo(name = "index_target")
     val indexTarget: Int,
     /** Gerçekten indekslenmiş satır sayısı — "kanalın toplam video sayısı" **değil** (rapor §5.2). */
