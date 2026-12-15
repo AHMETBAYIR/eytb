@@ -1,5 +1,7 @@
 package dev.eytb.debug
 
+import androidx.annotation.OptIn
+import androidx.media3.common.util.UnstableApi
 import android.app.Activity
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -1561,6 +1563,7 @@ class DebugBridge : BroadcastReceiver() {
      * (API 29+) engellenebilir: o durumda sessizce yutulmaz, `probe.json`'a `engellendi`
      * yazılır (kanıt okunurken "açıldı" sanılmasın).
      */
+    @OptIn(UnstableApi::class)
     private fun respondProbe(context: Context, container: AppContainer, intent: Intent) {
         val target = Intent(context, ProbeActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)

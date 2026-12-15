@@ -1,7 +1,6 @@
 package dev.eytb
 
 import android.Manifest
-import android.app.Activity
 import android.content.pm.PackageManager
 import android.graphics.drawable.ColorDrawable
 import android.os.Build
@@ -10,6 +9,7 @@ import android.view.View
 import android.view.WindowInsetsController
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -30,7 +30,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toArgb
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 
@@ -168,7 +167,7 @@ private fun StartupFrame(failure: Throwable?) {
 @Composable
 private fun KeepSystemBarsInverted(dark: Boolean) {
     val background = MaterialTheme.colorScheme.background
-    val window = (LocalContext.current as? Activity)?.window
+    val window = LocalActivity.current?.window
 
     LaunchedEffect(dark, background, window) {
         if (window == null) return@LaunchedEffect

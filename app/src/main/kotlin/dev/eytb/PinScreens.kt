@@ -22,6 +22,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -192,7 +193,7 @@ internal fun PinGateScreen(
 
     var pin by remember { mutableStateOf("") }
     var resetting by remember { mutableStateOf(false) }
-    var failedCount by remember { mutableStateOf(session.failedCount()) }
+    var failedCount by remember { mutableIntStateOf(session.failedCount()) }
     var lockedUntil by remember { mutableStateOf(session.lockedUntil()) }
     var message by remember { mutableStateOf<String?>(null) }
     var clockTick by remember { mutableStateOf(session.now()) }

@@ -1,7 +1,7 @@
 package dev.eytb
 
-import android.app.Activity
 import android.util.Log
+import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -39,7 +39,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.contentDescription
@@ -337,9 +336,9 @@ fun EytbRoot(container: AppContainer, onPinScreenVisible: (Boolean) -> Unit) {
 
     // **Ajan kanalı** (ticket 61). Köprü "hangi ekrandayım" sorusunu buradan cevaplıyor,
     // yani ajanın ekrana bakıp tahmin etmesi gerekmiyor: durak **uygulamanın kendi**
-    // `Screen` değeri. Etkinlik de buradan bağlanıyor (`LocalContext`): semantik ağacı
+    // `Screen` değeri. Etkinlik de buradan bağlanıyor (`LocalActivity`): semantik ağacı
     // okunacak pencere, o an çizilmiş olan penceredir. Release'te `UiSink` stub'dır.
-    val activity = LocalContext.current as? Activity
+    val activity = LocalActivity.current
     LaunchedEffect(activity) { if (activity != null) UiSink.attach(activity) }
 
     // **Akış oturumu** (denetim `feed-cards.md` #2): `Screen.Player` açılınca `ChildFeed`

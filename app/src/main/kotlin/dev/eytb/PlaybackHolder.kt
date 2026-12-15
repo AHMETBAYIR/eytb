@@ -1,5 +1,8 @@
 package dev.eytb
 
+import androidx.annotation.OptIn
+import androidx.media3.common.util.UnstableApi
+
 /**
  * **Yaşam döngüsü** — uygulama arka plana düşünce oynatmayı durduran kenar.
  *
@@ -24,6 +27,7 @@ internal class PlaybackHolder(private val c: AppContainer) {
     }
 
     /** Arka plan izninden **bağımsız** durdurma: sıfırlamada ses kalmamalı. */
+    @OptIn(UnstableApi::class)
     fun stopForReset() {
         runCatching {
             c.context.startService(

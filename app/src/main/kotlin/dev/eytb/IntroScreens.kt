@@ -18,6 +18,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -237,7 +238,7 @@ internal fun IntroScreens(origin: IntroOrigin, onExit: () -> Unit) {
     // **Döndürmede ekran korunur**: diske yalnız "gördü" yazılıyor, "hangi ekrandaydı"
     // yazılmıyor — 2 ekran için `SavedStateHandle` karmaşası gereksiz
     // (`docs/research/onboarding-first-run.md` §3.5).
-    var index by rememberSaveable { mutableStateOf(0) }
+    var index by rememberSaveable { mutableIntStateOf(0) }
     val flow = remember { introFlowRestoredAt(index) }
     val screen = introScreenAt(index)
     val bar = introTopBarSpec(screen)

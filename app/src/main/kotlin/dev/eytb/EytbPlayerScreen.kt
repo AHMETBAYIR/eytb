@@ -7,6 +7,7 @@ import android.view.View
 import android.view.WindowInsetsController
 import android.view.WindowManager
 import androidx.activity.compose.BackHandler
+import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -54,6 +55,7 @@ import androidx.media3.common.C
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.MediaController
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
@@ -200,6 +202,7 @@ internal object PlayerSessionSubtitles {
  * kurulur, `update` yalnız `player` bağlar, `onDispose` oynatmayı **durdurmaz** — oynatıcı
  * serviste yaşar.
  */
+@OptIn(UnstableApi::class)
 @Composable
 internal fun EytbPlayerScreen(
     container: AppContainer,
@@ -1489,6 +1492,7 @@ private fun audioTracksOf(tracks: Tracks?): List<AudioTrackRef> =
 private fun audioLanguagesOf(group: Tracks.Group): List<String?> =
     (0 until group.length).map { group.getTrackFormat(it).language }
 
+@OptIn(UnstableApi::class)
 private fun audioIdentityOf(group: Tracks.Group): String =
     PlayerAudioChoice.identityOf(
         groupId = group.mediaTrackGroup.id,
