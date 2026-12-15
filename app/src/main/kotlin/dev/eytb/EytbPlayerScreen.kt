@@ -1,5 +1,8 @@
 package dev.eytb
 
+import androidx.lifecycle.ProcessLifecycleOwner
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.Lifecycle
 import android.content.Context
 import android.media.AudioManager
 import android.util.Log
@@ -235,6 +238,13 @@ internal fun EytbPlayerScreen(
     //   `retryOption`: "bir alt kalite dene" basamağın **kimliği** (adres değil).
     var retryFromMs by remember { mutableLongStateOf(Playback.START_FROM_RESUME) }
     var retryOption by remember { mutableStateOf<String?>(null) }
+    // **Arka plan durdurmasından dönüş** (ADR-0013): uygulama arka plana düşünce `stopFunnel`
+    // oynatıcıyı durdurup medyayı boşaltır; ekran açık kalır. Ön plana dönüldüğünde boş
+    // oynatıcı yüzünden video "devam etmiyordu". `hadMedia`: medya gerçekten hazırlanmış
+    // mıydı (ilk açılışta yanlış tetiklemeyi önler). `lastQualityOption`: seçili kalite
+    // yeniden hazırlamada korunsun.
+    var hadMedia by remember(videoId) { mutableStateOf(false) }
+    var lastQualityOption by remember(videoId) { mutableStateOf<String?>(null) }
 
     // **Arka planda oynat** (ticket 84, ADR-0013) — yalnız ses, oynatma başına.
     // Aynı video arka planda çalıyorsa ekran yeniden açıldığında düğme açık başlar;
@@ -460,7 +470,45 @@ internal fun EytbPlayerScreen(
             // Canlı uçtan gecikme: düğmenin kararı bu sayıdan (`PlayerSeekPolicy`).
             liveOffsetMs = player.currentLiveOffset
             if (!scrubbing) positionMs = player.currentPosition.coerceAtLeast(0L)
+            val mediaIdNow = player.currentMediaItem?.mediaId
+            if (mediaIdNow != null) {
+                hadMedia = true
+                PlaybackRuntime.qualityOf(mediaIdNow)?.selectedOption?.let { lastQualityOption = it }
+            }
             delay(250L)
+        }
+    }
+
+    // **Arka plan durdurmasından dönüş** (ADR-0013): ön plana dönüldüğünde oynatıcının
+    // medyası boşalmışsa (arka plan durdurması) aynı video **kaldığı yerden** hazırlanır:
+    // konum izleme deposundan (`START_FROM_RESUME`; `stopFunnel` konumu yazmayı bırakmıştı),
+    // kalite son seçilen kimlikle korunur. `hadMedia` ilk açılışta tetiklemeyi önler;
+    // arka planda ses modu açıksa medya boşaltılmadığından bu yol çalışmaz.
+    DisposableEffect(controller, videoId) {
+        val ready = controller
+        if (ready == null) {
+            onDispose { }
+        } else {
+            val observer =
+                LifecycleEventObserver { _, event ->
+                    if (event == Lifecycle.Event.ON_START &&
+                        hadMedia &&
+                        ready.currentMediaItem == null &&
+                        !backgroundAudio
+                    ) {
+                        hadMedia = false
+                        Playback.prepare(
+                            controller = ready,
+                            videoId = videoId,
+                            startPositionMs = Playback.START_FROM_RESUME,
+                            option = lastQualityOption,
+                            onOutcome = { outcome = it },
+                        )
+                    }
+                }
+            val lifecycle = ProcessLifecycleOwner.get().lifecycle
+            lifecycle.addObserver(observer)
+            onDispose { lifecycle.removeObserver(observer) }
         }
     }
 
