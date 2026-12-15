@@ -72,6 +72,22 @@ class WebPoTokenProvider(
         }
     }
 
+    private fun gvsBinding(visitorData: String): String = extractVisitorId(visitorData) ?: visitorData
+
+    /** `visitorData` base64url protobuf'unun ilk alanındaki 11 karakterlik ziyaretçi kimliği. */
+    private fun extractVisitorId(visitorData: String): String? {
+        return try {
+            val decoded = java.net.URLDecoder.decode(visitorData, Charsets.UTF_8.name()).trimEnd('=')
+            val padded = decoded.padEnd(decoded.length + (4 - decoded.length % 4) % 4, '=')
+            val bytes = Base64.getUrlDecoder().decode(padded)
+            if (bytes.size < VISITOR_ID_START + VISITOR_ID_LENGTH) return null
+            val id = String(bytes, VISITOR_ID_START, VISITOR_ID_LENGTH, Charsets.UTF_8)
+            id.takeIf { VISITOR_ID_PATTERN.matches(it) }
+        } catch (_: IllegalArgumentException) {
+            null
+        }
+    }
+
     private fun trimCache() {
         while (cache.size > CACHE_MAX) {
             val eldest = cache.keys.firstOrNull() ?: break
@@ -86,7 +102,9 @@ class WebPoTokenProvider(
                 ?.takeIf { it.isNotBlank() }
                 ?: return null
             val integrityToken = fetchIntegrityToken(botguardResponse) ?: return null
-            val minted = jsEval(buildMintScript(integrityToken, visitorData), FILENAME_MINT)
+            // GVS, streaming token'ı visitorData blob'unun içindeki 11 karakterlik kimliğe
+            // bağlar; blob'un tamamına bağlamak 60 s sonra reddedilir (Flow `VisitorId`).
+            val minted = jsEval(buildMintScript(integrityToken, gvsBinding(visitorData)), FILENAME_MINT)
                 ?.trim()
                 ?.takeIf { it.isNotEmpty() && it != "null" && it != "undefined" }
                 ?: return null
@@ -209,6 +227,9 @@ class WebPoTokenProvider(
         private const val CACHE_MAX = 16
         const val FILENAME_INIT = "webpo-init"
         const val FILENAME_MINT = "webpo-mint"
+        private const val VISITOR_ID_START = 2
+        private const val VISITOR_ID_LENGTH = 11
+        private val VISITOR_ID_PATTERN = Regex("[A-Za-z0-9_-]{$VISITOR_ID_LENGTH}")
 
         private val WAA_HEADERS: Map<String, List<String>> = linkedMapOf(
             "content-type" to listOf("application/json+protobuf"),

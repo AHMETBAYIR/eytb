@@ -954,6 +954,7 @@ class NewPipeContentSource(
                     audioChannels = audioFormat.audioChannels ?: 0,
                     userAgent = WebEmbeddedPlayer.SABR_USER_AGENT,
                     poToken = poToken,
+                    visitorData = e.visitorData,
                 ),
             )
         }

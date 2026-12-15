@@ -219,6 +219,8 @@ data class SabrStreams(
     val audioChannels: Int = 0,
     /** SABR POST'larında kullanılacak User-Agent (gömme istemcinin Safari UA'sı). */
     val userAgent: String = "",
+    /** Gömme yanıtının `visitorData`'sı — `X-Goog-Visitor-Id` başlığı ve token bağlaması. */
+    val visitorData: String? = null,
 )
 
 /**

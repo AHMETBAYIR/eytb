@@ -167,6 +167,7 @@ internal class StreamSources(private val dataSourceFactory: DataSource.Factory) 
         val client = SabrClient(
             SabrHttpFetcher(),
             sabr.userAgent.ifBlank { DEFAULT_SABR_USER_AGENT },
+            sabr.visitorData,
         )
         val video = ProgressiveMediaSource.Factory(
             SabrDataSource.Factory(client, sabr, sabr.videoItag, uri),

@@ -36,6 +36,7 @@ class SabrStreamReader(
     /** Bu okuyucunun üreteceği tek format (video veya ses itag'i). */
     private val itag: Int,
     private val maxConsecutiveEmpty: Int = 4,
+    private val onDebug: ((String) -> Unit)? = null,
 ) {
     private val configBytes: ByteArray? = decodeBase64(streams.ustreamerConfigB64)
 
@@ -46,7 +47,6 @@ class SabrStreamReader(
     private var playerTimeMs = 0L
     private var requestCount = 0
     private var responsesHandled = 0
-    private var redirectRetries = 0
     private var consecutiveEmpty = 0
     private var eof = false
     private var failure: IOException? = null
@@ -65,7 +65,6 @@ class SabrStreamReader(
         playerTimeMs = 0L
         requestCount = 0
         responsesHandled = 0
-        redirectRetries = 0
         consecutiveEmpty = 0
         eof = false
         failure = null
@@ -133,16 +132,35 @@ class SabrStreamReader(
         while (true) {
             val request = buildRequest(configBytes)
             requestCount += 1
+            onDebug?.invoke(
+                "req=$requestCount t=$playerTimeMs selected=${initializedItags.joinToString(",")} " +
+                    "cookie=${cookie != null} token=${streams.poToken != null}",
+            )
             val response = client.send(url, request)
-            val redirect = response.redirectUrl?.takeIf { it.isNotBlank() && it != url }
+            onDebug?.invoke(
+                "resp http=${response.httpCode} parts=${response.partCount} " +
+                    "headers=${response.mediaHeaders.size} media=${response.mediaBytes.size} " +
+                    "status=${response.streamProtectionStatus?.status} " +
+                    "error=${response.error?.type} redirect=${response.redirectUrl != null} " +
+                    "reload=${response.reloadPlayerResponse}",
+            )
+            val redirect = response.redirectUrl?.takeIf { it.isNotBlank() }
             if (redirect != null) {
-                if (redirectRetries < 1 && redirectsThisCall < 1) {
-                    url = redirect
-                    redirectRetries += 1
+                // SABR sunucusu yönlendirmeyi medya ile aynı yanıtta gönderebilir: URL'i
+                // sonraki istekler için güncelle ama bu yanıttaki medyayı atma. Yalnız
+                // yönlendirmeden ibaret yanıt (medya/çerez/hata yok) aynı çağrıda izlenir.
+                url = redirect
+                val redirectOnly = response.mediaHeaders.isEmpty() &&
+                    response.mediaBytes.isEmpty() &&
+                    response.error == null &&
+                    response.streamProtectionStatus == null &&
+                    response.nextCookie == null
+                if (redirectOnly && redirectsThisCall < MAX_REDIRECT_HOPS) {
                     redirectsThisCall += 1
+                    onDebug?.invoke("redirect-only hop=$redirectsThisCall")
                     continue
                 }
-                throw IOException("sabr: redirect limit")
+                if (redirectOnly) throw IOException("sabr: redirect limit")
             }
             handle(response)
             return
@@ -183,7 +201,10 @@ class SabrStreamReader(
         for (header in response.mediaHeaders) {
             headersByHeaderId[header.headerId] = header
             if (header.isInitializationSegment && header.itag > 0) {
-                initializedItags += header.itag
+                val first = initializedItags.add(header.itag)
+                // Sunucu, seçili format kimlikleri eksikse takip yanıtlarında başlatma
+                // segmentini yeniden gönderebiliyor; ikinci EBML başlığı akışı bozar.
+                if (!first && header.itag == itag) continue
             }
             if (header.itag != itag) continue
             val endMs = (header.startMs + header.durationMs).coerceAtLeast(0L)
@@ -250,5 +271,7 @@ class SabrStreamReader(
     private companion object {
         /** Player yanıtında sürüm yoksa zorunlu `clientInfo.clientVersion` için son çare. */
         const val DEFAULT_CLIENT_VERSION = "2.20261215.00.00"
+        /** Aynı okuma çağrısında izlenecek saf yönlendirme üst sınırı (sonsuz döngü yok). */
+        const val MAX_REDIRECT_HOPS = 4
     }
 }

@@ -1,6 +1,7 @@
 package dev.eytb.playback
 
 import android.net.Uri
+import android.util.Log
 import androidx.media3.common.C
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
@@ -38,7 +39,13 @@ internal class SabrDataSource(
     }
 
     override fun open(dataSpec: DataSpec): Long {
-        val reader = SabrStreamReader(client, streams, itag)
+        Log.i("EytbSabr", "open itag=$itag position=${dataSpec.position}")
+        val reader = SabrStreamReader(
+            client,
+            streams,
+            itag,
+            onDebug = { Log.i("EytbSabr", it) },
+        )
         reader.open(dataSpec.position)
         this.reader = reader
         return C.LENGTH_UNSET.toLong()

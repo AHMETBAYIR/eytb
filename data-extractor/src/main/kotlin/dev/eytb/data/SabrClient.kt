@@ -14,14 +14,17 @@ package dev.eytb.data
 class SabrClient(
     private val fetcher: HttpFetcher,
     private val userAgent: String,
+    private val visitorData: String? = null,
 ) {
 
     fun send(url: String, request: SabrAbrRequest): SabrResponse {
         val body = SabrProto.encodeAbrRequest(request)
-        val headers = mapOf(
-            "User-Agent" to listOf(userAgent),
-            "Content-Type" to listOf(CONTENT_TYPE_REQUEST),
-        )
+        val headers = buildMap {
+            put("User-Agent", listOf(userAgent))
+            put("Content-Type", listOf(CONTENT_TYPE_REQUEST))
+            // GVS, oturumu imzalı PO token'ın bağlandığı ziyaretçiye bağlar.
+            visitorData?.takeIf { it.isNotBlank() }?.let { put("X-Goog-Visitor-Id", listOf(it)) }
+        }
         val result = try {
             fetcher.execute(
                 method = "POST",
