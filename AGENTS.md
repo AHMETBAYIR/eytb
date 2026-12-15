@@ -101,13 +101,25 @@ adb install -r -t app/build/outputs/apk/debug/app-debug.apk
 Bakım yükünün tam listesi. Bir şey burada değilse güncel tutulmak zorunda değil.
 
 - **NewPipeExtractor** (`gradle/libs.versions.toml` → `newpipeExtractor`, şu an `v0.27.1`) —
-  **tek gerçek bakım yükü**. YouTube değişince veri çekme bozulur; upstream düzeltmesi
+  **birinci bakım yükü**. YouTube değişince veri çekme bozulur; upstream düzeltmesi
   gelince sürümü yükselt, ardından `:canary:run` **yeşil** olmalı (ADR-0002: "güncelleme
   temposu bir CI yükümlülüğü: günlük extraction canary + extractor sürüm bump'ı"). Etki:
   `:data-extractor`. Sürüm **yalnız** `libs.versions.toml`'da yaşar.
+- **yt-dlp-ejs çözücü scriptleri** (`data-extractor/src/main/resources/dev/eytb/data/ejs/`,
+  şu an `0.9.0`; sürüm + sha256 `UPSTREAM.txt`'de) — **ikinci bakım yükü** (ADR-0015):
+  YouTube'un "oturum kapısı" videolarında `n` (nsig) çözümü bu scriptlerle yapılır. Yeni
+  sürüm çıkınca iki `.js` dosyasını değiştir, `UPSTREAM.txt` sürüm/sha256'sını güncelle
+  (`EjsScriptsTest` bütünlüğü bekler), `:data-extractor:test` + cihazda yedek oynatma
+  kanıtla. Canary her gün PyPI'deki son sürümle karşılaştırır ve fark varsa `UYARI:` yazar
+  (kırmızı yapmaz); **gerçek bozulmayı** canary'deki `fallback=… segment=200` kontrolü yakalar.
+  `web_embedded` istemci tarifi (`:data-extractor/WebEmbeddedPlayer`, yt-dlp `_base.py`/
+  `_video.py` karşılığı) aynı bakım yüzeyidir: istemci alanları değişince oradan uyarlanır.
 - **Canary** — `.github/workflows/canary.yml` her gün `23 3 * * *` (03:23 UTC) koşar:
   `:canary:run` + `.github/scripts/canary-pin-gate.sh`. **Kırmızıysa release durur.**
-  Pin taşındıysa yeşil canary olmadan sürüm adayı değildir.
+  Pin taşındıysa yeşil canary olmadan sürüm adayı değildir. `CanaryCheck` artık
+  **web_embedded yedeğini** de dener (`fallback=j6F-bXTR2K0 … selected=… segment=200` +
+  `ejs=… (güncel)`): gömme oynatıcı istemcisi, n-sig çözümü (node'da yt-dlp-ejs) ve HLS
+  segmenti gerçek ağa karşı her gün kanıtlanır.
 - **YouTube'a özgü kendi noktalarımız** (extractor'dan bağımsız bozulabilir; bekçi:
   canary + birim testler): `:data-extractor/DashManifestAudit` (izinli host listesi
   `*.googlevideo.com`, **tek yer**; genişletmek bilinçli karar), `:gate/StreamDurations`
@@ -125,8 +137,9 @@ Bakım yükünün tam listesi. Bir şey burada değilse güncel tutulmak zorunda
   lisans uyumunun tek kaydı (GPL-3.0 zorunluluğu).
 - **İmza sertifikası** (`~/.eytb-keys/`, SHA-256 `dba0b010…`, 2054'e kadar) — **değiştirilmez**;
   değişirse uygulama kimliği değişir ve güncelleme yolu kapanır. Yedek ürün sahibinin işi.
-- **CI** — şu an yalnız canary var; birim testler cihazda koşuluyor. Tam CI + R8 eklenince
-  buraya bağlanır (brief `docs/research/ticket-11-distribution.md`).
+- **CI** — `.github/workflows/ci.yml` her push/PR'de birim testleri + `:app:assembleDebug`
+  (+ `:canary:compileKotlin`) koşar; gerçek ağa karşı günlük kanıt canary'dedir. R8/hacim
+  optimizasyonu henüz yok (brief `docs/research/ticket-11-distribution.md`).
 
 ## Cihaz ayarları — uçak modu YASAK
 

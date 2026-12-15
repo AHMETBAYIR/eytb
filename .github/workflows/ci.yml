@@ -1,0 +1,56 @@
+name: ci
+
+# Push ve pull request'te okuyucuya değil **ölçüme** dayalı kapı: bütün birim testler
+# (JVM, ağsız) + debug derleme. Gerçek ağa karşı günlük kanıt ayrı workflow'dadır
+# (canary.yml — :canary:run + pin gate). Burada ağ beklenmez; testler deterministiktir.
+#
+# Notlar:
+# - Android SDK runner'da hazırdır (ANDROID_HOME); `local.properties` gitignored olduğu için
+#   burada yazılır (canary.yml ile aynı kalıp).
+# - `--no-daemon`: her iş kendi temiz JVM'ini kullanır; sızıntı/ortam taşınması olmaz.
+# - İmza gerekmez: :app:assembleDebug imzasız derlenir (release imzası yalnız sürümde).
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: birim testler + debug derleme
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Point Gradle at the runner SDK
+        run: |
+          test -n "$ANDROID_HOME"
+          echo "sdk.dir=$ANDROID_HOME" > local.properties
+
+      - name: Unit tests
+        run: |
+          ./gradlew --no-daemon \
+            :policy:test :gate:test :auth:test :data-index:test :data-extractor:test \
+            :crash:test :index-room:testDebugUnitTest :download:testDebugUnitTest \
+            :lists:test :playback:test :app:testDebugUnitTest
+
+      - name: Debug build (+ canary compile)
+        run: ./gradlew --no-daemon :app:assembleDebug :canary:compileKotlin

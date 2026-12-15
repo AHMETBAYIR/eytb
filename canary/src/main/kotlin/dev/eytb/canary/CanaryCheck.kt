@@ -5,6 +5,7 @@ import dev.eytb.data.NewPipeContentSource
 import dev.eytb.data.RssChannelFeed
 import dev.eytb.gate.ContentDenied
 import dev.eytb.gate.GatedContentSource
+import dev.eytb.gate.NsigUrls
 import dev.eytb.gate.StreamDurations
 import dev.eytb.gate.SubtitleTrack
 import dev.eytb.gate.VideoStreams
@@ -67,6 +68,15 @@ internal object CanaryCheck {
      * her sayfa 30 öğe.
      */
     private const val PAGED_CHANNEL_HANDLE = "@kurzgesagt"
+
+    /**
+     * **web_embedded yedeği** için gerçek "oturum kapısı" videosu (ADR-0015, ölçüm 2026-12-15):
+     * Murat Özdemir kanalı — extractor'ın VisionOS istemcisi LOGIN_REQUIRED döndürür, gömme
+     * oynatıcı istemcisi HLS verir. Canary bu yolu (WebEmbeddedPlayer + n-sig çözümü + HLS
+     * segmenti) her gün gerçek ağa karşı yürütür; bozulursa kırmızı olur.
+     */
+    const val GATED_VIDEO_ID = "j6F-bXTR2K0"
+    private const val GATED_CHANNEL_ID = "UCLVKHszr1tVpK-lZdQrWjEw"
 
     private const val PROBE_BYTES = 2048
 
@@ -181,6 +191,40 @@ internal object CanaryCheck {
             "RSS akışında ${SUBJECT_VIDEO_ID} yok: ${feed.videos.map { it.videoId }}"
         }
 
+        // 7) **web_embedded yedeği** (ADR-0015): YouTube'un "oturum doğrulaması" istediği
+        //    video. Ürün yolu: NewPipeContentSource (VisionOS → LOGIN_REQUIRED → yedek) +
+        //    n-sig çözümü (node'da yt-dlp-ejs) + HLS varyantı. Sonra varyant playlist'i ve
+        //    ilk segmenti **çözülmüş n / hlsNsig** ile gerçekten bayt döndürmeli (ham n 403).
+        val fallbackSource = NewPipeContentSource(fetcher, jsEvaluator = NodeJsEvaluator())
+        val fallback = fallbackSource.streams(VideoId(GATED_VIDEO_ID))
+        check(fallback.channelId.value == GATED_CHANNEL_ID) {
+            "yedek akış yanlış kanal: ${fallback.channelId.value}"
+        }
+        val fallbackHls = fallback.hlsUrl
+            ?: throw IllegalStateException("web_embedded yedeği HLS vermedi (progressive'e düştü)")
+        check(fallback.videoOptions.size >= 2) {
+            "HLS kalite seçenekleri az: ${fallback.videoOptions.map { it.id }}"
+        }
+        check(fallback.hlsNsig.isNotEmpty()) { "yedekte n (nsig) eşlemesi boş" }
+        val variantPlaylist = fetcher.execute(
+            "GET", fallbackHls, mapOf("User-Agent" to listOf("eytb-canary")), null,
+        )
+        check(variantPlaylist.code in 200..299) { "varyant playlist HTTP ${variantPlaylist.code}" }
+        val segmentRaw = String(variantPlaylist.body, Charsets.UTF_8)
+            .lineSequence().map { it.trim() }.firstOrNull { it.startsWith("http") }
+            ?: throw IllegalStateException("varyant playlist'te segment adresi yok")
+        val segmentUrl = NsigUrls.rewrite(segmentRaw, fallback.hlsNsig)
+        val segment = fetcher.execute(
+            "GET", segmentUrl,
+            mapOf("User-Agent" to listOf("eytb-canary"), "Range" to listOf("bytes=0-1023")),
+            null,
+        )
+        check(segment.code in 200..299) {
+            "segment HTTP ${segment.code} — n çözümü/yeniden yazımı bozuk olabilir"
+        }
+        check(segment.body.isNotEmpty()) { "segment gövdesi boş" }
+        val ejsReport = checkYtDlpEjs(fetcher)
+
         // Kayıtlı fixture üretimi için (yalnız bu ortam değişkeni verilirse).
         System.getenv("EYTB_CANARY_RECORD")?.let { path ->
             java.io.File(path).writeText(
@@ -207,8 +251,50 @@ internal object CanaryCheck {
             append("paged=${paged.channelId.value} page1=${page1.items.size} ")
             append("page2=${page2.items.size} overlap=0 ")
             append("rss=${feed.videos.size} newest=${feed.newest?.videoId ?: "-"} ")
+            append("fallback=${fallback.videoId.value} variants=${fallback.videoOptions.size} ")
+            append("selected=${fallback.selectedVideoOption ?: "-"} nsig=${fallback.hlsNsig.size} ")
+            append("segment=${segment.code} $ejsReport ")
             append("denied=${(denied.exceptionOrNull() as ContentDenied).reason} ")
             append("requests=${fetcher.requests.get()} pot=false")
+        }
+    }
+
+    /**
+     * yt-dlp-ejs çözücü scriptleri için **sürüm kontrolü** (ADR-0015 bakım yükü): bizimle
+     * gömülü sürüm (`data-extractor` kaynaklarındaki UPSTREAM.txt) ile PyPI'daki en son
+     * sürüm karşılaştırılır. Yeni sürüm varsa canary **kırmızı olmaz** (rutin upstream
+     * güncellemesi release'i durdurmamalı) ama çıktıda ve stderr'de uyarı görünür.
+     */
+    private fun checkYtDlpEjs(fetcher: JvmHttpFetcher): String {
+        val bundled = CanaryCheck::class.java
+            .getResourceAsStream("/dev/eytb/data/ejs/UPSTREAM.txt")
+            ?.use { it.readBytes().toString(Charsets.UTF_8) }
+            ?.lineSequence()
+            ?.firstOrNull { it.startsWith("version=") }
+            ?.substringAfter("version=")
+            ?.trim()
+            ?: return "ejs=?"
+        return try {
+            val response = fetcher.execute(
+                "GET", "https://pypi.org/pypi/yt-dlp-ejs/json",
+                mapOf("User-Agent" to listOf("eytb-canary")), null,
+            )
+            if (response.code !in 200..299) return "ejs=$bundled (PyPI HTTP ${response.code})"
+            val latest = Regex("\"version\"\\s*:\\s*\"([^\"]+)\"")
+                .find(String(response.body, Charsets.UTF_8))
+                ?.groupValues?.getOrNull(1)
+                ?: return "ejs=$bundled (PyPI sürümü okunamadı)"
+            if (latest != bundled) {
+                System.err.println(
+                    "UYARI: yt-dlp-ejs yeni sürüm var: gömülü=$bundled latest=$latest — " +
+                        "güncelleme yordamı: data-extractor/src/main/resources/dev/eytb/data/ejs/UPSTREAM.txt",
+                )
+                "ejs=$bundled latest=$latest (YENİ SÜRÜM VAR)"
+            } else {
+                "ejs=$bundled (güncel)"
+            }
+        } catch (e: Exception) {
+            "ejs=$bundled (PyPI kontrol edilemedi: ${e.javaClass.simpleName})"
         }
     }
 
