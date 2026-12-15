@@ -122,6 +122,21 @@ Bakım yükünün tam listesi. Bir şey burada değilse güncel tutulmak zorunda
   clientVersion + userAgent, yt-dlp `INNERTUBE_CLIENTS`'tan 2026-12) aynı bakım yüzeyidir:
   istemci alanları/sürümleri değişince oradan uyarlanır; eskiyen bir istemci yalnız ret verir
   ve zincir sonraki adıma geçer (ADR-0017).
+- **SABR protokolü (UMP + protobuf)** (`data-extractor/.../SabrUmp.kt`, `SabrProto.kt`, `SabrClient.kt`,
+  `SabrConfig.kt`, `SabrStreamReader.kt`; `gate/ContentSource.kt` `SabrStreams`; `playback/SabrDataSource.kt`;
+  ADR-0033) — **üçüncü bakım yükü**: yedek videolarda vp9/opus (`adaptiveFormats`) yalnız SABR ile gelir.
+  UMP özel non-LEB128 varint'i + parça kimlikleri + protobuf alan numaraları `googlevideo` npm (5.2.0) ve
+  `references/flow` SABR sınıflarından türetildi; alan haritası değişince `Sabr*Test` + cihaz kanıtı
+  (`path=SABR_VOD`) ile güncelle. Belirtiler: `SABR_ERROR`, `media=0`, `status=3`. **Canary'de SABR ağ
+  kontrolü henüz yok** — eklenmeli (birim testleri + cihaz kanıtı şimdilik bekçi).
+- **WebPO/BotGuard token akışı** (`app/.../PageBootstrap.kt`, `WebPoTokenProvider.kt`, `WebViewPoEvaluator.kt`
+  — ADR-0033) — **dördüncü bakım yükü**: YouTube ana sayfa BotGuard challenge'ı (`ytcfg`/`EVENT_ID`/
+  `window.ytAtN`), `jnn-pa` WAA `/Create` + `/GenerateIT` endpoint'leri + `requestKey`
+  (`O43z0dpjhgX20SCx4KAo`) + API anahtarı + VM sözleşmesi (`webPoSignalOutput`) ve `CONTENT` binding
+  (videoId). Kaynak referans: `references/flow` `PageBootstrap`/`PagePoToken`, `bgutils-js` 4.0.3,
+  `references/youtubei-js`; değişince token sessizce null'a düşer ve SABR 60. saniyede
+  `sabr: attestation required` ile kesilir (log: `EytbPo`/`EytbSabr`). JNN yedeği + önbellek (30 dk/1 dk)
+  korunur.
 - **Canary** — `.github/workflows/canary.yml` her gün `23 3 * * *` (03:23 UTC) koşar:
   `:canary:run` + `.github/scripts/canary-pin-gate.sh`. **Kırmızıysa release durur.**
   Pin taşındıysa yeşil canary olmadan sürüm adayı değildir. Pin gate **yalnız NewPipeExtractor**
