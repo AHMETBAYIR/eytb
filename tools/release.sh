@@ -130,8 +130,15 @@ if [ "$DO_PUSH" = 1 ]; then
     step "tag + push + gh release"
     git tag "v$VERSION"
     git push origin master "v$VERSION"
-    gh release create "v$VERSION" --title "eytb $VERSION" --notes-file "$STAGE/notes.md" \
-        "$STAGE/eytb-$VERSION.apk" "$STAGE/SHA256SUMS" >/dev/null
+    # GitHub API ara sıra 500 dönebiliyor (ölçüldü 2026-12-15: ilk v0.6.0 denemesi HTTP 500,
+    # aynı çağrı 20 sn sonra 201). 5 denemeye kadar bekle.
+    n=1
+    until gh release create "v$VERSION" --title "eytb $VERSION" --notes-file "$STAGE/notes.md" \
+        "$STAGE/eytb-$VERSION.apk" "$STAGE/SHA256SUMS" >/dev/null 2>&1; do
+        [ "$n" -ge 5 ] && fail "gh release create 5 denemede başarısız (ağ/API) — tag itildi, varlıklar $STAGE altında"
+        echo "  gh release create başarısız (deneme $n/5) — 10 sn sonra tekrar" >&2
+        sleep 10; n=$((n + 1))
+    done
     echo "release: $(gh release view "v$VERSION" --json url -q .url 2>/dev/null || echo '(url okunamadı)')"
     step "indirilen varlığı doğrula"
     DL="$STAGE/dl"; mkdir -p "$DL"
