@@ -511,6 +511,25 @@ yerine parmak izi başına tek dosya, `×N`), `SharedPreferences`'a ikinci kopya
 ikinci sızıntı yüzeyi), `Log.e` ile **tam mesaj + yığın** logcat'e (§8.2 logcat tamponunu yasaklar),
 ve GitHub issue URL'i (`&logs=<çökme metni>` — log bir URL'in **içine** girer, §8.4 #7).
 
+### SABR protokol çekirdeği (`:data-extractor`)
+
+**Kaynak: Flow (GPL-3.0), commit `1ee128f`.** SABR/UMP çekirdeği Flow'un
+`player/sabr/proto/SabrMessages.kt` ve `player/sabr/core/SabrRequestBuilder.kt` dosyalarındaki
+alan haritası ve istek şekli örnek alınarak yazıldı; tel kodek ve çerçeveleme bu depoda
+yenidir. Alan numaraları googlevideo 5.2.0 üretilmiş JS'iyle karşılaştırıldı; Flow'un
+`ClientInfo` alanları burada **düzeltildi** (`hl=1`, `deviceMake=10`, `deviceModel=13`;
+Flow `21/22/12` kullanıyordu) ve `ClientAbrState.playerTimeMs` int64 olarak kodlanıyor.
+
+| Kaynak (Flow) | Hedef (eytb) | Ne alındı |
+|---|---|---|
+| `player/sabr/proto/SabrMessages.kt` | `data-extractor/…/SabrProto.kt` | Mesaj/alan haritası (`FormatId`, `MediaHeader`, `NextRequestPolicy`, `StreamProtectionStatus`, `SabrRedirect`, `SabrError`, `FormatInitializationMetadata`); çözücüler eytb'nin minimal protobuf okuyucusuyla yeniden yazıldı |
+| `player/sabr/core/SabrRequestBuilder.kt` | `data-extractor/…/SabrProto.kt` (`encodeAbrRequest`) | `VideoPlaybackAbrRequest` + `ClientAbrState` + `StreamerContext` alan seçimi; seçili/tercih edilen format ayrımı |
+
+`SabrUmp.kt` (özel non-LEB128 varint + UMP parçaları), `SabrClient.kt` (POST + UMP yanıt
+çözümleme; URL/imza loglanmaz) ve `SabrConfig.kt` (player JSON'undan
+`serverAbrStreamingUrl`/`videoPlaybackUstreamerConfig`/`adaptiveFormats`) bu depoda yazıldı;
+Flow'un Android'e bağlı `SabrStreamController`/`SabrDataSource` kodundan parça alınmadı.
+
 ### Lisans sonucu
 
 LibreTube ve Flow **GPL-3.0 (yalnız v3)** olduğu için eytb'nin lisansı **`GPL-3.0`**
