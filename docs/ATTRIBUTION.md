@@ -481,6 +481,12 @@ başla" değil Ebeveyn sekmesi), `Skip = next()` semantiği (`OnboardingScreen.k
 ilerletiyor, WELCOME'da gizli) ve `OnboardingViewModel` (253 satır, Hilt/`SavedStateHandle`) —
 yerine ~140 satır çizim + `rememberSaveable` sıra.
 
+### Uygulama simgesi — NewPipe logosu (GPL-3.0)
+
+| Kaynak (NewPipe) | Hedef (eytb) | Ne |
+|---|---|---|
+| `app/src/main/res/mipmap-*/ic_launcher_foreground.png` (beyaz play üçgeni; `assets/NP logo v2.svg`'den) | `app/src/main/res/mipmap-*/ic_launcher_foreground.png` | Beş yoğunlukta değiştirilmeden kopyalandı; zemin `@color/ic_launcher_background` = `#2E7D32` (yeşil), adaptive ikon `res/mipmap-anydpi/ic_launcher.xml`. NewPipe GPL-3.0, eytb GPL-3.0 — uyumlu. |
+
 ### Ticket 73 · 74 — çökme raporu (`:crash`)
 
 **Kaynak: Flow (GPL-3.0), commit `1ee128f`.** `:crash` modülü Flow'un çökme raporlayıcısından

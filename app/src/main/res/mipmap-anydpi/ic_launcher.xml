@@ -1,6 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Adaptive ikon; minSdk 26 olduğu için -v26 niteleyicisi gerekmiyor. -->
+<!--
+  Adaptive simge (minSdk 26 olduğu için -v26 niteleyicisi gerekmiyor).
+  Ön plan: NewPipe logosunun beyaz üçgeni (GPL-3.0, references/newpipe .../mipmap-*/ic_launcher_foreground.png;
+  atıf: docs/ATTRIBUTION.md). Zemin yeşil (#2E7D32). Köşe yuvarlaklığını başlatıcı maskesi çizer.
+-->
 <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
     <background android:drawable="@color/ic_launcher_background" />
-    <foreground android:drawable="@drawable/ic_launcher_foreground" />
+    <foreground android:drawable="@mipmap/ic_launcher_foreground" />
+    <monochrome android:drawable="@mipmap/ic_launcher_foreground" />
 </adaptive-icon>
