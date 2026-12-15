@@ -195,6 +195,49 @@ internal fun ParentScreen(
                 modifier = Modifier.padding(horizontal = 4.dp),
             )
 
+            // ------------------------------------------------------ kurulum sihirbazı
+            // İlk kurulumu yönlendiren **canlı kontrol listesi** (#27): adımların durumu
+            // gerçek ayarlardan türetilir (uydurma ilerleme yok). Hepsi tamamsa kart tek
+            // satıra iner; kalan adım olmadığı için yönlendirme de kalmaz.
+            val windowsText = container.windowsText()
+            val windowConfigured =
+                container.window() != null ||
+                    windowsText.first.isNotBlank() ||
+                    windowsText.second.isNotBlank()
+            val wizardSteps =
+                remember(revision, channels.size) {
+                    setupSteps(channels.size, container.budget()?.value, windowConfigured)
+                }
+            EytbCard {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    EytbSectionTitle("Kurulum sihirbazı")
+                    Text(
+                        text =
+                            if (setupComplete(wizardSteps)) {
+                                "${setupProgressLabel(wizardSteps)} — kurulum tamam."
+                            } else {
+                                setupProgressLabel(wizardSteps) +
+                                    " — aşağıdaki kartlardan adımları tamamla."
+                            },
+                        style = MaterialTheme.typography.bodyLarge,
+                    )
+                    if (!setupComplete(wizardSteps)) {
+                        for (step in wizardSteps) {
+                            Text(
+                                text = (if (step.done) "✓ " else "○ ") + step.title + " — " + step.hint,
+                                style = MaterialTheme.typography.bodySmall,
+                                color =
+                                    if (step.done) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurface
+                                    },
+                            )
+                        }
+                    }
+                }
+            }
+
             // ------------------------------------------------------------- profiller
             //
             // Ekle / adlandır / sırala / sil. Silme **sayılı onay** ile: kaç saat kullanım,
