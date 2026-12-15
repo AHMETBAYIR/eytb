@@ -49,7 +49,7 @@ data class DownloadOption(
     val audioOnly: Boolean get() = kind == Kind.AUDIO
 
     /** İz demetinin kaç dosya üreteceği — popup "toplam" derken bunu kastediyor. */
-    val trackCount: Int get() = if (audioOnly) 1 else 2
+    val trackCount: Int get() = if (kind == Kind.VIDEO_AUDIO) 2 else 1
 
     enum class Kind {
         /** Video + ses: iki iz, iki dosya (mux yok). */
@@ -57,6 +57,13 @@ data class DownloadOption(
 
         /** Yalnız ses: tek iz, tek dosya. */
         AUDIO,
+
+        /**
+         * **Tek dosya (muxed progressive)** — yedek videolarda (web_embedded) itag 18:
+         * ses + görüntü aynı dosyada, bayt aralığı yoktur; `.mp4` tek dosya iner
+         * (ADR-0028, ADR-0010'un "mux yok" kuralının kaynak zaten muxed olduğu istisnası).
+         */
+        MUXED,
     }
 
     companion object {
@@ -66,15 +73,20 @@ data class DownloadOption(
         /** Video+ses kimliğinin öneki — [VideoOption.idOf] ile aynı. */
         const val VIDEO_PREFIX: String = "video-"
 
+        /** Tek dosyalık (muxed) kimliğinin öneki (`single-18`). */
+        const val SINGLE_PREFIX: String = "single-"
+
         /** `itag` → seçenek kimliği. `itag` temsil başına sabit, yani kimlik yeniden üretilebilir. */
         fun idOf(kind: Kind, itag: Int): String = when (kind) {
             Kind.VIDEO_AUDIO -> VideoOption.idOf(itag)
             Kind.AUDIO -> "$AUDIO_PREFIX$itag"
+            Kind.MUXED -> "$SINGLE_PREFIX$itag"
         }
 
         /** Kimlikten `itag`; tanınmayan biçimde `null` (uydurma kimlik kapıyı açmaz). */
         fun itagOf(id: String): Int? = when {
             id.startsWith(AUDIO_PREFIX) -> id.removePrefix(AUDIO_PREFIX).toIntOrNull()
+            id.startsWith(SINGLE_PREFIX) -> id.removePrefix(SINGLE_PREFIX).toIntOrNull()
             id.startsWith(VIDEO_PREFIX) -> id.removePrefix(VIDEO_PREFIX).toIntOrNull()
             else -> null
         }
@@ -82,6 +94,7 @@ data class DownloadOption(
         /** Kimlikten tür; tanınmayan biçimde `null`. */
         fun kindOf(id: String): Kind? = when {
             id.startsWith(AUDIO_PREFIX) -> Kind.AUDIO
+            id.startsWith(SINGLE_PREFIX) -> Kind.MUXED
             id.startsWith(VIDEO_PREFIX) -> Kind.VIDEO_AUDIO
             else -> null
         }

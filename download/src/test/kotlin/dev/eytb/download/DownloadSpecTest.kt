@@ -228,4 +228,39 @@ class DownloadSpecTest {
         // Seçenek yoksa (kaynak bildirmedi) davranış aynı kalır: iki izli demet.
         assertEquals(listOf(TrackKind.VIDEO, TrackKind.AUDIO), DownloadSpec.from(streams()).kinds)
     }
+
+    @Test
+    fun `MUXED secenegi tek dosyalik spec uretir - progressiveUrl, itag, yukseklik secenekten`() {
+        val progressive = "https://rr7.example/videoplayback?itag=18&n=solved"
+        val spec =
+            DownloadSpec.from(
+                streams().copy(progressiveUrl = progressive),
+                DownloadOption(
+                    id = DownloadOption.idOf(DownloadOption.Kind.MUXED, 18),
+                    kind = DownloadOption.Kind.MUXED,
+                    codec = "avc1",
+                    height = 360,
+                    bitrateKbps = 450,
+                ),
+            )
+        assertTrue(spec.singleFile, "MUXED → tek dosyalık demet")
+        assertEquals(listOf(TrackKind.SINGLE), spec.kinds)
+        assertEquals(progressive, spec.video.url, "adres progressiveUrl'den gelir")
+        assertEquals(18, spec.video.itag, "itag seçenek kimliğinden")
+        assertEquals("video/mp4", spec.video.mimeType)
+        assertNull(spec.video.initRange, "bayt aralığı yok")
+        assertNull(spec.video.indexRange)
+        assertFalse(spec.video.isVideoOnly, "dosya muxed (ses + görüntü)")
+        assertEquals(360, spec.video.height)
+        assertTrue(spec.quality.startsWith("360p"))
+        assertEquals("single-18", spec.optionId)
+
+        // progressiveUrl yoksa fail-closed: uydurma adresle indirme başlamaz.
+        assertThrows(IllegalArgumentException::class.java) {
+            DownloadSpec.from(
+                streams(),
+                DownloadOption("single-18", DownloadOption.Kind.MUXED, "avc1", height = 360),
+            )
+        }
+    }
 }

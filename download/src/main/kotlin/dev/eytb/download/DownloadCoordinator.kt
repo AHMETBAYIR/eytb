@@ -33,7 +33,9 @@ class DownloadCoordinator(
     private val refresh: (DownloadRuntime.Deps, VideoId, String?, TrackKind) -> String? = { d, v, o, k ->
         runCatching {
             val fresh = DownloadRuntime.planWith(d, v, o)
-            if (k == TrackKind.VIDEO) fresh.video.url else fresh.audio.url
+            // SINGLE (muxed) yolunda taze adres `fresh.video.url`'dir (spec `progressiveUrl`'i
+            // `video` track'ine koyar) — `else` dalı AUDIO içindi, video+sessiz doğru.
+            if (k == TrackKind.AUDIO) fresh.audio.url else fresh.video.url
         }.getOrNull()
     },
     /** İşin kendisi: işçi thread'inde çağrılır. */

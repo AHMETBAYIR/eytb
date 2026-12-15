@@ -56,6 +56,9 @@ data class DownloadSpec(
     /** Yalnız ses mi iniyor? Tek izli demet (ADR-0010) — mux yok, dosya `.m4a`. */
     val audioOnly: Boolean get() = kinds == listOf(TrackKind.AUDIO)
 
+    /** **Tek dosyalık (muxed)** yedek indirme mi (ADR-0028)? Kaynak zaten muxed progressive. */
+    val singleFile: Boolean get() = kinds == listOf(TrackKind.SINGLE)
+
     /** Parçalar hâlinde mi iniyor (DVR)? `false` = bayt aralığıyla tek dosya. */
     val segmented: Boolean get() = videoSegments != null || audioSegments != null
 
@@ -63,6 +66,7 @@ data class DownloadSpec(
     fun segmentsFor(kind: TrackKind): SegmentPlan? = when (kind) {
         TrackKind.VIDEO -> videoSegments
         TrackKind.AUDIO -> audioSegments
+        TrackKind.SINGLE -> null
     }
 
     /** Ebeveyne gösterilecek kalite etiketi: `720p avc1.4d401f`, yalnız seste `yalnız ses mp4a`. */
@@ -93,6 +97,8 @@ data class DownloadSpec(
     fun trackOf(kind: TrackKind): StreamTrack = when (kind) {
         TrackKind.VIDEO -> video
         TrackKind.AUDIO -> audio
+        // Tek dosya muxed: dosya `video` StreamTrack'inden gelir (bayt aralığı yok).
+        TrackKind.SINGLE -> video
     }
 
     fun requestFor(kind: TrackKind): RangeDownloader.TrackRequest {
@@ -141,6 +147,35 @@ data class DownloadSpec(
         fun from(streams: VideoStreams, option: DownloadOption? = null): DownloadSpec {
             require(!streams.isLive) {
                 "${LogRef.of(streams.videoId.value)}: canlı yayın indirilemez — akış biter, indirilecek dosya yok"
+            }
+
+            // **Tek dosyalık (muxed) yedek** (ADR-0028): bayt aralığı yok, ses ayrı iz değil;
+            // dosya `progressiveUrl`'den iner. Diğer kontrollerden önce ayrılır.
+            if (option?.kind == DownloadOption.Kind.MUXED) {
+                val muxedUrl = streams.progressiveUrl?.takeIf { it.isNotBlank() }
+                    ?: throw IllegalArgumentException(
+                        "${LogRef.of(streams.videoId.value)}: tek dosyalık indirme için progressiveUrl yok",
+                    )
+                val videoTrack =
+                    streams.video.copy(
+                        url = muxedUrl,
+                        itag = DownloadOption.itagOf(option.id) ?: streams.video.itag,
+                        mimeType = "video/mp4",
+                        initRange = null,
+                        indexRange = null,
+                        isVideoOnly = false,
+                        height = option.height ?: streams.video.height,
+                    )
+                return DownloadSpec(
+                    videoId = streams.videoId,
+                    channelId = streams.channelId,
+                    title = streams.title,
+                    durationSeconds = streams.durationSeconds,
+                    video = videoTrack,
+                    audio = streams.audio,
+                    optionId = option.id,
+                    kinds = listOf(TrackKind.SINGLE),
+                )
             }
 
             val kinds = kindsOf(option)
@@ -244,10 +279,10 @@ data class DownloadSpec(
          * bugünkü indirme davranışı korunur.
          */
         private fun kindsOf(option: DownloadOption?): List<TrackKind> =
-            if (option?.kind == DownloadOption.Kind.AUDIO) {
-                listOf(TrackKind.AUDIO)
-            } else {
-                listOf(TrackKind.VIDEO, TrackKind.AUDIO)
+            when (option?.kind) {
+                DownloadOption.Kind.AUDIO -> listOf(TrackKind.AUDIO)
+                DownloadOption.Kind.MUXED -> listOf(TrackKind.SINGLE)
+                else -> listOf(TrackKind.VIDEO, TrackKind.AUDIO)
             }
     }
 }

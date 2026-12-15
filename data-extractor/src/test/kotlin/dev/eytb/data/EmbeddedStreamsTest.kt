@@ -1,5 +1,6 @@
 package dev.eytb.data
 
+import dev.eytb.gate.DownloadOption
 import dev.eytb.policy.VideoId
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -130,7 +131,13 @@ class EmbeddedStreamsTest {
         assertEquals("UCLVKHszr1tVpK-lZdQrWjEw", streams.channelId.value)
         assertEquals("Ornek Video", streams.title)
         assertEquals(321L, streams.durationSeconds)
-        assertTrue(streams.downloadOptions.isEmpty())
+        // Tek dosyalık (muxed) indirme satırı (ADR-0028): progressive akıştan `single-18`.
+        val muxed = streams.downloadOptions.single()
+        assertEquals("single-18", muxed.id)
+        assertEquals(DownloadOption.Kind.MUXED, muxed.kind)
+        assertEquals(1, muxed.trackCount)
+        assertEquals(360, muxed.height)
+        assertEquals("avc1", muxed.codec)
         assertFalse(streams.isLive)
     }
 

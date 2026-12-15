@@ -743,6 +743,27 @@ class NewPipeContentSource(
         checkedPlaylists: MutableSet<String>,
     ): VideoStreams {
         val durationMs = e.durationSeconds * 1000
+        // **Tek dosyalık (muxed) indirme** (ADR-0028): progressive akış varsa (HLS dalında
+        // yedek olarak da taşınır) indirme menüsünde tek satır — itag 18 360p, ses+görüntü
+        // tek dosyada. Yedek videoda başka indirme satırı yoktur (seçenek üretilmez).
+        val muxedOptions =
+            e.progressiveUrl?.let {
+                listOf(
+                    DownloadOption(
+                        id = DownloadOption.idOf(DownloadOption.Kind.MUXED, e.itag),
+                        kind = DownloadOption.Kind.MUXED,
+                        codec = if (e.itag == 18) "avc1" else "",
+                        height = e.height.takeIf { h -> h > 0 },
+                        bitrateKbps = (e.bitrate / 1000).takeIf { b -> b > 0 },
+                        approxBytes =
+                            if (e.bitrate > 0 && e.durationSeconds > 0) {
+                                e.bitrate.toLong() * e.durationSeconds / 8
+                            } else {
+                                null
+                            },
+                    ),
+                )
+            }.orEmpty()
         // **Canlı yayın yedeği** (ADR-0021): yanıt canlıysa normal canlı yolu işletilir —
         // master HLS (`liveHlsUrl`) + `isLive = true`; kalite menüsü ve indirme sunulmaz
         // (normal canlıdaki sözleşme). `hlsNsig` canlı playlist/parça adreslerini de yazar.
@@ -829,7 +850,7 @@ class NewPipeContentSource(
                     subtitles = e.subtitles,
                     videoOptions = options,
                     selectedVideoOption = VideoOption.AUTO_ID,
-                    downloadOptions = emptyList(),
+                    downloadOptions = muxedOptions,
                     isLive = false,
                     isDvr = false,
                     liveHlsUrl = null,
@@ -887,7 +908,7 @@ class NewPipeContentSource(
                     subtitles = e.subtitles,
                     videoOptions = options,
                     selectedVideoOption = VideoOption.idOf(chosen.itag),
-                    downloadOptions = emptyList(),
+                    downloadOptions = muxedOptions,
                     isLive = false,
                     isDvr = false,
                     liveHlsUrl = null,
@@ -944,7 +965,7 @@ class NewPipeContentSource(
             subtitles = e.subtitles,
             videoOptions = emptyList(),
             selectedVideoOption = null,
-            downloadOptions = emptyList(),
+            downloadOptions = muxedOptions,
             isLive = false,
             isDvr = false,
             liveHlsUrl = null,

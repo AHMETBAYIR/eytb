@@ -81,7 +81,8 @@ class StagingArea(val root: File) {
      * değil, oynatıcının kendi ayrıştırıcısına verilecek ham bir iz parçasıdır (ADR-0010).
      */
     fun trackFile(videoId: String, role: TrackKind, container: TrackContainer): File =
-        File(root, "$videoId.${role.name.lowercase()}.${container.suffix}")
+        // Tek dosyalık (muxed) indirme: `<id>.mp4` — çift dosya adı/rol eki yok (ADR-0028).
+        if (role == TrackKind.SINGLE) final(videoId) else File(root, "$videoId.${role.name.lowercase()}.${container.suffix}")
 
     /** Eski kayıtların dosya adları — `MuxPath` → ad eşlemesi (migration). */
     fun playableFiles(videoId: String, path: MuxPath): List<File> = when (path) {
@@ -167,10 +168,13 @@ class StagingArea(val root: File) {
 enum class TrackKind(val partSuffix: String) {
     VIDEO(".v.part"),
     AUDIO(".a.part"),
+
+    /** Tek dosyalık (muxed) yedek akış — ses+görüntü aynı dosyada (ADR-0028). */
+    SINGLE(".s.part"),
 }
 
 /** İz demetinin sırası: video önce. `MergingMediaSource` birincil kaynağı ilk sıradan alır. */
-internal val TrackKind.playbackOrder: Int get() = if (this == TrackKind.VIDEO) 0 else 1
+internal val TrackKind.playbackOrder: Int get() = if (this != TrackKind.AUDIO) 0 else 1
 
 /**
  * İndirme kaydının durumu — **açık geçiş tablosu**, test edilebilir.

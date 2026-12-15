@@ -119,6 +119,7 @@ class DownloadPipeline(
         // aynı `.part`'ı sürdürüyordu — 8 KB eski iz + kalanı yeni iz = bozuk dosya, READY.
         val videoPart = library.staging.part(spec.videoId.value, TrackKind.VIDEO, attempt, sourceKey(spec, TrackKind.VIDEO))
         val audioPart = library.staging.part(spec.videoId.value, TrackKind.AUDIO, attempt, sourceKey(spec, TrackKind.AUDIO))
+        val singlePart = library.staging.part(spec.videoId.value, TrackKind.SINGLE, attempt, sourceKey(spec, TrackKind.SINGLE))
 
         val downloader = RangeDownloader(
             http = http,
@@ -126,13 +127,15 @@ class DownloadPipeline(
             freeBytes = freeBytes,
             log = log,
         )
+        // Tek dosyalık (muxed) yedek akış için ince indirici (ADR-0028) — bayt aralığı yok.
+        val singleDownloader = SingleFileDownloader(http = http, freeBytes = freeBytes, log = log)
 
         // DVR (ticket 43): bayt aralığı yok, numaralı parçalar var. İki indirici **yan yana**
         // duruyor; hangisinin çalışacağını `spec` söylüyor (plan varsa parça yolu).
         val segmentDownloader = SegmentDownloader(http = http, freeBytes = freeBytes, log = log)
 
         val videoPlan = if (TrackKind.VIDEO in spec.kinds) spec.segmentsFor(TrackKind.VIDEO) else null
-        val audioPlan = spec.segmentsFor(TrackKind.AUDIO)
+        val audioPlan = if (TrackKind.AUDIO in spec.kinds) spec.segmentsFor(TrackKind.AUDIO) else null
         // `requestFor` yalnız bayt aralıklı parçalarda çağrılır: DVR'da çağrılsaydı
         // "init aralığı yok" diye patlardı — kapı (ADR-0001) değil, tip sözleşmesi.
         // **İnmeyecek iz sorulmaz** (ticket 33): yalnız-ses demetinde video ne aralık ne
@@ -144,14 +147,19 @@ class DownloadPipeline(
             } else {
                 null
             }
-        val audioRequest = if (audioPlan == null) spec.requestFor(TrackKind.AUDIO) else null
+        val audioRequest = if (audioPlan == null && TrackKind.AUDIO in spec.kinds) spec.requestFor(TrackKind.AUDIO) else null
+        // Tek dosyalık (muxed) yol: bayt aralığı yok, tam dosya `singleDownloader`'dan iner.
+        val singleUrl = if (spec.singleFile) spec.video.url else null
 
         // ---- 0) ön kontrol: ilk bayttan **önce** --------------------------------------
         // İki `0-0` aralık sorgusu (gövde 1 bayt): toplam boyut `Content-Range`'tan gelir.
         // Sığmıyorsa/ölçülemiyorsa tek bayt inmez; satır FAILED + Türkçe gerekçe olur ve
         // **önceki denemenin `.part`'ları silinmez** (yer açılınca kaldığı yerden sürsün).
-        val videoProbe = videoRequest?.let { probeWithRetry(downloader, it, stop) }
-            ?: estimateProbe(videoPlan)
+        val videoProbe = when {
+            singleUrl != null -> probeSingleWithRetry(singleDownloader, singleUrl, stop)
+            videoRequest != null -> probeWithRetry(downloader, videoRequest, stop)
+            else -> estimateProbe(videoPlan)
+        }
         val audioProbe = audioRequest?.let { probeWithRetry(downloader, it, stop) }
             ?: estimateProbe(audioPlan)
         val freeNow = freeBytes()
@@ -166,6 +174,7 @@ class DownloadPipeline(
                 // Yalnız-ses demetinde video probu **yok** (ölçülmedi → `Unknown`); onu
                 // saymak "boyut öğrenilemedi" diye reddederdi (ticket 33).
                 audioOnly = spec.audioOnly,
+                singleOnly = spec.singleFile,
             )
         ) {
             is DownloadPreflight.Verdict.Refused -> {
@@ -205,22 +214,45 @@ class DownloadPipeline(
         )
 
         for (kind in spec.kinds) {
-            val part = if (kind == TrackKind.VIDEO) videoPart else audioPart
-            val request = if (kind == TrackKind.VIDEO) videoRequest else audioRequest
-            val plan = if (kind == TrackKind.VIDEO) videoPlan else audioPlan
+            val part = when (kind) {
+                TrackKind.VIDEO -> videoPart
+                TrackKind.AUDIO -> audioPart
+                TrackKind.SINGLE -> singlePart
+            }
+            val request = when (kind) {
+                TrackKind.VIDEO -> videoRequest
+                TrackKind.AUDIO -> audioRequest
+                TrackKind.SINGLE -> null
+            }
+            val plan = when (kind) {
+                TrackKind.VIDEO -> videoPlan
+                TrackKind.AUDIO -> audioPlan
+                TrackKind.SINGLE -> null
+            }
 
             val progress: (Long, Long) -> Unit = { written, total ->
-                if (kind == TrackKind.VIDEO) {
-                    videoDone = written
-                    if (total > 0) videoTotal = total
-                } else {
+                if (kind == TrackKind.AUDIO) {
                     audioDone = written
                     if (total > 0) audioTotal = total
+                } else {
+                    videoDone = written
+                    if (total > 0) videoTotal = total
                 }
                 emit()
             }
 
-            val result = if (plan != null) {
+            val result = if (kind == TrackKind.SINGLE) {
+                val url = checkNotNull(singleUrl) { "SINGLE: tek dosya adresi yok" }
+                downloadWithRetry(kind = kind, part = part, stop = stop) {
+                    singleDownloader.download(
+                        url = url,
+                        part = part,
+                        shouldContinue = { stop() == Stop.CONTINUE },
+                        onProgress = progress,
+                        refreshUrl = { refreshUrl(kind) },
+                    )
+                }
+            } else if (plan != null) {
                 downloadWithRetry(kind = kind, part = part, stop = stop) {
                     segmentDownloader.download(
                         plan = plan,
@@ -244,7 +276,7 @@ class DownloadPipeline(
 
             when (result) {
                 is TrackDownload.Done -> {
-                    if (kind == TrackKind.VIDEO) {
+                    if (kind != TrackKind.AUDIO) {
                         videoDone = result.bytes
                         videoTotal = result.total
                     } else {
@@ -277,7 +309,7 @@ class DownloadPipeline(
                     }
 
                     if (stopNow == Stop.REVOKE) {
-                        discard(videoPart, audioPart)
+                        discard(videoPart, audioPart, singlePart)
                         val failed = record.copy(
                             state = DownloadState.FAILED,
                             error = "izin geri alındı: indirme durduruldu (${result.detail})",
@@ -288,7 +320,7 @@ class DownloadPipeline(
                         return failed
                     }
 
-                    if (!keepParts && !spec.segmented) discard(videoPart, audioPart)
+                    if (!keepParts && !spec.segmented) discard(videoPart, audioPart, singlePart)
                     // DVR'da `.part` **her zaman** korunur: parça numaraları sabit, yani
                     // yeniden çözülen taze URL aynı dosyayı kaldığı yerden sürdürür.
                     // Silmek saatlerce indirilmiş bir kaydı çöpe atardı.
@@ -307,7 +339,7 @@ class DownloadPipeline(
         // ---- 2) commit: her iz kendi son adına ----------------------------------------
         // Mux **yok** (ADR-0010). İki `.part` sırayla son adına taşınıyor; taşıma atomik ve
         // ikinci bir kopya üretmiyor, yani yer tepe tüketimi = indirilen baytlar.
-        val parts = mapOf(TrackKind.VIDEO to videoPart, TrackKind.AUDIO to audioPart)
+        val parts = mapOf(TrackKind.VIDEO to videoPart, TrackKind.AUDIO to audioPart, TrackKind.SINGLE to singlePart)
         val tracks = ArrayList<DownloadTrack>(spec.kinds.size)
         for (kind in spec.kinds) {
             val part = parts.getValue(kind)
@@ -315,7 +347,7 @@ class DownloadPipeline(
             val target = library.staging.trackFile(spec.videoId.value, kind, container)
             val bytes = runCatching { library.staging.commit(part, target) }
                 .getOrElse { error ->
-                    discard(videoPart, audioPart)
+                    discard(videoPart, audioPart, singlePart)
                     // Bu turda **zaten taşınmış** izler geri alınır: kayıt `FAILED` + izsiz
                     // kalıyor, referanssız dosya kökte yetim kalırdı (`usedBytes` saymıyordu).
                     tracks.forEach { committed -> runCatching { File(library.root, committed.path).delete() } }
@@ -391,6 +423,31 @@ class DownloadPipeline(
                 is DownloadRetryPolicy.Decision.Retry -> {
                     log(
                         "boyut sorgusu ${request.kind}: geçici hata $failure — " +
+                            "${decision.afterMs} ms sonra ${attempts + 1}. deneme",
+                    )
+                    if (!sleepUnlessStopped(decision.afterMs, stop)) return probe
+                }
+            }
+        }
+    }
+
+    /** Tek dosyalık (muxed) akışın boyut sorgusu — geçici hatada aynı bekleme politikası. */
+    private fun probeSingleWithRetry(
+        downloader: SingleFileDownloader,
+        url: String,
+        stop: () -> Stop,
+    ): TrackProbe {
+        var attempts = 0
+        while (true) {
+            attempts++
+            val probe = downloader.probe(url)
+            val failure = (probe as? TrackProbe.Failed)?.failure ?: return probe
+            if (stop() != Stop.CONTINUE) return probe
+            when (val decision = DownloadRetryPolicy.decide(failure, attempts)) {
+                DownloadRetryPolicy.Decision.GiveUp -> return probe
+                is DownloadRetryPolicy.Decision.Retry -> {
+                    log(
+                        "boyut sorgusu: geçici hata $failure — " +
                             "${decision.afterMs} ms sonra ${attempts + 1}. deneme",
                     )
                     if (!sleepUnlessStopped(decision.afterMs, stop)) return probe

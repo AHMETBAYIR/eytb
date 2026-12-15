@@ -102,8 +102,14 @@ object DownloadPreflight {
          * "yer yok" ile "yalnız ses"i karıştırırdı.
          */
         audioOnly: Boolean = false,
+        /** `true` = tek dosyalık (muxed) yedek iniyor (ADR-0028): yalnız [video] sayılır. */
+        singleOnly: Boolean = false,
     ): Verdict {
-        val probes = if (audioOnly) listOf(audio) else listOf(video, audio)
+        val probes = when {
+            audioOnly -> listOf(audio)
+            singleOnly -> listOf(video)
+            else -> listOf(video, audio)
+        }
 
         // Ölçüm düştüyse: sınıfı söyle (kalıcı ret ile ağ kopması aynı cümleyi hak etmiyor).
         probes.filterIsInstance<TrackProbe.Failed>().firstOrNull()?.let {
