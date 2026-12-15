@@ -22,6 +22,9 @@ kotlin {
 dependencies {
     api(project(":gate"))
     implementation(libs.newpipe.extractor)
+    // Extractor'in kullandigi nanojson (ayni artefakt, compile icin acik): web_embedded yedegi
+    // InnerTube JSON'ini okuyup yaziyor.
+    implementation(libs.nanojson)
 
     testImplementation(platform(libs.junit.bom))
     testImplementation(libs.junit.jupiter)

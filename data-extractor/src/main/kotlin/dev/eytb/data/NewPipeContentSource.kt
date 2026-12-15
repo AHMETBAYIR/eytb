@@ -5,6 +5,7 @@ import dev.eytb.gate.ChannelPlaylist
 import dev.eytb.gate.ChannelSummary
 import dev.eytb.gate.ContentSource
 import dev.eytb.gate.DownloadOption
+import dev.eytb.gate.StreamTrack
 import dev.eytb.gate.UploadsCursor
 import dev.eytb.gate.UploadsPage
 import dev.eytb.gate.VideoOption
@@ -78,6 +79,11 @@ class NewPipeContentSource(
      * `MediaCodecList`'ten gerçek listeyi geçirir.
      */
     private val supportedVideoCodecs: Set<String> = setOf(TrackSelector.VP9, TrackSelector.H264),
+    /**
+     * `web_embedded` yedeğinin `n` (nsig) çözümü için JS değerlendirici. `:app` QuickJS
+     * verir; JVM testlerinde `null` (yedek yol denenir ama `n` çözülemezse başarısız olur).
+     */
+    jsEvaluator: JsEvaluator? = null,
 ) : ContentSource {
 
     init {
@@ -87,6 +93,9 @@ class NewPipeContentSource(
             ContentCountry("US"),
         )
     }
+
+    /** Gömme oynatıcı yedeği: extractor'ın istemcisi akış veremezse (LOGIN_REQUIRED) o çağrılır. */
+    private val embeddedPlayer = WebEmbeddedPlayer(fetcher, jsEvaluator?.let { YoutubeNsigSolver(it) })
 
     override fun channelUploads(channel: ChannelId, cursor: UploadsCursor?): UploadsPage {
         // İlk sayfa: kanal künyesinden videolar sekmesini bul, o sekmeyi aç.
@@ -186,14 +195,19 @@ class NewPipeContentSource(
     override fun streams(video: VideoId, option: String?): VideoStreams {
         // YouTube'un bu video için "oturum aç" (bot kontrolü / yaş kapısı) demesi teknik bir
         // arıza değil, ayrı bir sonuçtur: oynatma ekranı ayrı kart gösterir (SignInRequired).
+        // Ama önce **web_embedded yedeği** denenir (bkz. WebEmbeddedPlayer): gömme oynatıcı
+        // istemcisi bu videoların HLS manifestini hesapsız verebiliyor (ölçüldü 2026-12-15).
+        // Yedek başarısızsa asıl hata/sonuç korunur (SignInRequired kartı yine gösterilir).
         val info = try {
             StreamInfo.getInfo(watchUrl(video))
         } catch (e: ContentNotAvailableException) {
+            embeddedPlayer.fetch(video)?.let { return embeddedStreams(video, it) }
             if (isSignInRequired(e.message)) {
                 throw dev.eytb.gate.SignInRequiredException(e.message ?: "LOGIN_REQUIRED", e)
             }
             throw e
         } catch (e: SignInConfirmNotBotException) {
+            embeddedPlayer.fetch(video)?.let { return embeddedStreams(video, it) }
             throw dev.eytb.gate.SignInRequiredException(e.message ?: "SIGN_IN_CONFIRM_NOT_BOT", e)
         }
 
@@ -560,6 +574,65 @@ class NewPipeContentSource(
             }
         }
     }
+
+    /**
+     * `web_embedded` yedeğinin cevabını kapının beklediği [VideoStreams]'e çevirir.
+     *
+     * Yol tek dosyalık (muxed) progressive'dir ([VideoStreams.progressiveUrl]): DASH
+     * manifestleri, ayrı ses parçası, kalite seçenekleri, altyazı ve indirme bu yolda
+     * **kullanılmaz/sunulmaz** — `videoOptions`/`downloadOptions` boş kalır ("seçenek
+     * sunulmuyor"). Süre/başlık/kanal `videoDetails`'ten gelir; `channelId` kapının
+     * allowlist kararı için **zorumludur**.
+     */
+    private fun embeddedStreams(video: VideoId, e: WebEmbeddedPlayer.Embedded): VideoStreams {
+        val durationMs = e.durationSeconds * 1000
+        // Tek dosyalık (muxed) progressive: ses ve görüntü aynı URL'de. `audio` parçası bu
+        // yolda kullanılmaz (DASH/progressive-çift dalına girilmez); alanlar boş kalır.
+        val audio = StreamTrack(
+            url = "",
+            itag = 0,
+            mimeType = "audio/mp4",
+            codecs = "",
+            bitrate = 0,
+            durationMs = durationMs,
+            initRange = null,
+            indexRange = null,
+            isVideoOnly = false,
+        )
+        val videoTrack = StreamTrack(
+            url = e.progressiveUrl,
+            itag = e.itag,
+            mimeType = e.mimeType.ifBlank { "video/mp4" },
+            codecs = "",
+            bitrate = e.bitrate,
+            durationMs = durationMs,
+            initRange = null,
+            indexRange = null,
+            // Muxed dosya: yalnız video değil — sesi de taşır.
+            isVideoOnly = false,
+            width = e.width,
+            height = e.height,
+            fps = e.fps,
+        )
+        return VideoStreams(
+            videoId = video,
+            channelId = ChannelId(e.channelId),
+            title = e.title,
+            durationSeconds = e.durationSeconds,
+            audio = audio,
+            video = videoTrack,
+            audioDashManifest = "",
+            videoDashManifest = "",
+            subtitles = emptyList(),
+            videoOptions = emptyList(),
+            selectedVideoOption = null,
+            downloadOptions = emptyList(),
+            isLive = false,
+            isDvr = false,
+            liveHlsUrl = null,
+            progressiveUrl = e.progressiveUrl,
+        )
+    }
 }
 
 /**
@@ -567,5 +640,6 @@ class NewPipeContentSource(
  * "Please sign in"` (İngilizce sabit; extractor'ın kendi metni). Ayrı tür
  * ([SignInConfirmNotBotException]) çağıran tarafta tip ile yakalanır.
  */
+
 internal fun isSignInRequired(message: String?): Boolean =
     message?.contains("LOGIN_REQUIRED") == true

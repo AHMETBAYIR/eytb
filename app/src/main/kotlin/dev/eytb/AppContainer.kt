@@ -407,6 +407,9 @@ class AppContainer(internal val context: Context) {
             // girer ve AV1 hiç teklif edilmez — sessiz bir geri dönüş.
             videoHeightCap = { streamHeightCap() },
             supportedVideoCodecs = CodecCapability.supportedVideoCodecs(),
+            // web_embedded yedeğinin n-sig çözücüsü: yt-dlp-ejs scriptleri WebView'un V8
+            // motorunda çalışır (JS motoru olmadan yedek akışların URL'i 403 dönüyor).
+            jsEvaluator = WebViewJsEvaluator(context),
         )
 
     /**

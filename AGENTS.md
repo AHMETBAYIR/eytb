@@ -21,7 +21,7 @@ Kapsam ve kararlar: `.scratch/eytb-v1/spec.md`, `docs/adr/`, `GLOSSARY.md`.
 ## Değişmezler
 
 - **Kanalı allowlist'te olmayan video hiçbir yoldan oynanamaz** (ADR-0001). Karar liste render'ında değil, oynatma anında verilir. Yeni bir içerik yolu eklenirse aynı kapıdan geçmek zorunda; kapıyı atlayan yol bir bug'dır. **Oynatma listeleri de bir içerik yoludur**: kuyruk servise yalnız *video kimliği* taşır, her öğe sırası geldiğinde `GatedContentSource.streams()`'ten yeniden geçer (`:playback/PlaybackQueue.kt`). Listedeki satırda adres yok; liste "önceden onaylanmış" değildir.
-- **`:app` extractor tiplerini görmez.** Extractor `:data-extractor` içinde `implementation` ile tutulur; public API yalnızca `HttpFetcher` ve `ContentSource`.
+- **`:app` extractor tiplerini görmez.** Extractor `:data-extractor` içinde `implementation` ile tutulur; public API yalnızca `HttpFetcher`, `JsEvaluator` ve `ContentSource`.
 - **`:policy`, `:gate`, `:auth`, `:data-index` Android tipi içermez** — bu yüzden kurallar emülatörsüz test edilir.
 - **Hedef kitle 6–15 yaş** — "çocuk uygulaması" değil. 15 yaşındaki bir genç uygulamayı
   küçümsemeden kullanabilmeli: normal istemci yoğunluğu, normal özellik seti (hız, altyazı,
@@ -81,6 +81,7 @@ Kapsam ve kararlar: `.scratch/eytb-v1/spec.md`, `docs/adr/`, `GLOSSARY.md`.
   dokunuş sonrası ekranın **değiştiğini** doğrular ve eşleşme yoksa **hiç dokunmaz** (çıkış 1).
   Ayrıntı: `tools/README.md`; gerekçe: `docs/research/agent-ui-testing.md`.
 - **Tarayıcı taklidi (TLS parmak izi) yok**: HTTP katmanı düz `HttpURLConnection`. YouTube'un bloklaması TLS'ten değil, InnerTube istemci matrisi + PO token'dan geliyor (ADR-0002'deki tetikleyiciye bakınız).
+- **LOGIN_REQUIRED'da `web_embedded` yedeği** (ADR-0015): extractor'ın istemcisi "oturum doğrulaması" derse `:data-extractor/WebEmbeddedPlayer` gömme oynatıcı istemcisini (`WEB_EMBEDDED_PLAYER`, istemci no 56) dener; akış adresindeki `n` (nsig) parametresi `YoutubeNsigSolver` ile yt-dlp-ejs çözücü scriptleri kullanılarak çözülür, JS motoru `:app/WebViewJsEvaluator` (WebView/V8)'dır. Yedek akış **tek dosyalık progressive** (itag 18, 360p, `SourcePath.PROGRESSIVE_SINGLE`) döner: kalite seçenekleri, indirme ve altyazı sunulmaz. Yedek başarısızsa davranış eski: `SignInRequired` kartı. Hesap/giriş yok, çerez saklanmaz, TLS taklidi yok.
 
 ## Komutlar
 

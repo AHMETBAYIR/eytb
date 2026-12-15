@@ -80,6 +80,11 @@ internal class StreamSources(private val dataSourceFactory: DataSource.Factory) 
     fun build(streams: VideoStreams, mediaItem: MediaItem): Built {
         // Canlı yayın: tek manifest (HLS), yedek yol yok (yukarıdaki KDoc).
         if (streams.isLive) return Built(hls(streams, mediaItem), SourcePath.HLS_LIVE)
+        // Tek dosyalık (muxed) progressive akış: `web_embedded` yedeğinden (YouTube oturum
+        // kapısı). DASH/progressive-çift denenmez; tek `ProgressiveMediaSource` yeterli.
+        if (streams.progressiveUrl != null) {
+            return Built(singleProgressive(streams.progressiveUrl, streams, mediaItem), SourcePath.PROGRESSIVE_SINGLE)
+        }
 
         // Altyazı **her iki** yolda da aynı şekilde eklenir: video/ses birleşiminin üstüne
         // bir çocuk daha (`SubtitleSources`). Kurulamazsa altyazısız devam eder — bir metin
@@ -107,6 +112,25 @@ internal class StreamSources(private val dataSourceFactory: DataSource.Factory) 
      * burada üretilen bir adres yok (ADR-0001). Altyazı canlıda da eklenir: HLS'in kendi
      * metin izleri yok, ayrı `timedtext` parçaları var.
      */
+    /**
+     * **Tek dosyalık (muxed) progressive akış** — yedek yolun (web_embedded) formatı.
+     * Dosya sesi ve görüntüyü birlikte taşır; `ProgressiveMediaSource` ikisini de sunar,
+     * ek bir birleştirme (merge) yoktur. Altyazı (varsa) normal yolla eklenir.
+     */
+    private fun singleProgressive(url: String?, streams: VideoStreams, mediaItem: MediaItem): MediaSource {
+        val streamUrl = checkNotNull(url?.takeIf { it.isNotBlank() }) {
+            "${LogRef.of(streams.videoId.value)}: yedek progressive akış adresi yok"
+        }
+        val base = ProgressiveMediaSource.Factory(dataSourceFactory)
+            .createMediaSource(
+                mediaItem.buildUpon()
+                    .setUri(Uri.parse(streamUrl))
+                    .setMimeType(streams.video.mimeType)
+                    .build(),
+            )
+        return SubtitleSources.merge(base, streams.subtitles, dataSourceFactory)
+    }
+
     private fun hls(streams: VideoStreams, mediaItem: MediaItem): MediaSource {
         val url = checkNotNull(streams.liveHlsUrl?.takeIf { it.isNotBlank() }) {
             "${LogRef.of(streams.videoId.value)}: canlı yayın ama HLS manifesti yok"

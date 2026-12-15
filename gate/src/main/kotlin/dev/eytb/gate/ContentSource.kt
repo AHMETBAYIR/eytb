@@ -272,6 +272,17 @@ data class VideoStreams(
      * `null` = kaynak HLS sunmadı (canlı olmayan her şey, ve HLS'siz canlı).
      */
     val liveHlsUrl: String? = null,
+    /**
+     * **Tek dosyalık (muxed) progressive akış** — `web_embedded` yedeğinden.
+     *
+     * Extractor'ın asıl istemcisi (VisionOS) YouTube'un "oturum doğrulaması" (LOGIN_REQUIRED)
+     * kapısına takıldığında `:data-extractor` gömme oynatıcı istemcisiyle (WEB_EMBEDDED_PLAYER)
+     * akışı alır; bu istemcinin verdiği tek URL'li format (itag 18, 360p, ses+görüntü birlikte)
+     * `n` (nsig) parametresi çözüldükten sonra buraya konur. Doluysa oynatma **tek
+     * `ProgressiveMediaSource`** ile gider (`PRORESSIVE_SINGLE`): kalite seçenekleri, altyazı ve
+     * indirme **sunulmaz** (boş liste), süre/başlık/kimlik `videoDetails`'ten gelir.
+     */
+    val progressiveUrl: String? = null,
 ) {
     /**
      * İndirme sunulabilir mi? Canlı yayın **hayır** (ticket 37): akış bitmez, numaralı

@@ -406,7 +406,7 @@ class PlaybackService : MediaSessionService() {
                 "options=${streams.videoOptions.size} selected=${streams.selectedVideoOption} " +
                 // **Canlı kanıtı** (ticket 37): cihazda "canlı gerçekten canlı yoldan mı
                 // oynadı" sorusu bu iki alanla cevaplanıyor (log = kanıt, `dump` değil).
-                "live=${streams.isLive} hls=${streams.liveHlsUrl != null}",
+                "live=${streams.isLive} hls=${streams.liveHlsUrl != null} tek=${streams.progressiveUrl != null}",
         )
 
         // **Canlı yayın** (ticket 37): kaydedilmiş bir konum yok, olmamalı da. Media3 canlı

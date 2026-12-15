@@ -58,6 +58,13 @@ enum class SourcePath {
      * "canlı gerçekten HLS'ten mi oynadı" sorusu tahminle değil logla cevaplanıyor.
      */
     HLS_LIVE,
+
+    /**
+     * **Tek dosyalık (muxed) progressive akış**: `web_embedded` yedeğinin itag 18 (360p) URL'i →
+     * tek `ProgressiveMediaSource` ([StreamSources.build]). Extractor'ın asıl istemcisi akış
+     * veremediğinde (LOGIN_REQUIRED) kullanılan yedek yol.
+     */
+    PROGRESSIVE_SINGLE,
 }
 
 /**

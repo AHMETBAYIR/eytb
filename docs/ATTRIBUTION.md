@@ -19,7 +19,8 @@ F-Droid metadata'sındaki karşılığı `GPL-3.0-only`, `LICENSE` dosyası GPLv
 **Cronet** `org.chromium.net` (Chromium) | BSD-3-Clause | HTTP/2 + QUIC. **Modül hazır, henüz bağlanmadı** |
 **jsoup** (extractor'ın çektiği) | MIT | HTML ayrıştırma |
 **protobuf-javalite** | BSD-3-Clause | InnerTube protobuf |
-**Rhino / rhino-engine** | MPL-2.0 | `n`-sig çözümlemesi |
+**Rhino / rhino-engine** | MPL-2.0 | Extractor'ın JS yorumlayıcısı (runtime bağımlılığı) |
+**yt-dlp-ejs çözücü scriptleri** (`yt.solver.lib.min.js`, `yt.solver.core.min.js`, 0.9.0) | Unlicense + MIT + ISC | `n`-sig çözümü (`:data-extractor` kaynakları `dev/eytb/data/ejs/`, lisans dosyası yanında; `YoutubeNsigSolver`) |
 **nanojson** | Apache-2.0 | JSON |
 **Kotlin stdlib** | Apache-2.0 | Dil |
 **JUnit 5** (yalnızca test) | EPL-2.0 | Testler |
