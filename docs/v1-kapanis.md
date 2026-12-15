@@ -16,7 +16,7 @@ Kotlin (bizim · `main`, `ui/flow` hariç) | **43 942 satır** — testler **27 
 Kopyalanan/uyarlanan (Flow, `ui/flow`) | **89 dosya · 10 805 satır** — tüm `main`'in **%21'i** (fork eşiği %50, ADR-0005) |
 Test | **~1 180 test · 0 hata** (12 modül; koşum sayısı varyant kopyalarıyla 1 372) + emülatörde instrumentation **14/14** (`:index-room`, `am instrument`) |
 Commit | **214** |
-APK | release **13 804 808 B** (v0.7.0, imzalı; sha256 `4df0180f…`) · debug **19 435 033 B** |
+APK | release **13 821 192 B** (v0.8.0, imzalı; sha256 `1da0dc71…`) · debug **19 435 033 B** |
 Açılış | geri yükleme **107–181 ms** (`eytb-startup` thread'i) · `am start -W` **360–368 ms** |
 Arama (yerel FTS) | kendi işi **5–16 ms** (medyan 6) |
 İndeks sayfası | medyan **290 ms**; ağ payı **%51–57** (en pahalı yol ağ) |
