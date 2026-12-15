@@ -107,3 +107,18 @@ Canlı yayını geriden izlerken en güncel ana atlama eylemi.
 Her çocuk için bir profil; birden çok çocuk = birden çok profil. "Varsayılan" adlı profil de bir
 çocuğun profilidir, özel bir "yönetici profili" yoktur — ebeveyn **PIN** ile ayrı bir moddadır.
 _Avoid_: kullanıcı, hesap, child account
+
+## Saat ve arka plan (2026-12-15)
+
+**Saat doğrulama**:
+**Güvenilir saat**'in üst sınırının sunucu zamanıyla (mevcut HTTPS yanıtlarının `Date` başlığı)
+doğrulanması. Yeni bir ağ isteği veya yeni veri toplama değildir; **günlük bütçe** yeni günü
+yalnız doğrulanmış zamanla açar. Çevrimdışı evlerde PIN korumalı "Saati doğrulanmış say" vanası
+vardır ve **denetim kaydı**'na yazılır.
+_Avoid_: NTP, saat senkronizasyonu
+
+**Yalnız ses**:
+Oynatıcıdaki açık bir düğmeyle başlatılan arka plan oynatma: görüntü bırakılır, ses devam eder;
+düğmeye tekrar basınca aynı videonun görüntüsü geri gelir. Oynatma başına açılır, kalıcı değildir;
+süre **günlük bütçe**'ye sayılır ve bütçe/pencere bitince durur.
+_Avoid_: ses modu, podcast modu, arka plan sesi
