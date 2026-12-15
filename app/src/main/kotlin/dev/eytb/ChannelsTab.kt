@@ -55,7 +55,10 @@ import kotlinx.coroutines.withContext
 
 private const val TAG = "EytbChannels"
 
-/** Kanal satırı için tek istek: son videonun **anı** yeter (tarih + künye ondan türüyor). */
+/**
+ * RSS akışı yoksa extractor yedeğinde istenen üst sınır: son videonun **anı** yeter
+ * (tarih + künye ondan türüyor).
+ */
 private const val LATEST_PROBE_MAX = 1
 
 /**
@@ -73,10 +76,13 @@ private const val PROBE_CONCURRENCY = 3
  * ## Veri yolu (ADR-0001)
  *
  * Liste **tek kaynaktan** okunur: [AppContainer.allowlist] (yani `ParentStore`). Kanalın
- * son videosu `AppContainer.content.latestUploads` ile, kanal sayfası
- * `AppContainer.content.channelUploads` ile gelir — ikisi de [dev.eytb.gate.GatedContentSource]
- * üzerinden geçer. Bu dosya **yeni bir içerik yolu açmıyor**: kart dokunuşu mevcut
- * oynatıcıya (`Screen.Player` → `EytbPlayerScreen` → kapı) gidiyor.
+ * son videosu (tazelik) **önce RSS akışından** okunur (`AppContainer.channelFeedSource`,
+ * tek GET, ~5 KB, extractor yok); akış yoksa/boşsa `AppContainer.content.latestUploads`
+ * yedeğine düşülür — o da [dev.eytb.gate.GatedContentSource] üzerinden geçer. Kanal
+ * sayfası `AppContainer.content.channelUploads` ile gelir (yine kapıdan). Bu dosya **yeni
+ * bir içerik yolu açmıyor**: RSS yalnız "son video anı" sinyali, video/akış taşımaz ve
+ * yalnız allowlist'teki kanallar için çağrılır; kart dokunuşu mevcut oynatıcıya
+ * (`Screen.Player` → `EytbPlayerScreen` → kapı) gidiyor.
  *
  * ## Kanal çıkarılınca liste anında güncellenir
  *
@@ -142,21 +148,24 @@ internal fun ChannelsTab(
         // **Sınırlı paralel** (ticket 42) — kanal başına ayrı: bir kanalın hatası diğer
         // satırları düşürmesin (feed ile aynı kural). Yalnız **ağ** kısmı paralel; disk
         // yazımı aşağıda tek sırada kalıyor.
+        // Tazelik probu (ticket 25): önce RSS (tek GET, extractor yok), yoksa extractor
+        // yedeği. Hangi kanala sorulacağı `channels` — yani allowlist — ile sınırlı.
+        val probe =
+            ChannelFreshnessProbe(
+                feed = { id -> container.channelFeedSource.feed(id) },
+                fallback = { id ->
+                    container.content.latestUploads(id, max = LATEST_PROBE_MAX)
+                        .firstOrNull()
+                        ?.uploadedAt
+                },
+            )
         val fetched = withContext(Dispatchers.IO) {
             coroutineScope {
                 val limit = Semaphore(PROBE_CONCURRENCY)
                 channels
                     .map { id ->
                         async {
-                            id to
-                                limit.withPermit {
-                                    runCatching {
-                                        container.content.latestUploads(
-                                            id,
-                                            max = LATEST_PROBE_MAX,
-                                        )
-                                    }
-                                }
+                            id to limit.withPermit { probe.probe(id) }
                         }
                     }
                     .awaitAll()
@@ -168,10 +177,10 @@ internal fun ChannelsTab(
         // (`record()` IO thread'inde: arayüz thread'inde fsync kare düşürür.)
         withContext(Dispatchers.IO) {
             for ((id, result) in fetched) {
-                result.onSuccess { uploads ->
+                result.onSuccess { lastVideoAt ->
                     container.channelSnapshots.record(
                         channel = id,
-                        lastVideoAt = uploads.firstOrNull()?.uploadedAt,
+                        lastVideoAt = lastVideoAt,
                         fetchedAt = fetchedAt,
                     )
                 }
@@ -185,7 +194,7 @@ internal fun ChannelsTab(
                 failures++
                 Log.w(TAG, "kanal tazelenemedi: ${LogRef.of(id.value)}", result.exceptionOrNull())
             }
-            fresh[id] = result.getOrNull()?.firstOrNull()?.uploadedAt
+            fresh[id] = result.getOrNull()
         }
 
         rows = channels.map { id ->

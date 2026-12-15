@@ -12,9 +12,11 @@ import androidx.compose.runtime.setValue
 import dev.eytb.auth.PinChangeResult
 import dev.eytb.auth.PinSetupResult
 import dev.eytb.data.NewPipeContentSource
+import dev.eytb.data.RssChannelFeed
 import dev.eytb.download.DownloadSpec
 import dev.eytb.download.LocalLibrary
 import dev.eytb.download.LocalPlaybackGate
+import dev.eytb.gate.ChannelFeedSource
 import dev.eytb.gate.ChannelPlaylist
 import dev.eytb.gate.ChannelSummary
 import dev.eytb.gate.ContentSource
@@ -447,6 +449,19 @@ class AppContainer(internal val context: Context) {
                 }.onFailure { android.util.Log.e("EytbApp", "liste süzgeci kaydı", it) }
             },
         )
+
+    /**
+     * **RSS tazelik okuyucusu** (ticket 25 · 29) — kanal başına tek GET, extractor yok.
+     *
+     * Kanallar sekmesinin "son video ne zaman" probu (ve indeks tarayıcısının aynı yolu)
+     * paylaşılan [fetcher] üzerinden gider: `Offline` bayrağı ve zaman sayacı aynen geçerli.
+     * [ContentSource]'tan ayrıdır çünkü buradan `VideoSummary`/akış gibi **içerik çıkmaz** —
+     * yalnız `publishedAt` tazelik sinyali okunur (ADR-0001; `:gate/ChannelFeedSource`
+     * zaten bu ayrım için var ve `GatedContentSource`'un feed metodu yok). Çağıran
+     * [ChannelsTab] yalnız allowlist'teki kanallar için sorar; yedek extractor yolu
+     * ([content] üzerinden `latestUploads`) kapıdan geçmeye devam eder.
+     */
+    val channelFeedSource: ChannelFeedSource by lazy { RssChannelFeed(fetcher) }
 
     // ------------------------------------------------------------- arama indeksi (06 · 26)
 
