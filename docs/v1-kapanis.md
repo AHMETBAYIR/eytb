@@ -12,15 +12,15 @@ yazılmaz.
 | | |
 |---|---|
 Modül | **12** (`policy · gate · auth · data-index · data-extractor · index-room · download · lists · playback · crash · canary · app`) |
-Kotlin (bizim · `main`, `ui/flow` hariç) | **41 678 satır** — testler **25 907 satır** |
+Kotlin (bizim · `main`, `ui/flow` hariç) | **43 942 satır** — testler **27 115 satır** |
 Kopyalanan/uyarlanan (Flow, `ui/flow`) | **89 dosya · 10 805 satır** — tüm `main`'in **%21'i** (fork eşiği %50, ADR-0005) |
-Test | **1 092 test · 0 hata** (11 modül; `:playback:testReleaseUnitTest` aynı 185'i ikinci kez koşar → 1 277 koşum) |
-Commit | **186** |
-APK | release **13,1 MB** (imzasız: 13 715 040 B) · debug **19,0 MB** (19 924 007 B) |
+Test | **1 161 test · 0 hata** (12 modül; `:playback:testReleaseUnitTest` aynı 197'yi ikinci kez koşar) + emülatörde instrumentation **14/14** (`:index-room`, `am instrument`) |
+Commit | **214** |
+APK | release **13 804 796 B** (v0.5.2, imzalı) · debug **19 435 033 B** |
 Açılış | geri yükleme **107–181 ms** (`eytb-startup` thread'i) · `am start -W` **360–368 ms** |
 Arama (yerel FTS) | kendi işi **5–16 ms** (medyan 6) |
 İndeks sayfası | medyan **290 ms**; ağ payı **%51–57** (en pahalı yol ağ) |
-Canary (gerçek YouTube) | 2026-12-15: **FAIL (ağ)** — YouTube RSS ucu HTTP 503 döndürüyor (curl 3/3, `Error 503`); önceki PASS: 19 istek · 6,2 sn · `noAds=ok`, süreler eşleşiyor |
+Canary (gerçek YouTube) | 2026-12-15: **PASS** — `fallback=j6F-bXTR2K0 variants=3 selected=video-300 nsig=2 segment=200 ejs=0.9.0 (güncel)` (RSS 503 dalgası geçti; canary 30 sn içinde) |,2 sn · `noAds=ok`, süreler eşleşiyor |
 
 ---
 
@@ -37,6 +37,9 @@ Canary (gerçek YouTube) | 2026-12-15: **FAIL (ağ)** — YouTube RSS ucu HTTP 5
   kaydırmaz); güvenilir saate sunucu `Date` başlığıyla **üst sınır** (yeni istek/veri yok);
   **yeni gün yalnız doğrulanmış zamanla** açılır; çevrimdışı ev için PIN vanası (ADR-0012, ticket 78-79)
 - Taze kurulumda **tek profil** (`Varsayılan`); seçici yalnız ikinci profil elle eklenince
+- **Bayat sunucu saati** (ADR-0019): `Date` başlığı ~1 gün geride gelen CDN yanıtı saati geri
+  çekmiyor; `lastServerSeen` monoton taban (2 sn tolerans), kabul edilen sunucu saati kalıcı,
+  bayat yanıt `anomaly` üretmez. Birim: `StaleServerTimeTest` 5.
 
 **İçerik**
 - Feed (sıralama + öneri: **izinli havuz içinde**, dışarıdan keşif yok, ADR-0008)
@@ -55,6 +58,22 @@ Canary (gerçek YouTube) | 2026-12-15: **FAIL (ağ)** — YouTube RSS ucu HTTP 5
   **durdur**; süre **bütçeye sayılır**, bütçe/pencere bitince ya da video bitince durur + bildirim
   kalkar; oynatma başına (kalıcı değil); `Görüntüye dön` ile video geri gelir
 - Reklam yok (**yapısal**: MPD'yi biz üretiyoruz, test altında — ticket 25)
+- **LOGIN_REQUIRED yedeği** (ADR-0015…0021): extractor "oturum doğrulaması" derse `web_embedded`
+  InnerTube istemcisi (istemci no 56, `Referer: reddit.com`) → `hlsManifestUrl` master HLS →
+  `n`-sig çözümü (yt-dlp-ejs scriptleri, **WebView/V8**; `:app/WebViewJsEvaluator`) → kalite
+  menüsü (720p/360p/144p; veri tasarrufunda 360p/144p) ya da HLS yoksa tek dosyalık progressive
+  itag 18 360p; extra istemci zinciri `android_vr → ios → tv → mweb` (ADR-0017, ucuz sigorta —
+  Murat videosunda hepsi LOGIN_REQUIRED, yalnız `web_embedded` çalıştı); **yedek altyazı** TTML
+  (ADR-0020); **yedek canlı yayın** (`videoDetails.isLive` → `liveHlsUrl`, ADR-0021); oynatma
+  içinde HLS→progressive düşüşü (generation başına bir kez); 403/404/410'da **adres yenileme**
+  (ADR-0016, generation başına bir kez, kalite/konum/playWhenReady korunur, kapı yeniden karar
+  verir); kanal sayfası RSS yedeği (bozuk ağda son ~15 video, süre/thumbnail yok).
+  **Yedek videolarda indirme yoktur** (kilitli iken yalnız oynatma).
+- **Hız önbellekleri** (ADR-0018): `preprocessed_player` (bellek içi, süreç başına) + çözülmüş
+  `n` (player parmak izi başına) + player JS (jsUrl, max 2) + embedded yanıt (10 dk TTL, LRU 4) +
+  StreamInfo (2 dk TTL, LRU 2) + işaretli playlist'ler. Ölçüm: HLS kalite geçişi 1.68 sn → **0.203 sn**,
+  DASH 1.63 sn → **5 ms**, çözücü çağrısı 522–671 ms → **223 ms**. Soğuk ilk yedek 3.13 sn.
+  Kapı her `streams()` çağrısında **yeniden karar verir** (önbellek kapının altında).
 
 **Arayüz**
 - Flow üslubu (koyu tema varsayılan, turuncu bölüm etiketleri) — 95 dosya kopya/uyarlama
@@ -113,8 +132,10 @@ Kilitliyken tarama | 06:49 `OUTSIDE_SCHEDULE`: sayfalar ağdan çekildi (Yusuf �
 | Yok | Neden |
 |---|---|
 **Android TV** (55/56/57) | Cihaz yok → iddia yazılmaz (ADR-0011). Kod yazılabilir, ayrı kilometre taşı |
-**İmzalı 0.2.0 + kamu deposu** | **Sıradaki son adım** (ticket 82): depo temizliği (ekran görüntüleri dışarı, çocuk adı → "Deniz", geçmiş bir kez yeniden yazılır), `AHMETBAYIR/eytb` push, imzalı 0.2.0 + `SHA256SUMS`. Ürün sahibinin anahtar yedeğinden **sonra** |
-**R8 / küçültme + tam CI** | Ertelendi (ürün sahibi kararı); cihazda derleme yükü ağır, CI'da yapılır. CI'da şu an yalnız canary var |
+**İmzalı sürüm + kamu deposu** | **Yapıldı:** `AHMETBAYIR/eytb` kamu; v0.2.0 → **v0.5.2** imzalı APK + `SHA256SUMS` (GitHub Releases); aynı sertifika `dba0b010…`; `tools/release.sh` ile otomatik (ADR-0023)iş bir kez yeniden yazılır), `AHMETBAYIR/eytb` push, imzalı 0.2.0 + `SHA256SUMS`. Ürün sahibinin anahtar yedeğinden **sonra** |
+**R8 / küçültme** | Hâlâ ertelendi (ürün sahibi kararı). **CI var** (`.github/workflows/ci.yml`: 12 modül testi + `:app:assembleDebug` + `:canary:compileKotlin`); günlük canary ayrı workflow (`canary.yml`) |
+**Yedek videolarda indirme** | `web_embedded` yedeğinde `downloadOptions` boş — indirme hattı extractor akışına bağlı (ADR-0010); sıradaki iş |
+**HLS "Otomatik" (ABR)** | Kalite menüsü varyant listesi (720p/360p/144p); Media3 ABR otomatiği için "Otomatik" satırı henüz yok |
 SponsorBlock / DeArrow / Shorts / topluluk / yorum / beğeni / giriş / senkron / Cast | ADR kapsamı dışı (Cast ayrıca **lisans**: kapalı kaynak) |
 
 ---
@@ -130,10 +151,21 @@ SponsorBlock / DeArrow / Shorts / topluluk / yorum / beğeni / giriş / senkron 
 - **DVR indirmesi**: yol hazır, ama bitmiş canlı yayın bulunamadığı için yalnız JVM'de kanıtlı.
 - **`:app` içinde hâlâ büyük dosyalar** (EytbRoot, ParentScreen) — holder bölünmesi
   AppContainer'ı 1873 → 841 satıra indirdi; sırada UI dosyaları var.
-- **Cihaz kanıtı bekleyenler**: arka planda **bütçe bitince** durma + bildirimin kalkması (birim
-  testli, cihazda üretilmedi); TalkBack anonsları; PIN hash sırasında arayüz akıcılığı; sıfırlama
+- **Cihaz kanıtı bekleyenler**: TalkBack anonsları; PIN hash sırasında arayüz akıcılığı; sıfırlama
   sonrası defter dosyalarının oluşmadığının dosya düzeyinde kanıtı (`run-as` bu cihazda SELinux
   tarafından reddediliyor); tanılama dosyasının cihazda okunması (boyut/başlık UI'da görüldü).
+- **Kapatıldı (bu turda kanıtlananlar)**: arka planda **bütçe bitince durma** — `Arka planda
+  oynat` + HOME → `media_session PLAYING`, `EytbSession önplan=false ses=true sayılıyor=true`;
+  `op budget value 1` → `kilit: BUDGET_EXHAUSTED` → `KAPI: oynatma durduruluyor →
+  Refused(BUDGET_EXHAUSTED)` → `önplan=false ses=false sayılıyor=false`, `media_session` kaydı
+  yok. Yedek altyazı: `op tracks j6F-bXTR2K0` → `subtitles:1` (tr auto, `application/ttml+xml`);
+  oynatma logunda `subtitles=1`. Birim testli kalıyor: canlı yedeği (oturumda canlı yayın
+  LOGIN_REQUIRED örneği yoktu), HLS→progressive düşüşü ve 403/404/410 adres yenileme (canlıda
+  üretmek hata enjeksiyonu ister), kanal RSS yedeği (extractor hatası enjeksiyonu ister).
+- **Fallback canlı yayın** (`isLive`): `WebEmbeddedPlayer` + `EmbeddedStreams` testli; cihazda
+  canlı LOGIN_REQUIRED örneği bulunamadığından cihaz kanıtı yok.
+- **Test sırası düzeltmesi**: `LocalFtsIndexDeviceTest`'te `uploadedAt=null` satırlarda SQL
+  `id DESC` son ekleneni öne alır; test kümeye çevrildi (ADR-0024).
 - **Canary ağı**: 2026-12-15'te YouTube RSS ucu HTTP 503 döndürdüğü için canary kırmızı (bizim
   kod değil — curl de 503). Kanal tazelik probu bu durumda eski `latestUploads` yedeğine düşer.
 - **Keep-alive kazancı kanıtlanmadı**: `HttpsFetcher` başarı yolunda `disconnect()`
