@@ -127,16 +127,19 @@ Bakım yükünün tam listesi. Bir şey burada değilse güncel tutulmak zorunda
   ADR-0033) — **üçüncü bakım yükü**: yedek videolarda vp9/opus (`adaptiveFormats`) yalnız SABR ile gelir.
   UMP özel non-LEB128 varint'i + parça kimlikleri + protobuf alan numaraları `googlevideo` npm (5.2.0) ve
   `references/flow` SABR sınıflarından türetildi; alan haritası değişince `Sabr*Test` + cihaz kanıtı
-  (`path=SABR_VOD`) ile güncelle. Belirtiler: `SABR_ERROR`, `media=0`, `status=3`. **Canary'de SABR ağ
-  kontrolü henüz yok** — eklenmeli (birim testleri + cihaz kanıtı şimdilik bekçi).
+  (`path=SABR_VOD`) ile güncelle. Belirtiler: `SABR_ERROR`, `media=0`, `status=3`. **Canary 8. adım**
+  SABR protokolünü her gün tokensız ölçer: `sabr=t0:http=200,media=…,status∈{1,2}` ve sınır
+  `t60:status=3,media=0` (sınır kayarsa `sınır=değişti` notu — hata değil, token gerekliliği yeniden
+  değerlenir). Attested (token'lı) akış JVM'de üretilemez: o yalnız cihazda kanıtlı.
 - **WebPO/BotGuard token akışı** (`app/.../PageBootstrap.kt`, `WebPoTokenProvider.kt`, `WebViewPoEvaluator.kt`
   — ADR-0033) — **dördüncü bakım yükü**: YouTube ana sayfa BotGuard challenge'ı (`ytcfg`/`EVENT_ID`/
   `window.ytAtN`), `jnn-pa` WAA `/Create` + `/GenerateIT` endpoint'leri + `requestKey`
   (`O43z0dpjhgX20SCx4KAo`) + API anahtarı + VM sözleşmesi (`webPoSignalOutput`) ve `CONTENT` binding
   (videoId). Kaynak referans: `references/flow` `PageBootstrap`/`PagePoToken`, `bgutils-js` 4.0.3,
-  `references/youtubei-js`; değişince token sessizce null'a düşer ve SABR 60. saniyede
-  `sabr: attestation required` ile kesilir (log: `EytbPo`/`EytbSabr`). JNN yedeği + önbellek (30 dk/1 dk)
-  korunur.
+  `references/youtubei-js`; değişince token sessizce null'a düşer ve **SABR seçeneği menüden kaybolur**
+  (HLS/progressive oynar; log: `EytbPo`). Token ömrü `GenerateIT` `estimatedTtlSecs` (ölçülen 12 sa,
+  üst sınır 24 sa; alan yoksa 30 dk). JNN yedeği + negatif önbellek (1 dk) korunur. Cihaz kanıtı:
+  debug köprüsü `op po --es video <id>` (token var/yok + süre) ve `op tracks` → `sabr{…}`.
 - **Canary** — `.github/workflows/canary.yml` her gün `23 3 * * *` (03:23 UTC) koşar:
   `:canary:run` + `.github/scripts/canary-pin-gate.sh`. **Kırmızıysa release durur.**
   Pin taşındıysa yeşil canary olmadan sürüm adayı değildir. Pin gate **yalnız NewPipeExtractor**

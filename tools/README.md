@@ -121,12 +121,21 @@ tools/device-proofs.sh state                        # son state.json
 tools/device-proofs.sh dbg dump                     # genel köprü çağrısı (op + ekstralar)
 tools/device-proofs.sh tracks j6F-bXTR2K0           # op tracks → state.json değişince bas
 tools/device-proofs.sh tracks j6F-bXTR2K0 video-93  # seçili kaliteyle
+tools/device-proofs.sh tracks j6F-bXTR2K0 video-243  # SABR (VP9) seçili: sabr{…} alanı
+tools/device-proofs.sh dbg po --es video j6F-bXTR2K0 # WebPO token kanıtı (var/yok, uzunluk, süre)
 tools/device-proofs.sh appearance datasaver off
 tools/device-proofs.sh ui tap "Kanallar"            # tools/ui.sh'a devreder
 tools/device-proofs.sh logs "kaynak hazır"          # Eytb* log süzgeci
 tools/device-proofs.sh screenshot /…/shot.png
 tools/device-proofs.sh install                      # assembleDebug + install -r -t
 ```
+
+**SABR kanıtı (0.9.1, ADR-0033):** `op tracks` çıktısında `sabr{videoItag,audioItag,token,tokenLen,visitor}`
+yalnız SABR seçiliyken (`--es option video-243`) görünür; token **yazılmaz** (var/yok + uzunluk).
+`op po --es video <id>` token üretimini tetikler ve `{"token":true,"tokenLen":120,"ms":…}` döner —
+ikinci çağrı önbellekten gelir (ölçülen: sayfa akışı ilk üretim, sonra ~0 ms). Token yoksa SABR
+seçeneği `op tracks` menüsünde **hiç görünmez** (0.9.1 kararı). Yalnız debug köprüsü; release'te yok
+(`BridgeOpsReleaseTest` bekçisi).
 
 Köprü çağrıları `state.json` **değişene kadar** bekler (nanosaniye mtime + içerik özeti;
 `before` broadcast'ten önce alınır — önbellekli hızlı yanıtlar kaçmasın diye). `op ui` tabanlı

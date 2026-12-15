@@ -46,9 +46,28 @@ YouTube ana sayfası BotGuard challenge'ından (`ytcfg`/`EVENT_ID`/`window.ytAtN
    `CONTENT` binding. Değişince token null'a düşer → SABR 60 s'de `attestation required`; log `EytbPo`/`EytbSabr`.
 3. **`docs/ATTRIBUTION.md`**: Flow SABR alan haritası + bgutils/googlevideo referans notları.
 
+## 0.9.1 düzeltmeleri (denetimden)
+
+- **Token yoksa SABR seçeneği sunulmaz.** Tokensız SABR 60. saniyede kesildiği için menüdeki
+  "360p VP9" satırı kullanıcıya "bir dakika sonra donan" bir kalite olarak görünüyordu. Artık
+  `poToken == null` iken (sağlayıcı yok/hata/null/visitorData yok) satır hiç çıkmaz; token önbellekli
+  yolda `CachedEmbedded.poToken`'da bir kez üretilir. Açıkça `video-243` istenirse HLS'ye düşer.
+- **Canary SABR protokolü ölçer** (8. adım): `t0:http=200,media>0,status∈{1,2}` ve tokensız sınır
+  `t60:status=3,media=0`. Sınır kayarsa `sınır=değişti` notu (hata değil) — token gerekliliği yeniden
+  değerlenir. Canary'nin 7b adımındaki "Otomatik" (height=0) yanlış kırmızılığı da giderildi.
+- **Token ömrü sunucudan**: `GenerateIT` → `estimatedTtlSecs` (ölçülen 43 200 sn = 12 sa; üst sınır
+  24 sa); alan yoksa 30 dk öntanımlı. Önceden sabit 30 dk → her yarım saatte gereksiz ana sayfa + WebView.
+- **Kanıt op'ları (yalnız debug köprüsü)**: `op po --es video <id>` (token var/yok, uzunluk, süre;
+  token yazılmaz) ve `op tracks` çıktısında `sabr{…}` alanı. `BridgeOpsReleaseTest` `"po"` op'unun
+  release'te olmadığını bekler.
+- **Tarihçe notu**: `8ed08bd` commit mesajı "token bağlaması 11 karakterlik visitor ID'ye bağlanır"
+  der; nihai davranış (`9e21811`) sayfa akışında `CONTENT` (videoId) bağlamalıdır — jnn yedeğinde
+  11 karakterlik ziyaretçi kimliği kullanılır. Doğru kayıt bu ADR'dir.
+
 ## Sınırlar
 
-SABR yalnız `web_embedded` yedeğinde (normal videolar extractor DASH/HLS yolu), opt-in (“360p VP9”); varsayılan
-HLS avc1 720p/360p/144p değişmedi. HLS varyant/segment playlist'lerinin `n` yeniden yazımı yok. Token TTL
-30 dk sabit (GenerateIT `estimatedTtlSecs` yok sayılıyor); BotGuard/requestKey değişimi sessizce 60 s moduna
-düşer.
+SABR yalnız `web_embedded` yedeğinde (normal videolar extractor DASH/HLS yolu), opt-in (“360p VP9”) ve
+**yalnız token üretilirse** sunulur; varsayılan HLS avc1 720p/360p/144p değişmedi. HLS varyant/segment
+playlist'lerinin `n` yeniden yazımı yok. Token ömrü sunucudan (`estimatedTtlSecs`); BotGuard/requestKey
+değişimi sessizce "SABR satırı yok" moduna düşer (HLS/progressive oynar). Canary SABR protokolünü tokensız
+ölçer; attested akış yalnız cihazda kanıtlı.
