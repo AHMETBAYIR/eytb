@@ -353,6 +353,38 @@ class WebEmbeddedPlayerTest {
     }
 
     @Test
+    fun `canli yayin yaniti isLive ve hlsMasterUrl tasir`() {
+        val live = """
+            {"playabilityStatus":{"status":"OK",
+               "liveStreamability":{"liveStreamabilityRenderer":{"videoId":"j6F-bXTR2K0"}}},
+             "streamingData":{"hlsManifestUrl":"https://manifest.googlevideo.com/api/manifest/hls_variant/expire/1/n/RAW_N/itag/0/x"},
+             "videoDetails":{"videoId":"j6F-bXTR2K0","title":"Canli Yayin","lengthSeconds":"0",
+               "channelId":"UCLVKHszr1tVpK-lZdQrWjEw","isLive":true}}
+        """.trimIndent()
+        val fetcher = FakeFetcher { call ->
+            when {
+                call.url.startsWith("https://www.youtube.com/embed/") ->
+                    HttpResult(200, emptyMap(), embedHtml.toByteArray(), call.url)
+                call.url.endsWith("/base.js") -> HttpResult(200, emptyMap(), playerJs.toByteArray(), call.url)
+                call.url.startsWith("https://www.youtube.com/youtubei/v1/player") ->
+                    HttpResult(200, emptyMap(), live.toByteArray(), call.url)
+                call.url.startsWith("https://manifest.googlevideo.com/api/manifest/hls_variant/") ->
+                    HttpResult(200, emptyMap(), masterPlaylist.toByteArray(), call.url)
+                else -> HttpResult(404, emptyMap(), ByteArray(0), call.url)
+            }
+        }
+        val result = WebEmbeddedPlayer(fetcher, YoutubeNsigSolver(FakeJs(solvedOutput))).fetch(VideoId("j6F-bXTR2K0"))
+        assertNotNull(result)
+        assertTrue(result!!.isLive)
+        assertNotNull(result.hlsMasterUrl)
+        assertTrue(result.hlsMasterUrl!!.contains("/n/SOLVED_N/"))
+        assertFalse(result.hlsMasterUrl!!.contains("RAW_N"))
+        assertEquals(2, result.hlsVariants.size)
+        // Canlı yanıtta progresif format yok → progressiveUrl null.
+        assertNull(result.progressiveUrl)
+    }
+
+    @Test
     fun `parseMasterPlaylist yorum satirlarini ve ses kodekini dogru ayiklar`() {
         val player = WebEmbeddedPlayer(FakeFetcher { HttpResult(404, emptyMap(), ByteArray(0), it.url) })
         val variants = player.parseMasterPlaylist(

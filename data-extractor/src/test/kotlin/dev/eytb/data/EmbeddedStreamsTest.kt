@@ -49,6 +49,8 @@ class EmbeddedStreamsTest {
     private fun embedded(
         hls: List<WebEmbeddedPlayer.Variant> = variants,
         progressive: String? = "https://rr7---sn.googlevideo.com/videoplayback?itag=18&n=SOLVED_P&sig=abc",
+        isLive: Boolean = false,
+        hlsMasterUrl: String? = null,
     ) = WebEmbeddedPlayer.Embedded(
         progressiveUrl = progressive,
         itag = 18,
@@ -63,6 +65,8 @@ class EmbeddedStreamsTest {
         hlsVariants = hls,
         nsig = mapOf("RAW_N" to "SOLVED_N"),
         playerJs = "var player = 1;",
+        isLive = isLive,
+        hlsMasterUrl = hlsMasterUrl,
         subtitles = listOf(
             dev.eytb.gate.SubtitleTrack(
                 id = "tr|Turkish (auto-generated)|auto",
@@ -160,6 +164,25 @@ class EmbeddedStreamsTest {
             .embeddedStreams(VideoId("j6F-bXTR2K0"), embedded(hls = mixed), null)
         assertEquals(listOf("video-300"), streams.videoOptions.map { it.id })
         assertEquals("video-300", streams.selectedVideoOption)
+    }
+
+    @Test
+    fun `canli yayin yedegi - isLive, liveHlsUrl master, kalite ve indirme yok`() {
+        val master = "https://manifest.googlevideo.com/api/manifest/hls_variant/expire/1/n/SOLVED_N/x.m3u8"
+        val streams = source().embeddedStreams(
+            VideoId("j6F-bXTR2K0"),
+            embedded(isLive = true, hlsMasterUrl = master),
+            null,
+        )
+        assertTrue(streams.isLive)
+        assertEquals(master, streams.liveHlsUrl)
+        assertNull(streams.hlsUrl)
+        assertNull(streams.progressiveUrl)
+        assertTrue(streams.videoOptions.isEmpty(), "canlıda kalite menüsü yok")
+        assertTrue(streams.downloadOptions.isEmpty(), "canlı indirilemez")
+        assertNull(streams.selectedVideoOption)
+        assertEquals("SOLVED_N", streams.hlsNsig["RAW_N"])
+        assertEquals(1, streams.subtitles.size)
     }
 
     @Test

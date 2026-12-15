@@ -80,6 +80,14 @@ internal class WebEmbeddedPlayer(
         val client: String = "web_embedded",
         /** Altyazı parçaları (`captions…captionTracks` → TTML; ADR-0020). Boş olabilir. */
         val subtitles: List<SubtitleTrack> = emptyList(),
+        /**
+         * **Canlı yayın mı** (ADR-0021)? `playabilityStatus.liveStreamability` ya da
+         * `videoDetails.isLive`. Canlıda yedek, normal canlı yolu gibi master HLS ile oynar;
+         * kalite menüsü ve indirme sunulmaz (normal canlıdaki sözleşme).
+         */
+        val isLive: Boolean = false,
+        /** Master HLS manifesti (`hlsManifestUrl`, n çözülmüş) — canlı yedekte `liveHlsUrl`. */
+        val hlsMasterUrl: String? = null,
     )
 
     /** Bir InnerTube istemci kimliği — `web_embedded` dışındaki ek denemeler için. */
@@ -107,6 +115,8 @@ internal class WebEmbeddedPlayer(
         val hlsVariants: List<Variant>,
         val nsig: Map<String, String>,
         val subtitles: List<SubtitleTrack>,
+        val isLive: Boolean,
+        val hlsMasterUrl: String?,
     )
 
     /**
@@ -282,13 +292,18 @@ internal class WebEmbeddedPlayer(
             ?.takeIf { usable(it, nsig) }
             ?.let { NsigUrls.rewrite(it, nsig) }
 
-        val variants = if (rawHls != null && usable(rawHls, nsig)) {
-            loadHlsVariants(playerJs, NsigUrls.rewrite(rawHls, nsig), nsig)
+        val hlsMaster = rawHls?.takeIf { usable(it, nsig) }?.let { NsigUrls.rewrite(it, nsig) }
+        val variants = if (hlsMaster != null) {
+            loadHlsVariants(playerJs, hlsMaster, nsig)
         } else {
             emptyList()
         }
 
-        if (progressiveUrl == null && variants.isEmpty()) return null
+        if (progressiveUrl == null && variants.isEmpty() && hlsMaster == null) return null
+
+        // Canlı yayın: `liveStreamability` (playabilityStatus) ya da `videoDetails.isLive`.
+        val isLive = json.getObject("playabilityStatus")?.getObject("liveStreamability") != null ||
+            details.getBoolean("isLive", false)
 
         return Parsed(
             channelId = channelId,
@@ -304,6 +319,8 @@ internal class WebEmbeddedPlayer(
             hlsVariants = variants,
             nsig = nsig,
             subtitles = parseCaptions(json),
+            isLive = isLive,
+            hlsMasterUrl = hlsMaster,
         )
     }
 
@@ -351,6 +368,8 @@ internal class WebEmbeddedPlayer(
             playerJs = playerJs,
             client = client,
             subtitles = parsed.subtitles,
+            isLive = parsed.isLive,
+            hlsMasterUrl = parsed.hlsMasterUrl,
         )
 
     /**

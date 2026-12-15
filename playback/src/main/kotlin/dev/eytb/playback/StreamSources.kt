@@ -168,7 +168,14 @@ internal class StreamSources(private val dataSourceFactory: DataSource.Factory) 
         val url = checkNotNull(streams.liveHlsUrl?.takeIf { it.isNotBlank() }) {
             "${LogRef.of(streams.videoId.value)}: canlı yayın ama HLS manifesti yok"
         }
-        val base = HlsMediaSource.Factory(dataSourceFactory)
+        // Canlı HLS de yedekten geldiyse (`hlsNsig` dolu) playlist/parça adreslerindeki `n`
+        // değerleri okuma sırasında yazılır (ADR-0021 canlı yedeği).
+        val factory = if (streams.hlsNsig.isNotEmpty()) {
+            NsigRewriteDataSource.Factory(dataSourceFactory, streams.hlsNsig)
+        } else {
+            dataSourceFactory
+        }
+        val base = HlsMediaSource.Factory(factory)
             .createMediaSource(mediaItem.buildUpon().setUri(Uri.parse(url)).build())
         return SubtitleSources.merge(base, streams.subtitles, dataSourceFactory)
     }

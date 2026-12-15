@@ -740,6 +740,38 @@ class NewPipeContentSource(
         checkedPlaylists: MutableSet<String>,
     ): VideoStreams {
         val durationMs = e.durationSeconds * 1000
+        // **Canlı yayın yedeği** (ADR-0021): yanıt canlıysa normal canlı yolu işletilir —
+        // master HLS (`liveHlsUrl`) + `isLive = true`; kalite menüsü ve indirme sunulmaz
+        // (normal canlıdaki sözleşme). `hlsNsig` canlı playlist/parça adreslerini de yazar.
+        if (e.isLive) {
+            val liveUrl = e.hlsMasterUrl ?: e.hlsVariants.firstOrNull()?.url
+            if (liveUrl != null) {
+                return VideoStreams(
+                    videoId = video,
+                    channelId = ChannelId(e.channelId),
+                    title = e.title,
+                    durationSeconds = e.durationSeconds,
+                    audio = StreamTrack(
+                        url = "", itag = 0, mimeType = "audio/mp4", codecs = "", bitrate = 0,
+                        durationMs = durationMs, initRange = null, indexRange = null, isVideoOnly = false,
+                    ),
+                    video = StreamTrack(
+                        url = liveUrl, itag = 0, mimeType = "video/mp4", codecs = "", bitrate = 0,
+                        durationMs = durationMs, initRange = null, indexRange = null, isVideoOnly = false,
+                    ),
+                    audioDashManifest = "",
+                    videoDashManifest = "",
+                    subtitles = e.subtitles,
+                    videoOptions = emptyList(),
+                    selectedVideoOption = null,
+                    downloadOptions = emptyList(),
+                    isLive = true,
+                    isDvr = false,
+                    liveHlsUrl = liveUrl,
+                    hlsNsig = e.nsig.toMap(),
+                )
+            }
+        }
         if (e.hlsVariants.isNotEmpty()) {
             val candidates = e.hlsVariants.map {
                 TrackSelector.Candidate(
