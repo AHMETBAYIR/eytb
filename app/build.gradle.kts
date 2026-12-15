@@ -20,8 +20,8 @@ android {
         applicationId = "dev.eytb"
         minSdk = 26
         targetSdk = 36
-        versionCode = 14
-        versionName = "0.8.1"
+        versionCode = 15
+        versionName = "0.9.0"
 
         // eytb hedefi kol/el cihazı. x86/x86_64 hiçbir zaman dağıtılmayacak, dolayısıyla
         // APK'ya girmemeli: androidx.graphics.path gibi bağımlılıklar aksi halde dört
