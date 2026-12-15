@@ -69,6 +69,16 @@ class PolicyEngineTest {
     }
 
     @Test
+    fun `izin listesi uyeligi pencere ve butceden bagimsizdir`() {
+        // Kapının **liste** yolları yalnız üyeliği sorar; kilit oynatma kararında kalır.
+        val kilitli = motor(time = FakeTime(monday(19, 30)))
+
+        assertEquals(PolicyDecision.Denied(DenyReason.OUTSIDE_SCHEDULE), kilitli.decide(video, izinliKanal))
+        assertTrue(kilitli.isAllowListed(izinliKanal), "pencere dışında da üyelik aynı")
+        assertTrue(!kilitli.isAllowListed(digerKanal), "izin listesi dışındaki üye değildir")
+    }
+
+    @Test
     fun `gunluk butce tukenince reddedilir`() {
         val time = FakeTime(monday(20, 30))
         val ledger = BudgetLedger()

@@ -79,6 +79,18 @@ class PolicyEngine(
     fun decide(video: VideoId, channel: ChannelId): PolicyDecision = decideChannel(channel)
 
     /**
+     * Kanal **aktif profilin allowlist'inde mi** — yalnız üyelik. Pencere, bütçe ve kanal
+     * tavanı buraya girmez: bu soruyu kapının **liste** yolları sorar; oynatma kararı
+     * yine [decideChannel] ile tam politikadan verilir (ADR-0001: kapı yalnız oynatmada).
+     *
+     * Neden ayrı bir soru: liste yolu tam kararı sorduğunda, kilitliyken (pencere dışı /
+     * bütçe bitti) izinli kanal bile "kaynağa gitme" durumuna düşüyor ve boş sayfa
+     * (`next = null`) üretiyordu; indeks doldurucusu bunu "liste bitti" sayıp kanalı
+     * **hazır** damgalıyordu — gece hiç istek yapmadan (cihazda ölçüldü: 2 ms).
+     */
+    fun isAllowListed(channel: ChannelId): Boolean = allowList.contains(channel)
+
+    /**
      * Yalnızca kanal biliniyorken karar — liste filtrelemesi, oynatma ve indirme için.
      * Video kimliği karar için gereksizdir; gereken tek şey kanalın **kanal allowlist**
      * üyeliğidir ve varsa **kanal sınırı**'dır.

@@ -36,10 +36,12 @@ class GatedContentSourceTest {
     private fun motor(
         allowList: AllowList = AllowList(setOf(izinli)),
         budget: Minutes? = Minutes(120),
+        window: Window = Window(TimeOfDay(6, 0), TimeOfDay(23, 59)),
+        at: LocalDateTime = now,
     ): PolicyEngine {
         val clock = TrustedClock.fresh(
             zone = zone,
-            wallNow = { now.atZone(zone).toInstant() },
+            wallNow = { at.atZone(zone).toInstant() },
             elapsedNow = { Duration.ZERO },
         )
         return PolicyEngine(
@@ -49,7 +51,7 @@ class GatedContentSourceTest {
                 position = 0,
                 allowList = allowList,
                 budget = budget,
-                window = Window(TimeOfDay(6, 0), TimeOfDay(23, 59)),
+                window = window,
             ),
             ledger = BudgetLedger(),
             clock = clock,
@@ -117,6 +119,36 @@ class GatedContentSourceTest {
 
         assertEquals(emptyList<VideoSummary>(), sonuc.items)
         assertEquals(0, kaynak.totalCalls, "allowlist dışı kanal için ağ isteği bile olmamalı")
+    }
+
+    /**
+     * **Kilitliyken liste boşalmaz, oynatma yine reddedilir.**
+     *
+     * Cihazda ölçülen hata (2026-12-15 06:30, pencere 07:00–23:59): kapı liste yolunda tam
+     * kararı (`decideChannel`) soruyordu; pencere dışında izinli kanal bile "kaynağa gitme"
+     * durumuna düşüyor, `next = null` boş sayfa dönüyordu. İndeks doldurucusu bunu "liste
+     * bitti" sayıp kanalı **hazır** damgalıyordu — 2 ms, sıfır istek. Liste yolu artık yalnız
+     * izin listesi **üyeliği** sorar; pencere / bütçe / tavan kararı `streams`'te kalır.
+     */
+    @Test
+    fun `pencere disinda izinli kanalin listesi gelir oynatma yine reddedilir`() {
+        val gece = LocalDateTime.of(2026, 12, 15, 3, 0)
+        val kilitli = motor(window = Window(TimeOfDay(7, 0), TimeOfDay(23, 59)), at = gece)
+        val kaynak =
+            RecordingSource().apply {
+                pageResult = UploadsPage(listOf(summary(izinli, "gece-1")), next = null)
+                streamsResult = streamsFor(izinli)
+            }
+        val kapi = GatedContentSource(kaynak, kilitli)
+
+        assertEquals(1, kapi.channelUploads(izinli).items.size, "kilitliyken de liste kaynaktan gelir")
+        assertEquals(1, kaynak.totalCalls)
+
+        assertEquals(emptyList<VideoSummary>(), kapi.channelUploads(yabanci).items)
+        assertEquals(1, kaynak.totalCalls, "izin listesi dışı için yine ağ isteği yok")
+
+        val hata = assertThrows<ContentDenied> { kapi.streams(video) }
+        assertEquals(DenyReason.OUTSIDE_SCHEDULE, hata.reason, "oynatma tam politika ile karar verilir")
     }
 
     @Test

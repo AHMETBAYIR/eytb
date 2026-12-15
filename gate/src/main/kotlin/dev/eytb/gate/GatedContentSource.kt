@@ -33,7 +33,7 @@ import dev.eytb.policy.VideoId
  *
  * Ret, isteğe bağlı bir [DenialRecorder] ile **bildirilir** ([denial]) — karar aynı kalır:
  * yazıcı fırlatsa bile aşağıdaki `ContentDenied` fırlar. Kayıt yalnız
- * [streams]'te, yani **gerçek bir içerik denemesinde** yazılır; [isAllowed] (liste süzgeci)
+ * [streams]'te, yani **gerçek bir içerik denemesinde** yazılır; [listed] (liste süzgeci)
  * her karede onlarca kez çağrıldığı için oraya kayıt koymak denetim kaydını kullanılmaz
  * hâle getirirdi. Süzgecin reddi deneme değil, satır görünürlüğüdür.
  */
@@ -70,18 +70,18 @@ class GatedContentSource private constructor(
 
     override fun channelUploads(channel: ChannelId, cursor: UploadsCursor?): UploadsPage {
         // Allowlist dışı kanal için kaynağa hiç gitmiyoruz: ağ isteği bile yok.
-        if (!isAllowed(channel)) return UploadsPage(emptyList(), next = null)
+        if (!listed(channel)) return UploadsPage(emptyList(), next = null)
 
         val page = delegate.channelUploads(channel, cursor)
 
         // Savunmacı filtre: kanal akışı başka kanalların önerilerini karıştırabilir;
         // tek bir satır bile sızmamalı.
-        return page.copy(items = page.items.filter { isAllowed(it.channelId) })
+        return page.copy(items = page.items.filter { listed(it.channelId) })
     }
 
     override fun latestUploads(channel: ChannelId, max: Int): List<VideoSummary> {
-        if (!isAllowed(channel)) return emptyList()
-        return delegate.latestUploads(channel, max).filter { isAllowed(it.channelId) }
+        if (!listed(channel)) return emptyList()
+        return delegate.latestUploads(channel, max).filter { listed(it.channelId) }
     }
 
     override fun streams(video: VideoId, option: String?): VideoStreams {
@@ -145,7 +145,7 @@ class GatedContentSource private constructor(
     }
 
     override fun related(video: VideoId): List<VideoSummary> =
-        delegate.related(video).filter { isAllowed(it.channelId) }
+        delegate.related(video).filter { listed(it.channelId) }
 
     /**
      * Kanalın **canlı** yayınları (ticket 37).
@@ -155,14 +155,14 @@ class GatedContentSource private constructor(
      * (ADR-0007). Oynatma yine [streams] üzerinden kapıdan geçer.
      */
     override fun channelLive(channel: ChannelId): List<VideoSummary> =
-        if (!isAllowed(channel)) emptyList() else delegate.channelLive(channel).filter { isAllowed(it.channelId) }
+        if (!listed(channel)) emptyList() else delegate.channelLive(channel).filter { listed(it.channelId) }
 
     /**
      * Kanalın **kendi listeleri**. Allowlist dışı kanal için kaynağa hiç gitmiyoruz (aynı
      * kural [channelUploads] ile): kanal listeden çıkınca listeleri de anında düşer.
      */
     override fun channelPlaylists(channel: ChannelId): List<ChannelPlaylist> =
-        if (!isAllowed(channel)) emptyList() else delegate.channelPlaylists(channel)
+        if (!listed(channel)) emptyList() else delegate.channelPlaylists(channel)
 
     /**
      * Liste içindeki videolar — **kanal bazında** süzülür (ADR-0007).
@@ -175,7 +175,7 @@ class GatedContentSource private constructor(
      */
     override fun playlistItems(playlistId: String): List<VideoSummary> {
         val items = delegate.playlistItems(playlistId)
-        val kept = items.filter { isAllowed(it.channelId) }
+        val kept = items.filter { listed(it.channelId) }
         runCatching {
             playlistFilter.record(
                 PlaylistFilterReceipt(playlistId = playlistId, total = items.size, kept = kept.size),
@@ -189,7 +189,7 @@ class GatedContentSource private constructor(
      * ([channelUploads]), künye de onu takip eder (fail-closed).
      */
     override fun channelDetails(channel: ChannelId): ChannelDetails? =
-        if (!isAllowed(channel)) null else delegate.channelDetails(channel)
+        if (!listed(channel)) null else delegate.channelDetails(channel)
 
     /**
      * Ebeveyn modu: kanal çözmek izinli. Çocuk modu bu yolu çağırmaz.
@@ -205,8 +205,18 @@ class GatedContentSource private constructor(
     override fun searchChannels(query: String): List<ChannelSummary> =
         delegate.searchChannels(query)
 
-    private fun isAllowed(channel: ChannelId): Boolean =
-        policy().decideChannel(channel) is PolicyDecision.Allowed
+    /**
+     * **Liste yolları** için üyelik: kanal aktif profilin allowlist'inde mi?
+     *
+     * Pencere, bütçe ve kanal tavanı **oynatma** kararına girer ([streams]); listeye girmez.
+     * Neden: liste yolunun "kaynağa hiç gitme" kararı boş bir sayfa (`next = null`) üretir
+     * ve indeks doldurucusu bunu "liste bitti" sayar. Tam karar sorulduğunda kilitliyken
+     * (pencere dışı / bütçe bitti) izinli kanal bile bu duruma düşüyor ve tarama hiç istek
+     * yapmadan kanalı "hazır" damgalıyordu (cihazda ölçüldü: pending → ready 2 ms, ağ=0).
+     * Kural değişmedi: izin listesinde olmayan kanalın satırı hiçbir listeye giremez;
+     * oynatma yine [streams] üzerinden tam politika ile karar verilir (ADR-0001).
+     */
+    private fun listed(channel: ChannelId): Boolean = policy().isAllowListed(channel)
 }
 
 /** Kapının reddi. Gerekçeyi taşır ki kullanıcıya "neden" anlatılabilsin. */
