@@ -105,6 +105,10 @@ Bakım yükünün tam listesi. Bir şey burada değilse güncel tutulmak zorunda
   gelince sürümü yükselt, ardından `:canary:run` **yeşil** olmalı (ADR-0002: "güncelleme
   temposu bir CI yükümlülüğü: günlük extraction canary + extractor sürüm bump'ı"). Etki:
   `:data-extractor`. Sürüm **yalnız** `libs.versions.toml`'da yaşar.
+  **Bağlı pin — nanojson** (`libs.versions.toml` → `nanojson`, sabit commit `e9d656…`): extractor'ın
+  runtime bağımlılığıyla **aynı artefakt**; `:data-extractor` onu compile için açıkça ister
+  (`WebEmbeddedPlayer`/`YoutubeNsigSolver` JSON okur/yazar). Extractor bump'ında nanojson sürümü
+  değişirse bu satır da aynı commit'te hizalanır; değişmezse dokunulmaz.
 - **yt-dlp-ejs çözücü scriptleri** (`data-extractor/src/main/resources/dev/eytb/data/ejs/`,
   şu an `0.9.0`; sürüm + sha256 `UPSTREAM.txt`'de) — **ikinci bakım yükü** (ADR-0015):
   YouTube'un "oturum kapısı" videolarında `n` (nsig) çözümü bu scriptlerle yapılır. Yeni
@@ -113,10 +117,14 @@ Bakım yükünün tam listesi. Bir şey burada değilse güncel tutulmak zorunda
   kanıtla. Canary her gün PyPI'deki son sürümle karşılaştırır ve fark varsa `UYARI:` yazar
   (kırmızı yapmaz); **gerçek bozulmayı** canary'deki `fallback=… segment=200` kontrolü yakalar.
   `web_embedded` istemci tarifi (`:data-extractor/WebEmbeddedPlayer`, yt-dlp `_base.py`/
-  `_video.py` karşılığı) aynı bakım yüzeyidir: istemci alanları değişince oradan uyarlanır.
+  `_video.py` karşılığı) ve **ek istemci tablosu** (`EXTRA_CLIENTS`: android_vr/ios/tv/mweb
+  clientVersion + userAgent, yt-dlp `INNERTUBE_CLIENTS`'tan 2026-12) aynı bakım yüzeyidir:
+  istemci alanları/sürümleri değişince oradan uyarlanır; eskiyen bir istemci yalnız ret verir
+  ve zincir sonraki adıma geçer (ADR-0017).
 - **Canary** — `.github/workflows/canary.yml` her gün `23 3 * * *` (03:23 UTC) koşar:
   `:canary:run` + `.github/scripts/canary-pin-gate.sh`. **Kırmızıysa release durur.**
-  Pin taşındıysa yeşil canary olmadan sürüm adayı değildir. `CanaryCheck` artık
+  Pin taşındıysa yeşil canary olmadan sürüm adayı değildir. Pin gate **yalnız NewPipeExtractor**
+  pinini karşılaştırır; yt-dlp-ejs sürümü kırmızı değil `UYARI:` olarak raporlanır. `CanaryCheck` artık
   **web_embedded yedeğini** de dener (`fallback=j6F-bXTR2K0 … selected=… segment=200` +
   `ejs=… (güncel)`): gömme oynatıcı istemcisi, n-sig çözümü (node'da yt-dlp-ejs) ve HLS
   segmenti gerçek ağa karşı her gün kanıtlanır.
@@ -128,9 +136,12 @@ Bakım yükünün tam listesi. Bir şey burada değilse güncel tutulmak zorunda
   üste** 403/429 ise tarayıcı taklidi yeniden değerlendirilir.
 - **Media3 / ExoPlayer** (`libs.versions.toml` → `media3`, şu an `1.11.1`) — oynatma, oturum,
   bildirim. Fırsatçı yükseltme; yükseltmede `:playback:test` + `:canary:run`.
-- **Compose BOM / Room / Kotlin / AGP / Lifecycle** — normal bakım: birkaç ayda bir,
-  güvenlik ve düzeltme sürümleri. Yükseltmede tüm testler + `:app:assembleDebug`.
-- **Kopyalanan Flow UI'ı** (`app/src/main/kotlin/dev/eytb/ui/flow/`, 79 dosya ≈ 9.500 satır) —
+- **AndroidX / Compose BOM / Room / Activity / Lifecycle / JUnit + Kotlin / KSP / AGP / Gradle
+  wrapper (9.2.1) + JDK 21 (CI)** — normal bakım: birkaç ayda bir, güvenlik ve düzeltme
+  sürümleri (`gradle/libs.versions.toml` + `gradle/wrapper/gradle-wrapper.properties`). KSP
+  **Kotlin sürümüne kilitlidir** (dosyadaki not: `kotlin` bump'ı KSP'yi de aynı anda bump eder).
+  Yükseltmede tüm testler + `:app:assembleDebug` (+ değişen yüzeye göre lint).
+- **Kopyalanan Flow UI'ı** (`app/src/main/kotlin/dev/eytb/ui/flow/`, 89 dosya ≈ 10.800 satır) —
   **otomatik takip yok** (ADR-0005: kopyala-uyarla). Upstream'de işimize yarayan bir düzeltme
   olursa **elle** alınır; kaynak başlığı korunur, `docs/ATTRIBUTION.md` güncellenir.
 - **`docs/ATTRIBUTION.md`** — yeni bağımlılık eklenince ya da kod kopyalanınca satırı eklenir;
