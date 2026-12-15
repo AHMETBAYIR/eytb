@@ -23,6 +23,7 @@ import org.schabi.newpipe.extractor.channel.ChannelInfo
 import org.schabi.newpipe.extractor.channel.ChannelInfoItem
 import org.schabi.newpipe.extractor.channel.tabs.ChannelTabInfo
 import org.schabi.newpipe.extractor.exceptions.ContentNotAvailableException
+import org.schabi.newpipe.extractor.exceptions.SignInConfirmNotBotException
 import org.schabi.newpipe.extractor.linkhandler.ListLinkHandler
 import org.schabi.newpipe.extractor.localization.ContentCountry
 import org.schabi.newpipe.extractor.localization.Localization
@@ -183,7 +184,18 @@ class NewPipeContentSource(
     }
 
     override fun streams(video: VideoId, option: String?): VideoStreams {
-        val info = StreamInfo.getInfo(watchUrl(video))
+        // YouTube'un bu video için "oturum aç" (bot kontrolü / yaş kapısı) demesi teknik bir
+        // arıza değil, ayrı bir sonuçtur: oynatma ekranı ayrı kart gösterir (SignInRequired).
+        val info = try {
+            StreamInfo.getInfo(watchUrl(video))
+        } catch (e: ContentNotAvailableException) {
+            if (isSignInRequired(e.message)) {
+                throw dev.eytb.gate.SignInRequiredException(e.message ?: "LOGIN_REQUIRED", e)
+            }
+            throw e
+        } catch (e: SignInConfirmNotBotException) {
+            throw dev.eytb.gate.SignInRequiredException(e.message ?: "SIGN_IN_CONFIRM_NOT_BOT", e)
+        }
 
         // **Canlı / DVR / normal** ayrımı (ticket 37) tek yerde, saf kuralla yapılıyor:
         // `StreamRouting`. Burada yalnız extractor'ın cevabı o kurala çevriliyor.
@@ -549,3 +561,11 @@ class NewPipeContentSource(
         }
     }
 }
+
+/**
+ * Extractor istisnası "oturum aç" demek mi? Mesaj biçimi: `Got error LOGIN_REQUIRED:
+ * "Please sign in"` (İngilizce sabit; extractor'ın kendi metni). Ayrı tür
+ * ([SignInConfirmNotBotException]) çağıran tarafta tip ile yakalanır.
+ */
+internal fun isSignInRequired(message: String?): Boolean =
+    message?.contains("LOGIN_REQUIRED") == true

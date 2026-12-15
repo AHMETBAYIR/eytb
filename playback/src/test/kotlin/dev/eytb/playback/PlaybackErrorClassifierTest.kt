@@ -162,4 +162,28 @@ class PlaybackErrorClassifierTest {
         }
     }
 
+
+    /**
+     * YouTube'un "oturum doğrulaması" cevabı teknik arızadan ayrı sonuçtur (saha raporu:
+     * Murat Özdemir kanalı — `ContentNotAvailableException: Got error LOGIN_REQUIRED:
+     * "Please sign in"`). Ayrı kart metni bu ayrımdan doğar.
+     */
+    @Test
+    fun `sign-in required from the extractor maps to sign-in outcome`() {
+        val outcome = PlaybackErrorClassifier.classifyThrowable(
+            dev.eytb.gate.SignInRequiredException("Got error LOGIN_REQUIRED: \"Please sign in\""),
+        )
+
+        val signIn = assertIs<PlaybackOutcome.SignInRequired>(outcome)
+        assertEquals(true, signIn.detail.contains("LOGIN_REQUIRED"))
+    }
+
+    @Test
+    fun `sign-in required is not confused with gate refusal or network`() {
+        val outcome = PlaybackErrorClassifier.classifyThrowable(
+            dev.eytb.gate.SignInRequiredException("LOGIN_REQUIRED", IllegalStateException("x")),
+        )
+        val signIn = assertIs<PlaybackOutcome.SignInRequired>(outcome)
+        assertEquals(false, signIn.detail.contains("https://"))
+    }
 }

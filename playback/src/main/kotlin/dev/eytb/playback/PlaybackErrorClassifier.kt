@@ -84,6 +84,12 @@ object PlaybackErrorClassifier {
 
         val chain = generateSequence(error) { it.cause }.take(8).toList()
 
+        // YouTube'un "oturum doğrulaması" cevabı — teknik arızadan ayrı sonuç (ayrı kart).
+        if (chain.any { it is dev.eytb.gate.SignInRequiredException }) {
+            val detail = LogRef.redact(error.message.orEmpty())
+            return PlaybackOutcome.SignInRequired(detail)
+        }
+
         val network = chain.any {
             it is java.net.UnknownHostException ||
                 it is java.net.ConnectException ||

@@ -122,5 +122,6 @@ fun queueActionFor(outcome: PlaybackOutcome): QueueAction = when (outcome) {
     }
 
     is PlaybackOutcome.Unavailable -> QueueAction.STOP
+    is PlaybackOutcome.SignInRequired -> QueueAction.STOP
     PlaybackOutcome.NetworkUnavailable -> QueueAction.STOP
 }

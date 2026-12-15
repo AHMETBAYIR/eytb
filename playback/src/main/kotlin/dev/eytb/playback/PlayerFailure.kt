@@ -170,6 +170,7 @@ object PlayerFailures {
         null, is PlaybackOutcome.Prepared, is PlaybackOutcome.Refused -> null
         PlaybackOutcome.NetworkUnavailable -> network(hasDownloads, "oturum: ağ yok")
         is PlaybackOutcome.Unavailable -> streamUnresolved("oturum: ${outcome.detail}")
+        is PlaybackOutcome.SignInRequired -> signInRequired("oturum: ${outcome.detail}")
     }
 
     /** Servise bağlanamadı (oturum kurulamadı) — teknik, ağ değil. */
@@ -201,6 +202,19 @@ object PlayerFailures {
         } else {
             "Bağlantı gelince tekrar dene."
         },
+        action = FailureAction.Retry,
+        detail = detail,
+    )
+
+    /**
+     * YouTube bu video için oturum doğrulaması istiyor (bot kontrolü / "Please sign in").
+     * Genel "açılamıyor"dan ayrı metin: çocuk "bozuk" değil "bu video açılmıyor" okusun ve
+     * ebeveyn nedenini görsün. Sayaç türü değişmez (`STREAM_UNRESOLVED`).
+     */
+    private fun signInRequired(detail: String) = PlayerFailure(
+        kind = FailureKind.STREAM_UNRESOLVED,
+        title = "Bu video şu an açılamıyor",
+        hint = "YouTube bu video için oturum doğrulaması istiyor; başka bir video dene.",
         action = FailureAction.Retry,
         detail = detail,
     )

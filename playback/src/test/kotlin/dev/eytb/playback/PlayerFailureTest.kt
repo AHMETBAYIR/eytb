@@ -212,4 +212,23 @@ class PlayerFailureTest {
         assertFalse(generation.isCurrent(ilk), "eski hazırlamanın sonucu bayat: yüklenmemeli")
         assertTrue(generation.isCurrent(tekrar))
     }
+
+    /**
+     * YouTube oturum doğrulaması istediğinde kart **ayrı** ipucu gösterir; genel "açılamıyor"
+     * ipucuyla karışmaz (saha raporu: bir kanalın videoları `LOGIN_REQUIRED`).
+     */
+    @Test
+    fun `sign-in required kart metni genel arizadan ayri`() {
+        val signIn = PlayerFailures.ofOutcome(PlaybackOutcome.SignInRequired("oturum: LOGIN_REQUIRED"))
+        assertEquals("Bu video şu an açılamıyor", signIn!!.title)
+        assertTrue(
+            signIn.hint!!.contains("oturum doğrulaması"),
+            "ipucu YouTube'un oturum istediğini söylemeli: ${signIn.hint}",
+        )
+        assertEquals(FailureKind.STREAM_UNRESOLVED, signIn.kind)
+        assertEquals(FailureAction.Retry, signIn.action)
+
+        val generic = PlayerFailures.ofOutcome(PlaybackOutcome.Unavailable("x"))
+        assertTrue(generic!!.hint!!.contains("Kaynağa ulaşılamadı"))
+    }
 }

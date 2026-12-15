@@ -32,6 +32,13 @@ sealed interface PlaybackOutcome {
     /** Teknik olarak oynatılamıyor: 403/410, extractor hatası, kodek yetersizliği, bozuk manifest. */
     data class Unavailable(val detail: String) : PlaybackOutcome
 
+    /**
+     * YouTube bu video için **oturum doğrulaması** istiyor (bot kontrolü / "Please sign in").
+     * Teknik arıza ya da politika reddi değil; uygulamada hesap yok, oynatılamaz — kart metni
+     * genel "açılamıyor"dan ayrıdır.
+     */
+    data class SignInRequired(val detail: String) : PlaybackOutcome
+
     /** Ağ yok / zaman aşımı. Otomatik yeniden denenebilir. */
     data object NetworkUnavailable : PlaybackOutcome
 }
@@ -82,6 +89,7 @@ object PlaybackOutcomes {
     private const val KIND_PREPARED = "PREPARED"
     private const val KIND_REFUSED = "REFUSED"
     private const val KIND_UNAVAILABLE = "UNAVAILABLE"
+    private const val KIND_SIGN_IN_REQUIRED = "SIGN_IN_REQUIRED"
     private const val KIND_NETWORK = "NETWORK_UNAVAILABLE"
 
     fun encode(outcome: PlaybackOutcome): SessionResult = SessionResult(
@@ -106,6 +114,10 @@ object PlaybackOutcomes {
         }
         is PlaybackOutcome.Unavailable -> Bundle().apply {
             putString(KEY_KIND, KIND_UNAVAILABLE)
+            putString(KEY_DETAIL, outcome.detail)
+        }
+        is PlaybackOutcome.SignInRequired -> Bundle().apply {
+            putString(KEY_KIND, KIND_SIGN_IN_REQUIRED)
             putString(KEY_DETAIL, outcome.detail)
         }
         PlaybackOutcome.NetworkUnavailable -> Bundle().apply {
@@ -133,6 +145,9 @@ object PlaybackOutcomes {
                 PlaybackOutcome.Refused(reason)
             }
             KIND_UNAVAILABLE -> PlaybackOutcome.Unavailable(
+                extras.getString(KEY_DETAIL).orEmpty(),
+            )
+            KIND_SIGN_IN_REQUIRED -> PlaybackOutcome.SignInRequired(
                 extras.getString(KEY_DETAIL).orEmpty(),
             )
             KIND_NETWORK -> PlaybackOutcome.NetworkUnavailable
