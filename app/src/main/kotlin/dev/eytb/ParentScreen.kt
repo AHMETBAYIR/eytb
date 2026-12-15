@@ -43,6 +43,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -1107,6 +1108,11 @@ internal fun ParentScreen(
             // bayrağı bilinçli olarak yok: bayrak unutulabilir, olmayan kod unutulmaz.
             DiagnosticsCard(container = container)
 
+            // ------------------------------------------------------------ güncellemeler (81)
+            // Düğme yalnız burada: ebeveyn ekranı PIN arkasında, çocuk modunda yüzey yok.
+            // Uygulamada güncelleme ağ kodu yok — düğme tarayıcıyı açar (ADR-0014).
+            UpdateCheckCard()
+
             // ------------------------------------------------------------ güvenlik
             // **PIN değiştir** (ticket 41). Başarılı değişimde oturum `changePin` içinde
             // kapanıyor; `onLock` bunun **rotası**: ebeveyn ekranından çocuk moduna.
@@ -1121,6 +1127,40 @@ internal fun ParentScreen(
             )
 
             Spacer(Modifier.height(12.dp))
+        }
+    }
+}
+
+/**
+ * **Güncellemeleri denetle** (ticket 81): GitHub Releases sayfasını tarayıcıda açar.
+ *
+ * Uygulama kendi güncelleme denetimini yapmaz, hiçbir şey indirmez, otomatik değildir
+ * (ADR-0014). Tarayıcı yoksa niyet açılamaz; [AppUpdates.openReleases] `false` döner ve
+ * kart tek satır geri bildirim gösterir — çökmez.
+ */
+@Composable
+private fun UpdateCheckCard() {
+    val context = LocalContext.current
+    var failed by remember { mutableStateOf(false) }
+
+    EytbCard {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            EytbSectionTitle(UPDATE_SECTION_TITLE)
+            Text(
+                text = UPDATE_DESCRIPTION,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            OutlinedButton(
+                onClick = { failed = !AppUpdates.openReleases(context) },
+            ) { Text(UPDATE_CHECK_LABEL) }
+            if (failed) {
+                Text(
+                    text = UPDATE_OPEN_FAILED,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
         }
     }
 }
