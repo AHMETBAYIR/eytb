@@ -50,8 +50,22 @@ class PlayerSettingsStateTest {
         val rows = PlayerSettingsState.qualityRowsOf(options)
 
         // Kodek tercihi arka planda (AV1 → VP9 → H.264); kullanıcıya yükseklik gösterilir.
-        assertFalse(rows.any { it.label.contains("vp9", ignoreCase = true) })
+        assertFalse(rows.any { it.label.contains("vp9", ignoreCase = true) }) // yükseklikler benzersiz
         assertEquals(options.map { it.codec }, rows.map { it.codecKey })
+    }
+
+    @Test
+    fun `ayni yukseklikte iki satir varsa vp9 av01 kodekle ayrilir`() {
+        val mixed = listOf(
+            VideoOption(id = "video-300", height = 720, codec = "avc1", bitrate = 2_781_517),
+            VideoOption(id = "video-93", height = 360, codec = "avc1", bitrate = 729_005),
+            VideoOption(id = "video-243", height = 360, codec = "vp9", bitrate = 459_986),
+            VideoOption(id = "video-247", height = 360, codec = "av01", bitrate = 400_000),
+        )
+        val rows = PlayerSettingsState.qualityRowsOf(mixed)
+
+        assertEquals(listOf("720p", "360p", "360p VP9", "360p AV1"), rows.map { it.label })
+        assertEquals(listOf("avc1", "avc1", "vp9", "av01"), rows.map { it.codecKey })
     }
 
     @Test

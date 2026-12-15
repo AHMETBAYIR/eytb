@@ -193,17 +193,36 @@ data class PlayerSettingsState(
          * - **`streamKey` = seçenek kimliği**: kalite değişimi bu kimliği `ACTION_PREPARE`e
          *   koyuyor; `null` bırakmak satırı seçilemez yapardı.
          */
-        internal fun qualityRowsOf(videoOptions: List<VideoOption>): List<QualityOption> =
-            videoOptions.map { option ->
+        internal fun qualityRowsOf(videoOptions: List<VideoOption>): List<QualityOption> {
+            val heightCounts = videoOptions.groupingBy { it.height }.eachCount()
+            return videoOptions.map { option ->
+                // Aynı yükseklikte iki satır olabilir (ör. HLS avc1 360p + SABR VP9 360p):
+                // VP9/AV1 satırını kodek ailesiyle ayır ki menüde "360p" iki kez yazmasın.
+                val duplicateHeight = option.height > 0 && (heightCounts[option.height] ?: 0) > 1
+                val codecSuffix = if (duplicateHeight) {
+                    when {
+                        option.codec.contains("av01", ignoreCase = true) -> " AV1"
+                        option.codec.contains("vp9", ignoreCase = true) ||
+                            option.codec.contains("vp09", ignoreCase = true) -> " VP9"
+                        else -> ""
+                    }
+                } else {
+                    ""
+                }
                 QualityOption(
                     height = option.height,
                     // Otomatik (ABR) satırı: yükseklik 0 gönderilir, etiketi "Otomatik"tir
                     // (ADR-0026). Kalite rozeti/özeti height<=0'ı zaten Otomatik gösterir.
-                    label = if (option.id == VideoOption.AUTO_ID) "Otomatik" else "${option.height}p",
+                    label = when {
+                        option.id == VideoOption.AUTO_ID -> "Otomatik"
+                        codecSuffix.isNotEmpty() -> "${option.height}p$codecSuffix"
+                        else -> "${option.height}p"
+                    },
                     streamKey = option.id,
                     codecKey = option.codec,
                 )
             }
+        }
 
         private fun Tracks.formatsOf(trackType: Int): List<Pair<Format, Boolean>> =
             groups

@@ -2,6 +2,7 @@ package dev.eytb.data
 
 import dev.eytb.gate.DownloadOption
 import dev.eytb.policy.VideoId
+import java.util.Base64
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
@@ -47,11 +48,38 @@ class EmbeddedStreamsTest {
         variant(300, 720, "avc1.640020", 2781517),
     )
 
+    private val sabrConfig = Base64.getUrlEncoder().withoutPadding()
+        .encodeToString(byteArrayOf(0x0a, 0x0b, 0x0c))
+
+    private val sabrVideo = SabrFormatInfo(
+        itag = 243,
+        mimeType = "video/webm; codecs=\"vp09.00.21.08.01.05.01.06.00\"",
+        codecs = "vp09.00.21.08.01.05.01.06.00",
+        width = 640,
+        height = 360,
+        bitrate = 459_986,
+    )
+
+    private val sabrAudio = SabrFormatInfo(
+        itag = 251,
+        mimeType = "audio/webm; codecs=\"opus\"",
+        codecs = "opus",
+        width = 0,
+        height = 0,
+        bitrate = 130_000,
+        audioChannels = 2,
+        audioSampleRate = 48_000,
+    )
+
     private fun embedded(
         hls: List<WebEmbeddedPlayer.Variant> = variants,
         progressive: String? = "https://rr7---sn.googlevideo.com/videoplayback?itag=18&n=SOLVED_P&sig=abc",
         isLive: Boolean = false,
         hlsMasterUrl: String? = null,
+        sabrUrl: String? = null,
+        sabrConfigB64: String? = null,
+        sabrVideoFormats: List<SabrFormatInfo> = emptyList(),
+        sabrAudioFormats: List<SabrFormatInfo> = emptyList(),
     ) = WebEmbeddedPlayer.Embedded(
         progressiveUrl = progressive,
         itag = 18,
@@ -68,6 +96,11 @@ class EmbeddedStreamsTest {
         playerJs = "var player = 1;",
         isLive = isLive,
         hlsMasterUrl = hlsMasterUrl,
+        sabrUrl = sabrUrl,
+        sabrConfigB64 = sabrConfigB64,
+        sabrClientVersion = if (sabrUrl != null) "2.20261214.00.00" else "",
+        sabrVideoFormats = sabrVideoFormats,
+        sabrAudioFormats = sabrAudioFormats,
         subtitles = listOf(
             dev.eytb.gate.SubtitleTrack(
                 id = "tr|Turkish (auto-generated)|auto",
@@ -228,4 +261,108 @@ class EmbeddedStreamsTest {
 
     private fun NewPipeContentSource.progressiveFallbackCheck(s: dev.eytb.gate.VideoStreams): Boolean =
         s.progressiveUrl != null
+
+    private val sabrUrl = "https://rr7---sn.googlevideo.com/videoplayback?sabr=1&rqh=1&n=SOLVED_SABR"
+
+    @Test
+    fun `SABR secenegi menude gorunur, varsayilan HLS kalir, secilince SABR alanlari doner`() {
+        val source = source()
+        val withSabr = embedded(
+            sabrUrl = sabrUrl,
+            sabrConfigB64 = sabrConfig,
+            sabrVideoFormats = listOf(sabrVideo),
+            sabrAudioFormats = listOf(sabrAudio),
+        )
+
+        // Varsayılan seçim değişmez: HLS'nin en yükseği (video-300), SABR alanı yok.
+        val def = source.embeddedStreams(VideoId("j6F-bXTR2K0"), withSabr, null)
+        assertEquals("video-300", def.selectedVideoOption)
+        assertEquals(listOf("video-300", "video-93", "video-243", "video-91"), def.videoOptions.map { it.id })
+        val sabrOption = def.videoOptions.single { it.id == "video-243" }
+        assertEquals(360, sabrOption.height)
+        assertEquals("vp9", sabrOption.codec)
+        assertNull(def.sabr)
+        assertTrue(def.hlsUrl!!.contains("/itag/300/"))
+
+        // Açık seçim: SABR alanları dolar, HLS/progressive yedek adres olarak korunur.
+        val selected = source.embeddedStreams(VideoId("j6F-bXTR2K0"), withSabr, "video-243")
+        assertEquals("video-243", selected.selectedVideoOption)
+        assertNull(selected.hlsUrl)
+        assertEquals(
+            "https://rr7---sn.googlevideo.com/videoplayback?itag=18&n=SOLVED_P&sig=abc",
+            selected.progressiveUrl,
+        )
+        val sabr = selected.sabr!!
+        assertEquals(sabrUrl, sabr.url)
+        assertEquals(sabrConfig, sabr.ustreamerConfigB64)
+        assertEquals("2.20261214.00.00", sabr.clientVersion)
+        assertEquals(243, sabr.videoItag)
+        assertEquals(251, sabr.audioItag)
+        assertEquals("video/webm", sabr.videoMime)
+        assertEquals("audio/webm", sabr.audioMime)
+        assertEquals(360, sabr.videoHeight)
+        assertEquals("vp09.00.21.08.01.05.01.06.00", sabr.videoCodec)
+        assertEquals("opus", sabr.audioCodec)
+        assertEquals(48_000, sabr.audioSampleRate)
+        assertEquals(2, sabr.audioChannels)
+        assertNull(sabr.poToken)
+        assertEquals("video/webm", selected.video.mimeType)
+        assertEquals("audio/webm", selected.audio.mimeType)
+        assertEquals(243, selected.video.itag)
+        assertEquals(251, selected.audio.itag)
+        assertEquals(1, selected.subtitles.size)
+        assertEquals("single-18", selected.downloadOptions.single().id)
+    }
+
+    @Test
+    fun `SABR kodek filtresi desteklenmeyen avc1 ve mp4a sesi eler, opus 251 tercih edilir`() {
+        val avc = sabrVideo.copy(itag = 136, codecs = "avc1.4d401f", mimeType = "video/mp4; codecs=\"avc1.4d401f\"")
+        val av1 = sabrVideo.copy(itag = 248, codecs = "av01.0.04M.08", height = 480, bitrate = 800_000)
+        val opusLow = sabrAudio.copy(itag = 249, bitrate = 50_000)
+        val mp4a = sabrAudio.copy(
+            itag = 140,
+            codecs = "mp4a.40.2",
+            mimeType = "audio/mp4; codecs=\"mp4a.40.2\"",
+            bitrate = 128_000,
+        )
+        val withSabr = embedded(
+            sabrUrl = sabrUrl,
+            sabrConfigB64 = sabrConfig,
+            sabrVideoFormats = listOf(avc, av1),
+            sabrAudioFormats = listOf(opusLow, mp4a, sabrAudio),
+        )
+        // Yalnız H.264 destekleyen cihazda SABR (vp9/av01) seçeneği hiç sunulmaz.
+        val h264Only = source(supportedCodecs = setOf(TrackSelector.H264))
+            .embeddedStreams(VideoId("j6F-bXTR2K0"), withSabr, null)
+        assertTrue(h264Only.videoOptions.none { it.codec == "vp9" || it.codec == "av01" })
+
+        val both = source(supportedCodecs = setOf(TrackSelector.AV1, TrackSelector.VP9, TrackSelector.H264))
+            .embeddedStreams(VideoId("j6F-bXTR2K0"), withSabr, "video-248")
+        assertEquals("video-248", both.selectedVideoOption)
+        assertEquals("av01", both.videoOptions.single { it.id == "video-248" }.codec)
+        assertEquals(251, both.sabr!!.audioItag, "opus 251 diğerlerine tercih edilir")
+        assertEquals(248, both.sabr!!.videoItag)
+        assertEquals(480, both.sabr!!.videoHeight)
+    }
+
+    @Test
+    fun `HLS yoksa SABR secenekleri menude gorunur ama varsayilan progressive kalir`() {
+        val withSabr = embedded(
+            hls = emptyList(),
+            sabrUrl = sabrUrl,
+            sabrConfigB64 = sabrConfig,
+            sabrVideoFormats = listOf(sabrVideo),
+            sabrAudioFormats = listOf(sabrAudio),
+        )
+        val source = source()
+        val def = source.embeddedStreams(VideoId("j6F-bXTR2K0"), withSabr, null)
+        assertEquals(listOf("video-243"), def.videoOptions.map { it.id })
+        assertNull(def.selectedVideoOption)
+        assertEquals(18, def.video.itag)
+        assertNull(def.sabr)
+
+        val selected = source.embeddedStreams(VideoId("j6F-bXTR2K0"), withSabr, "video-243")
+        assertEquals("video-243", selected.selectedVideoOption)
+        assertEquals(sabrUrl, selected.sabr!!.url)
+    }
 }

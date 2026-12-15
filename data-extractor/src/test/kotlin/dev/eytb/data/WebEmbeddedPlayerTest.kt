@@ -440,5 +440,58 @@ class WebEmbeddedPlayerTest {
         assertEquals(1, obj.getObject("b").getInt("c"))
     }
 
+    @Test
+    fun `SABR bilgisi player yanitindan cikarilir, n cozulur, adaptive formatlar ayrilir`() {
+        val sabrConfigBytes = byteArrayOf(0x0a, 0x0b, 0x0c, 0x0d)
+        val sabrConfigB64 = java.util.Base64.getUrlEncoder().withoutPadding()
+            .encodeToString(sabrConfigBytes)
+        val playerWithSabr = """
+            {"playabilityStatus":{"status":"OK"},
+             "streamingData":{
+               "serverAbrStreamingUrl":"https://rr7---sn.googlevideo.com/videoplayback?sabr=1\u0026rqh=1\u0026n=RAW_SABR",
+               "formats":[{"itag":18,
+                 "url":"https://rr7---sn.googlevideo.com/videoplayback?expire=1\u0026itag=18\u0026n=RAW_P\u0026sig=abc",
+                 "mimeType":"video/mp4; codecs=\"avc1.42001E, mp4a.40.2\"",
+                 "width":640,"height":360,"fps":30,"bitrate":450000}],
+               "adaptiveFormats":[
+                 {"itag":243,"mimeType":"video/webm; codecs=\"vp09.00.21.08.01.05.01.06.00\"",
+                  "width":640,"height":360,"bitrate":459986},
+                 {"itag":251,"mimeType":"audio/webm; codecs=\"opus\"",
+                  "bitrate":130000,"audioChannels":2,"audioSampleRate":48000},
+                 {"itag":140,"mimeType":"audio/mp4; codecs=\"mp4a.40.2\"",
+                  "bitrate":128000,"audioChannels":2,"audioSampleRate":44100}
+               ]},
+             "playerConfig":{"mediaCommonConfig":{"mediaUstreamerRequestConfig":
+               {"videoPlaybackUstreamerConfig":"$sabrConfigB64"}}},
+             "videoDetails":{"videoId":"j6F-bXTR2K0","title":"Ornek Video","lengthSeconds":"321",
+               "channelId":"UCLVKHszr1tVpK-lZdQrWjEw"}}
+        """.trimIndent()
+        val solvedWithSabr =
+            """{"type":"result","responses":[{"type":"result","data":{"RAW_N":"SOLVED_N","RAW_P":"SOLVED_P","RAW_SABR":"SOLVED_SABR"}}]}"""
+        val fetcher = FakeFetcher { call ->
+            when {
+                call.url.startsWith("https://www.youtube.com/embed/") ->
+                    HttpResult(200, emptyMap(), embedHtml.toByteArray(), call.url)
+                call.url.endsWith("/base.js") -> HttpResult(200, emptyMap(), playerJs.toByteArray(), call.url)
+                call.url.startsWith("https://www.youtube.com/youtubei/v1/player") ->
+                    HttpResult(200, emptyMap(), playerWithSabr.toByteArray(), call.url)
+                else -> HttpResult(404, emptyMap(), ByteArray(0), call.url)
+            }
+        }
+        val js = FakeJs(solvedWithSabr)
+        val result = WebEmbeddedPlayer(fetcher, YoutubeNsigSolver(js)).fetch(VideoId("j6F-bXTR2K0"))
+        assertNotNull(result)
+        result!!
+        assertTrue(result.sabrUrl!!.contains("n=SOLVED_SABR"))
+        assertFalse(result.sabrUrl!!.contains("RAW_SABR"))
+        assertEquals("SOLVED_SABR", result.nsig["RAW_SABR"])
+        assertEquals(sabrConfigB64, result.sabrConfigB64)
+        assertTrue(java.util.Base64.getUrlDecoder().decode(result.sabrConfigB64).contentEquals(sabrConfigBytes))
+        assertEquals("2.20261214.00.00", result.sabrClientVersion)
+        assertEquals(listOf(243), result.sabrVideoFormats.map { it.itag })
+        assertEquals(listOf(251, 140), result.sabrAudioFormats.map { it.itag })
+        assertTrue(js.script!!.contains("RAW_SABR"), "SABR URL'sinin n degeri de cozucuye girmeli")
+    }
+
     private fun occur(code: Int, body: String, url: String) = HttpResult(code, emptyMap(), body.toByteArray(), url)
 }

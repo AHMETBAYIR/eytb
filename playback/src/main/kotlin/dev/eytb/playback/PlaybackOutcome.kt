@@ -72,6 +72,14 @@ enum class SourcePath {
      * `VideoStreams.hlsNsig` eşlemesiyle okuma sırasında değiştirilir.
      */
     HLS_VOD,
+
+    /**
+     * **SABR (UMP) VOD'u**: `web_embedded` yedeğinin adaptif VP9/Opus çifti → iki
+     * `ProgressiveMediaSource` ([SabrDataSource] ile beslenir) + `MergingMediaSource`.
+     * Tokens-free'de ilk 60 saniye çalışır; sonra `StreamProtectionStatus=3` attestation
+     * hatası verir ve progressive yedeğe düşülür (ADR-0017 yolu).
+     */
+    SABR_VOD,
 }
 
 /**

@@ -399,7 +399,11 @@ class PlaybackService : MediaSessionService() {
 
         // HLS yolu seçildiyse ve aynı yanıttan progresif adres geldiyse yedek kaynağı da
         // hazırla (oynatma sırasında HLS hatasına karşı tek seferlik düşüş — ADR-0017).
-        val fallback = if (built.path == SourcePath.HLS_VOD) {
+        // SABR yolu da tokens-free'de 60 s'de attestation hatasına takılır; aynı yanıttan
+        // gelen itag 18 progresif adresi varsa HLS yoluyla aynı tek seferlik düşüş hazırdır.
+        val fallback = if (
+            built.path == SourcePath.HLS_VOD || built.path == SourcePath.SABR_VOD
+        ) {
             streamSources!!.progressiveFallback(streams, item)
         } else {
             null

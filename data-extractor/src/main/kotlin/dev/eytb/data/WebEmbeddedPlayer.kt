@@ -6,6 +6,7 @@ import com.grack.nanojson.JsonWriter
 import dev.eytb.gate.NsigUrls
 import dev.eytb.gate.SubtitleTrack
 import dev.eytb.policy.VideoId
+import java.util.Base64
 
 /**
  * **web_embedded yedeği** — YouTube "oturum doğrulaması istiyor" (LOGIN_REQUIRED) ya da
@@ -88,6 +89,16 @@ internal class WebEmbeddedPlayer(
         val isLive: Boolean = false,
         /** Master HLS manifesti (`hlsManifestUrl`, n çözülmüş) — canlı yedekte `liveHlsUrl`. */
         val hlsMasterUrl: String? = null,
+        /** SABR (`serverAbrStreamingUrl`) — `n` çözülmüş adres; yoksa `null`. */
+        val sabrUrl: String? = null,
+        /** `videoPlaybackUstreamerConfig` baytları Base64 (URL-safe) olarak. */
+        val sabrConfigB64: String? = null,
+        /** SABR isteğindeki `StreamerContext.clientInfo.clientVersion`. */
+        val sabrClientVersion: String = "",
+        /** URL'siz `adaptiveFormats` video adayları (VP9/AV1 filtrelemesi çağıranda). */
+        val sabrVideoFormats: List<SabrFormatInfo> = emptyList(),
+        /** URL'siz `adaptiveFormats` ses adayları (Opus tercihi çağıranda). */
+        val sabrAudioFormats: List<SabrFormatInfo> = emptyList(),
     )
 
     /** Bir InnerTube istemci kimliği — `web_embedded` dışındaki ek denemeler için. */
@@ -117,6 +128,11 @@ internal class WebEmbeddedPlayer(
         val subtitles: List<SubtitleTrack>,
         val isLive: Boolean,
         val hlsMasterUrl: String?,
+        val sabrUrl: String? = null,
+        val sabrConfigB64: String? = null,
+        val sabrClientVersion: String = "",
+        val sabrVideoFormats: List<SabrFormatInfo> = emptyList(),
+        val sabrAudioFormats: List<SabrFormatInfo> = emptyList(),
     )
 
     /**
@@ -200,7 +216,7 @@ internal class WebEmbeddedPlayer(
                 body = JsonWriter.string(embedBody).toByteArray(Charsets.UTF_8),
             )
         }.getOrNull()
-        parseResponse(embedResponse, playerJs)?.let { parsed ->
+        parseResponse(embedResponse, playerJs, clientVersion)?.let { parsed ->
             return toEmbedded(parsed, playerJs, client = "web_embedded")
         }
 
@@ -210,7 +226,7 @@ internal class WebEmbeddedPlayer(
         // gün web_embedded takılıp bunlardan biri akış verirse yedek yine çalışır.
         for (extra in EXTRA_CLIENTS) {
             val response = runCatching { requestAsClient(extra, video, visitorData, sts) }.getOrNull()
-            val parsed = runCatching { parseResponse(response, playerJs) }.getOrNull() ?: continue
+            val parsed = runCatching { parseResponse(response, playerJs, extra.version) }.getOrNull() ?: continue
             return toEmbedded(parsed, playerJs, client = extra.key)
         }
         return null
@@ -266,7 +282,7 @@ internal class WebEmbeddedPlayer(
      * en az bir kullanılabilir akış (HLS varyantı ya da progressive) ve adreslerdeki
      * `n` değerleri çözülebilmiş.
      */
-    private fun parseResponse(response: HttpResult?, playerJs: String): Parsed? {
+    private fun parseResponse(response: HttpResult?, playerJs: String, clientVersion: String): Parsed? {
         if (response == null || response.code !in 200..299 || response.body.isEmpty()) return null
         val json = JsonParser.`object`().from(String(response.body, Charsets.UTF_8))
         val status = json.getObject("playabilityStatus")?.getString("status")
@@ -283,10 +299,14 @@ internal class WebEmbeddedPlayer(
                 ?.firstOrNull { it.getString("url")?.isNotBlank() == true }
         val rawProgressive = format?.getString("url")?.takeIf { it.isNotBlank() }
         val rawHls = streaming.getString("hlsManifestUrl")?.takeIf { it.isNotBlank() }
+        // SABR: sunucu adresi (`serverAbrStreamingUrl`) + `videoPlaybackUstreamerConfig` +
+        // URL'siz adaptif formatlar. SABR URL'si de `n` taşır; çözülmeden 403 döner.
+        val sabrConfig = SabrConfig.fromPlayerResponse(json)
+        val rawSabr = sabrConfig?.serverAbrStreamingUrl?.takeIf { it.isNotBlank() }
 
-        // n (nsig): progresif URL + HLS manifesti (varsa) tek çözüm çağrısında.
+        // n (nsig): progresif URL + HLS manifesti + SABR URL'si (varsa) tek çözüm çağrısında.
         val nsig = LinkedHashMap<String, String>()
-        solveBestEffort(playerJs, listOfNotNull(rawProgressive, rawHls), nsig)
+        solveBestEffort(playerJs, listOfNotNull(rawProgressive, rawHls, rawSabr), nsig)
 
         val progressiveUrl = rawProgressive
             ?.takeIf { usable(it, nsig) }
@@ -298,8 +318,16 @@ internal class WebEmbeddedPlayer(
         } else {
             emptyList()
         }
+        val sabrUrl = rawSabr?.takeIf { usable(it, nsig) }?.let { NsigUrls.rewrite(it, nsig) }
+        val sabrConfigB64 = if (sabrUrl != null) {
+            sabrConfig?.videoPlaybackUstreamerConfig
+                ?.takeIf { it.isNotEmpty() }
+                ?.let { Base64.getUrlEncoder().withoutPadding().encodeToString(it) }
+        } else {
+            null
+        }
 
-        if (progressiveUrl == null && variants.isEmpty() && hlsMaster == null) return null
+        if (progressiveUrl == null && variants.isEmpty() && hlsMaster == null && sabrUrl == null) return null
 
         // Canlı yayın: **yalnız `videoDetails.isLive == true`** güvenilir işarettir. Ölçüldü
         // (2026-12-15): `playabilityStatus.liveStreamability` VOD yanıtında da dolu geliyor —
@@ -322,6 +350,19 @@ internal class WebEmbeddedPlayer(
             subtitles = parseCaptions(json),
             isLive = isLive,
             hlsMasterUrl = hlsMaster,
+            sabrUrl = sabrUrl,
+            sabrConfigB64 = sabrConfigB64,
+            sabrClientVersion = if (sabrUrl != null) clientVersion else "",
+            sabrVideoFormats = if (sabrUrl != null) {
+                sabrConfig?.formats.orEmpty().filter { it.mimeType.startsWith("video/", ignoreCase = true) }
+            } else {
+                emptyList()
+            },
+            sabrAudioFormats = if (sabrUrl != null) {
+                sabrConfig?.formats.orEmpty().filter { it.mimeType.startsWith("audio/", ignoreCase = true) }
+            } else {
+                emptyList()
+            },
         )
     }
 
@@ -371,6 +412,11 @@ internal class WebEmbeddedPlayer(
             subtitles = parsed.subtitles,
             isLive = parsed.isLive,
             hlsMasterUrl = parsed.hlsMasterUrl,
+            sabrUrl = parsed.sabrUrl,
+            sabrConfigB64 = parsed.sabrConfigB64,
+            sabrClientVersion = parsed.sabrClientVersion,
+            sabrVideoFormats = parsed.sabrVideoFormats,
+            sabrAudioFormats = parsed.sabrAudioFormats,
         )
 
     /**
@@ -597,6 +643,9 @@ internal class WebEmbeddedPlayer(
         private val FRAME_RATE = Regex("""FRAME-RATE=([\d.]+)""")
         private val CODECS = Regex("""CODECS="([^"]*)"""")
         private val ITAG = Regex("""/itag/(\d+)/""")
+
+        /** SABR POST'larında gömme istemcinin Safari UA'sı (REPORT §3: web_embedded UA'sı). */
+        internal const val SABR_USER_AGENT: String = UA
 
         /** `"KEY":"değer"` biçimindeki düz alanı okur (kaçışsız; sayı/URL alanları). */
         internal fun stringField(html: String, key: String): String? =

@@ -10,6 +10,9 @@ import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.source.MergingMediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
+import androidx.media3.extractor.DefaultExtractorsFactory
+import dev.eytb.data.SabrClient
+import dev.eytb.gate.SabrStreams
 import dev.eytb.gate.VideoStreams
 import dev.eytb.policy.LogRef
 import java.io.ByteArrayInputStream
@@ -91,6 +94,10 @@ internal class StreamSources(private val dataSourceFactory: DataSource.Factory) 
     fun build(streams: VideoStreams, mediaItem: MediaItem): Built {
         // Canlı yayın: tek manifest (HLS), yedek yol yok (yukarıdaki KDoc).
         if (streams.isLive) return Built(hls(streams, mediaItem), SourcePath.HLS_LIVE)
+        // SABR adaptif seçimi (web_embedded VP9/Opus): HLS/progressive'ten önce.
+        streams.sabr?.let { sabr ->
+            return Built(sabrVod(streams, sabr, mediaItem), SourcePath.SABR_VOD)
+        }
         // Kayıt (VOD) HLS'i: `web_embedded` yedeğinden (YouTube oturum kapısı). Playlist ve
         // parça adreslerindeki `n` (nsig) değerleri okuma sırasında `hlsNsig` ile değiştirilir.
         if (streams.hlsUrl != null) {
@@ -143,6 +150,48 @@ internal class StreamSources(private val dataSourceFactory: DataSource.Factory) 
             NsigRewriteDataSource.Factory(dataSourceFactory, streams.hlsNsig, streams.hlsMaxHeight)
         val base = HlsMediaSource.Factory(rewriting)
             .createMediaSource(mediaItem.buildUpon().setUri(Uri.parse(url)).build())
+        return SubtitleSources.merge(base, streams.subtitles, dataSourceFactory)
+    }
+
+    /**
+     * **SABR (UMP) adaptif akışı** — `web_embedded` yedeğinin VP9/Opus çifti.
+     *
+     * Video ve ses ayrı `ProgressiveMediaSource`'lardır: her biri kendi itag'inin bayt
+     * akışını aynı `SabrStreams` oturumundan (`SabrDataSource` → `SabrStreamReader`) ister.
+     * `DefaultExtractorsFactory` WebM/Matroska ayrıştırıcısını (`MatroskaExtractor`) içerir;
+     * birleştirme, başlatma segmenti (`1a45dfa3`) + kümeler (`1f43b675`) olarak gelen WebM
+     * baytlarını sırayla okur. Altyazı ek olarak `SubtitleSources` ile eklenir.
+     */
+    private fun sabrVod(streams: VideoStreams, sabr: SabrStreams, mediaItem: MediaItem): MediaSource {
+        val uri = Uri.parse(sabr.url)
+        val client = SabrClient(
+            SabrHttpFetcher(),
+            sabr.userAgent.ifBlank { DEFAULT_SABR_USER_AGENT },
+        )
+        val video = ProgressiveMediaSource.Factory(
+            SabrDataSource.Factory(client, sabr, sabr.videoItag, uri),
+            DefaultExtractorsFactory(),
+        ).createMediaSource(
+            mediaItem.buildUpon()
+                .setUri(uri)
+                .setMimeType(sabr.videoMime)
+                .build(),
+        )
+        val audio = ProgressiveMediaSource.Factory(
+            SabrDataSource.Factory(client, sabr, sabr.audioItag, uri),
+            DefaultExtractorsFactory(),
+        ).createMediaSource(
+            mediaItem.buildUpon()
+                .setUri(uri)
+                .setMimeType(sabr.audioMime)
+                .build(),
+        )
+        val base = MergingMediaSource(
+            /* adjustPeriodTimeOffsets= */ true,
+            /* clipDurations= */ true,
+            video,
+            audio,
+        )
         return SubtitleSources.merge(base, streams.subtitles, dataSourceFactory)
     }
 
@@ -241,5 +290,10 @@ internal class StreamSources(private val dataSourceFactory: DataSource.Factory) 
 
     private companion object {
         const val TAG = "EytbStreamSources"
+
+        /** SABR akışı User-Agent taşımıyorsa gömme istemcinin Safari UA'sı. */
+        const val DEFAULT_SABR_USER_AGENT =
+            "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 " +
+                "(KHTML, like Gecko) Version/15.5 Safari/605.1.15,gzip(gfe)"
     }
 }

@@ -182,6 +182,45 @@ data class VideoOption(
 }
 
 /**
+ * **SABR (UMP) akışı** — `web_embedded` yedeğinin tokens-free adaptif VP9/Opus biçimleri.
+ *
+ * Kanal allowlist'inde olan bir videonun `streams()` çağrısında `web_embedded` yanıtından
+ * doğar; `:gate` yalnız saf veri taşır (adres imzalıdır, loglanmaz). Oynatıcı katmanı
+ * bayt akışını `SabrDataSource` ile ister; istek başına `StreamerContext` istemci kimliği
+ * (client 56) ve `videoPlaybackUstreamerConfig` zorunludur.
+ *
+ * `poToken` şimdilik `null`: tokens-free SABR ilk 60 saniyede çalışır; 60 s'de sunucu
+ * `StreamProtectionStatus=3` (attestation required) döndürür ve akış durur. Token daha
+ * sonraki bir görevde aynı alana yazılacak.
+ */
+data class SabrStreams(
+    /** `n` (nsig) değeri çözülmüş `serverAbrStreamingUrl`. Ham değerle googlevideo 403 döner. */
+    val url: String,
+    /** `videoPlaybackUstreamerConfig` baytları, Base64 (URL-safe, dolgusuz olabilir). */
+    val ustreamerConfigB64: String,
+    /** `web_embedded` istemci sürümü (`StreamerContext.clientInfo.clientVersion`). */
+    val clientVersion: String,
+    val videoItag: Int,
+    val audioItag: Int,
+    /** Kapsayıcı mime (`video/webm`, `audio/webm`); codecs ayrı alanda. */
+    val videoMime: String,
+    val audioMime: String,
+    val videoHeight: Int,
+    /** Video kodek dizgisi (ör. `vp09.00.21.08.01.05.01.06.00`). */
+    val videoCodec: String,
+    val poToken: String? = null,
+    val videoWidth: Int = 0,
+    val videoBitrate: Int = 0,
+    val videoFps: Int = 0,
+    val audioCodec: String = "",
+    val audioBitrate: Int = 0,
+    val audioSampleRate: Int = 0,
+    val audioChannels: Int = 0,
+    /** SABR POST'larında kullanılacak User-Agent (gömme istemcinin Safari UA'sı). */
+    val userAgent: String = "",
+)
+
+/**
  * Oynatılabilir akışlar. `channelId` burada taşınır çünkü **içerik kapısı**'nın
  * kararını verebilmesi için videonun hangi kanala ait olduğunu bilmesi gerekir —
  * ve bu bilgi yalnızca kaynaktan gelebilir.
@@ -315,6 +354,15 @@ data class VideoStreams(
      * `null` = süzme yok. Yalnız `AUTO_ID` seçildiğinde doludur (ADR-0026).
      */
     val hlsMaxHeight: Int? = null,
+    /**
+     * **SABR (UMP) adaptif akışı** — `web_embedded` yedeğinden seçilen VP9/Opus çifti.
+     *
+     * Doluysa oynatma `SABR_VOD` yolundan gider: video ve ses ayrı `ProgressiveMediaSource`
+     * olarak `SabrDataSource` (UMP POST) ile okunur ve `MergingMediaSource` ile birleşir.
+     * `null` = normal yol (DASH/HLS/progressive). Varsayılan `null`: bu alanı taşımayan
+     * kaynaklar ve testler değişmez.
+     */
+    val sabr: SabrStreams? = null,
 ) {
     /**
      * İndirme sunulabilir mi? Canlı yayın **hayır** (ticket 37): akış bitmez, numaralı

@@ -6,6 +6,7 @@ import dev.eytb.gate.ChannelSummary
 import dev.eytb.gate.ContentSource
 import dev.eytb.gate.DownloadOption
 import dev.eytb.gate.NsigUrls
+import dev.eytb.gate.SabrStreams
 import dev.eytb.gate.StreamTrack
 import dev.eytb.gate.UploadsCursor
 import dev.eytb.gate.UploadsPage
@@ -796,24 +797,163 @@ class NewPipeContentSource(
                 )
             }
         }
-        if (e.hlsVariants.isNotEmpty()) {
-            val candidates = e.hlsVariants.map {
-                TrackSelector.Candidate(
-                    itag = it.itag,
-                    codec = it.codec,
-                    height = it.height,
-                    bitrate = it.bitrate,
+        // **SABR adaptif seçenekleri** (tokens-free <60 s): `web_embedded` yanıtının
+        // URL'siz `adaptiveFormats` listesinden VP9/AV1 video + Opus ses çifti. Yalnız
+        // H.264 olmayan ve cihazın çözebildiği aileler sunulur; varsayılan seçim HLS
+        // varyantı (ör. `video-300`) olarak kalır, SABR ancak menüden seçilirse oynar.
+        val sabrAudio: SabrFormatInfo? = if (e.sabrUrl != null && e.sabrConfigB64 != null) {
+            e.sabrAudioFormats
+                .filter {
+                    it.itag > 0 &&
+                        it.mimeType.startsWith("audio/", ignoreCase = true) &&
+                        it.codecs.contains("opus", ignoreCase = true)
+                }
+                .sortedWith(
+                    compareByDescending<SabrFormatInfo> { it.itag == 251 }
+                        .thenByDescending { it.bitrate },
                 )
-            }
-            val baseOptions = TrackSelector.videoOptions(candidates, videoHeightCap(), supportedVideoCodecs)
-            // **Otomatik (ABR)** (ADR-0026): master playlist varsa ve birden çok varyant
-            // varsa menünün başına "Otomatik" eklenir; seçilirse Media3 bant genişliğine
-            // göre varyant seçer, tavan (`hlsMaxHeight`) master süzülerek uygulanır.
-            val hasAuto = e.hlsMasterUrl != null && e.hlsVariants.size > 1
-            val autoOption = VideoOption(id = VideoOption.AUTO_ID, height = 0, codec = "", bitrate = 0)
-            val options = if (hasAuto) listOf(autoOption) + baseOptions else baseOptions
+                .firstOrNull()
+        } else {
+            null
+        }
+        val sabrVideos: List<SabrFormatInfo> = if (
+            e.sabrUrl != null && e.sabrConfigB64 != null && sabrAudio != null
+        ) {
+            e.sabrVideoFormats
+                .filter {
+                    it.itag > 0 && it.height > 0 &&
+                        it.mimeType.startsWith("video/", ignoreCase = true)
+                }
+                .filter { format ->
+                    val family = TrackSelector.codecFamily(format.codecs)
+                        ?: TrackSelector.codecFamily(format.mimeType)
+                    family != null &&
+                        family != TrackSelector.H264 &&
+                        family in supportedVideoCodecs
+                }
+                .filter { it.height <= videoHeightCap() }
+                .sortedWith(
+                    compareByDescending<SabrFormatInfo> { it.height }
+                        .thenByDescending { it.bitrate },
+                )
+        } else {
+            emptyList()
+        }
+        val sabrOptions = sabrVideos.map { format ->
+            VideoOption(
+                id = VideoOption.idOf(format.itag),
+                height = format.height,
+                codec = TrackSelector.codecFamily(format.codecs)
+                    ?: TrackSelector.codecFamily(format.mimeType).orEmpty(),
+                bitrate = format.bitrate,
+            )
+        }
+
+        val candidates = e.hlsVariants.map {
+            TrackSelector.Candidate(
+                itag = it.itag,
+                codec = it.codec,
+                height = it.height,
+                bitrate = it.bitrate,
+            )
+        }
+        val hlsOptions = TrackSelector.videoOptions(candidates, videoHeightCap(), supportedVideoCodecs)
+        // **Otomatik (ABR)** (ADR-0026): master playlist varsa ve birden çok varyant
+        // varsa menünün başına "Otomatik" eklenir; seçilirse Media3 bant genişliğine
+        // göre varyant seçer, tavan (`hlsMaxHeight`) master süzülerek uygulanır.
+        val hasAuto = e.hlsMasterUrl != null && e.hlsVariants.size > 1
+        val autoOption = VideoOption(id = VideoOption.AUTO_ID, height = 0, codec = "", bitrate = 0)
+        // Aynı yükseklikte HLS (avc1) + SABR (vp9/av01) yan yana durabilir: kimlikler
+        // itag'dan farklıdır, sıra yükseklik azalan + kararlıdır.
+        val baseOptions = (hlsOptions + sabrOptions)
+            .distinctBy { it.id }
+            .sortedByDescending { it.height }
+        val allOptions = if (hasAuto) listOf(autoOption) + baseOptions else baseOptions
+
+        fun sabrVideoStreams(
+            selectedVideo: SabrFormatInfo,
+            audioFormat: SabrFormatInfo,
+            options: List<VideoOption>,
+            selectedId: String,
+        ): VideoStreams {
+            val videoUrl = e.sabrUrl!!
+            val configB64 = e.sabrConfigB64!!
+            val videoMime = selectedVideo.mimeType.substringBefore(';').trim().ifBlank { "video/webm" }
+            val audioMime = audioFormat.mimeType.substringBefore(';').trim().ifBlank { "audio/webm" }
+            return VideoStreams(
+                videoId = video,
+                channelId = ChannelId(e.channelId),
+                title = e.title,
+                durationSeconds = e.durationSeconds,
+                audio = StreamTrack(
+                    url = videoUrl,
+                    itag = audioFormat.itag,
+                    mimeType = audioMime,
+                    codecs = audioFormat.codecs,
+                    bitrate = audioFormat.bitrate,
+                    durationMs = durationMs,
+                    initRange = null,
+                    indexRange = null,
+                    isVideoOnly = false,
+                    sampleRate = audioFormat.audioSampleRate ?: 0,
+                    channels = audioFormat.audioChannels ?: 0,
+                ),
+                video = StreamTrack(
+                    url = videoUrl,
+                    itag = selectedVideo.itag,
+                    mimeType = videoMime,
+                    codecs = selectedVideo.codecs,
+                    bitrate = selectedVideo.bitrate,
+                    durationMs = durationMs,
+                    initRange = null,
+                    indexRange = null,
+                    isVideoOnly = true,
+                    width = selectedVideo.width,
+                    height = selectedVideo.height,
+                ),
+                audioDashManifest = "",
+                videoDashManifest = "",
+                subtitles = e.subtitles,
+                videoOptions = options,
+                selectedVideoOption = selectedId,
+                downloadOptions = muxedOptions,
+                isLive = false,
+                isDvr = false,
+                liveHlsUrl = null,
+                progressiveUrl = e.progressiveUrl,
+                sabr = SabrStreams(
+                    url = videoUrl,
+                    ustreamerConfigB64 = configB64,
+                    clientVersion = e.sabrClientVersion,
+                    videoItag = selectedVideo.itag,
+                    audioItag = audioFormat.itag,
+                    videoMime = videoMime,
+                    audioMime = audioMime,
+                    videoHeight = selectedVideo.height,
+                    videoCodec = selectedVideo.codecs,
+                    videoWidth = selectedVideo.width,
+                    videoBitrate = selectedVideo.bitrate,
+                    audioCodec = audioFormat.codecs,
+                    audioBitrate = audioFormat.bitrate,
+                    audioSampleRate = audioFormat.audioSampleRate ?: 0,
+                    audioChannels = audioFormat.audioChannels ?: 0,
+                    userAgent = WebEmbeddedPlayer.SABR_USER_AGENT,
+                ),
+            )
+        }
+
+        // Açıkça SABR seçeneği istenmişse (ör. `video-243`) HLS/progressive'e bakılmaz.
+        val requestedSabr = option?.let { id ->
+            sabrVideos.firstOrNull { format -> VideoOption.idOf(format.itag) == id }
+                ?.takeIf { sabrAudio != null }
+        }
+        if (requestedSabr != null) {
+            return sabrVideoStreams(requestedSabr, sabrAudio!!, allOptions, option!!)
+        }
+
+        if (e.hlsVariants.isNotEmpty()) {
             val wantsAuto = option == VideoOption.AUTO_ID && hasAuto
-            val requested = option?.let { id -> options.firstOrNull { it.id == id } }
+            val requested = option?.let { id -> allOptions.firstOrNull { it.id == id } }
             val chosenIndex = requested?.let { chosen ->
                 candidates.indexOfFirst { VideoOption.idOf(it.itag) == chosen.id }.takeIf { it >= 0 }
             } ?: TrackSelector.pickVideoIndex(candidates, videoHeightCap(), supportedVideoCodecs)
@@ -848,7 +988,7 @@ class NewPipeContentSource(
                     audioDashManifest = "",
                     videoDashManifest = "",
                     subtitles = e.subtitles,
-                    videoOptions = options,
+                    videoOptions = allOptions,
                     selectedVideoOption = VideoOption.AUTO_ID,
                     downloadOptions = muxedOptions,
                     isLive = false,
@@ -906,7 +1046,7 @@ class NewPipeContentSource(
                     audioDashManifest = "",
                     videoDashManifest = "",
                     subtitles = e.subtitles,
-                    videoOptions = options,
+                    videoOptions = allOptions,
                     selectedVideoOption = VideoOption.idOf(chosen.itag),
                     downloadOptions = muxedOptions,
                     isLive = false,
@@ -922,9 +1062,21 @@ class NewPipeContentSource(
             }
         }
         val progressiveUrl = e.progressiveUrl
-            ?: throw IllegalStateException(
+        if (progressiveUrl == null) {
+            // Ne HLS ne progressive: yalnız SABR adaptif çifti varsa varsayılan onu açar.
+            val defaultSabr = sabrVideos.firstOrNull()
+            if (defaultSabr != null && sabrAudio != null) {
+                return sabrVideoStreams(
+                    defaultSabr,
+                    sabrAudio,
+                    allOptions,
+                    VideoOption.idOf(defaultSabr.itag),
+                )
+            }
+            throw IllegalStateException(
                 "${LogRef.of(video.value)}: yedek akış yok (ne HLS varyantı ne progressive)",
             )
+        }
         // Tek dosyalık (muxed) progressive: ses ve görüntü aynı URL'de. `audio` parçası bu
         // yolda kullanılmaz (DASH/progressive-çift dalına girilmez); alanlar boş kalır.
         val audio = StreamTrack(
@@ -963,7 +1115,9 @@ class NewPipeContentSource(
             audioDashManifest = "",
             videoDashManifest = "",
             subtitles = e.subtitles,
-            videoOptions = emptyList(),
+            // HLS yoksa menü yalnız SABR adaptif seçeneklerini sunar; seçim yoksa
+            // varsayılan davranış progressive itag 18 olarak kalır (selected null).
+            videoOptions = if (sabrOptions.isNotEmpty()) allOptions else emptyList(),
             selectedVideoOption = null,
             downloadOptions = muxedOptions,
             isLive = false,

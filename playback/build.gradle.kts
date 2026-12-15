@@ -48,6 +48,9 @@ kotlin {
 dependencies {
     // :gate (ve onun `api`'si olan :policy) — kapı kararı ve DTO'lar.
     api(project(":gate"))
+    // SABR akış okuyucusu (`SabrStreamReader`/`SabrClient`) ve `HttpFetcher` arayüzü.
+    // `implementation`: `:app` bu tipleri görmez, yalnız `:playback` kullanır (ADR-0001).
+    implementation(project(":data-extractor"))
 
     implementation(libs.androidx.media3.exoplayer)
     implementation(libs.androidx.media3.exoplayer.dash)
