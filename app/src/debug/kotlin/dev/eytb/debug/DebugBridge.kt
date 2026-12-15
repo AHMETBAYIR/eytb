@@ -396,13 +396,14 @@ class DebugBridge : BroadcastReceiver() {
                             container.saveThumbnailQuality(dev.eytb.gate.ThumbnailQuality.fromName(it))
                         }
                         saver?.let { container.saveDataSaver(it) }
-                        respond(
+                        // `dump` Room'a dokunur (indeks/feed özeti); ana thread'de çağrılamaz
+                        // ("Cannot access database on the main thread"). `respondDump`
+                        // goAsync + Thread ile yazar (ölçüldü 2026-12-15: eski hâli her
+                        // çağrıda bu istisnayı dönüyordu).
+                        respondDump(
                             context,
                             container,
-                            dump(
-                                container,
-                                note = "appearance theme=$theme layout=$layout thumb=$thumb saver=$saver",
-                            ),
+                            note = "appearance theme=$theme layout=$layout thumb=$thumb saver=$saver",
                         )
                     }
                 }
