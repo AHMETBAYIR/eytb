@@ -89,7 +89,14 @@ BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
 grep -q "Verifies" .release-verify.log || fail "APK doğrulanmadı"
 grep -q "v2 scheme (APK Signature Scheme v2): true" .release-verify.log || fail "v2 imza yok"
 grep -q "v3 scheme (APK Signature Scheme v3): true" .release-verify.log || fail "v3 imza yok"
-CERT=$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' .release-verify.log)
+# DİKKAT: apksigner'un imzacı etiketi build-tools sürümüne göre değişiyor: 36.0.0
+# `Signer #1 certificate SHA-256 digest:`, 37.0.0 `V3.0 Signer: certificate SHA-256 digest:`.
+# Eski desen (`^Signer #1 …`) yalnız ilkini eşliyordu; 0.9.1'in ilk koşusu (2026-12-16)
+# özet **boş** döndüğü için `sertifika FARKLI:  (beklenen …)` ile durdu — APK v2+v3
+# doğrulanıyordu ve sertifika doğruydu, desen eşleşmemişti. Etiketi bağlamadan **tek**
+# özet alınır (`sort -u`); birden fazla imzacı/distinct özet varsa aşağıdaki eşitlik yine reddeder.
+# `public key SHA-256 digest` satırı `certificate SHA-256 digest` desenine girmez.
+CERT=$(sed -n 's/^.*certificate SHA-256 digest: //p' .release-verify.log | sort -u)
 [ "$CERT" = "$EXPECTED_CERT" ] || fail "sertifika FARKLI: $CERT (beklenen $EXPECTED_CERT) — yayınlanmamalı"
 AAPT2=""
 # Termux'un yerel aapt2'si önce (SDK'daki build-tools aapt2'si x86_64 olabilir — exec edilemez).
