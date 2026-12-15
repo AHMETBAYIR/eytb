@@ -143,4 +143,46 @@ class YoutubeNsigSolverTest {
         assertEquals(emptyMap<String, String>(), YoutubeNsigSolver(js).solve("", listOf("x")))
         assertEquals(null, js.script)
     }
+
+    @Test
+    fun `preprocessed kalici depodan yuklenir ve yeni cikti depoya yazilir`() {
+        val stored = mutableMapOf<String, String>()
+        val store = object : PreprocessedStore {
+            override fun load(key: String): String? = stored[key]
+            override fun save(key: String, preprocessed: String) {
+                stored[key] = preprocessed
+            }
+        }
+        val out1 = """{"type":"result","responses":[{"type":"result","data":{"RAW_N":"SOLVED_N"}}],
+            "preprocessed_player":"BLOB"}"""
+        val js1 = FakeJs(out1)
+        YoutubeNsigSolver(js1, store).solve("var player = 9;", listOf("RAW_N"))
+        assertEquals(1, stored.size, "preprocessed depoya yazılmalı")
+        val key = stored.keys.first()
+        assertEquals(64, key.length, "anahtar sha256 hex (64) olmalı")
+
+        // Yeni solver (süreç yeniden başladı, bellek boş): aynı player → diskten preprocessed.
+        val js2 = FakeJs("""{"type":"result","responses":[{"type":"result","data":{"RAW_N2":"SOLVED_N2"}}]}""")
+        val map = YoutubeNsigSolver(js2, store).solve("var player = 9;", listOf("RAW_N2"))
+        assertEquals(mapOf("RAW_N2" to "SOLVED_N2"), map)
+        assertTrue(js2.script!!.contains("\"type\":\"preprocessed\""), "disk önbelleğiyle gidilmeli")
+        assertTrue(js2.script!!.contains("BLOB"))
+        assertFalse(js2.script!!.contains("var player = 9;"), "tam player yeniden gönderilmemeli")
+    }
+
+    @Test
+    fun `farkli player ayni depo anahtarini kullanmaz`() {
+        val stored = mutableMapOf<String, String>()
+        val store = object : PreprocessedStore {
+            override fun load(key: String): String? = stored[key]
+            override fun save(key: String, preprocessed: String) {
+                stored[key] = preprocessed
+            }
+        }
+        val out = """{"type":"result","responses":[{"type":"result","data":{"RAW_N":"SOLVED_N"}}],"preprocessed_player":"B"}"""
+        YoutubeNsigSolver(FakeJs(out), store).solve("var player = 1;", listOf("RAW_N"))
+        YoutubeNsigSolver(FakeJs(out), store).solve("var player = 2;", listOf("RAW_N"))
+        assertEquals(2, stored.size, "her player sürümü ayrı anahtar")
+    }
+
 }

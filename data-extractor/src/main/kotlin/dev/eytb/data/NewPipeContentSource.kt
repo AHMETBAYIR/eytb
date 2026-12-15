@@ -87,6 +87,8 @@ class NewPipeContentSource(
     jsEvaluator: JsEvaluator? = null,
     /** Testte zamanı ilerletmek için; üründe duvar saati (ADR-0018 önbellek TTL'leri). */
     private val nowMs: () -> Long = { System.currentTimeMillis() },
+    /** `preprocessed_player` kalıcı deposu (ADR-0027); varsayılan yalnız bellek. */
+    preprocessedStore: PreprocessedStore = PreprocessedStore.None,
 ) : ContentSource {
 
     init {
@@ -98,7 +100,8 @@ class NewPipeContentSource(
     }
 
     /** Gömme oynatıcı yedeği: extractor'ın istemcisi akış veremezse (LOGIN_REQUIRED) o çağrılır. */
-    private val embeddedPlayer = WebEmbeddedPlayer(fetcher, jsEvaluator?.let { YoutubeNsigSolver(it) })
+    private val embeddedPlayer =
+        WebEmbeddedPlayer(fetcher, jsEvaluator?.let { YoutubeNsigSolver(it, preprocessedStore) })
 
     /**
      * **Embedded yedeği önbelleği** (ADR-0018): aynı videonun kalite değişimi ya da kısa süre

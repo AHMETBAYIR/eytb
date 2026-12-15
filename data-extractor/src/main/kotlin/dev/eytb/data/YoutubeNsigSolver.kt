@@ -35,10 +35,31 @@ import com.grack.nanojson.JsonWriter
  * (`LICENSE` dosyası yanlarında; `docs/ATTRIBUTION.md`). Motor [JsEvaluator] ile verilir:
  * Android'de WebView (`:app`), testlerde sahte değerlendirici.
  */
-class YoutubeNsigSolver(private val js: JsEvaluator) {
+/**
+ * `preprocessed_player` çıktısının **kalıcı** deposu (ADR-0027). Varsayılan [None] bellek
+ * dışına yazmaz; `:app` dosya tabanlı uygulama verir (`filesDir/yt-preprocessed`). Anahtar
+ * player JS'in sha256'sıdır — player güncellenince eski dosya kendiliğinden devre dışı kalır.
+ */
+interface PreprocessedStore {
+    fun load(key: String): String?
+
+    fun save(key: String, preprocessed: String) {}
+
+    object None : PreprocessedStore {
+        override fun load(key: String): String? = null
+    }
+}
+
+class YoutubeNsigSolver(
+    private val js: JsEvaluator,
+    private val store: PreprocessedStore = PreprocessedStore.None,
+) {
 
     /** Player JS parmak izi — önbellekler bu değişince sıfırlanır. */
     private var playerKey: Long = 0L
+
+    /** Kalıcı depo anahtarı: [playerJs] içeriğinin sha256'sı (player değişince yenilenir). */
+    private var currentKey: String? = null
 
     /** yt-dlp-ejs'in `preprocessed_player` çıktısı (varsa). */
     private var preprocessed: String? = null
@@ -70,7 +91,10 @@ class YoutubeNsigSolver(private val js: JsEvaluator) {
         val key = playerJs.length.toLong() * 31 + playerJs.hashCode()
         if (key != playerKey) {
             playerKey = key
-            preprocessed = null
+            currentKey = fingerprintOf(playerJs)
+            // Önce **disk** deposu (ADR-0027): süreç yeniden başladıysa ~2.9 MB ön-işlenmiş
+            // player yeniden üretilmez (WebView'da ilk çağrı ~0.6–3 s).
+            preprocessed = currentKey?.let { store.load(it) }
             solved.clear()
         }
     }
@@ -129,8 +153,17 @@ class YoutubeNsigSolver(private val js: JsEvaluator) {
             }
         }
         val fresh = obj.getString("preprocessed_player")
-        if (preprocessed == null && !fresh.isNullOrBlank()) preprocessed = fresh
+        if (preprocessed == null && !fresh.isNullOrBlank()) {
+            preprocessed = fresh
+            currentKey?.let { store.save(it, fresh) }
+        }
     }
+
+    private fun fingerprintOf(playerJs: String): String =
+        java.security.MessageDigest
+            .getInstance("SHA-256")
+            .digest(playerJs.toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }
 
     private fun resource(name: String): String? =
         YoutubeNsigSolver::class.java.getResourceAsStream("/dev/eytb/data/ejs/$name")

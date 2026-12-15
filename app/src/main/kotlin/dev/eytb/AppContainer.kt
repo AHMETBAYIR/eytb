@@ -427,6 +427,10 @@ class AppContainer(internal val context: Context) {
             // web_embedded yedeğinin n-sig çözücüsü: yt-dlp-ejs scriptleri WebView'un V8
             // motorunda çalışır (JS motoru olmadan yedek akışların URL'i 403 dönüyor).
             jsEvaluator = WebViewJsEvaluator(context),
+            // `preprocessed_player` kalıcılığı (ADR-0027): süreç yeniden başlayınca ~2.9 MB
+            // ön-işlenmiş player yeniden üretilmez (filesDir/yt-preprocessed, sha256 ad).
+            preprocessedStore =
+                dev.eytb.FilePreprocessedStore(java.io.File(context.filesDir, "yt-preprocessed")),
         )
 
     /**
@@ -561,6 +565,20 @@ class AppContainer(internal val context: Context) {
         // bu bağ yalnızca fail-closed koruma olarak duruyor: kurulmamışsa servis hiçbir
         // şey oynatmaz (`PlaybackService.resolveStreams`).
         PlaybackRuntime.installPolicy { engine() }
+
+        // Kuyruk ön-hazırlama (ADR-0027): sıradaki öğenin akışı arka planda çözülür — kapıdan
+        // geçer (`content.streams`), önbellekleri ısıtır. Veri tasarrufu açıkken ya da
+        // çevrimdışıyken YAPILMAZ (embedded + player JS indirmesi birkaç MB).
+        PlaybackRuntime.installPrewarm { id ->
+            if (!store.dataSaver() && !Offline.enabled) {
+                Thread({
+                    runCatching { content.streams(VideoId(id)) }
+                }, "eytb-prewarm").apply {
+                    isDaemon = true
+                    start()
+                }
+            }
+        }
 
         // Oynatma kenarı: arka planda ses başladığında/bitince süpervizör uyanmalı —
         // yoksa uygulama arka plandayken çalan saat bütçeye hiç işlemezdi.

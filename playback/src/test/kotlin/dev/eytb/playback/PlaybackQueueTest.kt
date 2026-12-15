@@ -160,4 +160,15 @@ class PlaybackQueueTest {
 
         assertEquals(QueueStep.Play(2, "v3"), result)
     }
+
+    @Test
+    fun `peekAfterCurrent sirali ogeyi verir, son ogede null`() {
+        val q = PlaybackQueue(listOf("a", "b", "c"), startIndex = 0)
+        assertEquals("b", q.peekAfterCurrent())
+        q.advance()
+        assertEquals("c", q.peekAfterCurrent())
+        q.advance()
+        assertNull(q.peekAfterCurrent())
+    }
+
 }

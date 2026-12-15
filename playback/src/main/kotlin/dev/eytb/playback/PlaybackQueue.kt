@@ -51,6 +51,13 @@ class PlaybackQueue(
 
     val size: Int get() = ids.size
 
+    /**
+     * Çözülen (şu an oynayan) öğeden **sonraki** video kimliği; liste bittiyse `null`.
+     * Yalnız ön-hazırlama içindir (ADR-0027): karar/atlamayı değiştirmez, ikinci bir karar
+     * noktası doğurmaz — prewarm yalnızca kapıdan geçen bir `streams()` çağrısıdır.
+     */
+    fun peekAfterCurrent(): String? = ids.getOrNull(index + 1)
+
     /** Sıradaki öğe var mı? `false` = liste bitti. Yalnız ileri gider: aynı indeks iki kez dönmez. */
     fun advance(): Boolean {
         if (index >= ids.lastIndex) return false

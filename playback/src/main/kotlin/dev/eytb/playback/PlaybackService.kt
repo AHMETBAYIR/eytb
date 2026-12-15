@@ -827,13 +827,22 @@ class PlaybackService : MediaSessionService() {
                 when (step) {
                     is QueueStep.Play -> {
                         val resolution = last
+                        val started =
+                            resolution is Resolution.Ready && applyResolution(step.videoId, resolution)
                         val encoded =
-                            if (resolution is Resolution.Ready && applyResolution(step.videoId, resolution)) {
+                            if (started) {
                                 PlaybackOutcomes.encode(resolution.outcome)
                             } else {
                                 PlaybackOutcomes.encode(PlaybackOutcome.Unavailable("oynatıcı yok"))
                             }
                         settled?.set(encoded)
+                        // Ön-hazırlama (ADR-0027): sıradaki öğenin akışını arka planda çöz —
+                        // kapıdan geçen bir `streams()` çağrısı; sıra da karar da değişmez.
+                        if (started) {
+                            cursor?.peekAfterCurrent()?.let { next ->
+                                PlaybackRuntime.prewarmOrNull()?.invoke(next)
+                            }
+                        }
                     }
 
                     is QueueStep.Stop -> {

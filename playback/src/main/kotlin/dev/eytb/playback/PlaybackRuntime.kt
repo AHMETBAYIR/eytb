@@ -377,6 +377,19 @@ object PlaybackRuntime {
         policy = engineProvider
     }
 
+    /**
+     * Kuyruk ön-hazırlama kancası (ADR-0027): sıradaki video kimliği verilir; `:app` kurar.
+     * Kurulmamışsa hiçbir şey olmaz (fail-open: ön-hazırlama isteğe bağlı bir hız kazancı).
+     */
+    @Volatile
+    private var prewarm: ((String) -> Unit)? = null
+
+    fun installPrewarm(hook: ((String) -> Unit)?) {
+        prewarm = hook
+    }
+
+    internal fun prewarmOrNull(): ((String) -> Unit)? = prewarm
+
     internal fun contentSourceOrNull(): ContentSource? = content
 
     internal fun policyOrNull(): (() -> PolicyEngine)? = policy
