@@ -184,6 +184,21 @@ Bakım yükünün tam listesi. Bir şey burada değilse güncel tutulmak zorunda
 - Genel kural: cihazın **sistem ayarları** değiştirilmez (parlaklık, döndürme kilidi, ağ,
   pil). Yalnız uygulamanın kendi durumuyla oynanır. Döndürme testi için `user_rotation`
   istisnadır — sonunda **eski değere geri alınır**.
+- **`adb uninstall` / `pm uninstall` / `pm clear` YASAK — her paket için, `dev.eytb` için
+  özellikle.** Telefon **release** sürüm + kullanıcı verisi taşır (profiller, PIN, geçmiş,
+  listeler); kaldırmak **geri alınamaz**. Bir kez oldu (2026-12-16): `emulator-5554`,
+  `localhost:5555` ve `127.0.0.1:5555` **aynı fiziksel telefonun** takma adlarıydı, emülatör
+  yoktu; ajan köprü kurulumu için debug sürümü yüklemek üzere release'i kaldırdı ve telefondaki
+  tüm uygulama verisini sildi (0.9.1 kanıt turu). Kurallar:
+  1. Bir seri adının emülatör olduğu **`ro.boot.qemu=1` ile** kanıtlanır — adla (`emulator-…`)
+     **asla**. `tools/emulator-test.sh` bunu `tools/assert-emulator.sh` ile yapar; emülatör
+     değilse hiçbir şey kurmaz. Ajan bir "emülatör"e kurulacak/uninstall edilecek iş başlatmadan
+     önce aynı kontrolü çalıştırır ve çıktıyı rapora yazar.
+  2. Debug'ı release'in üzerine kurmak imza uyuşmazlığı yüzünden **uninstall** gerektirir = veri
+     silme. Bu gerekirse **dur ve kullanıcıya sor**; ajan kendi başına kaldırmaz.
+  3. Telefon release kalır; cihaz kanıtı release build + logcat (`Eytb*`) + uiautomator ile
+     alınır. Köprü (`op …`) yalnız doğrulanmış emülatörde ya da kullanıcının açıkça debug kurulumu
+     istediğinde kullanılır.
 
 ## Commit disiplini
 

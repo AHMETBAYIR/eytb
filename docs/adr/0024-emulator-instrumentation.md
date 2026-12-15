@@ -34,3 +34,16 @@ paket + runner'ı `aapt2 dump badging/xmltree` ile okur ve
   kanıtları (ADR-0023) ayrı kalır.
 - Şu an tek `androidTest` kaynağı `:index-room`; `:app` için UI instrumentation testi yok
   (cihaz köprüsü + `tools/ui.sh` bu boşluğu şimdilik dolduruyor).
+
+## Ek (2026-12-16): `emulator-5554` artık emülatör değil
+
+O turda `emulator-5554` gerçek bir emülatördü (Android 16 arm64). Sonraki gün aynı seri adı
+**fiziksel telefonun** takma adıydı (`localhost:5555`, `127.0.0.1:5555` ile aynı cihaz; OnePlus
+PJZ110, `ro.boot.qemu` boş), emülatör çalışmıyordu. 0.9.1 kanıt turunda bir ajan bu adı kullanıp
+debug kurmak üzere release `dev.eytb`'yi kaldırdı → telefondaki kullanıcı verisi silindi (geri
+alınamaz; kullanıcı yeniden kurulum yapmalı).
+
+Karar: emülatör **adla değil `ro.boot.qemu=1` ile** kanıtlanır (`tools/assert-emulator.sh`);
+`tools/emulator-test.sh` bu kontrolü yapmadan hiçbir şey kurmaz. `adb uninstall`/`pm clear`
+kuralı AGENTS.md "Cihaz ayarları" bölümünde. Emülatör tekrar açıldığında ADR gövdesi aynen geçerli.
+

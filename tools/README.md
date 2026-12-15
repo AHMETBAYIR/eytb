@@ -141,6 +141,19 @@ Köprü çağrıları `state.json` **değişene kadar** bekler (nanosaniye mtime
 `before` broadcast'ten önce alınır — önbellekli hızlı yanıtlar kaçmasın diye). `op ui` tabanlı
 eylemler `tools/ui.sh`'ta kalır (etiket-eşleşme kuralları tek yerde).
 
+## `assert-emulator.sh` — seri adı gerçekten emülatör mü? (2026-12-16)
+
+```bash
+tools/assert-emulator.sh                 # EYTB_EMU / emulator-5554
+tools/assert-emulator.sh localhost:5555  # belirli seri
+```
+
+`ro.boot.qemu=1` değilse çıkış 1 ve gerekçe (model, seri numarası) yazılır; her cihaza yalnız
+`getprop` atar. **Neden:** `emulator-5554` bir zaman gerçek emülatördü; sonra aynı ad fiziksel
+telefonun takma adı oldu (`localhost:5555` ve `127.0.0.1:5555` ile aynı cihaz). Buna güvenen bir
+ajanın `uninstall`'ı telefondaki release'i ve kullanıcı verisini sildi (AGENTS.md "Cihaz ayarları").
+**Kural:** bir cihaza debug kurulacak/uygulama kaldırılacaksa önce bu betik; çıkış 1 ise dur.
+
 ## `emulator-test.sh` — instrumentation testleri emülatörde (ADR-0024)
 
 ```bash

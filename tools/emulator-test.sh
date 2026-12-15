@@ -21,6 +21,11 @@ EMU=${EYTB_EMU:-emulator-5554}
 ADB=${ADB:-adb}
 export ANDROID_HOME=${ANDROID_HOME:-/data/data/com.termux/files/usr/opt/android-sdk}
 
+# **Emülatör olduğu özellikle kanıtlanır** (2026-12-16: `emulator-5554` aslında telefonun
+# takma adıydı; debug yüklemek için release kaldırıldı, kullanıcı verisi silindi). Emülatör
+# değilse hiçbir şey kurulmaz — hata kodu 1. Bkz. `tools/assert-emulator.sh`.
+"$ROOT/tools/assert-emulator.sh" "$EMU"
+
 [ "$("$ADB" -s "$EMU" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = "1" ] || {
     echo "emülatör hazır değil: $EMU (sys.boot_completed != 1)" >&2; exit 1; }
 
