@@ -75,7 +75,14 @@ class TrustedClock private constructor(
         val anomaly: ClockAnomaly?
         val advanced: Duration
 
-        if (boot != lastBoot && lastBoot != UNKNOWN_BOOT && boot != UNKNOWN_BOOT) {
+        // Yeniden başlatma kanıtı: boot sayacı değişti **ya da** monotonik sayaç geriledi.
+        // Sayaç tek bir boot içinde asla gerilemez; gerilemişse cihaz yeniden başlamıştır —
+        // `BOOT_COUNT` okunamıyorsa (-1) bile. Eskiden yalnız sayaca bakılıyordu: sayacı
+        // bilinmeyen cihazda köprü kurulmuyor, ilerleme negatif oluyor ve güvenilir saat
+        // **geri gidiyordu** — geri giden saat bütçeyi geri verir.
+        if (elapsed < lastElapsed ||
+            (boot != lastBoot && lastBoot != UNKNOWN_BOOT && boot != UNKNOWN_BOOT)
+        ) {
             // Yeniden başlatma: monotonik sayaç sıfırlandı, köprüyü duvar saatinden kur.
             // Geri gitmesine izin verilmez: kapalı cihazda izleme sayılmaz.
             val wallReference = trusted.plus(wallOffset)
@@ -83,7 +90,8 @@ class TrustedClock private constructor(
             advanced = bridged
             anomaly = ClockAnomaly.RebootBridge(bridged)
         } else {
-            advanced = elapsed.minus(lastElapsed)
+            // Savunma: aynı boot'ta ilerleme negatif olamaz; olursa sıfır say (asla geri gitmez).
+            advanced = elapsed.minus(lastElapsed).coerceAtLeast(Duration.ZERO)
             val wallDelta = Duration.between(trusted.plus(wallOffset), wall)
             anomaly = when {
                 wallDelta > advanced.plus(tolerance) ->

@@ -118,4 +118,69 @@ class TrustedClockTest {
         // dolayısıyla toplam ilerleme tam olarak okuma sayısı kadar olmalı.
         assertEquals(expected.toMillis(), elapsed, "eş zamanlı okumalarda zaman kaybı var")
     }
+
+    /**
+     * **Boot sayacı bilinmiyorken yeniden başlatma.** Bazı cihazlarda `Settings.Global.BOOT_COUNT`
+     * okunamaz; uygulama o zaman `bootNow = -1` verir. Eski kod yeniden başlatma dalına girmiyor,
+     * sıfırlanan sayaç yüzünden ilerleme **negatif** oluyor ve güvenilir saat geri gidiyordu —
+     * geri giden saat bütçeyi geri verir. Kural: monotonik sayaç tek bir boot içinde asla
+     * gerilemez; gerilemişse cihaz yeniden başlamıştır, köprü kurulur.
+     */
+    @Test
+    fun `boot sayaci bilinmiyorken yeniden baslatma kopru kurar saati geri goturmez`() {
+        val time = FakeTime(monday(20, 0))
+        val clock = TrustedClock.fresh(
+            zone = TEST_ZONE,
+            wallNow = { time.wall },
+            elapsedNow = { time.elapsed },
+            bootNow = { -1 }, // BOOT_COUNT okunamıyor
+        )
+        time.advance(Duration.ofHours(1))
+        clock.tick()
+
+        time.reboot(wallAdvancedBy = Duration.ofHours(2))
+        val tick = clock.tick()
+
+        assertTrue(tick.suspicious is ClockAnomaly.RebootBridge, "geri giden sayaç = yeniden başlatma")
+        assertEquals(monday(23, 0), tick.local)
+    }
+
+    @Test
+    fun `tek tarafin boot sayaci bilinmiyorsa da kopru kurulur`() {
+        // Çıpa boot sayacını biliyordu (86), şimdi okunamıyor (-1); tersi de aynı yol.
+        val time = FakeTime(monday(20, 0))
+        var boot = 86
+        val clock = TrustedClock.fresh(
+            zone = TEST_ZONE,
+            wallNow = { time.wall },
+            elapsedNow = { time.elapsed },
+            bootNow = { boot },
+        )
+        time.advance(Duration.ofMinutes(30))
+        clock.tick()
+
+        boot = -1
+        time.reboot(wallAdvancedBy = Duration.ofHours(1))
+        val tick = clock.tick()
+
+        assertTrue(tick.suspicious is ClockAnomaly.RebootBridge)
+        assertEquals(monday(21, 30), tick.local)
+    }
+
+    @Test
+    fun `boot sayaci bilinmiyorken yeniden baslatmada kopru asla geri gitmez`() {
+        val time = FakeTime(monday(20, 0))
+        val clock = TrustedClock.fresh(
+            zone = TEST_ZONE,
+            wallNow = { time.wall },
+            elapsedNow = { time.elapsed },
+            bootNow = { -1 },
+        )
+        time.advance(Duration.ofMinutes(10))
+        clock.tick()
+
+        // Yeniden başlatma + duvar saatini geri alma: köprü sıfırdan küçük olamaz.
+        time.reboot(wallAdvancedBy = Duration.ofHours(-2))
+        assertEquals(monday(20, 10), clock.tick().local)
+    }
 }
