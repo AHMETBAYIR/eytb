@@ -1080,6 +1080,16 @@ class AppContainer(internal val context: Context) {
     fun saveWindow(startHour: Int, startMinute: Int, endHour: Int, endMinute: Int): Boolean =
         settings.saveWindow(startHour, startMinute, endHour, endMinute)
 
+    /**
+     * **Hafta içi / hafta sonu, çoklu pencere** kaydı (ADR-0029). İkisi de boşsa reddedilir
+     * (pencere yok = izin yok; sessizce "her gün" yazmak yanıltıcı olurdu).
+     */
+    fun saveWindows(weekday: List<Window>, weekend: List<Window>): Boolean {
+        if (weekday.isEmpty() && weekend.isEmpty()) return false
+        store.saveWindows(weekday, weekend)
+        return true
+    }
+
     fun schedule(): Schedule = settings.schedule()
 
     // ---------------------------------------------------------------------- görünüm

@@ -55,6 +55,10 @@ data class Profile(
      * taşır (depo neyi yazdıysa o); karar verirken [activeCaps] okunur.
      */
     val caps: Map<ChannelId, Minutes> = emptyMap(),
+    /** Hafta içi (Pzt–Cum) pencereleri; boşsa [window] tek pencere olarak kullanılır. */
+    val weekdayWindows: List<Window> = emptyList(),
+    /** Hafta sonu (Cmt–Paz) pencereleri; boşsa hafta içi listesiyle aynıdır. */
+    val weekendWindows: List<Window> = emptyList(),
 ) {
 
     init {
@@ -81,7 +85,10 @@ data class Profile(
      * [Schedule.EMPTY]: yapılandırılmamış takvim izin verilen gün değildir (fail-closed).
      */
     val schedule: Schedule
-        get() = window?.let {
-            Schedule.everyDay(it.start.hour, it.start.minute, it.end.hour, it.end.minute)
-        } ?: Schedule.EMPTY
+        get() {
+            val weekday = weekdayWindows.ifEmpty { listOfNotNull(window) }
+            val weekend = weekendWindows.ifEmpty { weekday }
+            if (weekday.isEmpty() && weekend.isEmpty()) return Schedule.EMPTY
+            return Schedule.weekly(weekday, weekend)
+        }
 }

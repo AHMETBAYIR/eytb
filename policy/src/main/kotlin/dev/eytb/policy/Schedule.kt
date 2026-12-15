@@ -88,5 +88,17 @@ class Schedule(private val perDay: Map<DayOfWeek, List<Window>>) {
             val window = Window(TimeOfDay(fromHour, fromMinute), TimeOfDay(toHour, toMinute))
             return Schedule(DayOfWeek.values().associateWith { listOf(window) })
         }
+
+        /**
+         * **Hafta içi / hafta sonu** farklı pencereler (ADR-0029): Pzt–Cum [weekday],
+         * Cmt–Paz [weekend]. Her gün **çoklu pencere** taşıyabilir (ör. sabah 07–09,
+         * akşam 16–21). Boş liste = o gün grubu için hiç pencere yok (fail-closed).
+         */
+        fun weekly(weekday: List<Window>, weekend: List<Window>): Schedule =
+            Schedule(
+                DayOfWeek.values().associateWith { day ->
+                    if (day == DayOfWeek.SATURDAY || day == DayOfWeek.SUNDAY) weekend else weekday
+                },
+            )
     }
 }

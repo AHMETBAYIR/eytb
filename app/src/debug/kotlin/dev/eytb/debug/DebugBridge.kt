@@ -354,14 +354,30 @@ class DebugBridge : BroadcastReceiver() {
                     }
                 }
                 "window" -> {
-                    // start=0700 end=2200 biçimi.
-                    val st = intent.getStringExtra("start")?.toIntOrNull()
-                    val en = intent.getStringExtra("end")?.toIntOrNull()
-                    if (st == null || en == null) {
-                        respond(context, container, "{\"error\":\"start/end yok (HHMM)\"}")
+                    // ADR-0029: `--es weekday "07:00-09:00,16:00-21:00" [--es weekend "08:00-22:00"]`
+                    // çoklu/hafta sonu pencereler; yoksa eski `start=0700 end=2200` yolu.
+                    val weekdayRaw = intent.getStringExtra("weekday")
+                    val weekendRaw = intent.getStringExtra("weekend")
+                    if (weekdayRaw != null || weekendRaw != null) {
+                        val weekday =
+                            dev.eytb.WindowCodec.decode(weekdayRaw ?: weekendRaw)
+                        val weekend =
+                            dev.eytb.WindowCodec.decode(weekendRaw ?: weekdayRaw)
+                        val ok = container.saveWindows(weekday, weekend)
+                        respondDump(
+                            context,
+                            container,
+                            note = "windows weekday=${weekdayRaw ?: "-"} weekend=${weekendRaw ?: "-"} ok=$ok",
+                        )
                     } else {
-                        val ok = container.saveWindow(st / 100, st % 100, en / 100, en % 100)
-                        respondDump(context, container, note = "window=$st-$en ok=$ok")
+                        val st = intent.getStringExtra("start")?.toIntOrNull()
+                        val en = intent.getStringExtra("end")?.toIntOrNull()
+                        if (st == null || en == null) {
+                            respond(context, container, "{\"error\":\"start/end yok (HHMM)\"}")
+                        } else {
+                            val ok = container.saveWindow(st / 100, st % 100, en / 100, en % 100)
+                            respondDump(context, container, note = "window=$st-$en ok=$ok")
+                        }
                     }
                 }
                 // **Görünüm** (ticket 17). `--es theme system|light|dark`,

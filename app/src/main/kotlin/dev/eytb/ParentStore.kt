@@ -512,7 +512,30 @@ class ParentStore(context: Context) : ParentPinStore {
         prefs.edit()
             .putInt(key(profile, KEY_WINDOW_START), window.start.hour * 100 + window.start.minute)
             .putInt(key(profile, KEY_WINDOW_END), window.end.hour * 100 + window.end.minute)
+            // Tek pencere kaydı çoklu/hafta sonu kaydını **geçersiz kılar** (ikisi bir arada
+            // kalırsa `schedule` hangisini okuduğu belirsiz olurdu; son yazılan kazanır).
+            .remove(key(profile, KEY_WINDOWS_WEEKDAY))
+            .remove(key(profile, KEY_WINDOWS_WEEKEND))
             .commit()
+    }
+
+    /**
+     * **Hafta içi / hafta sonu** pencereleri (ADR-0029) — her gün kendi listesini taşır
+     * (çoklu pencere). İlk hafta içi pencere eski tek-pencere anahtarlarına da yazılır:
+     * ebeveyn ekranındaki zaman alanları ve eski okuma yolları aynı değeri görsün.
+     */
+    fun saveWindows(weekday: List<Window>, weekend: List<Window>) {
+        val profile = activeProfileId()
+        val first = weekday.firstOrNull() ?: weekend.firstOrNull()
+        val editor = prefs.edit()
+            .putString(key(profile, KEY_WINDOWS_WEEKDAY), WindowCodec.encode(weekday))
+            .putString(key(profile, KEY_WINDOWS_WEEKEND), WindowCodec.encode(weekend.ifEmpty { weekday }))
+        if (first != null) {
+            editor
+                .putInt(key(profile, KEY_WINDOW_START), first.start.hour * 100 + first.start.minute)
+                .putInt(key(profile, KEY_WINDOW_END), first.end.hour * 100 + first.end.minute)
+        }
+        editor.commit()
     }
 
     // -------------------------------------------------------------------- görünüm
@@ -642,6 +665,8 @@ class ParentStore(context: Context) : ParentPinStore {
             budget = budget(id),
             window = window(id),
             caps = caps(id),
+            weekdayWindows = WindowCodec.decode(prefs.getString(key(id, KEY_WINDOWS_WEEKDAY), null)),
+            weekendWindows = WindowCodec.decode(prefs.getString(key(id, KEY_WINDOWS_WEEKEND), null)),
         )
     }
 
@@ -845,6 +870,10 @@ class ParentStore(context: Context) : ParentPinStore {
         const val KEY_ALLOWLIST = "allowlist"
         const val KEY_BUDGET = "budget"
         const val KEY_WINDOW_START = "window_start"
+
+        /** Çoklu pencere + hafta sonu (ADR-0029): `HH:MM-HH:MM,HH:MM-HH:MM`. */
+        const val KEY_WINDOWS_WEEKDAY = "windows_weekday"
+        const val KEY_WINDOWS_WEEKEND = "windows_weekend"
         const val KEY_WINDOW_END = "window_end"
         const val CHANNEL_NAME_PREFIX = "ch_"
 
@@ -945,5 +974,32 @@ fun decidePinState(setupDone: Boolean, serialized: String?): PinState {
         serialized != null -> PinState.Broken
         setupDone -> PinState.Broken
         else -> PinState.NeedsSetup
+    }
+}
+
+/**
+ * Program pencerelerinin depo kodlaması (ADR-0029): `HH:MM-HH:MM` parçaları virgülle.
+ * Saf `:policy` tipleriyle çalışır (JVM testli); bozuk parça **atlanır**, tümü bozuksa
+ * liste boş döner (fail-closed: pencere yok = izin yok, `Schedule.EMPTY`).
+ */
+internal object WindowCodec {
+    private val PART = Regex("""^(\d{1,2}):(\d{2})-(\d{1,2}):(\d{2})$""")
+
+    fun encode(windows: List<Window>): String =
+        windows.joinToString(",") { w ->
+            "%02d:%02d-%02d:%02d".format(
+                w.start.hour, w.start.minute, w.end.hour, w.end.minute,
+            )
+        }
+
+    fun decode(raw: String?): List<Window> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return raw.split(',').mapNotNull { part ->
+            val m = PART.matchEntire(part.trim()) ?: return@mapNotNull null
+            val (a, b, c, d) = m.destructured
+            runCatching {
+                Window(TimeOfDay(a.toInt(), b.toInt()), TimeOfDay(c.toInt(), d.toInt()))
+            }.getOrNull()
+        }
     }
 }

@@ -47,4 +47,30 @@ class ScheduleTest {
         assertNull(Schedule.EMPTY.currentCycleStart(monday(20, 30)))
         assertEquals(true, Schedule.EMPTY.isEmpty)
     }
+
+    @Test
+    fun `hafta ici ve hafta sonu farkli pencereler ve coklu pencere`() {
+        val schedule =
+            Schedule.weekly(
+                weekday = listOf(
+                    Window(TimeOfDay(7, 0), TimeOfDay(9, 0)),
+                    Window(TimeOfDay(16, 0), TimeOfDay(21, 0)),
+                ),
+                weekend = listOf(Window(TimeOfDay(8, 0), TimeOfDay(22, 0))),
+            )
+        val monday = java.time.LocalDateTime.of(2026, 12, 14, 8, 30) // Pazartesi
+        val mondayNoon = java.time.LocalDateTime.of(2026, 12, 14, 12, 0)
+        val mondayEvening = java.time.LocalDateTime.of(2026, 12, 14, 17, 0)
+        val saturdayNoon = java.time.LocalDateTime.of(2026, 12, 19, 12, 0)
+        val saturdayLate = java.time.LocalDateTime.of(2026, 12, 19, 23, 0)
+        org.junit.jupiter.api.Assertions.assertTrue(schedule.isOpen(monday), "Pzt 08:30 sabah penceresi")
+        org.junit.jupiter.api.Assertions.assertFalse(schedule.isOpen(mondayNoon), "Pzt 12:00 iki pencere arası — kapalı")
+        org.junit.jupiter.api.Assertions.assertTrue(schedule.isOpen(mondayEvening), "Pzt 17:00 akşam penceresi")
+        org.junit.jupiter.api.Assertions.assertTrue(schedule.isOpen(saturdayNoon), "Cmt 12:00 hafta sonu penceresi")
+        org.junit.jupiter.api.Assertions.assertFalse(schedule.isOpen(saturdayLate), "Cmt 23:00 kapalı")
+        org.junit.jupiter.api.Assertions.assertEquals(2, schedule.windowsOn(java.time.DayOfWeek.MONDAY).size)
+        org.junit.jupiter.api.Assertions.assertEquals(1, schedule.windowsOn(java.time.DayOfWeek.SUNDAY).size)
+        val onlyWeekday = Schedule.weekly(listOf(Window(TimeOfDay(9, 0), TimeOfDay(10, 0))), emptyList())
+        org.junit.jupiter.api.Assertions.assertFalse(onlyWeekday.isOpen(saturdayNoon), "boş grup = izin yok")
+    }
 }
