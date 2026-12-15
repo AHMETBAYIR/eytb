@@ -105,6 +105,14 @@ internal class WebEmbeddedPlayer(
         val nsig: Map<String, String>,
     )
 
+    /**
+     * **Player JS önbelleği** (ADR-0018): `jsUrl` → 2 MB'lık `base.js` metni. YouTube player
+     * JS'i bir oturumda aynı kalır (`jsUrl` sürüm hash'i taşır); yedek videolar arasında
+     * geçişte 2 MB indirme + gecikme tekrarlanmaz. Son 2 URL tutulur; jsUrl değişince eski
+     * kayıt kendiliğinden düşer (sınır aşılınca temizlenir).
+     */
+    private val playerJsCache = LinkedHashMap<String, String>()
+
     /** Asla istisna fırlatmaz: yedek yol başarısızsa `null` (çağıran asıl hatayı kullanır). */
     fun fetch(video: VideoId): Embedded? = runCatching { fetchOrNull(video) }.getOrNull()
 
@@ -434,8 +442,11 @@ internal class WebEmbeddedPlayer(
         return out
     }
 
-    /** Player JS'ini indirir; indirilemezse `null`. */
+    /** Player JS'ini indirir; indirilemezse `null`. Önce [playerJsCache]'e bakar (ADR-0018). */
     private fun fetchPlayerJs(jsUrl: String): String? {
+        synchronized(playerJsCache) {
+            playerJsCache[jsUrl]?.let { return it }
+        }
         val url = if (jsUrl.startsWith("http")) jsUrl else "https://www.youtube.com$jsUrl"
         val response = fetcher.execute(
             method = "GET",
@@ -444,7 +455,14 @@ internal class WebEmbeddedPlayer(
             body = null,
         )
         if (response.code !in 200..299 || response.body.isEmpty()) return null
-        return String(response.body, Charsets.UTF_8)
+        val code = String(response.body, Charsets.UTF_8)
+        synchronized(playerJsCache) {
+            if (playerJsCache.size >= PLAYER_JS_CACHE_MAX && !playerJsCache.containsKey(jsUrl)) {
+                playerJsCache.clear()
+            }
+            playerJsCache[jsUrl] = code
+        }
+        return code
     }
 
     companion object {
@@ -462,6 +480,7 @@ internal class WebEmbeddedPlayer(
         private const val ACCEPT = "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"
         private const val ACCEPT_LANG = "en-us,en;q=0.5"
         private const val CLIENT_NUMBER = "56"
+        private const val PLAYER_JS_CACHE_MAX = 2
 
         private val STS = Regex("""(?:signatureTimestamp|sts)\s*:\s*(\d{5,8})""")
 

@@ -1,5 +1,6 @@
 package dev.eytb.data
 
+import com.grack.nanojson.JsonObject
 import com.grack.nanojson.JsonParser
 import com.grack.nanojson.JsonWriter
 
@@ -20,53 +21,116 @@ import com.grack.nanojson.JsonWriter
  * challenges:[...]}], output_preprocessed:true})` çağrılır ve JSON sonucundaki
  * `responses[0].data` (`n` girdisi → çözülmüş `n`) okunur.
  *
+ * ## Önbellek (hız — ADR-0018)
+ * YouTube player JS'i bir oturumda aynı kalır (`jsUrl` hash'i sürüme bağlı). İlk çözüm
+ * `output_preprocessed:true` ile istenir; yanıttaki `preprocessed_player` (~2.8 MB — player
+ * AST'sinin ön-işlenmiş hali) saklanır. Sonraki çözümler `type:"preprocessed"` ile gider:
+ * player JS'i 2 MB baştan ayrıştırılmaz — cihazda ölçüm: WebView'da ~0.55 sn → ~0.15-0.2 sn
+ * (node: 0.8 sn → 0.2 sn). Çözülmüş `n` değerleri de aynı player sürümünde saklanır; aynı
+ * değer bir daha çözülmez. Player JS parmak izi (`uzunluk` + `hashCode`) değişince (YouTube
+ * player'ı döndürünce) iki önbellek de sıfırlanır. Motor yoksa/`preprocessed` bozuksa tam
+ * player isteğine tek seferlik geri dönülür.
+ *
  * Scriptler `:data-extractor` kaynaklarındadır (`dev/eytb/data/ejs/`), lisansı Unlicense
  * (`LICENSE` dosyası yanlarında; `docs/ATTRIBUTION.md`). Motor [JsEvaluator] ile verilir:
- * Android'de QuickJS (`:app`), testlerde sahte değerlendirici.
+ * Android'de WebView (`:app`), testlerde sahte değerlendirici.
  */
 class YoutubeNsigSolver(private val js: JsEvaluator) {
 
+    /** Player JS parmak izi — önbellekler bu değişince sıfırlanır. */
+    private var playerKey: Long = 0L
+
+    /** yt-dlp-ejs'in `preprocessed_player` çıktısı (varsa). */
+    private var preprocessed: String? = null
+
+    /** Bu player sürümünde çözülmüş `n` değerleri (ham → çözülmüş). */
+    private val solved = LinkedHashMap<String, String>()
+
     /**
      * [challenges] değerlerini [playerJs] içindeki `n` fonksiyonuyla çözer.
-     * Başarısızsa (motor yok, script hatalı, çıktı beklenmedik) **boş** döner — çağıran akışı
-     * adressiz bırakır, uydurma değer koymaz.
+     * Başarısızsa (motor yok, script hatalı, çıktı beklenmedik) eksik/boş döner — çağıran
+     * akışı adressiz bırakır, uydurma değer koymaz.
      */
+    @Synchronized
     fun solve(playerJs: String, challenges: List<String>): Map<String, String> {
         if (challenges.isEmpty() || playerJs.isBlank()) return emptyMap()
-        val lib = resource("yt.solver.lib.min.js") ?: return emptyMap()
-        val core = resource("yt.solver.core.min.js") ?: return emptyMap()
+        resetIfPlayerChanged(playerJs)
+        val missing = challenges.filter { it !in solved }.distinct()
+        if (missing.isNotEmpty() && !solveMissing(playerJs, missing)) {
+            // Eksikler çözülemedi: elde ne varsa (istenen anahtarlardan) onu döndür.
+            return wanted(challenges)
+        }
+        return wanted(challenges)
+    }
 
-        val requests = challenges.joinToString(",") { challenge ->
+    private fun wanted(challenges: List<String>): Map<String, String> =
+        challenges.mapNotNull { raw -> solved[raw]?.let { raw to it } }.toMap()
+
+    private fun resetIfPlayerChanged(playerJs: String) {
+        val key = playerJs.length.toLong() * 31 + playerJs.hashCode()
+        if (key != playerKey) {
+            playerKey = key
+            preprocessed = null
+            solved.clear()
+        }
+    }
+
+    /** Eksik `n` değerlerini çözer; önce `preprocessed` yolunu dener, olmazsa tam player. */
+    private fun solveMissing(playerJs: String, missing: List<String>): Boolean {
+        val cached = preprocessed
+        if (cached != null) {
+            val output = runScript(missing, preprocessedPlayer = cached, playerJs = null)
+            if (output != null) {
+                collect(output)
+                if (missing.all { it in solved }) return true
+            }
+            // Önbellek bozuk/uyumsuz olabilir: at ve tam player ile dene.
+            preprocessed = null
+        }
+        val output = runScript(missing, preprocessedPlayer = null, playerJs = playerJs) ?: return false
+        collect(output)
+        return missing.all { it in solved }
+    }
+
+    /** Çözücü scriptini kurup [JsEvaluator] ile çalıştırır; başarısızsa `null`. */
+    private fun runScript(missing: List<String>, preprocessedPlayer: String?, playerJs: String?): String? {
+        val lib = resource("yt.solver.lib.min.js") ?: return null
+        val core = resource("yt.solver.core.min.js") ?: return null
+        val requests = missing.joinToString(",") { challenge ->
             "{\"type\":\"n\",\"challenges\":[${JsonWriter.string(challenge)}]}"
         }
-        val data = "{\"type\":\"player\",\"player\":${JsonWriter.string(playerJs)}," +
-            "\"requests\":[$requests],\"output_preprocessed\":false}"
+        val data = if (preprocessedPlayer != null) {
+            "{\"type\":\"preprocessed\",\"preprocessed_player\":${JsonWriter.string(preprocessedPlayer)}," +
+                "\"requests\":[$requests]}"
+        } else {
+            "{\"type\":\"player\",\"player\":${JsonWriter.string(playerJs.orEmpty())}," +
+                "\"requests\":[$requests],\"output_preprocessed\":true}"
+        }
         val script = "$lib\n$SHIM\n$core\nJSON.stringify(jsc.default($data));"
-        val output = js.evaluate(script, "yt-solver") ?: return emptyMap()
-        return parseResults(output, challenges)
+        return js.evaluate(script, "yt-solver")
     }
 
     /**
-     * Çözücü çıktısının `responses[].data` alanlarını okuyup istenen [challenges] anahtarlarını
-     * toplar. Çıktı biçimi: `{"type":"result","responses":[{"type":"result","data":{"n":"n2"}}]}`.
+     * Çözücü çıktısını işler: `responses[].data` içindeki tüm `n` sonuçlarını [solved]'e ekler
+     * ve varsa `preprocessed_player`'ı saklar.
+     * Çıktı biçimi: `{"type":"result","responses":[{"type":"result","data":{"n":"n2"}}],
+     * "preprocessed_player":"..."}`.
      */
-    private fun parseResults(output: String, challenges: List<String>): Map<String, String> = runCatching {
-        val obj = JsonParser.`object`().from(output)
-        val wanted = challenges.toSet()
-        val solved = LinkedHashMap<String, String>()
-        val responses = obj.getArray("responses") ?: return emptyMap()
-        for (i in 0 until responses.size) {
-            val data = (responses.get(i) as? com.grack.nanojson.JsonObject)?.getObject("data")
-                ?: continue
-            for (key in data.keys) {
-                if (key in wanted) {
+    private fun collect(output: String) {
+        val obj = runCatching { JsonParser.`object`().from(output) }.getOrNull() ?: return
+        val responses = obj.getArray("responses")
+        if (responses != null) {
+            for (i in 0 until responses.size) {
+                val data = (responses.get(i) as? JsonObject)?.getObject("data") ?: continue
+                for (key in data.keys) {
                     val value = data.getString(key)
-                    if (value != null && value.isNotBlank()) solved[key] = value
+                    if (!value.isNullOrBlank()) solved[key] = value
                 }
             }
         }
-        solved
-    }.getOrDefault(emptyMap())
+        val fresh = obj.getString("preprocessed_player")
+        if (preprocessed == null && !fresh.isNullOrBlank()) preprocessed = fresh
+    }
 
     private fun resource(name: String): String? =
         YoutubeNsigSolver::class.java.getResourceAsStream("/dev/eytb/data/ejs/$name")

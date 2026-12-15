@@ -85,6 +85,8 @@ class NewPipeContentSource(
      * verir; JVM testlerinde `null` (yedek yol denenir ama `n` çözülemezse başarısız olur).
      */
     jsEvaluator: JsEvaluator? = null,
+    /** Testte zamanı ilerletmek için; üründe duvar saati (ADR-0018 önbellek TTL'leri). */
+    private val nowMs: () -> Long = { System.currentTimeMillis() },
 ) : ContentSource {
 
     init {
@@ -97,6 +99,32 @@ class NewPipeContentSource(
 
     /** Gömme oynatıcı yedeği: extractor'ın istemcisi akış veremezse (LOGIN_REQUIRED) o çağrılır. */
     private val embeddedPlayer = WebEmbeddedPlayer(fetcher, jsEvaluator?.let { YoutubeNsigSolver(it) })
+
+    /**
+     * **Embedded yedeği önbelleği** (ADR-0018): aynı videonun kalite değişimi ya da kısa süre
+     * içindeki tekrar oynatması, embed sayfası + player JS + player isteği + `n` çözümünü
+     * **tekrarlamaz**; seçilen varyantın playlist'i de bir kez çözüldüyse (`checkedPlaylists`)
+     * yeniden indirilmez. `nsig` paylaşılan bir haritadır: `completeNsig` yeni değerleri oraya
+     * ekler ve sonraki kalite seçimleri ondan yararlanır.
+     *
+     * TTL 10 dk (URL ömrü ~6 sa; süresi dolmuş adres senaryosu ADR-0016'nın yenilemesidir).
+     */
+    internal class CachedEmbedded(
+        val embedded: WebEmbeddedPlayer.Embedded,
+        val nsig: MutableMap<String, String>,
+        val checkedPlaylists: MutableSet<String>,
+        val atMs: Long,
+    )
+
+    private val embeddedCache = LinkedHashMap<String, CachedEmbedded>(8, 0.75f, true)
+
+    /**
+     * **Extractor `StreamInfo` önbelleği** (ADR-0018): aynı videoda kalite değişimi extraction'ı
+     * (watch sayfası + API, ölçülen ~1.6-1.9 sn) tekrarlamasın; seçim ve DASH manifesti önbellekteki
+     * `StreamInfo`'dan yeniden üretilir (ms). TTL kısa (2 dk): adres tazeliği korunur; süresi dolmuş
+     * adres zaten ADR-0016 yenilemesiyle tazelenir (TTL dışı kalır).
+     */
+    private val streamInfoCache = LinkedHashMap<String, Pair<Long, StreamInfo>>(4, 0.75f, true)
 
     /** İlk sayfa — extractor'ın kanal videolar sekmesi (eski gövde). */
     private fun firstUploadsPage(channel: ChannelId): UploadsPage? {
@@ -239,22 +267,73 @@ class NewPipeContentSource(
         )
     }
 
+    /** Önbellekte taze yedek varsa döndürür (ADR-0018); süresi geçmişse atar. */
+    internal fun cachedEmbedded(video: VideoId): CachedEmbedded? {
+        synchronized(embeddedCache) {
+            val hit = embeddedCache[video.value] ?: return null
+            if (nowMs() - hit.atMs > EMBEDDED_TTL_MS) {
+                embeddedCache.remove(video.value)
+                return null
+            }
+            return hit
+        }
+    }
+
+    /** Yedeği önbelleğe yazar (en fazla [EMBEDDED_CACHE_MAX] video). */
+    internal fun rememberEmbedded(video: VideoId, e: WebEmbeddedPlayer.Embedded): CachedEmbedded {
+        val entry = CachedEmbedded(
+            embedded = e,
+            nsig = e.nsig.toMutableMap(),
+            checkedPlaylists = mutableSetOf(),
+            atMs = nowMs(),
+        )
+        synchronized(embeddedCache) {
+            if (!embeddedCache.containsKey(video.value) && embeddedCache.size >= EMBEDDED_CACHE_MAX) {
+                embeddedCache.remove(embeddedCache.keys.first())
+            }
+            embeddedCache[video.value] = entry
+        }
+        return entry
+    }
+
+    /** Extractor `StreamInfo`'su — aynı video için TTL içinde önbellekten (ADR-0018). */
+    private fun streamInfoFor(video: VideoId): StreamInfo {
+        synchronized(streamInfoCache) {
+            streamInfoCache[video.value]?.let { (at, cached) ->
+                if (nowMs() - at <= STREAM_INFO_TTL_MS) return cached
+                streamInfoCache.remove(video.value)
+            }
+        }
+        val info = StreamInfo.getInfo(watchUrl(video))
+        synchronized(streamInfoCache) {
+            if (!streamInfoCache.containsKey(video.value) && streamInfoCache.size >= STREAM_INFO_CACHE_MAX) {
+                streamInfoCache.remove(streamInfoCache.keys.first())
+            }
+            streamInfoCache[video.value] = nowMs() to info
+        }
+        return info
+    }
+
     override fun streams(video: VideoId, option: String?): VideoStreams {
         // YouTube'un bu video için "oturum aç" (bot kontrolü / yaş kapısı) demesi teknik bir
         // arıza değil, ayrı bir sonuçtur: oynatma ekranı ayrı kart gösterir (SignInRequired).
         // Ama önce **web_embedded yedeği** denenir (bkz. WebEmbeddedPlayer): gömme oynatıcı
         // istemcisi bu videoların HLS manifestini hesapsız verebiliyor (ölçüldü 2026-12-15).
         // Yedek başarısızsa asıl hata/sonuç korunur (SignInRequired kartı yine gösterilir).
+        // Önbellekteki yedek (ADR-0018): aynı videonun kalite değişimi/tekrar oynatması
+        // extractor'a ve gömme istemci akışına hiç dönmeden yapılır. Kapı bu çağrının üstünde
+        // karar verir (ADR-0001); burada yalnız aynı VideoStreams yeniden üretilir.
+        cachedEmbedded(video)?.let { return embeddedStreams(video, it, option) }
         val info = try {
-            StreamInfo.getInfo(watchUrl(video))
+            streamInfoFor(video)
         } catch (e: ContentNotAvailableException) {
-            embeddedPlayer.fetch(video)?.let { return embeddedStreams(video, it, option) }
+            embeddedPlayer.fetch(video)?.let { return embeddedStreams(video, rememberEmbedded(video, it), option) }
             if (isSignInRequired(e.message)) {
                 throw dev.eytb.gate.SignInRequiredException(e.message ?: "LOGIN_REQUIRED", e)
             }
             throw e
         } catch (e: SignInConfirmNotBotException) {
-            embeddedPlayer.fetch(video)?.let { return embeddedStreams(video, it, option) }
+            embeddedPlayer.fetch(video)?.let { return embeddedStreams(video, rememberEmbedded(video, it), option) }
             throw dev.eytb.gate.SignInRequiredException(e.message ?: "SIGN_IN_CONFIRM_NOT_BOT", e)
         }
 
@@ -513,6 +592,11 @@ class NewPipeContentSource(
     }
 
     private companion object {
+        /** ADR-0018 önbellek TTL ve boyutları (bkz. alan KDoc'ları). */
+        const val EMBEDDED_TTL_MS = 10 * 60_000L
+        const val EMBEDDED_CACHE_MAX = 4
+        const val STREAM_INFO_TTL_MS = 2 * 60_000L
+        const val STREAM_INFO_CACHE_MAX = 2
         const val VIDEOS_TAB = "videos"
         const val PLAYLISTS_TAB = "playlists"
 
@@ -639,6 +723,21 @@ class NewPipeContentSource(
         video: VideoId,
         e: WebEmbeddedPlayer.Embedded,
         option: String? = null,
+    ): VideoStreams = buildEmbeddedStreams(video, e, option, e.nsig.toMutableMap(), mutableSetOf())
+
+    /** Önbellekli yedekten akış üretir: paylaşılan `nsig` + çözülmüş playlist kümesi (ADR-0018). */
+    private fun embeddedStreams(
+        video: VideoId,
+        entry: CachedEmbedded,
+        option: String?,
+    ): VideoStreams = buildEmbeddedStreams(video, entry.embedded, option, entry.nsig, entry.checkedPlaylists)
+
+    private fun buildEmbeddedStreams(
+        video: VideoId,
+        e: WebEmbeddedPlayer.Embedded,
+        option: String?,
+        nsigCache: MutableMap<String, String>,
+        checkedPlaylists: MutableSet<String>,
     ): VideoStreams {
         val durationMs = e.durationSeconds * 1000
         if (e.hlsVariants.isNotEmpty()) {
@@ -659,8 +758,13 @@ class NewPipeContentSource(
                 val chosen = e.hlsVariants[chosenIndex]
                 // Seçilen varyantın playlist metnindeki segment n değerleri (genelde master ile
                 // aynı çıkar; yine de bilinmeyen varsa çözülür).
-                val nsig = e.nsig.toMutableMap()
-                embeddedPlayer.completeNsig(e.playerJs, chosen.url, nsig)
+                val nsig = nsigCache
+                // Playlist bir kez çözüldüyse (aynı video kalite değişimi) ağa tekrar çıkma.
+                if (chosen.url !in checkedPlaylists &&
+                    embeddedPlayer.completeNsig(e.playerJs, chosen.url, nsig)
+                ) {
+                    checkedPlaylists += chosen.url
+                }
                 val hlsUrl = NsigUrls.rewrite(chosen.url, nsig)
                 return VideoStreams(
                     videoId = video,
@@ -703,7 +807,8 @@ class NewPipeContentSource(
                     isDvr = false,
                     liveHlsUrl = null,
                     hlsUrl = hlsUrl,
-                    hlsNsig = nsig,
+                    // Anlık görüntü: paylaşılan nsig sonradan büyüse de oynatmaya giden harita sabit.
+                    hlsNsig = nsig.toMap(),
                     // HLS oynatma sırasında hata verirse `PlaybackService` bu adrese tek
                     // seferlik düşer (ADR-0017): aynı yanıttan gelen itag 18 (360p).
                     progressiveUrl = e.progressiveUrl,

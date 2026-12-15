@@ -1,22 +1,29 @@
 package dev.eytb.data
 
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 /**
  * [YoutubeNsigSolver] sözleşmesi: yt-dlp-ejs protokolü (lib + yama + core + jsc.default),
- * çıktıdan `responses[].data` eşlemesi ve başarısızlıkta boş sonuç (uydurma n yok).
+ * çıktıdan `responses[].data` eşlemesi, başarısızlıkta boş sonuç (uydurma n yok) ve ADR-0018
+ * önbelleği (player başına `preprocessed` + çözülmüş n tekrarı).
  */
 class YoutubeNsigSolverTest {
 
-    private class FakeJs(private val out: String?) : JsEvaluator {
+    private class FakeJs(
+        private val out: String?,
+        private val respond: ((String) -> String?)? = null,
+    ) : JsEvaluator {
         var script: String? = null
         var filename: String? = null
+        var calls = 0
         override fun evaluate(script: String, filename: String): String? {
             this.script = script
             this.filename = filename
-            return out
+            calls += 1
+            return respond?.invoke(script) ?: out
         }
     }
 
@@ -33,8 +40,84 @@ class YoutubeNsigSolverTest {
         assertTrue(script.contains("jsc.default("))
         assertTrue(script.contains("var player = 1;"))
         assertTrue(script.contains("RAW_N"))
+        assertTrue(script.contains("\"output_preprocessed\":true"))
         assertTrue(script.length > 100_000, "ejs lib/core kaynaklardan yüklenmeli")
         assertEquals("yt-solver", js.filename)
+    }
+
+    @Test
+    fun `ikinci cozum preprocessed ile gider - player JS yeniden ayristirilmaz`() {
+        val out1 = """{"type":"result","responses":[{"type":"result","data":{"RAW_N":"SOLVED_N"}}],
+            "preprocessed_player":"PREPROCESSED_BLOB"}"""
+        val out2 = """{"type":"result","responses":[{"type":"result","data":{"RAW_N2":"SOLVED_N2"}}]}"""
+        val js = FakeJs(
+            out = null,
+            respond = { script -> if (script.contains("[\"RAW_N\"]")) out1 else out2 },
+        )
+        val solver = YoutubeNsigSolver(js)
+
+        solver.solve("var player = 1;", listOf("RAW_N"))
+        assertTrue(js.script!!.contains("var player = 1;"))
+
+        val second = solver.solve("var player = 1;", listOf("RAW_N2"))
+        assertEquals(mapOf("RAW_N2" to "SOLVED_N2"), second)
+        val script = js.script!!
+        assertTrue(script.contains("\"type\":\"preprocessed\""))
+        assertTrue(script.contains("PREPROCESSED_BLOB"))
+        assertFalse(script.contains("var player = 1;"), "ikinci çözümde player JS scripte girmemeli")
+        assertEquals(2, js.calls)
+    }
+
+    @Test
+    fun `ayni n degeri ikinci kez sorulursa motor hic cagrilmaz`() {
+        val js = FakeJs("""{"type":"result","responses":[{"type":"result","data":{"RAW_N":"SOLVED_N"}}]}""")
+        val solver = YoutubeNsigSolver(js)
+        assertEquals(mapOf("RAW_N" to "SOLVED_N"), solver.solve("p", listOf("RAW_N")))
+        assertEquals(mapOf("RAW_N" to "SOLVED_N"), solver.solve("p", listOf("RAW_N")))
+        assertEquals(1, js.calls)
+    }
+
+    @Test
+    fun `player JS degisince onbellek sifirlanir - tam player ile cozulur`() {
+        val js = FakeJs(
+            """{"type":"result","responses":[{"type":"result","data":{"RAW_N":"SOLVED_N","R2":"S2"}}],
+                "preprocessed_player":"PRE"}""",
+        )
+        val solver = YoutubeNsigSolver(js)
+        solver.solve("player-A", listOf("RAW_N"))
+        assertTrue(js.script!!.contains("\"type\":\"player\""))
+
+        // Farklı player: önbellek sıfırlanmalı, tam player yolu kullanılmalı.
+        val map = solver.solve("player-B", listOf("R2"))
+        assertEquals(mapOf("R2" to "S2"), map)
+        assertTrue(js.script!!.contains("player-B"))
+        assertTrue(js.script!!.contains("\"type\":\"player\""))
+        assertEquals(2, js.calls)
+    }
+
+    @Test
+    fun `preprocessed bozuksa tek seferlik tam player yoluna donulur`() {
+        // İlk çağrı: tam player → R1 + preprocessed döndürür. İkinci çağrı: preprocessed script
+        // (type=preprocessed) null döner → solver önbelleği atıp tam player ile tekrar dener.
+        val fullR1 = """{"type":"result","responses":[{"type":"result","data":{"R1":"S1"}}],
+            "preprocessed_player":"BOZUK"}"""
+        val fullR2 = """{"type":"result","responses":[{"type":"result","data":{"R2":"S2"}}],
+            "preprocessed_player":"BOZUK"}"""
+        val js = FakeJs(
+            out = null,
+            respond = { script ->
+                when {
+                    script.contains("\"type\":\"preprocessed\"") -> null
+                    script.contains("[\"R1\"]") -> fullR1
+                    else -> fullR2
+                }
+            },
+        )
+        val solver = YoutubeNsigSolver(js)
+        assertEquals(mapOf("R1" to "S1"), solver.solve("player", listOf("R1")))
+        assertEquals(mapOf("R2" to "S2"), solver.solve("player", listOf("R2")))
+        assertEquals(3, js.calls, "preprocessed denemesi + tam player denemesi")
+        assertTrue(js.script!!.contains("\"type\":\"player\""))
     }
 
     @Test
