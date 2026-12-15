@@ -60,7 +60,9 @@ muxed) + `hlsManifestUrl`. İsteğin tarifi:
 
 - HLS varyantları 144p…1080p gelir; **ürün tavanı** uygulanır (`TrackSelector.MAX_VIDEO_HEIGHT=720`,
   veri tasarrufunda 480) — yedek videolarda 720p ve altı sunulur.
-- Bu videolarda **indirme yoktur** (`downloadOptions` boş) ve **altyazı sunulmaz**.
+- **Altyazı**: `web_embedded` yanıtındaki `captions…captionTracks` → `SubtitleTrack` (ADR-0020;
+  `Subtitles.ofRaw`, `baseUrl` + `&fmt=ttml`). HLS ve progressive yolda `SubtitleSources`'a girer.
+- Bu videolarda **indirme yoktur** (`downloadOptions` boş).
 - HLS yoksa/başarısızsa 360p progressive itag 18 oynar.
 - Yedek başarısız olursa (ağ, motor yok, `status != OK`) davranış eskisiyle aynıdır:
   `SignInRequired` kartı.
