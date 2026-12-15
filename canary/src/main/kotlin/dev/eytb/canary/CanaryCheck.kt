@@ -223,6 +223,19 @@ internal object CanaryCheck {
             "segment HTTP ${segment.code} — n çözümü/yeniden yazımı bozuk olabilir"
         }
         check(segment.body.isNotEmpty()) { "segment gövdesi boş" }
+        // 7b) **Kalite seçimi**: menüdeki en düşük varyantı ısrarla iste → seçilen akış o
+        //     varyanta düşmeli (kimlik yetki değil; kapı `streams(video, option)` çağrısında
+        //     yeniden karar verir). Varsayılan seçimle aynı videonun farklı varyantını kanıtlar.
+        val altOption = fallback.videoOptions.minByOrNull { it.height }
+            ?: throw IllegalStateException("HLS kalite seçenekleri yok")
+        val alt = fallbackSource.streams(VideoId(GATED_VIDEO_ID), altOption.id)
+        check(alt.selectedVideoOption == altOption.id) {
+            "kalite seçimi uygulanmadı: istenen=${altOption.id} seçilen=${alt.selectedVideoOption}"
+        }
+        check(alt.video.height == altOption.height) {
+            "seçilen varyant yüksekliği yanlış: beklenen=${altOption.height} gelen=${alt.video.height}"
+        }
+        check(alt.hlsUrl != null) { "kalite seçiminde HLS adresi yok" }
         val ejsReport = checkYtDlpEjs(fetcher)
 
         // Kayıtlı fixture üretimi için (yalnız bu ortam değişkeni verilirse).
@@ -253,7 +266,7 @@ internal object CanaryCheck {
             append("rss=${feed.videos.size} newest=${feed.newest?.videoId ?: "-"} ")
             append("fallback=${fallback.videoId.value} variants=${fallback.videoOptions.size} ")
             append("selected=${fallback.selectedVideoOption ?: "-"} nsig=${fallback.hlsNsig.size} ")
-            append("segment=${segment.code} $ejsReport ")
+            append("segment=${segment.code} alt=${altOption.id}→${alt.video.itag} $ejsReport ")
             append("denied=${(denied.exceptionOrNull() as ContentDenied).reason} ")
             append("requests=${fetcher.requests.get()} pot=false")
         }

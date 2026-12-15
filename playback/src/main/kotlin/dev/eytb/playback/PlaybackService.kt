@@ -497,6 +497,7 @@ class PlaybackService : MediaSessionService() {
         currentTitle = resolution.title
         currentDurationMs = resolution.durationMs
         currentIsLive = resolution.isLive
+        currentOption = resolution.selectedOption
         // Yeni öğe = yeni kare: önceki videonun "son sağlam karesi" bu videonun hata yoluna
         // sızamaz (P0). Kalite değişimi de buradan geçer: aynı video yeniden hazırlanınca
         // eski kare de atılır — yeniden hazırlanan oynatma kendi karesini yeniden kazanır.
@@ -627,6 +628,18 @@ class PlaybackService : MediaSessionService() {
      * geçersiz kılmak.
      */
     private val prepareGeneration = PrepareGeneration()
+
+    /**
+     * Şu anki oynatmanın **seçili kalite kimliği** (yoksa `null`) — süresi dolmuş adres
+     * yenilenirken aynı kaliteyle yeniden çözümlenir (ADR-0016).
+     */
+    private var currentOption: String? = null
+
+    /**
+     * Süresi dolmuş adres için otomatik yenilemenin **hangi nesilde denendiği** (ADR-0016).
+     * Aynı nesilde ikinci kez denenmez: yenileme döngü değildir.
+     */
+    private var refreshedGeneration: Long? = null
 
     /**
      * Tek video. Kuyruk varsa **bırakılır** (yoksa `STATE_ENDED` eski listeyi sürdürürdü);
@@ -1094,10 +1107,17 @@ class PlaybackService : MediaSessionService() {
             // `onPlayerError`'ın ilk işi. Karar [PlaybackResumePolicy.writeOnError]'da.
             recordResumeOnError()
 
+            val httpStatus = httpStatusOf(error)
+            // **Süresi dolmuş adres** (ADR-0016): uzun duraklatmadan sonra imza süresi dolar
+            // (403/404/410). Tek seferlik yeniden çözümleme aynı konum ve kaliteyle devam
+            // eder; kullanıcıya kart gösterilmez. Döngü yoktur: `UrlRefreshPolicy` bir
+            // nesilde bir kez der; yenilenen akış da hata verirse aşağıdaki kart çıkar.
+            if (tryRefreshExpiredStreams(httpStatus)) return
+
             // Buradan `Refused` üretilemez: eşleyici yalnızca iki teknik sonuç bilir.
             val outcome = PlaybackErrorClassifier.classify(
                 error.errorCode,
-                httpStatusOf(error),
+                httpStatus,
                 error.errorCodeName,
             )
 
@@ -1107,7 +1127,7 @@ class PlaybackService : MediaSessionService() {
             val quality = PlaybackRuntime.qualityOf(currentVideoId)
             val failure = PlayerFailures.of(
                 errorCode = error.errorCode,
-                httpStatus = httpStatusOf(error),
+                httpStatus = httpStatus,
                 errorCodeName = error.errorCodeName,
                 lowerOption = PlayerFailures.nextLowerOption(
                     options = quality?.options.orEmpty(),
@@ -1133,13 +1153,84 @@ class PlaybackService : MediaSessionService() {
                     failure = failure,
                 ),
             )
-            // **Otomatik yeniden deneme YOK**: her deneme kullanıcı dokunuşuyla olur.
-            // Arka planda süren bir döngü günlük bütçeyi boşa yakardı (ticket 40 kuralı).
+            // **Otomatik yeniden deneme YOK** (ticket 40 kuralı): her deneme kullanıcı
+            // dokunuşuyla olur; arka planda süren bir döngü günlük bütçeyi boşa yakardı.
+            // Tek istisna yukarıdaki **süresi dolmuş adres** yenilemesidir (ADR-0016):
+            // tek seferliktir, döngü değildir ve kapıdan geçer.
             pausePlayer()
         }
     }
 
     // ------------------------------------------------------------------ zorunlu durdurma
+
+    /**
+     * **Süresi dolmuş akış adresini yenile** (ADR-0016) — `onPlayerError`'dan (main thread).
+     *
+     * Karar [UrlRefreshPolicy.shouldRefresh]'de: yalnız HTTP 403/404/410, canlı değil ve aynı
+     * hazırlama neslinde ilk kez. Yeniden çözümleme **kapıdan** geçer (`resolveStreams` →
+     * gated `streams()`): bütçe/pencere/allowlist bu arada değiştiyse onların kararına uyar
+     * (ret → [halt]). Başarılıysa aynı video, aynı kalite ([currentOption]) ve son sağlam
+     * karedeki konumdan devam eder; kullanıcıya hata kartı gösterilmez.
+     */
+    private fun tryRefreshExpiredStreams(httpStatus: Int?): Boolean {
+        val videoId = currentVideoId ?: return false
+        if (!UrlRefreshPolicy.shouldRefresh(
+                httpStatus = httpStatus,
+                isLive = currentIsLive,
+                generation = prepareGeneration.current(),
+                refreshedGeneration = refreshedGeneration,
+            )
+        ) {
+            return false
+        }
+        val option = currentOption
+        val wasPlaying = player?.playWhenReady == true
+        val startMs = lastGoodFrame.frameFor(videoId)?.positionMs ?: Playback.START_FROM_RESUME
+        val token = prepareGeneration.begin()
+        refreshedGeneration = token
+        Log.i(
+            TAG,
+            "URL yenileme: video=${LogRef.of(videoId)} nesil=$token http=$httpStatus konum=${startMs}ms",
+        )
+        ioExecutor.execute {
+            val resolution = try {
+                resolveStreams(videoId, startMs, option)
+            } catch (e: Exception) {
+                Resolution.Failed(PlaybackErrorClassifier.classifyThrowable(e))
+            }
+            mainHandler.post {
+                if (!prepareGeneration.isCurrent(token)) {
+                    Log.i(TAG, "URL yenileme düşürüldü (nesil=$token)")
+                    return@post
+                }
+                when (resolution) {
+                    is Resolution.Ready -> {
+                        Log.i(TAG, "URL yenileme başarılı: video=${LogRef.of(videoId)}")
+                        applyResolution(videoId, resolution, playWhenReady = wasPlaying, newPlayback = false)
+                    }
+                    is Resolution.Failed -> failRefresh(videoId, resolution.outcome)
+                }
+            }
+        }
+        return true
+    }
+
+    /** Yenileme çözümlemesi başarısızsa: politika reddi → durdurma; arıza → hata kartı. */
+    private fun failRefresh(videoId: String, outcome: PlaybackOutcome) {
+        Log.w(TAG, "URL yenileme başarısız: video=${LogRef.of(videoId)} → ${LogRef.redact(outcome.toString())}")
+        if (outcome is PlaybackOutcome.Refused) {
+            halt(outcome)
+            return
+        }
+        val failure = PlayerFailures.ofOutcome(outcome)
+        if (failure != null) {
+            PlayerFailureCounts.record(failure.kind)
+            PlaybackRuntime.publishPlayerFailure(
+                PlaybackRuntime.PlayerFailureNotice(videoId = videoId, failure = failure),
+            )
+        }
+        pausePlayer()
+    }
 
     /**
      * Durdur emri — **her thread'den** çağrılabilir (süpervizör kendi thread'inden çağırır).
