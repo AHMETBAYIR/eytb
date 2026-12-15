@@ -2,6 +2,7 @@ package dev.eytb.policy
 
 import java.time.Duration
 import java.time.Instant
+import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.ZoneId
 
@@ -16,12 +17,32 @@ sealed interface ClockAnomaly {
 
     /** Cihaz yeniden başlamış: monotonik sayaç sıfırlandı, köprü duvar saatinden kuruldu. */
     data class RebootBridge(val by: Duration) : ClockAnomaly
+
+    /**
+     * Sunucu `Date` başlığı güvenilir saati düzeltti (ticket 79).
+     *
+     * `by = eski güvenilen an - sunucu zamanı`: pozitifse saat sunucunun **önündeydi** ve
+     * geri kısıldı (asla sunucu zamanını geçmez); negatifse cihaz saati gerideydi ve
+     * doğrulanmış sunucu zamanına çekildi. İki yönde de tüketilmiş süre iade edilmez.
+     */
+    data class ServerCorrection(val by: Duration) : ClockAnomaly
+}
+
+/**
+ * Sunucu zamanı kaynağı (ticket 79).
+ *
+ * `:policy` Android'siz kalsın diye bir arayüzdür: uygulama mevcut HTTPS yanıtlarının
+ * `Date` başlığından gözlediği anı verir, testler sahte kaynağı. Yeni ağ isteği yoktur.
+ */
+fun interface ServerTimeSource {
+    /** Gözlenen sunucu zamanı; yanıt yoksa ya da `Date` yoksa `null`. */
+    fun serverTime(): Instant?
 }
 
 /**
  * **güvenilir saat** — sistem saatinden bağımsız ilerleyen zaman kaynağı.
  *
- * Üç kural:
+ * Üç kural (ticket 08) + iki sınır (ADR-0012):
  * 1. **Aynı boot içinde duvar saati hiç okunmaz.** Zaman, monotonik sayaç farkıyla ilerler;
  *    dolayısıyla saati ileri ya da geri almak bütçeyi etkilemez — yalnızca denetim kaydına
  *    bir sıçrama yazar.
@@ -31,16 +52,30 @@ sealed interface ClockAnomaly {
  * 3. **Durum kalıcıdır.** [Anchor] her flush'ta kaydedilir; süreç ölürse saat kaldığı yerden
  *    devam eder. Boot değişmişse monotonik sayaç sıfırlandığı için köprü duvar saatinden
  *    kurulur ve **asla geri gitmez** (kapalı cihazda izleme sayılmaz).
+ * 4. **Üst sınır sunucu zamanıdır (ticket 79):** [observeServerTime] güvenilir saati
+ *    gözlenen sunucu zamanına çeker; saat onu **asla geçemez**. Yeniden başlatma
+ *    köprüsünün duvar saatine güvenmesinden doğan "saat ileri + yeniden başlat" açığı
+ *    böylece kapanır.
+ * 5. **Yeni gün yalnız doğrulanmış zamanla açılır:** son doğrulanmış günden (sunucu
+ *    `Date`'i ya da ebeveyn vanası) sonraki bir tarihte politika **son doğrulanmış günü**
+ *    değerlendirir ([Tick.policyLocal]); günlük bütçe yenilenmez. Çevrimiçiyken ilk yanıt
+ *    günü doğrular.
  *
- * Bu sınıf saati yorumlar; kalıcılık uygulama katmanının işidir (T08 §7).
+ * **Saat dilimi sabittir (ticket 78):** [zone] cihaz düzeyi ayardan gelir; Android'in
+ * varsayılan dilimi değişse bile pencere bu dilimde hesaplanır. Dilim değişikliği PIN
+ * arkasında yapılır ve [setZone] ile saatin dilimi güncellenir.
  *
- * **İş parçacığı güvenliği**: `tick()` ve `anchor()` durumu değiştirir. Uygulamada bu
- * saat hem oynatma servisinden hem arayüzdeki geri sayımdan okunuyor; senkronize
- * olmasa iki okuma birbirinin `lastElapsed` değerini ezer ve bütçe muhasebesi
- * sessizce kayar (bir okuyucu ilerlemeyi saymaz, diğeri iki kez sayar).
+ * Bu sınıf saati yorumlar; kalıcılık uygulama katmanının işidir (T08 §7; doğrulama günü
+ * ve son doğrulanmış an `ParentStore`'da saklanır).
+ *
+ * **İş parçacığı güvenliği**: `tick()`, `observeServerTime()`, `trustParentValidation()` ve
+ * `setZone()` durumu değiştirir. Uygulamada bu saat hem oynatma servisinden hem arayüzdeki
+ * geri sayımdan okunuyor; senkronize olmasa iki okuma birbirinin `lastElapsed` değerini
+ * ezer ve bütçe muhasebesi sessizce kayar (bir okuyucu ilerlemeyi saymaz, diğeri iki kez
+ * sayar).
  */
 class TrustedClock private constructor(
-    val zone: ZoneId,
+    initialZone: ZoneId,
     private val wallNow: () -> Instant,
     private val elapsedNow: () -> Duration,
     private val bootNow: () -> Int,
@@ -49,14 +84,17 @@ class TrustedClock private constructor(
     private var lastElapsed: Duration,
     private var lastBoot: Int,
     private var wallOffset: Duration,
+    /** Son sunucu/vanası doğrulamasının anı; `null` = hiç doğrulanmadı. */
+    private var lastValidatedAt: Instant?,
+    /** Hiç doğrulanmamışken kabul edilen taban gün (ilk açılış günü). */
+    private var baselineDay: LocalDate,
 ) {
 
-    /** Bir okuma: güvenilen an, yerel karşılığı ve şüpheli bir olay varsa o. */
-    data class Tick(
-        val instant: Instant,
-        val local: LocalDateTime,
-        val suspicious: ClockAnomaly?,
-    )
+    @Volatile
+    private var zoneValue: ZoneId = initialZone
+
+    /** Sabit cihaz saat dilimi. `setZone` yalnız PIN arkasından çağrılır. */
+    val zone: ZoneId get() = zoneValue
 
     /** Süreç ölürse kaybedilmemesi gerekenler. Her flush'ta yazılır. */
     data class Anchor(
@@ -66,8 +104,133 @@ class TrustedClock private constructor(
         val wallOffset: Duration,
     )
 
+    /** Bir okuma: güvenilen an, yerel karşılığı ve şüpheli bir olay varsa o. */
+    data class Tick(
+        val instant: Instant,
+        /** Güvenilen anın sabit cihaz dilimindeki karşılığı (görüntüleme için). */
+        val local: LocalDateTime,
+        val suspicious: ClockAnomaly?,
+        /**
+         * Politikanın değerlendirdiği yerel an: tarih, son doğrulanmış günden ileriye
+         * geçemez (ADR-0012(c)). Doğrulanmış günde [local] ile aynıdır.
+         */
+        val policyLocal: LocalDateTime,
+        /** Zaman şu an doğrulanmış sayılıyor mu? (Vananın görünürlüğü buna bağlı.) */
+        val validated: Boolean,
+        /** Son doğrulanmış gün (hiç doğrulanmadıysa taban gün). */
+        val validatedDay: LocalDate,
+    )
+
+    /** [observeServerTime] sonucu: saat ne oldu, hangi gün doğrulandı, kayıt ne yazacak? */
+    data class ServerObservation(
+        val trusted: Instant,
+        /** Eski güvenilen an − sunucu zamanı (pozitif: saat geri kısıldı). */
+        val correctedBy: Duration,
+        val anomaly: ClockAnomaly?,
+        val validatedDay: LocalDate,
+        val previousValidatedDay: LocalDate?,
+        val previouslyValidated: Boolean,
+    ) {
+        val dayChanged: Boolean
+            get() = !previouslyValidated || previousValidatedDay != validatedDay
+    }
+
     @Synchronized
     fun tick(): Tick {
+        val anomaly = advanceLocked()
+        return currentTick(anomaly)
+    }
+
+    /**
+     * Sunucu zamanı gözlemi (ticket 79): güvenilir saat bu anı **geçemez**.
+     *
+     * Sunucu `Date` başlığı saniye çözünürlüğünde ve ağ gecikmesi kadar geridedir; bu
+     * yüzden anı olduğu gibi üst sınır kabul edip saati tam o ana çekmek güvenlidir —
+     * cihaz gerçek zamandan en fazla birkaç saniye geride kalır, asla önüne geçmez. Aynı
+     * gözlem günü doğrular: sonraki gün çevrimdışı geçerse yeni gün açılmaz.
+     *
+     * Tolerans (2 sn) yalnız **olay kaydı** içindir: normal ağ gecikmesi/truncation bir
+     * `ServerCorrection` üretmez; belirgin sıçrama (duvar saati hilesi) üretir.
+     */
+    @Synchronized
+    fun observeServerTime(server: Instant): ServerObservation {
+        advanceLocked()
+        val previousValidated = lastValidatedAt != null
+        val previousDay = lastValidatedAt?.atZone(zoneValue)?.toLocalDate()
+        val delta = Duration.between(server, trusted) // eski - sunucu
+        trusted = server
+        lastElapsed = elapsedNow()
+        wallOffset = Duration.between(trusted, wallNow())
+        lastValidatedAt = server
+        val day = server.atZone(zoneValue).toLocalDate()
+        val anomaly = if (delta > tolerance || delta < tolerance.negated()) {
+            ClockAnomaly.ServerCorrection(delta)
+        } else {
+            null
+        }
+        return ServerObservation(
+            trusted = trusted,
+            correctedBy = delta,
+            anomaly = anomaly,
+            validatedDay = day,
+            previousValidatedDay = previousDay,
+            previouslyValidated = previousValidated,
+        )
+    }
+
+    /** [ServerTimeSource] arayüzünden tek okuma; kaynak yanıt vermediyse `null`. */
+    fun observeFrom(source: ServerTimeSource): ServerObservation? =
+        source.serverTime()?.let { observeServerTime(it) }
+
+    /**
+     * Ebeveyn vanası "Saati doğrulanmış say": güvenilir saatin şu anki hâli doğru kabul
+     * edilir. Yalnız doğrulanmamışken ve PIN arkasından çağrılır ([ClockValve]); saat
+     * ilerletilmez/kısılmaz, yalnız gün doğrulanmış olur ve tüketim korunur.
+     */
+    @Synchronized
+    fun trustParentValidation(): Instant {
+        advanceLocked()
+        lastValidatedAt = trusted
+        return trusted
+    }
+
+    /**
+     * Sabit cihaz dilimini değiştirir (PIN arkasında, `AppContainer`/`ClockHolder`).
+     * Doğrulanmış gün anı korunur; henüz doğrulanmamışsa taban gün yeni dilimde
+     * hesaplanır (ilk gün henüz kilitlenmemiştir).
+     */
+    @Synchronized
+    fun setZone(newZone: ZoneId) {
+        if (newZone == zoneValue) return
+        zoneValue = newZone
+        if (lastValidatedAt == null) {
+            baselineDay = trusted.atZone(newZone).toLocalDate()
+        }
+    }
+
+    /** Son doğrulanmış gün (doğrulanmadıysa taban gün). */
+    @Synchronized
+    fun validatedDay(): LocalDate =
+        lastValidatedAt?.atZone(zoneValue)?.toLocalDate() ?: baselineDay
+
+    /**
+     * Verilen anın politika yereli: tarih son doğrulanmış günden ileriye geçemez.
+     * `BudgetPersister` döngü çıpasını hesaplarken aynı kuralı kullanır (ticket 79).
+     */
+    @Synchronized
+    fun policyLocalAt(instant: Instant): LocalDateTime {
+        val local = instant.atZone(zoneValue).toLocalDateTime()
+        val validationDay = lastValidatedAt?.atZone(zoneValue)?.toLocalDate() ?: baselineDay
+        val day = if (local.toLocalDate().isAfter(validationDay)) validationDay else local.toLocalDate()
+        return LocalDateTime.of(day, local.toLocalTime())
+    }
+
+    /** Şu anın kalıcılaştırılabilir hâli. */
+    @Synchronized
+    fun anchor(): Anchor = Anchor(trusted, lastElapsed, lastBoot, wallOffset)
+
+    /** Zamanı ilerletir; duvar/monotonik farkını hesaplar. Çağıran senkronize tutar. */
+    private fun advanceLocked(): ClockAnomaly? {
         val elapsed = elapsedNow()
         val boot = bootNow()
         val wall = wallNow()
@@ -108,23 +271,33 @@ class TrustedClock private constructor(
         lastElapsed = elapsed
         lastBoot = boot
         wallOffset = Duration.between(trusted, wall)
-
-        return Tick(
-            instant = trusted,
-            local = trusted.atZone(zone).toLocalDateTime(),
-            suspicious = anomaly,
-        )
+        return anomaly
     }
 
-    /** Şu anın kalıcılaştırılabilir hâli. */
-    @Synchronized
-    fun anchor(): Anchor = Anchor(trusted, lastElapsed, lastBoot, wallOffset)
+    private fun currentTick(anomaly: ClockAnomaly?): Tick {
+        val trustedLocal = trusted.atZone(zoneValue).toLocalDateTime()
+        val trustedDay = trustedLocal.toLocalDate()
+        val validationDay = lastValidatedAt?.atZone(zoneValue)?.toLocalDate() ?: baselineDay
+        val validated = lastValidatedAt != null && !trustedDay.isAfter(validationDay)
+        val effectiveDay = if (trustedDay.isAfter(validationDay)) validationDay else trustedDay
+        return Tick(
+            instant = trusted,
+            local = trustedLocal,
+            suspicious = anomaly,
+            policyLocal = LocalDateTime.of(effectiveDay, trustedLocal.toLocalTime()),
+            validated = validated,
+            validatedDay = validationDay,
+        )
+    }
 
     companion object {
         private const val UNKNOWN_BOOT = -1
 
         /**
          * Kalıcı çıpadan doğ. Uygulama açılışta [Anchor] okur ve buradan devam eder.
+         *
+         * [baselineDay] ve [lastValidatedAt] doğrulama durumudur (ticket 79): son doğrulanmış
+         * gün süreç ölümünde/reboot'ta kaybolmasın diye uygulama katmanı bunları verir.
          */
         fun fromAnchor(
             anchor: Anchor,
@@ -133,8 +306,10 @@ class TrustedClock private constructor(
             elapsedNow: () -> Duration,
             bootNow: () -> Int,
             tolerance: Duration = Duration.ofSeconds(2),
+            baselineDay: LocalDate? = null,
+            lastValidatedAt: Instant? = null,
         ): TrustedClock = TrustedClock(
-            zone = zone,
+            initialZone = zone,
             wallNow = wallNow,
             elapsedNow = elapsedNow,
             bootNow = bootNow,
@@ -143,6 +318,8 @@ class TrustedClock private constructor(
             lastElapsed = anchor.elapsed,
             lastBoot = anchor.bootCount,
             wallOffset = anchor.wallOffset,
+            lastValidatedAt = lastValidatedAt,
+            baselineDay = baselineDay ?: anchor.trusted.atZone(zone).toLocalDate(),
         )
 
         /**
@@ -157,10 +334,12 @@ class TrustedClock private constructor(
             elapsedNow: () -> Duration,
             bootNow: () -> Int = { UNKNOWN_BOOT },
             tolerance: Duration = Duration.ofSeconds(2),
+            baselineDay: LocalDate? = null,
+            lastValidatedAt: Instant? = null,
         ): TrustedClock {
             val wall = wallNow()
             return TrustedClock(
-                zone = zone,
+                initialZone = zone,
                 wallNow = wallNow,
                 elapsedNow = elapsedNow,
                 bootNow = bootNow,
@@ -169,6 +348,8 @@ class TrustedClock private constructor(
                 lastElapsed = elapsedNow(),
                 lastBoot = bootNow(),
                 wallOffset = Duration.ZERO,
+                lastValidatedAt = lastValidatedAt,
+                baselineDay = baselineDay ?: wall.atZone(zone).toLocalDate(),
             )
         }
     }

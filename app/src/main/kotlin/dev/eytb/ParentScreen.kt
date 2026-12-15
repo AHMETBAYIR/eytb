@@ -51,6 +51,8 @@ import dev.eytb.gate.ThumbnailQuality
 import dev.eytb.policy.ChannelId
 import dev.eytb.policy.Minutes
 import dev.eytb.policy.ProfileDeletion
+import dev.eytb.policy.ValveOutcome
+import dev.eytb.policy.ZoneChange
 import java.net.HttpURLConnection
 import java.net.URL
 import kotlinx.coroutines.Dispatchers
@@ -118,6 +120,13 @@ internal fun ParentScreen(
     // **Altyazı varsayılan açık** (ticket 16): oynatıcı yeni videoyu açarken uygulanır.
     // Global tercih (D9) — profil başına değil, çünkü bu bir dil/cihaz ayarı.
     var subtitleDefaultOn by remember { mutableStateOf(container.subtitleDefaultOn()) }
+
+    // **Saat dilimi ve doğrulama** (ticket 78 · 79): sabit dilim cihaz düzeyindedir,
+    // değiştirmek PIN ister (bu ekran zaten PIN arkasında). Vana yalnız doğrulanmamışken
+    // çizilir; kullanımı denetim kaydına düşer.
+    var zoneText by remember { mutableStateOf(container.deviceZone().id) }
+    var zoneStatus by remember { mutableStateOf<String?>(null) }
+    var clockStatus by remember { mutableStateOf<String?>(null) }
 
     // **Geçmiş** (ticket 20): temizleme onayı. Onay **gerekiyor**: geri dönüşü olmayan
     // tek geçmiş işlemi bu (tek satır silmenin geri al şeridi var).
@@ -834,6 +843,99 @@ internal fun ParentScreen(
                         ) { Text("Kaydet") }
                     }
                     windowStatus?.let {
+                        Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                    }
+                }
+            }
+
+            // ------------------------------------- saat dilimi ve doğrulama (78 · 79)
+            //
+            // **Sabit cihaz dilimi**: program penceresi bu dilimde hesaplanır; bütün
+            // profiller aynı dilimi paylaşır. Değiştirmek PIN ister — bu ekran PIN
+            // arkasındadır, çocuk modunda yazma yolu yoktur. **Doğrulama**: yeni gün
+            // yalnız sunucu `Date` başlığı ya da aşağıdaki vana ile açılır; vana yalnız
+            // zaman doğrulanmamışken görünür.
+            EytbCard {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    EytbSectionTitle("Saat dilimi ve doğrulama")
+                    val fixedZone = container.deviceZone()
+                    val validated = container.isTimeValidated()
+                    val validatedDay = container.validatedDay()
+                    Text(
+                        text = "Sabit saat dilimi: ${fixedZone.id}",
+                        style = MaterialTheme.typography.bodyLarge,
+                    )
+                    Text(
+                        text = "Program penceresi bu sabit dilimde hesaplanır; cihazın Android " +
+                            "saat dilimi değişse de pencere kaymaz. Bütün profiller aynı " +
+                            "dilimi paylaşır. Değiştirmek PIN ister.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        OutlinedTextField(
+                            value = zoneText,
+                            onValueChange = { zoneText = it },
+                            singleLine = true,
+                            label = { Text("saat dilimi (örn. Europe/Istanbul)") },
+                            modifier = Modifier.weight(1f),
+                        )
+                        Button(
+                            onClick = {
+                                when (val result = container.changeTimeZone(zoneText)) {
+                                    is ZoneChange.Changed -> {
+                                        zoneText = result.to.id
+                                        zoneStatus = "Saat dilimi ${result.to.id} olarak kaydedildi."
+                                    }
+                                    ZoneChange.Unchanged -> zoneStatus = "Zaten bu dilimde."
+                                    ZoneChange.NotParent -> zoneStatus = "PIN gerekli."
+                                    ZoneChange.Invalid -> zoneStatus = "Geçersiz saat dilimi kimliği."
+                                }
+                            },
+                        ) { Text("Kaydet") }
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            when (val result = container.useDeviceTimeZone()) {
+                                is ZoneChange.Changed -> {
+                                    zoneText = result.to.id
+                                    zoneStatus = "Cihazın dilimi kullanılıyor: ${result.to.id}"
+                                }
+                                ZoneChange.Unchanged -> zoneStatus = "Zaten cihazın dilimindesin."
+                                ZoneChange.NotParent -> zoneStatus = "PIN gerekli."
+                                ZoneChange.Invalid -> zoneStatus = "Cihazın dilimi okunamadı."
+                            }
+                        },
+                    ) { Text("Cihaz dilimini kullan") }
+                    zoneStatus?.let {
+                        Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                    }
+
+                    Text(
+                        text = if (validated) {
+                            "Saat doğrulandı (son doğrulanmış gün: $validatedDay)."
+                        } else {
+                            "Saat henüz doğrulanmadı (son doğrulanmış gün: $validatedDay). " +
+                                "Yeni gün açılmaz; çevrimiçi olunca birkaç saniyede düzelir."
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    if (container.clockValveVisible()) {
+                        OutlinedButton(
+                            onClick = {
+                                clockStatus = when (val outcome = container.markTimeValidated()) {
+                                    is ValveOutcome.Accepted ->
+                                        "Saat doğrulanmış sayıldı; denetim kaydına yazıldı."
+                                    ValveOutcome.NotParent -> "PIN gerekli."
+                                    ValveOutcome.AlreadyValidated -> "Saat zaten doğrulanmış."
+                                }
+                            },
+                        ) { Text("Saati doğrulanmış say") }
+                    }
+                    clockStatus?.let {
                         Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
                     }
                 }

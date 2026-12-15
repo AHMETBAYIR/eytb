@@ -67,6 +67,12 @@ internal class PinHolder(private val c: AppContainer) {
         c.store.savePin(result.record)
         if (c.store.budget() == null) c.store.saveBudget(DEFAULT_BUDGET)
         if (c.store.window() == null) c.store.saveWindow(DEFAULT_WINDOW)
+        // Ticket 78: sabit cihaz saat dilimi PIN kurulumunda kalıcılaştı (`ParentStore.savePin`);
+        // çalışan saat de o dilime geçer ve doğrulanmamış taban günü aynı dilimde tazelenir.
+        c.clock.setZone(c.store.deviceZone())
+        if (c.store.clockValidatedAt() == null) {
+            c.store.saveClockBaselineDay(c.clock.tick().validatedDay)
+        }
         c.bump()
         return result
     }

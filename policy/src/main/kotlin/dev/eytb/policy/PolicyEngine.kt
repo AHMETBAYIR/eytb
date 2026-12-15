@@ -193,7 +193,9 @@ class PolicyEngine(
             return Gate.Closed(DenyReason.NO_SCHEDULE_CONFIGURED)
         }
 
-        val at = clock.tick().local
+        // **Politika yeri** (ticket 79): tarih son doğrulanmış günden ileri geçemez;
+        // doğrulanmamış yeni günde pencere son doğrulanmış güne göre değerlendirilir.
+        val at = clock.tick().policyLocal
 
         if (!schedule.isOpen(at)) {
             return Gate.Closed(DenyReason.OUTSIDE_SCHEDULE)
@@ -225,7 +227,7 @@ class PolicyEngine(
         channel: ChannelId? = null,
         at: TrustedClock.Tick = clock.tick(),
     ): Minutes {
-        val cycleStart = schedule.currentCycleStart(at.local)
+        val cycleStart = schedule.currentCycleStart(at.policyLocal)
             ?: return Minutes.ZERO
 
         val cycle = key(cycleStart)
@@ -240,7 +242,7 @@ class PolicyEngine(
      * "sınırsız" anlamına gelmez.
      */
     fun usage(at: TrustedClock.Tick = clock.tick()): Usage {
-        val cycleStart = schedule.currentCycleStart(at.local)
+        val cycleStart = schedule.currentCycleStart(at.policyLocal)
             ?.atZone(clock.zone)
             ?.toInstant()
             ?: return Usage(cycleStart = null, total = Minutes.ZERO, perChannel = emptyMap(), budget = budget)

@@ -222,6 +222,7 @@ internal fun ChannelsTab(
             stale = stale,
             lastFetchedAt = lastFetchedAt,
             now = now,
+            zone = container.clock.zone,
             listState = listState,
             // 240 dp'lik panelde "3 kanal · son güncelleme 12 dk önce" sığmıyor:
             // sayaç kalıyor, yaş metni düşüyor.
@@ -248,6 +249,7 @@ private fun ChannelsListContent(
     stale: Boolean,
     lastFetchedAt: Instant?,
     now: Instant,
+    zone: ZoneId,
     listState: LazyListState,
     compactStrip: Boolean,
     onRefresh: () -> Unit,
@@ -286,7 +288,7 @@ private fun ChannelsListContent(
                     ChannelRow(
                         name = row.name,
                         avatarUrl = null,
-                        supportingText = supportingTextOf(row, now),
+                        supportingText = supportingTextOf(row, now, zone),
                         onClick = { onOpenChannel(row.channelId, row.name) },
                         modifier = animateMediaListItem(),
                     )
@@ -344,9 +346,9 @@ private fun ChannelListStrip(
 }
 
 /** Satır künyesi: "son video 2 gün önce · bugün 45 dk". Bilinmeyen parça yazılmaz. */
-private fun supportingTextOf(row: ChannelRowState, now: Instant): String? {
+private fun supportingTextOf(row: ChannelRowState, now: Instant, zone: ZoneId): String? {
     val lastVideo = row.lastVideoAt?.let {
-        "son video " + uploadedAtText(it, now, ZoneId.systemDefault())
+        "son video " + uploadedAtText(it, now, zone)
     }
     val watched = row.watchedToday?.value?.takeIf { it > 0L }?.let { "bugün $it dk" }
     return listOfNotNull(lastVideo, watched).joinToString(DOT).ifEmpty { null }
@@ -467,7 +469,7 @@ internal fun ChannelVideosRoute(
             cardCaption(
                 title = video.title,
                 channel = displayName,
-                date = uploadedAtText(video.uploadedAt, now, ZoneId.systemDefault()),
+                date = uploadedAtText(video.uploadedAt, now, container.clock.zone),
                 duration = formatDuration(video.durationSeconds),
             )
         },

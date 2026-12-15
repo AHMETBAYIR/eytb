@@ -47,9 +47,15 @@ class FakeTime(start: LocalDateTime = monday(20, 30)) {
         bootCount += 1
     }
 
+    /**
+     * Saati ilerletir ve **çevrimiçi** cihaz gibi sunucu zamanını gözlemler: mevcut
+     * testlerin "ertesi gün yeni döngü" senaryosu doğrulanmış zamanla koşar. Çevrimdışı
+     * gün dönümü testleri `advance`/`reboot` kullanır (ticket 79).
+     */
     fun goTo(local: LocalDateTime) {
         val target = local.atZone(TEST_ZONE).toInstant()
         advance(Duration.between(wall, target))
+        clock.observeServerTime(target)
     }
 
     fun localNow(): LocalDateTime = wall.atZone(TEST_ZONE).toLocalDateTime()

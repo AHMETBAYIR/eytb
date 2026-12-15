@@ -38,6 +38,7 @@ import dev.eytb.playback.PlaybackRuntime
 import dev.eytb.playback.SessionAccountant
 import dev.eytb.playback.UsageMeter
 import dev.eytb.playback.WatchRow
+import dev.eytb.policy.BudgetKey
 import dev.eytb.policy.BudgetLedger
 import dev.eytb.policy.ChannelId
 import dev.eytb.policy.DenyReason
@@ -50,10 +51,13 @@ import dev.eytb.policy.ProfileId
 import dev.eytb.policy.Schedule
 import dev.eytb.policy.TrustedClock
 import dev.eytb.policy.Usage
+import dev.eytb.policy.ValveOutcome
 import dev.eytb.policy.VideoId
 import dev.eytb.policy.Window
+import dev.eytb.policy.ZoneChange
 import java.time.Duration
 import java.time.Instant
+import java.time.LocalDate
 import java.time.ZoneId
 
 /**
@@ -124,21 +128,6 @@ class AppContainer(internal val context: Context) {
         // işaretten okunur; tek satır log burada düşer ve işaret silinir.
         ResetMarker.logIfReset(context)
     }
-
-    /**
-     * `:app` extractor'a değil, yalnızca `HttpFetcher` arayüzüne bağlı.
-     *
-     * `Offline` sarmalayıcısı **varyanta göre** geliyor (`ParentSeed` ile aynı desen):
-     * debug'da `op offline on` bayrağını okuyup isteği anında düşürebilen bir kat,
-     * release'te hiçbir şey — delegasyonu aynen döner, ağ yolu tek kat kalır.
-     */
-    /**
-     * #60: ağ süresi sayacı. Yalnız **ölçüm** — isteği değiştirmiyor; `Offline` katının
-     * altında duruyor ki çevrimdışı bayrak açıkken ağ payı 0 çıksın.
-     */
-    internal val timedFetcher = TimedFetcher(HttpsFetcher())
-
-    internal val fetcher: dev.eytb.data.HttpFetcher = Offline.fetcher(timedFetcher)
 
     /** Ebeveynin yazdığı her şey; süreç ölürse buradan devam edilir. */
     val store = ParentStore(context)
@@ -238,21 +227,86 @@ class AppContainer(internal val context: Context) {
      *
      * Diskte çıpa varsa oradan, yoksa sıfırdan. Çıpadan doğmak, süreç öldüğünde zamanın
      * da geri sarmasını engeller — bütçenin sıfırlanmaması bunun ikinci yarısıdır.
+     *
+     * **Saat dilimi cihaz düzeyi sabit ayardan gelir** (ticket 78): `ZoneId.systemDefault()`
+     * değil `ParentStore.deviceZone()`. Android dilimi değişse bile pencere kaymaz.
+     * **Son doğrulanmış gün/an** da diskten okunur (ticket 79): çevrimdışı yeniden
+     * başlatmada yeni gün açılmaz.
      */
-    val clock: TrustedClock = restored.firstOrNull()?.anchor?.toAnchor()?.let { anchor ->
-        TrustedClock.fromAnchor(
-            anchor = anchor,
-            zone = ZoneId.systemDefault(),
+    val clock: TrustedClock = run {
+        val zone = store.deviceZone()
+        val baseline = store.clockBaselineDay()
+            ?: LocalDate.now(zone).also { store.saveClockBaselineDay(it) }
+        val validatedAt = store.clockValidatedAt()
+        restored.firstOrNull()?.anchor?.toAnchor()?.let { anchor ->
+            TrustedClock.fromAnchor(
+                anchor = anchor,
+                zone = zone,
+                wallNow = { Instant.now() },
+                elapsedNow = { Duration.ofMillis(SystemClock.elapsedRealtime()) },
+                bootNow = { bootCount() },
+                baselineDay = baseline,
+                lastValidatedAt = validatedAt,
+            )
+        } ?: TrustedClock.fresh(
+            zone = zone,
             wallNow = { Instant.now() },
             elapsedNow = { Duration.ofMillis(SystemClock.elapsedRealtime()) },
             bootNow = { bootCount() },
+            baselineDay = baseline,
+            lastValidatedAt = validatedAt,
         )
-    } ?: TrustedClock.fresh(
-        zone = ZoneId.systemDefault(),
-        wallNow = { Instant.now() },
-        elapsedNow = { Duration.ofMillis(SystemClock.elapsedRealtime()) },
-        bootNow = { bootCount() },
+    }
+
+    /**
+     * `:app` extractor'a değil, yalnızca `HttpFetcher` arayüzüne bağlı.
+     *
+     * `Offline` sarmalayıcısı **varyanta göre** geliyor (`ParentSeed` ile aynı desen):
+     * debug'da `op offline on` bayrağını okuyup isteği anında düşürebilen bir kat,
+     * release'te hiçbir şey — delegasyonu aynen döner, ağ yolu tek kat kalır.
+     */
+    /**
+     * #60: ağ süresi sayacı. Yalnız **ölçüm** — isteği değiştirmiyor; `Offline` katının
+     * altında duruyor ki çevrimdışı bayrak açıkken ağ payı 0 çıksın.
+     *
+     * Ticket 79: `ServerTimeFetcher` mevcut yanıtın `Date` başlığını gözler; ek istek yok.
+     */
+    internal val timedFetcher = TimedFetcher(
+        ServerTimeFetcher(HttpsFetcher()) { server -> onServerTimeObserved(server) },
     )
+
+    internal val fetcher: dev.eytb.data.HttpFetcher = Offline.fetcher(timedFetcher)
+
+    /** Sunucu `Date` başlığından gelen an (ticket 79): güvenilir saatin üst sınırı. */
+    private fun onServerTimeObserved(server: Instant) {
+        // Belirgin **geri** düzeltmede (duvar saati hilesi) döngü anahtarı değişebilir:
+        // eski döngünün tüketimi yeni anahtara taşınır ki doğrulama süre iade etmesin.
+        // İleri doğrulama yeni günü meşru açar; o yüzden yalnız geri düzeltmede taşınır.
+        val beforeTrusted = clock.tick().instant
+        val backward = Duration.between(server, beforeTrusted) > Duration.ofSeconds(2)
+        val profiles = if (backward) store.profiles() else emptyList()
+        val oldKeys = profiles.associate { it.id to cycleKeyFor(it, beforeTrusted, clock.zone) }
+
+        val observation = runCatching { clock.observeServerTime(server) }
+            .onFailure { android.util.Log.w("EytbApp", "sunucu saati uygulanamadı", it) }
+            .getOrNull() ?: return
+        observation.anomaly?.let { android.util.Log.i("EytbApp", "saat düzeltmesi: $it") }
+
+        if (backward) {
+            for (profile in profiles) {
+                val old = oldKeys[profile.id] ?: continue
+                val new = cycleKeyFor(profile, observation.trusted, clock.zone) ?: continue
+                if (old != new) ledger.carry(old, new)
+            }
+        }
+
+        // Yalnız gün değişince (ilk doğrulama ya da yeni gün) diske yaz: her yanıtta
+        // commit etmek gereksiz; aynı günün tekrarı doğrulanmış günü değiştirmez.
+        if (observation.dayChanged) {
+            store.saveClockValidatedAt(server)
+            mainHandler.post { bump() }
+        }
+    }
 
     /**
      * Milisaniye → dakika → **kaydedildiği andaki profilin** defter hanesi. Kanal bilgisi
@@ -429,6 +483,9 @@ class AppContainer(internal val context: Context) {
     internal val settings by lazy { SettingsHolder(this) }
     internal val appearance by lazy { AppearanceHolder(this) }
     internal val pin by lazy { PinHolder(this) }
+
+    /** Saat dilimi + saat doğrulama vanası (ticket 78 · 79). */
+    internal val clockOps by lazy { ClockHolder(this) }
 
     /** İlk açılış tanıtımının bayrağı (ticket 51) — `intro_seen`, cihaz düzeyinde. */
     internal val intro by lazy { IntroHolder(this) }
@@ -732,8 +789,21 @@ class AppContainer(internal val context: Context) {
      */
     private fun cycleOf(profile: ProfileId, instant: Instant): Instant? {
         val schedule = store.profile(profile)?.schedule ?: return null
-        val local = instant.atZone(clock.zone).toLocalDateTime()
+        // Ticket 79: döngü çıpası da politika yereliyle (son doğrulanmış gün sınırıyla)
+        // hesaplanır; aksi halde çevrimdışı gün dönümünde defter yazımı başka anahtara
+        // gider ve geri yükleme dakikaları geri verirdi.
+        val local = clock.policyLocalAt(instant)
         return schedule.currentCycleStart(local)?.atZone(clock.zone)?.toInstant()
+    }
+
+    /**
+     * Bir profil için verilen andaki **bütçe döngüsü anahtarı** (ticket 78 dilim taşıması).
+     * Çağıran dilim değişiminden hemen önce/sonra çağırır; `zone` o anki sabit dilimdir.
+     */
+    internal fun cycleKeyFor(profile: Profile, instant: Instant, zone: ZoneId): BudgetKey? {
+        val local = clock.policyLocalAt(instant)
+        val cycleStart = profile.schedule.currentCycleStart(local) ?: return null
+        return BudgetKey(profile.id, cycleStart.atZone(zone).toInstant())
     }
 
     /** Liste ekranının gerekçe gösterebilmesi için tek kanal kararı. */
@@ -808,6 +878,32 @@ class AppContainer(internal val context: Context) {
      * engelliyor. Ucuz: yalnızca okuma.
      */
     fun now(): Instant = clock.tick().instant
+
+    // --------------------------------------- saat dilimi ve doğrulama (78 · 79)
+
+    /** Cihaz düzeyi sabit saat dilimi — bütün profiller aynı dilimi paylaşır. */
+    fun deviceZone(): ZoneId = clock.zone
+
+    /** Dilimi değiştirir; PIN (ebeveyn oturumu) gerekir. Karar `:policy/DeviceTimeZones`'ta. */
+    fun changeTimeZone(zoneId: String): ZoneChange = clockOps.changeZone(zoneId)
+
+    /** Cihazın o anki Android dilimine dönüş kısayolu (PIN arkasında). */
+    fun useDeviceTimeZone(): ZoneChange = clockOps.useDeviceZone()
+
+    /** Zaman doğrulanmış mı? (Son doğrulanmış gün bugünü kapsıyor mu.) */
+    fun isTimeValidated(): Boolean = clock.tick().validated
+
+    /** Son doğrulanmış gün — sabit dilimde. */
+    fun validatedDay(): LocalDate = clock.tick().validatedDay
+
+    /** "Saati doğrulanmış say" vanası yalnız ebeveyn modunda ve doğrulanmamışken görünür. */
+    fun clockValveVisible(): Boolean = clockOps.valveVisible()
+
+    /** Vana eylemi: kabulde gün doğrulanır, denetim kaydına yazılır; tüketim iade edilmez. */
+    fun markTimeValidated(): ValveOutcome = clockOps.markTimeValidated()
+
+    /** Saat dilimi/doğrulama olayları — ebeveyn olay halkasından (denetim izi). */
+    fun clockEvents(): List<String> = clockOps.events()
 
     // ------------------------------------------------------------ feed tazeliği
 

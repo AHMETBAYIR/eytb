@@ -9,6 +9,7 @@ import dev.eytb.auth.PinRecord
 import dev.eytb.gate.ThumbnailQuality
 import dev.eytb.policy.AllowList
 import dev.eytb.policy.ChannelId
+import dev.eytb.policy.DeviceTimeZones
 import dev.eytb.policy.Minutes
 import dev.eytb.policy.Profile
 import dev.eytb.policy.ProfileDeletion
@@ -16,6 +17,8 @@ import dev.eytb.policy.ProfileId
 import dev.eytb.policy.TimeOfDay
 import dev.eytb.policy.Window
 import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
 
 /**
  * **Ebeveyn modu**'nun ebeveyn tarafından ayarlanan, süreç ölürse kaybolmaması gereken
@@ -69,6 +72,7 @@ class ParentStore(context: Context) : ParentPinStore {
 
     init {
         migrateIfNeeded()
+        migrateClockSettingsIfNeeded()
     }
 
     // ------------------------------------------------------------------- profiller
@@ -203,12 +207,65 @@ class ParentStore(context: Context) : ParentPinStore {
      */
     override fun pinRecord(): PinRecord? = (pinState() as? PinState.Ready)?.record
 
-    /** Yeni PIN kaydı + kurulum işareti **tek** commit'te: ikisi ayrı düşmemeli. */
+    /**
+     * Yeni PIN kaydı + kurulum işareti **tek** commit'te: ikisi ayrı düşmemeli.
+     *
+     * Ticket 78: **cihaz düzeyi sabit saat dilimi**nin varsayılanı ilk PIN kurulumundaki
+     * cihaz dilimidir ve burada kalıcılaşır. Kayıt zaten varsa (göç) o kalır; cihazın
+     * sonradan değişen Android dilimi bu değeri ezmez.
+     */
     override fun savePin(record: PinRecord) {
-        prefs.edit()
+        val zone = DeviceTimeZones.resolveOnPinSetup(
+            prefs.getString(KEY_DEVICE_ZONE, null),
+            ZoneId.systemDefault(),
+        )
+        val editor = prefs.edit()
             .putString(KEY_PIN_RECORD, record.serialize())
             .putBoolean(KEY_SETUP_DONE, true)
-            .commit()
+            .putString(KEY_DEVICE_ZONE, zone.id)
+        // Doğrulanmış bir gün yoksa taban gün kurulum anındaki sabit dilimde bugündür.
+        if (!prefs.contains(KEY_CLOCK_VALIDATED_AT)) {
+            editor.putLong(KEY_CLOCK_BASELINE_DAY, LocalDate.now(zone).toEpochDay())
+        }
+        editor.commit()
+    }
+
+    // ------------------------------------ saat dilimi ve doğrulama (ticket 78 · 79)
+
+    /**
+     * **Cihaz düzeyinde sabit saat dilimi** — bütün profiller aynı dilimi paylaşır.
+     * Kayıt yoksa (henüz PIN kurulmadı) o anki cihaz dilimi döner; kalıcı kayıt
+     * [savePin] ve göçte yazılır. Android dilimi sonradan değişse bile bu değer değişmez.
+     */
+    fun deviceZone(): ZoneId =
+        DeviceTimeZones.parseOrNull(prefs.getString(KEY_DEVICE_ZONE, null)) ?: ZoneId.systemDefault()
+
+    fun saveDeviceZone(zone: ZoneId) {
+        prefs.edit().putString(KEY_DEVICE_ZONE, zone.id).commit()
+    }
+
+    /** Son sunucu/vanası doğrulamasının anı; `null` = hiç doğrulanmadı (ticket 79). */
+    fun clockValidatedAt(): Instant? =
+        if (prefs.contains(KEY_CLOCK_VALIDATED_AT)) {
+            Instant.ofEpochMilli(prefs.getLong(KEY_CLOCK_VALIDATED_AT, 0L))
+        } else {
+            null
+        }
+
+    fun saveClockValidatedAt(at: Instant) {
+        prefs.edit().putLong(KEY_CLOCK_VALIDATED_AT, at.toEpochMilli()).commit()
+    }
+
+    /** Hiç doğrulanmamışken kabul edilen taban gün (ilk açılış günü). */
+    fun clockBaselineDay(): LocalDate? =
+        if (prefs.contains(KEY_CLOCK_BASELINE_DAY)) {
+            LocalDate.ofEpochDay(prefs.getLong(KEY_CLOCK_BASELINE_DAY, 0L))
+        } else {
+            null
+        }
+
+    fun saveClockBaselineDay(day: LocalDate) {
+        prefs.edit().putLong(KEY_CLOCK_BASELINE_DAY, day.toEpochDay()).commit()
     }
 
     // ------------------------------------------------------- tanıtım (ticket 51)
@@ -575,6 +632,29 @@ class ParentStore(context: Context) : ParentPinStore {
     )
 
     /**
+     * **Eski (dilimsiz/doğrulamasız) kayıtlardan geçiş** (ticket 78 · 79).
+     *
+     * PIN kaydı olan kurulumda cihaz dilimi bir kez kalıcılaşır (göç varsayılanı = o anki
+     * cihaz dilimi). Taban gün de yazılır: çevrimdışı yeniden başlatmada "yeni gün"
+     * açılmaması bu kayda dayanır. Hiçbiri yazma sırasında uydurma değer üretmez.
+     */
+    private fun migrateClockSettingsIfNeeded() {
+        val editor = prefs.edit()
+        var dirty = false
+        if (prefs.contains(KEY_PIN_RECORD) && !prefs.contains(KEY_DEVICE_ZONE)) {
+            editor.putString(KEY_DEVICE_ZONE, ZoneId.systemDefault().id)
+            dirty = true
+        }
+        if (!prefs.contains(KEY_CLOCK_BASELINE_DAY)) {
+            val zone = DeviceTimeZones.parseOrNull(prefs.getString(KEY_DEVICE_ZONE, null))
+                ?: ZoneId.systemDefault()
+            editor.putLong(KEY_CLOCK_BASELINE_DAY, LocalDate.now(zone).toEpochDay())
+            dirty = true
+        }
+        if (dirty) editor.commit()
+    }
+
+    /**
      * **Tek seferlik göç**: tekil anahtarlar → `default` profili.
      *
      * Eski anahtarlar **silinmez** (bkz. sınıf KDoc'u). İşaret (`profiles_migrated`)
@@ -634,6 +714,19 @@ class ParentStore(context: Context) : ParentPinStore {
 
         const val KEY_SKIP_SILENCE = "skip_silence"
         const val KEY_SETUP_DONE = "setup_done"
+
+        /**
+         * **Cihaz düzeyi sabit saat dilimi** (ticket 78): `ZoneId` kimliği, örn.
+         * `Europe/Istanbul`. Profil başına değil; `PROFILE_KEYS`'e girmez. İlk PIN
+         * kurulumunda yazılır, yalnız PIN arkasından değişir.
+         */
+        const val KEY_DEVICE_ZONE = "device_zone"
+
+        /** Son sunucu/vanası doğrulamasının anı (epoch ms); yoksa anahtar yok = doğrulanmadı. */
+        const val KEY_CLOCK_VALIDATED_AT = "clock_validated_at"
+
+        /** Hiç doğrulanmamışken taban gün (epoch day, sabit dilimde). */
+        const val KEY_CLOCK_BASELINE_DAY = "clock_baseline_day"
 
         /**
          * Tanıtım gösterildi (ticket 51). **Cihaz düzeyinde** — `PROFILE_KEYS`'e girmez:

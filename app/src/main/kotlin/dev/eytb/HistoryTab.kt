@@ -135,6 +135,7 @@ internal fun HistoryTab(
                         HistoryRowItem(
                             row = row,
                             now = now,
+                            zone = container.clock.zone,
                             channelName =
                                 channelDisplayName(
                                     container.channelName(row.channel),
@@ -157,6 +158,7 @@ internal fun HistoryTab(
                         HistoryRowItem(
                             row = row,
                             now = now,
+                            zone = container.clock.zone,
                             channelName =
                                 channelDisplayName(
                                     container.channelName(row.channel),
@@ -185,6 +187,7 @@ internal fun HistoryTab(
 private fun HistoryRowItem(
     row: WatchRow,
     now: Instant,
+    zone: ZoneId,
     channelName: String?,
     onOpen: (videoId: String, title: String) -> Unit,
     modifier: Modifier = Modifier,
@@ -193,7 +196,7 @@ private fun HistoryRowItem(
     HistoryRow(
         row = row,
         channelName = channelName,
-        watchedLabel = watchedLabel(row, now),
+        watchedLabel = watchedLabel(row, now, zone),
         thumbnailUrl = watchThumbnailUrl(row.video.value),
         onClick = { onOpen(row.video.value, row.title) },
         modifier = modifier.fillMaxWidth(),
@@ -208,8 +211,8 @@ private fun HistoryRowItem(
  * Saat **güvenilir** saat (`container.now()`): satır `updatedAtMs` ile aynı çizgide.
  * İleri tarihli satır (saat sıçraması) "az önce izlendi" der — "-3 dk önce" değil.
  */
-private fun watchedLabel(row: WatchRow, now: Instant): String =
-    uploadedAtText(Instant.ofEpochMilli(row.updatedAtMs), now, ZoneId.systemDefault())
+private fun watchedLabel(row: WatchRow, now: Instant, zone: ZoneId): String =
+    uploadedAtText(Instant.ofEpochMilli(row.updatedAtMs), now, zone)
         ?.let { "$it izlendi" }
         ?: "izlendi"
 

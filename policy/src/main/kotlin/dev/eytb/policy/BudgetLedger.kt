@@ -84,6 +84,32 @@ class BudgetLedger(initial: Map<BudgetKey, Minutes> = emptyMap()) {
         Minutes((budget.value - consumedIn(key).value).coerceAtLeast(0))
 
     /**
+     * Eski döngü anahtarının tüketimini yeni anahtara **taşır** (ticket 78: sabit saat
+     * dilimi değişince aynı pencere başka mutlak ana düşer; ticket 79: geriye saat
+     * düzeltmesi döngüyü değiştirebilir).
+     *
+     * Toplamlar ve kanal başına dakikalar **toplanır**, kırpılmaz: taşıma bir iade değildir
+     * ve çift sayım riskine karşı muhafazakârdır — `remaining` asla artmaz. Eski anahtar
+     * kaldırılır ki bir sonraki taşımada iki kez sayılmasın.
+     */
+    @Synchronized
+    fun carry(from: BudgetKey, to: BudgetKey) {
+        if (from == to) return
+        val fromTotal = consumed.remove(from) ?: Minutes.ZERO
+        val toTotal = consumed[to] ?: Minutes.ZERO
+        val merged = fromTotal + toTotal
+        if (merged > Minutes.ZERO) consumed[to] = merged
+
+        val fromChannels = perChannel.remove(from).orEmpty()
+        if (fromChannels.isNotEmpty()) {
+            val target = perChannel.getOrPut(to) { mutableMapOf() }
+            for ((channel, minutes) in fromChannels) {
+                target[channel] = (target[channel] ?: Minutes.ZERO) + minutes
+            }
+        }
+    }
+
+    /**
      * Defterde verisi olan profiller — kalıcılık ve profilin toplam kullanımı için.
      *
      * Silinen profil burada görünmemeli: `clear` çağrılmadan silmek, dakikaları yeni bir
