@@ -23,6 +23,10 @@ import androidx.room.RoomDatabase
  * `channel` tablosundaki adlar silinmiyor: `rebuild` sonrası yeniden indeksleme adı
  * `track()`/`save()` yolundan tekrar yazar.
  *
+ * Sürüm 4: şema değişmez; v3'te boş kalmış `channel_name_folded` satırlarını ve eski tek
+ * sütunlu FTS trigger'larını onaran 3→4 göçü ([IndexMigrations.MIGRATION_3_4]) için sürüm
+ * artırıldı.
+ *
  * Tek istisna `channel` tablosundaki indeksleme durumu: o da yeniden inşa edilebilir
  * (kanal allowlist `:policy`/SharedPreferences tarafında yaşıyor), dolayısıyla yine
  * türetilmiş sayılır.
@@ -32,7 +36,7 @@ import androidx.room.RoomDatabase
  */
 @Database(
     entities = [ChannelEntity::class, VideoEntity::class, VideoFtsEntity::class],
-    version = 3,
+    version = 4,
     exportSchema = true,
 )
 abstract class EytbIndexDatabase : RoomDatabase() {
@@ -48,9 +52,10 @@ abstract class EytbIndexDatabase : RoomDatabase() {
          */
         fun open(context: Context): EytbIndexDatabase =
             Room.databaseBuilder(context, EytbIndexDatabase::class.java, NAME)
-                // Gerçek göçler (satır koruyan): 1→2 tarama duvarı, 2→3 kanal adıyla arama.
-                // Yıkıcı yol yalnız **bilinmeyen** bir sürüm için son çare olarak kalıyor;
-                // bilinen sürümler buradan geçer ve satırlar korunur (`goc satirlari korur`).
+                // Gerçek göçler (satır koruyan): 1→2 tarama duvarı, 2→3 kanal adıyla arama,
+                // 3→4 geri doldurma + trigger onarımı. Yıkıcı yol yalnız **bilinmeyen** bir
+                // sürüm için son çare olarak kalıyor; bilinen sürümler buradan geçer ve
+                // satırlar korunur (`goc satirlari korur`).
                 .addMigrations(*IndexMigrations.ALL.toTypedArray())
                 // İndeks bir önbellek: bozuk/açılamayan dosya veri kaybı değil, arama
                 // geçici olarak "hazırlanıyor" der ve yeniden doldurulur.

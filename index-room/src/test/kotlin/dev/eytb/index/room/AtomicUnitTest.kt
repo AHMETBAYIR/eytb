@@ -145,8 +145,8 @@ class AtomicUnitTest {
 /**
  * #16 — **göç testleri**: `goc satirlari korur`.
  *
- * İki göç (v1→v2, v2→v3) için aynı ölçüt: bir satırın **bütün eski sütunları** göçten sonra
- * da aynı değerle durur; hiçbir satır taşıyan tablo düşmez. "İstisna fırlatmadı" demek
+ * Üç göç (v1→v2, v2→v3, v3→v4) için aynı ölçüt: bir satırın **bütün eski sütunları** göçten
+ * sonra da aynı değerle durur; hiçbir satır taşıyan tablo düşmez. "İstisna fırlatmadı" demek
  * kanıt değil — yıkıcı göç de istisna fırlatmaz, satırları siler.
  */
 class IndexMigrationTest {
@@ -169,10 +169,11 @@ class IndexMigrationTest {
     /**
      * Göç ifadelerini **satırlara** uygular ve satırları döner.
      *
-     * Yalnız dört ifade biçimi tanınır: `ADD COLUMN`, türetilmiş FTS tablosunun
-     * `DROP TABLE`, `CREATE VIRTUAL TABLE`/`INSERT … rebuild` ve `CREATE TRIGGER`. Başka bir
-     * ifade (ör. `DELETE FROM video`) testi **düşürür**: satır koruyup korumadığı bilinmeyen
-     * bir göç sessizce geçmemeli.
+     * Yalnız tanınan ifade biçimleri: `ADD COLUMN`, türetilmiş FTS tablosunun
+     * `DROP TABLE`, `CREATE VIRTUAL TABLE`/`INSERT … rebuild`, `CREATE TRIGGER` ve
+     * `DROP TRIGGER` (trigger'lar türetilmiş FTS senkronunu yönetir, satır taşımaz). Başka
+     * bir ifade (ör. `DELETE FROM video`) testi **düşürür**: satır koruyup korumadığı
+     * bilinmeyen bir göç sessizce geçmemeli.
      */
     private fun applyStatements(
         rows: Map<String, List<Map<String, String?>>>,
@@ -208,7 +209,8 @@ class IndexMigrationTest {
 
                 statement.startsWith("CREATE VIRTUAL TABLE") ||
                     statement.startsWith("INSERT INTO") ||
-                    statement.startsWith("CREATE TRIGGER") -> Unit
+                    statement.startsWith("CREATE TRIGGER") ||
+                    statement.startsWith("DROP TRIGGER") -> Unit
 
                 else -> fail("tanınmayan göç ifadesi: $statement")
             }
@@ -217,7 +219,7 @@ class IndexMigrationTest {
     }
 
     @org.junit.jupiter.params.ParameterizedTest
-    @org.junit.jupiter.params.provider.ValueSource(ints = [1, 2])
+    @org.junit.jupiter.params.provider.ValueSource(ints = [1, 2, 3])
     fun `goc satirlari korur`(from: Int) {
         val statements = IndexMigrations.statements(from)
         assertTrue(statements.isNotEmpty(), "v$from → v${from + 1} göçü tanımlı olmalı")
@@ -273,7 +275,7 @@ class IndexMigrationTest {
     @Test
     fun `goc zinciri eksiksiz`() {
         assertEquals(
-            listOf(1 to 2, 2 to 3),
+            listOf(1 to 2, 2 to 3, 3 to 4),
             IndexMigrations.ALL.map { it.startVersion to it.endVersion },
         )
     }
