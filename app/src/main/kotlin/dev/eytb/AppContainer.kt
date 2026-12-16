@@ -973,7 +973,12 @@ class AppContainer(internal val context: Context) {
             local.toLocalDate().minusDays((days - 1).coerceAtLeast(0).toLong())
                 .atStartOfDay(clock.zone).toInstant().toEpochMilli()
         val rows = runCatching { journal.usageSince(profile.id.value, since) }.getOrElse { emptyList() }
-        return buildUsageReport(rows, nameOf = { id -> channelLabel(ChannelId(id)) })
+        // Boş kanal satırı (kanalsız süre) `buildUsageReport` içinde elenir; yine de bozuk
+        // bir kimlik değeri kartı çökertmesin: `ChannelId` boşta `IllegalArgumentException` atar.
+        return buildUsageReport(
+            rows,
+            nameOf = { id -> runCatching { channelLabel(ChannelId(id)) }.getOrElse { id } },
+        )
     }
 
     fun engineFor(profile: Profile): PolicyEngine {

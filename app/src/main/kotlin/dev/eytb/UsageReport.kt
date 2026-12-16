@@ -17,6 +17,12 @@ data class ChannelUsage(val name: String, val minutes: Long, val fraction: Float
  * en fazla [maxRows] satır. [ChannelUsage.fraction] en yüksek dakikaya göre normalize edilir
  * (en uzun çubuk 1,0) — grafik çizimi yüzde hesabına gerek duymaz. Negatif/sıfır dakika yok
  * sayılır; kanal adı [nameOf]'dan gelir (boşsa kimlik değil `kanal` yazılır — ham `UC…` yok).
+ *
+ * **Boş kanal satırı (`""`) raporlanmaz**: defter her döngüde kanalı bilinmeyen süreyi
+ * (`BudgetPersister.NO_CHANNEL`) ayrı satırda tutar (feed'de gezinme, arka plan sesi vb.);
+ * bu süre toplamda vardır ama kanal dağılımında görünmez. Bu satırı `nameOf`'a vermek
+ * 2026-12-16 cihaz çökmesine yol açtı: `ChannelId("")` `IllegalArgumentException` atıyor
+ * (ebeveyn ekranı "Kullanım karnesi" kartı). Kanal dağılımı yalnız gerçek kanalları gösterir.
  */
 internal fun buildUsageReport(
     rows: List<UsageRow>,
@@ -26,7 +32,7 @@ internal fun buildUsageReport(
     if (rows.isEmpty() || maxRows <= 0) return emptyList()
     val totals = LinkedHashMap<String, Long>()
     for (row in rows) {
-        if (row.minutes > 0) totals.merge(row.channel, row.minutes, Long::plus)
+        if (row.minutes > 0 && row.channel.isNotBlank()) totals.merge(row.channel, row.minutes, Long::plus)
     }
     val sorted =
         totals.entries.sortedWith(

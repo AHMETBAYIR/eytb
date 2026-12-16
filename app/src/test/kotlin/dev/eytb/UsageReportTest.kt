@@ -44,4 +44,37 @@ class UsageReportTest {
         assertEquals("kanal", report.single().name)
         assertTrue(buildUsageReport(emptyList(), { "" }).isEmpty())
     }
+
+    @Test
+    fun `bos kanal satiri kanalsiz sure raporlanmaz ve nameOf cagrilmaz`() {
+        // 2026-12-16 cihaz çökmesi: defterdeki NO_CHANNEL (kanalı bilinmeyen süre) satırı
+        // `nameOf("")` → `ChannelId("")` → IllegalArgumentException ("ChannelId boş olamaz").
+        // Ebeveyn ekranındaki "Kullanım karnesi" kartı bu satır yüzünden çöküyordu.
+        val rows = listOf(
+            UsageRow(1L, "", 25),          // kanalsız süre (feed/arka plan vb.)
+            UsageRow(1L, "UCkanal", 10),
+            UsageRow(2L, "", 5),
+        )
+        val calls = ArrayList<String>()
+        val report = buildUsageReport(
+            rows,
+            nameOf = { id ->
+                calls += id
+                require(id.isNotBlank()) { "ChannelId boş olamaz" }
+                "Kanal Adı"
+            },
+        )
+        assertEquals(listOf("Kanal Adı" to 10L), report.map { it.name to it.minutes })
+        assertEquals(listOf("UCkanal"), calls, "boş kanal için ad çözücü hiç çağrılmamalı")
+        assertEquals(1f, report.single().fraction, 0.0001f)
+    }
+
+    @Test
+    fun `yalniz bos kanal satirlari varsa rapor bos doner`() {
+        val report = buildUsageReport(
+            listOf(UsageRow(1L, "", 40), UsageRow(2L, "  ", 15)),
+            nameOf = { error("boş kanal için çağrılmamalı: '$it'") },
+        )
+        assertTrue(report.isEmpty())
+    }
 }
