@@ -169,14 +169,21 @@ ve SABR dışı bir yol açılıyor mu?
    süreçte hemen istediğimde `403`; ~12–24 s sonra `206`. Aynı URL saf `curl` ile de sonradan
    `206`; yani 403 ne içerik ne başlık kaynaklı — zamana/sunucuya bağlı (olası IP/dağıtım
    gecikmesi). **Ders:** 403'ü "URL bozuk" saymamak; en az birkaç saniye arayla ikinci deneme.
-4. **HLS içinde n**: bizim `web_embedded` akışımızda master `/n/` *çözüldüğünde* varyant
-   playlisti 200 (88–91 KB), **varyant URL'si de bir `/n/` taşıyor** ve segment URL'si de `/n/`
-   taşıyor (materyal segment değil, playlist içi). yt-dlp'nin `-g` çıktısındaki varyant URL'si
-   de ham `/n/` taşıyor ve **yalnız playlist isteğiyle** segmentler daha sonra `200` indi
-   (`[download] 100% of 2.21MiB`). Yani yt-dlp segment URL'sindeki n'yi çözmüyor; bu kurulumda
-   indirme başarılı oldu. Bizim manuel zincirimiz aynı anda 403 aldı (aynı ağ dakikalar içinde
-   çok istek yaptı) — **sonuç:** playlist içi n'nin zorunlu olup olmadığı belirsiz; bizim
-   `NsigRewriteDataSource`'muz iki durumu da kapsadığı için şimdilik fazla iş yapmıyor.
+4. **HLS içinde n — çözüldü (aynı gün ikinci ölçüm)**: master URL'sinin `/n/`'si çözülüp
+   master istenince, master metnindeki **varyant URL'leri de çözülmüş `/n/` değerini taşır**;
+   varyant playlistindeki segment URL'leri de aynı çözülmüş değeri taşır. Bu adresler **tekrar
+   "çözülürse" token bozulur ve segment `403` döner**. Kanıt (j6F-bXTR2K0, aynı dakika):
+   - master `/n/` ham → çözülmüş → master `200` (6 171 B);
+   - varyant satırı **olduğu gibi** → varyant playlist `200` (87 384 B);
+   - ilk segment **olduğu gibi** → `200` + 126 712 B;
+   - aynı segmentin `/n/`'si tekrar çözülmüş gibi değiştirilince → **`403`**.
+   Aynı desen yt-dlp yolunda da birebir: yt-dlp çıktısındaki segment ham `200`, tekrar
+   "çözülünce" `403`. Yani yt-dlp'nin "yalnız master `/n/`'sini çöz" kuralı zorunlu değil
+   yeterli; **varyant/segment `/n/`'sine dokunulmamalı**. Daha önceki manuel 403'lerin nedeni
+   buydu (bizim betikler çift çözüyordu), IP/hız sınırı değil. eytb zaten `covered()` ile bunu
+   engelliyor (`WebEmbeddedPlayer.kt` `covered`: değer `nsig` anahtarı ya da **değeri** ise
+   tekrar çözülmez; aynı gün notu orada da var). `NsigRewriteDataSource` yalnız eşlemedeki ham
+   değeri değiştirdiğinden çözülmüş değere dokunmaz — davranış yt-dlp ile uyumlu, fazlası yok.
 5. **Primary yol (NewPipeExtractor) zaten yeterli**: 5 videonun 4'ünde extractor DASH + vp9
    720p (itag 302/247) ve mp4a ses verdi; yalnız `j6F-bXTR2K0` `SignInRequiredException`
    (LOGIN_REQUIRED). Yani `tv_samsung`'un normal videolarda eytb'ye kazandıracağı bir şey yok;
@@ -207,7 +214,12 @@ gereksiz yenilemeleri ve oynatma kesintilerini azaltır. Ayrıca `VideoStreams` 
 
 ### C. Küçük, düşük riskli sağlamlaştırmalar
 - `YoutubeNsigSolver`: dönen çözüm ham challenge ile **bitiyorsa** hatadır (`endswith`,
-  yt-dlp'nin JSC kontrolü) — sessiz "çözülmüş" sanmayı engeller; birim testi 1 satır.
+  yt-dlp'nin JSC kontrolü) — sessiz "çözülmüş" sanmayı engeller; birim testi 1 satır. *(0.9.1
+  sonrası eklendi, `89c0acc`.)*
+- **`covered()` koruması zaten testli**: `WebEmbeddedPlayerTest` "completeNsig playlist zaten
+  cozulmus n tasiyorsa ek cozum cagirmaz" senaryosu bu yolu tutuyor; çift çözümün 403
+  ürettiği artık canlı ölçümle de kanıtlı (§8.4). Yine de yeni bir yedek/segment widget'ı
+  eklenirse aynı kural (çözülmüş değere dokunma) uygulanmalı.
 - n çözümlerini tek WebView çağrısında **toplu** çözme (yt-dlp böyle yapıyor; bizde HLS + DASH
   için ayrı ayrı çağrılıyor) ve `(player_key, ham n)` bellek önbelleği zaten var.
 - Player JS önbellek anahtarı `(id, varyant)` ayrımı: aynı player id farklı varyantlarla
@@ -243,7 +255,8 @@ bilgi yok).
   değil, doğrudan adres yoluna düşüyor).
 - Canlı yayın (gerçek `is_live`) HLS/DASH davranışı gözlenemedi (video `post_live`'dı).
 - `web`, `mweb`, `web_safari`, `tv_simply` tek tek denenmedi.
-- HLS segmentlerindeki 403'lerin **kesin nedeni** belirlenmedi (IP hız sınırı / ısınma /
-  host bazlı durum adayları). Aynı koşul seti ile tekrarlanabilir ölçüm yapılmalı.
+- HLS segmentlerindeki 403'lerin nedeni çözüldü (çift `/n/` çözümü; bkz. §8.4). Yalnız
+  `tv_samsung` adreslerinde görülen "ilk istek 403 → 3–12 s sonra 206" geçici davranışının
+  nedeni hâlâ bilinmiyor (ısınma / IP hız sınırı adayı); tekrar ölçülmeli.
 - `docs/v1-kapanis.md`'deki canary PASS satırı bu koşudan önceye aittir; o gün RSS 503
   nedeniyle kırmızıydı.
