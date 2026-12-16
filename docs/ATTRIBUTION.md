@@ -482,11 +482,23 @@ başla" değil Ebeveyn sekmesi), `Skip = next()` semantiği (`OnboardingScreen.k
 ilerletiyor, WELCOME'da gizli) ve `OnboardingViewModel` (253 satır, Hilt/`SavedStateHandle`) —
 yerine ~140 satır çizim + `rememberSaveable` sıra.
 
-### Uygulama simgesi — NewPipe logosu (GPL-3.0)
+### Uygulama simgesi — eytb logosu (kendi tasarımımız)
 
-| Kaynak (NewPipe) | Hedef (eytb) | Ne |
-|---|---|---|
-| `app/src/main/res/mipmap-*/ic_launcher_foreground.png` (beyaz play üçgeni; `assets/NP logo v2.svg`'den) | `app/src/main/res/mipmap-*/ic_launcher_foreground.png` | Beş yoğunlukta değiştirilmeden kopyalandı; zemin `@color/ic_launcher_background` = `#2E7D32` (yeşil), adaptive ikon `res/mipmap-anydpi/ic_launcher.xml`. NewPipe GPL-3.0, eytb GPL-3.0 — uyumlu. |
+Önceki sürümlerdeki NewPipe logosu (beyaz üçgen, GPL-3.0) **0.12.6 (2026-12-16)** itibarıyla kaldırıldı.
+Simge artık eytb'ye ait `docs/branding/eytb.png` kaynağından üretilir:
+
+- `app/src/main/res/mipmap-*/ic_launcher_foreground.png` — gradyan play glifi; kırmızı zemin
+  şeffaflaştırılıp beş yoğunlukta (mdpi 108 → xxxhdpi 432 px, 108×108 dp katman) üretildi.
+  Glif yüksekliği 48 dp (adaptive icon belgesindeki 48–66 dp aralığında), merkez kayması
+  kaynaktaki gibi +3,46/−0,42 dp (görünür 72 dp alan varsayımı).
+- `app/src/main/res/mipmap-*/ic_launcher_monochrome.png` — temalı simgeler için aynı glifin
+  beyaz silueti (aynı alfa).
+- `app/src/main/res/drawable/ic_launcher_background.xml` — kırmızı degrade zemin (kaynak
+  logodan örneklenen üç durak: `#F83A41` → `#DE0E1A` → `#C8030B`); eski `res/values/colors.xml`
+  (`#2E7D32` yeşil) kaldırıldı.
+
+Üretim tek seferlik bir PIL betiğiyle yapıldı; kaynak logo değişirse aynı ölçülerle yeniden
+üretilir (glif yüksekliği 48/108 dp, merkez kayması yukarıdaki gibi).
 
 ### Ticket 73 · 74 — çökme raporu (`:crash`)
 

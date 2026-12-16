@@ -111,7 +111,7 @@ yoktur. Kaynak, her sürümün yanında yayınlanır.
 Başlıca dayanaklar: **NewPipeExtractor** (veri çekmenin tek yolu, GPL-3) · **Media3/ExoPlayer**
 (oynatma) · **Jetpack Compose + Material3** (arayüz) · UI üslubu ve bileşenleri için **Flow**
 (GPL-3) · fikir düzeyinde **LibreTube, NewPipe, yt-dlp, DetoxDroid, ScreenTime**.
-Uygulama simgesi NewPipe logosunun uyarlamasıdır (GPL-3). Ayrıntı: `docs/ATTRIBUTION.md`.
+Uygulama simgesi eytb'ye özeldir (kaynak: `docs/branding/eytb.png`). Ayrıntı: `docs/ATTRIBUTION.md`.
 
 > eytb, YouTube veya Google ile ilişkili, onlar tarafından desteklenen ya da onaylanan bir ürün
 > değildir. "YouTube" Google LLC'nin ticari markasıdır ve burada yalnızca yazılımın hangi içerikle
