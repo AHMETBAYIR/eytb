@@ -148,7 +148,12 @@ class YoutubeNsigSolver(
                 val data = (responses.get(i) as? JsonObject)?.getObject("data") ?: continue
                 for (key in data.keys) {
                     val value = data.getString(key)
-                    if (!value.isNullOrBlank()) solved[key] = value
+                    // **Geçerlilik kontrolü** (yt-dlp JSC ile aynı): çözücü bir istisna fırlattığında
+                    // sonuç, ham challenge'ın kendisiyle biter (ya da aynısıdır). Böyle bir değeri
+                    // "çözülmüş n" sanıp URL'ye yazmak yerine yok sayarız; format ham n ile 403 alır
+                    // ve yedek zinciri devreye girer. Yanlış pozitif riski: meşru bir çözümün ham
+                    // challenge ile bitmesi pratikte beklenmez (rastgele 11 karakterlik dizge).
+                    if (!value.isNullOrBlank() && !value.endsWith(key)) solved[key] = value
                 }
             }
         }

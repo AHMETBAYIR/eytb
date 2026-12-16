@@ -121,6 +121,17 @@ class YoutubeNsigSolverTest {
     }
 
     @Test
+    fun `ham challenge ile biten sonuc gecersiz sayilir - cozucu hatasi uydurma n olmaz`() {
+        // yt-dlp JSC kuralı: sonuç ham challenge ile bitiyorsa (solver fırlatmış) çözüm değildir.
+        val js = FakeJs(
+            """{"type":"result","responses":[{"type":"result","data":{""" +
+                """"RAW_N":"RAW_N","RAW_2":"ERROR_RAW_2","RAW_3":"SOLVED_3"}}]}""",
+        )
+        val map = YoutubeNsigSolver(js).solve("var player = 1;", listOf("RAW_N", "RAW_2", "RAW_3"))
+        assertEquals(mapOf("RAW_3" to "SOLVED_3"), map)
+    }
+
+    @Test
     fun `motor yoksa ya da cikti bozuksa bos doner`() {
         assertEquals(emptyMap<String, String>(), YoutubeNsigSolver(FakeJs(null)).solve("p", listOf("x")))
         assertEquals(emptyMap<String, String>(), YoutubeNsigSolver(FakeJs("not json")).solve("p", listOf("x")))
