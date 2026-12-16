@@ -140,6 +140,12 @@ Bakım yükünün tam listesi. Bir şey burada değilse güncel tutulmak zorunda
   (HLS/progressive oynar; log: `EytbPo`). Token ömrü `GenerateIT` `estimatedTtlSecs` (ölçülen 12 sa,
   üst sınır 24 sa; alan yoksa 30 dk). JNN yedeği + negatif önbellek (1 dk) korunur. Cihaz kanıtı:
   debug köprüsü `op po --es video <id>` (token var/yok + süre) ve `op tracks` → `sabr{…}`.
+- **Uygulama içi güncelleyici** (`app/src/main/kotlin/dev/eytb/UpdateLogic.kt`,
+  `AppUpdates.kt`, ADR-0034) — sabit depo/API URL'si (`AHMETBAYIR/eytb`, GitHub Releases
+  `/releases/latest`), yayın varlıkları `eytb-X.Y.Z.apk` + `SHA256SUMS`
+  (`<sha256>  <ad>` biçimi), API alanları (`tag_name`, `assets[].name/browser_download_url/size`,
+  `draft`/`prerelease`). Depo/varlık adlandırması veya API biçimi değişirse `UpdateLogicTest`
+  + `AppUpdatesTest` güncellenir; cihazda bilinmeyen-kaynak izni akışı ayrıca elle sınanır.
 - **Canary** — `.github/workflows/canary.yml` her gün `23 3 * * *` (03:23 UTC) koşar:
   `:canary:run` + `.github/scripts/canary-pin-gate.sh`. **Kırmızıysa release durur.**
   Pin taşındıysa yeşil canary olmadan sürüm adayı değildir. Pin gate **yalnız NewPipeExtractor**

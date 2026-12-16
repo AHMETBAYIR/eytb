@@ -1,8 +1,8 @@
 /*
- * eytb — GPL-3.0. Ticket 81 cihazsız kanıtı: "Güncellemeleri denetle" (ebeveyn ekranı).
- *
- * Üç iddia: adres/etiket sabit; niyet ACTION_VIEW + https adresi (ağ kodu yok); düğme
- * yalnız PIN arkasındaki ebeveyn ekranında. Cihaz kanıtı (tarayıcının açılması) ayrıdır.
+ * eytb — GPL-3.0. Ticket 81 + ADR-0034 cihazsız kanıtı: elle tetiklenen uygulama içi
+ * güncelleyici. Sabit adres/etiket, PIN arkasındaki tek yüzey, manifest izni + yalnız
+ * `updates/` dizinini açan FileProvider, ağ/doğrulama/kurulum parçaları ve arka plan
+ * bileşeni olmaması kaynak düzeyinde doğrulanır.
  */
 
 package dev.eytb
@@ -31,40 +31,38 @@ class AppUpdatesTest {
         return dir ?: error("repo kökü bulunamadı (settings.gradle.kts)")
     }
 
+    private fun mainManifest(): String =
+        repoRoot().resolve("app/src/main/AndroidManifest.xml").readText()
+
     @Test
-    fun `url ve etiket tam`() {
+    fun `sabitler ve API adresi tam`() {
         assertEquals("https://github.com/AHMETBAYIR/eytb/releases", RELEASES_URL)
         assertTrue(RELEASES_URL.startsWith("https://"), "https olmalı")
         assertFalse(RELEASES_URL.endsWith("/"), "sonda eğik çizgi olmamalı")
-        assertEquals("Güncellemeleri denetle", UPDATE_CHECK_LABEL)
-    }
-
-    @Test
-    fun `niyet ACTION_VIEW ve sabit adresi kullanir`() {
-        val target = releaseLinkTarget()
-        assertEquals("android.intent.action.VIEW", target.action)
-        assertEquals(RELEASES_URL, target.url)
-
-        val updates = source("AppUpdates.kt")
-        assertTrue(
-            "Intent(Intent.ACTION_VIEW, Uri.parse(target.url))" in updates,
-            "niyet ACTION_VIEW + sabit adresten kurulmalı",
+        assertEquals(
+            "https://api.github.com/repos/AHMETBAYIR/eytb/releases/latest",
+            LATEST_RELEASE_API_URL,
         )
-        assertTrue("FLAG_ACTIVITY_NEW_TASK" in updates, "etkinlik dışı bağlamda yeni görev bayrağı")
-        assertTrue("runCatching" in updates, "tarayıcı yoksa çökmemeli")
+        assertEquals("Güncellemeleri denetle", UPDATE_CHECK_LABEL)
+        assertEquals("Güncellemeler", UPDATE_SECTION_TITLE)
     }
 
     @Test
-    fun `dugme yalniz ebeveyn ekraninda`() {
+    fun `kart yalniz ebeveyn ekraninda ve container ile cagrilir`() {
         val parent = source("ParentScreen.kt")
         assertEquals(
+            1,
+            Regex("""UpdateCheckCard\(container\)""").findAll(parent).count(),
+            "tek çağrı positional container ile olmalı",
+        )
+        assertEquals(
             2,
-            Regex("""UpdateCheckCard\(\)""").findAll(parent).count(),
+            Regex("""UpdateCheckCard\(""").findAll(parent).count(),
             "ParentScreen içinde tanım + tek çağrı olmalı",
         )
         val total =
             uiDir().listFiles { f -> f.name.endsWith(".kt") }!!
-                .sumOf { file -> Regex("""UpdateCheckCard\(\)""").findAll(file.readText()).count() }
+                .sumOf { file -> Regex("""UpdateCheckCard\(""").findAll(file.readText()).count() }
         assertEquals(2, total, "başka yüzey bu kartı çağırmamalı")
 
         val root = source("EytbRoot.kt")
@@ -76,30 +74,115 @@ class AppUpdatesTest {
     }
 
     @Test
-    fun `guncelleme yolu ag kodu ve kurulum izni icermez`() {
+    fun `eski tarayici acma yolu kaldirildi`() {
+        val updates = source("AppUpdates.kt")
+        val parent = source("ParentScreen.kt")
+        assertFalse("openReleases" in updates, "eski tarayıcı açma yolu kaldırılmalı")
+        assertFalse("openReleases" in parent, "kart artık openReleases çağırmamalı")
+        val total =
+            uiDir().listFiles { f -> f.name.endsWith(".kt") }!!
+                .sumOf { file -> Regex("""openReleases""").findAll(file.readText()).count() }
+        assertEquals(0, total, "openReleases hiçbir yüzeyde kalmamalı")
+    }
+
+    @Test
+    fun `manifest kurulum izni ve updates FileProvider bildirir`() {
+        val manifest = mainManifest()
+        assertTrue(
+            "android.permission.REQUEST_INSTALL_PACKAGES" in manifest,
+            "elle güncelleme için kurulum izni bildirilmeli",
+        )
+        assertTrue(
+            "android:authorities=\"\${applicationId}.files.updates\"" in manifest ||
+                "android:authorities=\"${'$'}{applicationId}.files.updates\"" in manifest,
+            "updates FileProvider yetkisi tanımlı olmalı",
+        )
+        assertTrue("@xml/update_paths" in manifest, "update_paths.xml bağlanmalı")
+        assertTrue("@xml/crash_paths" in manifest, "crash provider değişmeden kalmalı")
+
+        val updatesProvider = manifest.substringAfter("${'$'}{applicationId}.files.updates")
+            .substringBefore("</provider>")
+        assertTrue("android:exported=\"false\"" in updatesProvider, "provider dışa kapalı olmalı")
+        assertTrue(
+            "android:grantUriPermissions=\"true\"" in updatesProvider ||
+                "grantUriPermissions=\"true\"" in manifest,
+            "URI izni verilebilmeli",
+        )
+
+        val paths = repoRoot().resolve("app/src/main/res/xml/update_paths.xml")
+        assertTrue(paths.isFile, "res/xml/update_paths.xml bulunmalı")
+        val xml = paths.readText()
+        assertTrue("path=\"updates/\"" in xml, "yalnız updates/ dizini açılmalı")
+        assertFalse("crash" in xml, "crash dizini update provider'ına açılmamalı")
+    }
+
+    @Test
+    fun `ag istegi sabit API ve basliklarla yapilir`() {
+        val updates = source("AppUpdates.kt")
+        assertTrue("LATEST_RELEASE_API_URL" in updates)
+        assertTrue("\"Accept\" to listOf(\"application/vnd.github+json\")" in updates)
+        assertTrue("\"X-GitHub-Api-Version\" to listOf(\"2022-11-28\")" in updates)
+        assertTrue("\"User-Agent\" to listOf(\"eytb/\$currentVersion\")" in updates)
+        assertTrue("User-Agent" in updates && "eytb/" in updates)
+        assertTrue("connectTimeout = 20_000" in updates)
+        assertTrue("readTimeout = 60_000" in updates)
+        assertTrue("Accept-Encoding" in updates && "identity" in updates)
+        assertTrue("16 * 1024" in updates, "16 KB akış tamponu kullanılmalı")
+        assertTrue("HttpURLConnection" in updates)
+        assertTrue("parseSha256Sums" in updates)
+        assertTrue("verifySha256" in updates)
+        assertTrue("SHA256SUMS" in updates)
+        assertTrue("UPDATE_SHA_MISMATCH" in updates)
+        assertTrue("verifySignerMatchesInstalled" in updates)
+        assertTrue("GET_SIGNING_CERTIFICATES" in updates)
+        assertTrue("GET_SIGNATURES" in updates)
+    }
+
+    @Test
+    fun `kurulum izni ve FileProvider akisi kaynakta`() {
         val updates = source("AppUpdates.kt")
         listOf(
-            "java.net",
-            "okhttp",
-            "OkHttp",
-            "HttpURLConnection",
-            "HttpFetcher",
-            "DownloadManager",
+            "canRequestPackageInstalls",
+            "Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES",
+            "Settings.ACTION_APPLICATION_DETAILS_SETTINGS",
+            "FLAG_GRANT_READ_URI_PERMISSION",
+            "Intent.FLAG_ACTIVITY_NEW_TASK",
+            "application/vnd.android.package-archive",
+            "FileProvider.getUriForFile",
+            "UPDATE_AUTHORITY_SUFFIX",
+            "InstallOutcome.NeedPermission",
+            "InstallOutcome.Started",
+            "openInstallPermissionSettings",
+        ).forEach { marker ->
+            assertTrue(marker in updates, "AppUpdates.kt içinde olmalı: $marker")
+        }
+        val logic = source("UpdateLogic.kt")
+        assertTrue("RELEASE_DOWNLOAD_PREFIX" in logic)
+        assertTrue("/AHMETBAYIR/eytb/releases/download/" in logic)
+        assertTrue("\"github.com\"" in logic)
+        assertTrue("https" in logic)
+    }
+
+    @Test
+    fun `guncelleyicide arka plan bileseni yok`() {
+        val updates = source("AppUpdates.kt")
+        val logic = source("UpdateLogic.kt")
+        listOf(
             "WorkManager",
-            "REQUEST_INSTALL_PACKAGES",
+            "JobScheduler",
+            "JobService",
+            "BootReceiver",
+            "AlarmManager",
+            "DownloadManager",
+            "BroadcastReceiver",
         ).forEach { forbidden ->
             assertFalse(forbidden in updates, "güncelleme yolunda olmamalı: $forbidden")
+            assertFalse(forbidden in logic, "güncelleme mantığında olmamalı: $forbidden")
         }
-
-        val manifests = repoRoot().resolve("app/src").walkTopDown()
-            .filter { it.isFile && it.name == "AndroidManifest.xml" }
-            .toList()
-        assertTrue(manifests.isNotEmpty(), "manifest bulunmalı")
-        manifests.forEach { manifest ->
-            assertFalse(
-                "REQUEST_INSTALL_PACKAGES" in manifest.readText(),
-                "manifest kurulum izni istememeli: ${manifest.path}",
-            )
-        }
+        val parent = source("ParentScreen.kt")
+        assertTrue("checkForUpdate(container.fetcher" in parent)
+        assertTrue("downloadApk(" in parent)
+        assertTrue("withContext(Dispatchers.IO)" in parent)
+        assertTrue("installApk(context, file)" in parent)
     }
 }

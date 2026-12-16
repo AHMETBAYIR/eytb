@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  eytb — GPL-3.0. `FileProvider` yolu (ADR-0034).
+
+  Yalnız `filesDir/updates/` paylaşıma açık: indirilen APK sistem kurulum ekranına bu
+  yoldan `FLAG_GRANT_READ_URI_PERMISSION` ile verilir. Başka dizin açılmaz.
+-->
+<paths>
+    <files-path name="updates" path="updates/" />
+</paths>

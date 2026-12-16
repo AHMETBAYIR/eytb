@@ -44,6 +44,9 @@ daha sonra.
 - Ebeveyn ekranında **"Güncellemeleri denetle"** düğmesi vardır ve
   `https://github.com/AHMETBAYIR/eytb/releases` adresini tarayıcıda açar. **Uygulamada güncelleme
   ağ kodu yoktur, hiçbir şey otomatik değildir** (ticket 11 ile tutarlı).
+  > **Not (ADR-0034):** Bu kural ürün sahibi kararıyla değiştirildi. Düğme artık sabit GitHub
+  > Releases API'sini elle denetler, kullanıcı dokunuşuyla APK indirir, SHA-256 + imza
+  > doğrular ve sistem kurulum ekranını açar; ayrıntı `docs/adr/0034-uygulama-ici-guncelleyici.md`.
 - İlk paylaşılan sürüm **0.2.0** (versionCode 2)'dir.
 - İmzalı derlemelerde ebeveyn ekranındaki **"Tanılama"** kartı tek dosyalık bir rapor sunar
   (uygulama detayı ticket'ta: 80).

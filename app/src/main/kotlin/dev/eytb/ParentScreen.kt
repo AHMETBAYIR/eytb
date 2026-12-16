@@ -1,7 +1,9 @@
 package dev.eytb
 
-import androidx.compose.foundation.shape.RoundedCornerShape
 import android.graphics.BitmapFactory
+import android.os.Handler
+import android.os.Looper
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -22,6 +24,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -55,6 +58,7 @@ import dev.eytb.policy.Minutes
 import dev.eytb.policy.ProfileDeletion
 import dev.eytb.policy.ValveOutcome
 import dev.eytb.policy.ZoneChange
+import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 import kotlinx.coroutines.Dispatchers
@@ -1213,8 +1217,8 @@ internal fun ParentScreen(
 
             // ------------------------------------------------------------ güncellemeler (81)
             // Düğme yalnız burada: ebeveyn ekranı PIN arkasında, çocuk modunda yüzey yok.
-            // Uygulamada güncelleme ağ kodu yok — düğme tarayıcıyı açar (ADR-0014).
-            UpdateCheckCard()
+            // Elle denetim + indirme + doğrulama + sistem kurulum ekranı (ADR-0034).
+            UpdateCheckCard(container)
 
             // ------------------------------------------------------------ güvenlik
             // **PIN değiştir** (ticket 41). Başarılı değişimde oturum `changePin` içinde
@@ -1235,16 +1239,93 @@ internal fun ParentScreen(
 }
 
 /**
- * **Güncellemeleri denetle** (ticket 81): GitHub Releases sayfasını tarayıcıda açar.
+ * **Güncellemeleri denetle** (ticket 81 · ADR-0034): elle, ebeveyn tetikli güncelleyici.
  *
- * Uygulama kendi güncelleme denetimini yapmaz, hiçbir şey indirmez, otomatik değildir
- * (ADR-0014). Tarayıcı yoksa niyet açılamaz; [AppUpdates.openReleases] `false` döner ve
- * kart tek satır geri bildirim gösterir — çökmez.
+ * Tek yüzey burasıdır ve yalnız PIN arkasındaki ebeveyn ekranında çağrılır. Ağ yalnız
+ * düğmeye basınca ve IO dispatcher'da çalışır; indirme ancak "İndir ve kur" ile başlar.
+ * "Bilinmeyen kaynaklardan kurulum" izni yoksa ayarlara yönlendirir; kullanıcı izni
+ * verdikten sonra aynı düğme yeniden denetler. İndirilen dosya SHA-256 + imza
+ * doğrulamasından geçmeden kurulum ekranı açılmaz (ADR-0034).
  */
 @Composable
-private fun UpdateCheckCard() {
+private fun UpdateCheckCard(container: AppContainer) {
     val context = LocalContext.current
-    var failed by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val currentVersion = remember { currentVersionName(context) }
+    var state by remember { mutableStateOf<UpdateUi>(UpdateUi.Idle) }
+
+    val runCheck: () -> Unit = {
+        if (state !is UpdateUi.Checking) {
+            state = UpdateUi.Checking
+            scope.launch {
+                val result = withContext(Dispatchers.IO) {
+                    checkForUpdate(container.fetcher, currentVersion)
+                }
+                state = UpdateUi.Checked(result)
+            }
+        }
+    }
+
+    val runInstall: (UpdateInfo, File) -> Unit = { info, file ->
+        state = when (val outcome = installApk(context, file)) {
+            InstallOutcome.NeedPermission -> UpdateUi.NeedPermission(info)
+            InstallOutcome.Started -> UpdateUi.Ready(info, file)
+            is InstallOutcome.Failed -> UpdateUi.Failed(info, outcome.message)
+        }
+    }
+
+    val startDownload: (UpdateInfo) -> Unit = { info ->
+        if (!context.packageManager.canRequestPackageInstalls()) {
+            state = UpdateUi.NeedPermission(info)
+        } else {
+            state = UpdateUi.Downloading(info, 0L, info.size)
+            scope.launch {
+                val main = Handler(Looper.getMainLooper())
+                var lastPercent = -2
+                var lastTenths = -1L
+                val result = withContext(Dispatchers.IO) {
+                    downloadApk(
+                        context = context,
+                        fetcher = container.fetcher,
+                        info = info,
+                        onProgress = { downloaded, total ->
+                            val percent =
+                                if (total > 0L) ((downloaded * 100L) / total).toInt() else -1
+                            val tenths = (downloaded * 10L) / (1024L * 1024L)
+                            val changed =
+                                if (total > 0L) percent != lastPercent else tenths != lastTenths
+                            if (changed) {
+                                lastPercent = percent
+                                lastTenths = tenths
+                                main.post {
+                                    val current = state
+                                    if (current is UpdateUi.Downloading && current.info == info) {
+                                        state = UpdateUi.Downloading(info, downloaded, total)
+                                    }
+                                }
+                            }
+                        },
+                        onVerifying = {
+                            main.post {
+                                if (state is UpdateUi.Downloading) {
+                                    state = UpdateUi.Verifying(info)
+                                }
+                            }
+                        },
+                    )
+                }
+                result.fold(
+                    onSuccess = { file ->
+                        state = UpdateUi.Verifying(info)
+                        runInstall(info, file)
+                    },
+                    onFailure = { error ->
+                        state = UpdateUi.Failed(info, error.message ?: "Güncelleme indirilemedi.")
+                    },
+                )
+            }
+        }
+    }
 
     EytbCard {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1254,18 +1335,149 @@ private fun UpdateCheckCard() {
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            OutlinedButton(
-                onClick = { failed = !AppUpdates.openReleases(context) },
-            ) { Text(UPDATE_CHECK_LABEL) }
-            if (failed) {
-                Text(
-                    text = UPDATE_OPEN_FAILED,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.primary,
-                )
+            Text(
+                text = "Mevcut sürüm: $currentVersion",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            when (val ui = state) {
+                UpdateUi.Idle -> {
+                    OutlinedButton(onClick = runCheck) { Text(UPDATE_CHECK_LABEL) }
+                }
+                UpdateUi.Checking -> {
+                    Text(
+                        text = UPDATE_CHECKING,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                is UpdateUi.Checked -> when (val check = ui.result) {
+                    is UpdateCheck.UpToDate -> {
+                        Text(
+                            text = "Güncel — son sürüm: ${check.current} (mevcut: $currentVersion)",
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                        OutlinedButton(onClick = runCheck) { Text(UPDATE_CHECK_LABEL) }
+                    }
+                    is UpdateCheck.Available -> {
+                        val info = check.info
+                        Text(
+                            text = "Yeni sürüm: ${info.version} (mevcut: $currentVersion)",
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                        info.notesShort?.let { notes ->
+                            Text(
+                                text = notes,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        OutlinedButton(onClick = { startDownload(info) }) {
+                            Text(UPDATE_DOWNLOAD_LABEL)
+                        }
+                    }
+                    is UpdateCheck.Error -> {
+                        Text(
+                            text = check.message,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                        OutlinedButton(onClick = runCheck) { Text(UPDATE_CHECK_LABEL) }
+                    }
+                }
+                is UpdateUi.NeedPermission -> {
+                    Text(
+                        text = UPDATE_PERMISSION_MESSAGE,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                    OutlinedButton(
+                        onClick = { openInstallPermissionSettings(context) },
+                    ) { Text(UPDATE_PERMISSION_BUTTON) }
+                    OutlinedButton(
+                        onClick = { startDownload(ui.info) },
+                    ) { Text(UPDATE_DOWNLOAD_LABEL) }
+                }
+                is UpdateUi.Downloading -> {
+                    val total = ui.total
+                    if (total > 0L) {
+                        val fraction =
+                            (ui.downloaded.toFloat() / total.toFloat()).coerceIn(0f, 1f)
+                        LinearProgressIndicator(
+                            progress = { fraction },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        val percent = ((ui.downloaded * 100L) / total).toInt().coerceIn(0, 100)
+                        Text(
+                            text = "İndiriliyor… %$percent " +
+                                "(${formatMegabytes(ui.downloaded)} / ${formatMegabytes(total)} MB)",
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    } else {
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                        Text(
+                            text = "İndiriliyor… ${formatMegabytes(ui.downloaded)} MB",
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                }
+                is UpdateUi.Verifying -> {
+                    Text(
+                        text = UPDATE_VERIFYING,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                is UpdateUi.Ready -> {
+                    Text(
+                        text = UPDATE_INSTALL_STARTED,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                    OutlinedButton(
+                        onClick = { runInstall(ui.info, ui.file) },
+                    ) { Text(UPDATE_REOPEN_BUTTON) }
+                }
+                is UpdateUi.Failed -> {
+                    Text(
+                        text = ui.message,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                    val info = ui.info
+                    if (info != null) {
+                        OutlinedButton(
+                            onClick = { startDownload(info) },
+                        ) { Text(UPDATE_DOWNLOAD_LABEL) }
+                    } else {
+                        OutlinedButton(onClick = runCheck) { Text(UPDATE_CHECK_LABEL) }
+                    }
+                }
             }
         }
     }
+}
+
+/** Güncelleme kartının ekran durumu — ağ çağrısı yok, ince veri. */
+private sealed interface UpdateUi {
+    data object Idle : UpdateUi
+    data object Checking : UpdateUi
+    data class Checked(val result: UpdateCheck) : UpdateUi
+    data class NeedPermission(val info: UpdateInfo) : UpdateUi
+    data class Downloading(
+        val info: UpdateInfo,
+        val downloaded: Long,
+        val total: Long,
+    ) : UpdateUi
+    data class Verifying(val info: UpdateInfo) : UpdateUi
+    data class Ready(val info: UpdateInfo, val file: File) : UpdateUi
+    data class Failed(val info: UpdateInfo?, val message: String) : UpdateUi
+}
+
+/** Baytı `12.3` biçiminde MB'a çevirir (kayıt/yerel ayardan bağımsız). */
+private fun formatMegabytes(bytes: Long): String {
+    val tenths = (bytes * 10L) / (1024L * 1024L)
+    return "${tenths / 10}.${tenths % 10}"
 }
 
 /**

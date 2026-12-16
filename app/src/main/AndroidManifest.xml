@@ -3,6 +3,12 @@
 
     <uses-permission android:name="android.permission.INTERNET" />
     <!--
+      Yalnız elle tetiklenen uygulama içi güncelleme için (ADR-0034): indirilen APK'nın
+      SHA-256'sı ve imza sertifikası doğrulandıktan sonra sistem kurulum ekranı açılır.
+      Arka plan/otomatik kurulum yoktur; kullanıcı ayrıca bilinmeyen kaynak izni verir.
+    -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!--
       Arka plan oynatma izinleri :playback modülünün manifestinde bildiriliyor
       (orada yaşayan servisle aynı yerde). Manifest birleştirme ikisini birleştirir.
     -->
@@ -64,6 +70,21 @@
             <meta-data
                 android:name="android.support.FILE_PROVIDER_PATHS"
                 android:resource="@xml/crash_paths" />
+        </provider>
+
+        <!--
+          **Uygulama içi güncelleme APK'sı** (ADR-0034). `exported="false"`, yalnız URI
+          izniyle okunur; verilen tek yol `updates/` (`res/xml/update_paths.xml`).
+          `files.crash` provider'ı değişmeden kalır; iki provider'ın yetkileri ayrıdır.
+        -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.files.updates"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/update_paths" />
         </provider>
 
     </application>
