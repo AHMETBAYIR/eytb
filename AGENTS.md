@@ -137,6 +137,11 @@ Bakım yükünün tam listesi. Bir şey burada değilse güncel tutulmak zorunda
   SABR protokolünü her gün tokensız ölçer: `sabr=t0:http=200,media=…,status∈{1,2}` ve sınır
   `t60:status=3,media=0` (sınır kayarsa `sınır=değişti` notu — hata değil, token gerekliliği yeniden
   değerlenir). Attested (token'lı) akış JVM'de üretilemez: o yalnız cihazda kanıtlı.
+  **SABR reddi** (2026-12-16, ADR-0033 ek): bazı videolarda sunucu hiç medya vermiyor (yanıt yalnız
+  `SABR_CONTEXT_UPDATE` + `SNACKBAR_MESSAGE` + boş çerezli `NEXT_REQUEST_POLICY`); okuyucu `sabr: no media`
+  fırlatır, servis `VideoOption.NO_SABR_ID` ile **nesil başına bir kez** SABR'siz yeniden çözer (`SabrFailurePolicy`),
+  kaynak reddi 30 dk hatırlar (`ContentSource.noteStreamFailure` → satır yok, token yok). Kanıt logu:
+  `SABR reddedildi → SABR'siz yeniden çözümleme` ardından `SABR'siz çözümleme başarılı path=HLS_VOD`.
 - **WebPO/BotGuard token akışı** (`app/.../PageBootstrap.kt`, `WebPoTokenProvider.kt`, `WebViewPoEvaluator.kt`
   — ADR-0033) — **dördüncü bakım yükü**: YouTube ana sayfa BotGuard challenge'ı (`ytcfg`/`EVENT_ID`/
   `window.ytAtN`), `jnn-pa` WAA `/Create` + `/GenerateIT` endpoint'leri + `requestKey`

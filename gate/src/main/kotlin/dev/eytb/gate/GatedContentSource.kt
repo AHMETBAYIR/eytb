@@ -111,6 +111,16 @@ class GatedContentSource private constructor(
      * çağrıdır. İzin verilmeyen kanalda bu metot **fırlatır** — liste, reddin
      * görünmez bir kopyası olmamalı.
      */
+    /**
+     * Oynatıcının kaynak hatası bildirimi — kaynağın kendi hatırlaması için olduğu gibi geçer.
+     * **Karar değildir**: allowlist/bütçe/pencere dokunulmaz; kaynak yalnız bir sonraki
+     * `streams()` seçiminde reddedilen yoldan (SABR) kaçınır. Seçim kapıdan geçmeye devam
+     * eder (ADR-0001).
+     */
+    override fun noteStreamFailure(video: VideoId, path: String) {
+        delegate.noteStreamFailure(video, path)
+    }
+
     override fun videoOptions(video: VideoId): List<VideoOption> = streams(video).videoOptions
 
     /**

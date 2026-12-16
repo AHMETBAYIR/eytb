@@ -577,6 +577,7 @@ class PlaybackService : MediaSessionService() {
         currentDurationMs = resolution.durationMs
         currentIsLive = resolution.isLive
         currentOption = resolution.selectedOption
+        currentPath = resolution.outcome.sourcePath
         currentFallbackSource = resolution.fallbackSource
         // Yeni öğe = yeni kare: önceki videonun "son sağlam karesi" bu videonun hata yoluna
         // sızamaz (P0). Kalite değişimi de buradan geçer: aynı video yeniden hazırlanınca
@@ -731,6 +732,12 @@ class PlaybackService : MediaSessionService() {
 
     /** HLS → progressive düşüşünün hangi nesilde denendiği (ADR-0017). */
     private var progressiveFallbackGeneration: Long? = null
+
+    /** SABR reddedilip SABR'siz yeniden çözümlemenin yapıldığı nesil (nesil başına bir kez). */
+    private var sabrRetryGeneration: Long? = null
+
+    /** Oynatılan kaynağın yolu (`Resolution.Ready.outcome.sourcePath`); SABR reddi kararının girdisi. */
+    private var currentPath: SourcePath? = null
 
     /**
      * 403 ısınma tekrarının hangi nesilde denendiği (2026-12-16 ölçümü): aynı nesilde en
@@ -1074,6 +1081,9 @@ class PlaybackService : MediaSessionService() {
                 PlaybackRuntime.publishPlayerFailure(null)
                 // Arka planda yalnız ses modu oynatmayla yaşar: duran oynatmanın düğmesi olmaz.
                 PlaybackRuntime.resetBackgroundAudio()
+                // SABR reddi durumu da oynatmayla yaşar: sonraki video kendi kararını verir.
+                currentPath = null
+                sabrRetryGeneration = null
                 // Bildirim foreground servisin malı: `STATE_NONE` ile oturum susar ama
                 // bildirim `stopForeground` olmadan kalır (cihazda ölçüldü, 2026-12-13).
                 stopForeground(STOP_FOREGROUND_REMOVE)
@@ -1252,6 +1262,12 @@ class PlaybackService : MediaSessionService() {
             // (403/404/410). Tek seferlik yeniden çözümleme aynı konum ve kaliteyle devam
             // eder; kullanıcıya kart gösterilmez. Döngü yoktur: `UrlRefreshPolicy` bir
             // nesilde bir kez der; yenilenen akış da hata verirse aşağıdaki kart çıkar.
+            // **SABR reddi** (2026-12-16 ölçümü): bazı videolarda SABR sunucusu hiç medya
+            // vermiyor; okuyucu `sabr: …` hatası fırlatır. Aynı video, aynı kapıdan,
+            // **SABR'siz** (HLS/doğrudan en iyi aday) bir kez yeniden çözümlenir. Döngü yoktur:
+            // nesil başına bir kez; o da başarısızsa URL yenileme → progressive → kart.
+            if (tryResolveWithoutSabr(error)) return
+
             if (tryRefreshExpiredStreams(httpStatus)) return
 
             // **HLS → progressive düşüşü** (ADR-0017): HLS yolu seçiliyken oynatma hatası
@@ -1385,29 +1401,102 @@ class PlaybackService : MediaSessionService() {
             TAG,
             "URL yenileme: video=${LogRef.of(videoId)} nesil=$token http=$httpStatus konum=${startMs}ms",
         )
-        val refreshStartedAtMs = SystemClock.elapsedRealtime()
+        reResolveAsync(
+            videoId = videoId,
+            startMs = startMs,
+            option = option,
+            playWhenReady = wasPlaying,
+            token = token,
+            droppedLog = "URL yenileme düşürüldü (nesil=$token)",
+            successLog = "URL yenileme başarılı: video=${LogRef.of(videoId)}",
+        )
+        return true
+    }
+
+    /**
+     * **SABR reddedildi → SABR'siz yeniden çözümleme** — `onPlayerError`'dan (main thread).
+     *
+     * Karar [SabrFailurePolicy.shouldResolveWithoutSabr]: yol SABR, hata okuyucunun
+     * (`sabr: …`), canlı değil ve aynı hazırlama neslinde ilk kez. Yenileme **kapıdan** geçer
+     * ve [VideoOption.NO_SABR_ID] ister: kaynak aynı yanıtın HLS/doğrudan adaylarından en
+     * iyisini seçer (360p progressive yedeğinden iyi). Kaynağa da reddi bildirilir
+     * (`noteStreamFailure`): aynı video bir sonraki açılışta token için SABR'e yönlenmez.
+     * Konum son sağlam kareden; kare yoksa depodaki kaldığı yerden.
+     */
+    private fun tryResolveWithoutSabr(error: PlaybackException): Boolean {
+        cancelWarmupRetry()
+        val videoId = currentVideoId ?: return false
+        if (!SabrFailurePolicy.shouldResolveWithoutSabr(
+                path = currentPath,
+                isSabrFailure = SabrFailurePolicy.isSabrFailure(error),
+                isLive = currentIsLive,
+                generation = prepareGeneration.current(),
+                retriedGeneration = sabrRetryGeneration,
+            )
+        ) {
+            return false
+        }
+        PlaybackRuntime.contentSourceOrNull()
+            ?.noteStreamFailure(VideoId(videoId), SabrFailurePolicy.FAILURE_PATH)
+        val wasPlaying = player?.playWhenReady == true
+        val startMs = lastGoodFrame.frameFor(videoId)?.positionMs ?: Playback.START_FROM_RESUME
+        val token = prepareGeneration.begin()
+        sabrRetryGeneration = token
+        Log.i(
+            TAG,
+            "SABR reddedildi → SABR'siz yeniden çözümleme: video=${LogRef.of(videoId)} " +
+                "nesil=$token konum=${startMs}ms",
+        )
+        reResolveAsync(
+            videoId = videoId,
+            startMs = startMs,
+            option = VideoOption.NO_SABR_ID,
+            playWhenReady = wasPlaying,
+            token = token,
+            droppedLog = "SABR'siz çözümleme düşürüldü (nesil=$token)",
+            successLog = "SABR'siz çözümleme başarılı: video=${LogRef.of(videoId)}",
+        )
+        return true
+    }
+
+    /**
+     * Yeniden çözümleme iskeleti — [tryRefreshExpiredStreams] ve [tryResolveWithoutSabr]
+     * ortak: IO'da **kapıdan** çöz (`resolveStreams`), main'de nesil denetleyip uygular.
+     * Karar burada değildir; çağıran policy'siyle "nesil başına bir kez" der, bu işlev yalnız
+     * uygular. Başarısızlıkta [failRefresh] (ret → durdurma, arıza → kart).
+     */
+    private fun reResolveAsync(
+        videoId: String,
+        startMs: Long,
+        option: String?,
+        playWhenReady: Boolean,
+        token: Long,
+        droppedLog: String,
+        successLog: String,
+    ) {
+        val startedAtMs = SystemClock.elapsedRealtime()
         ioExecutor.execute {
             val resolution = try {
-                resolveStreams(videoId, startMs, option, refreshStartedAtMs)
+                resolveStreams(videoId, startMs, option, startedAtMs)
             } catch (e: Exception) {
                 Resolution.Failed(PlaybackErrorClassifier.classifyThrowable(e))
             }
             mainHandler.post {
                 if (!prepareGeneration.isCurrent(token)) {
-                    Log.i(TAG, "URL yenileme düşürüldü (nesil=$token)")
+                    Log.i(TAG, droppedLog)
                     return@post
                 }
                 when (resolution) {
                     is Resolution.Ready -> {
-                        Log.i(TAG, "URL yenileme başarılı: video=${LogRef.of(videoId)}")
-                        applyResolution(videoId, resolution, playWhenReady = wasPlaying, newPlayback = false)
+                        Log.i(TAG, "$successLog path=${resolution.outcome.sourcePath}")
+                        applyResolution(videoId, resolution, playWhenReady = playWhenReady, newPlayback = false)
                     }
                     is Resolution.Failed -> failRefresh(videoId, resolution.outcome)
                 }
             }
         }
-        return true
     }
+
 
     /**
      * **HLS → progressive düşüş** (ADR-0017) — `onPlayerError`'dan (main thread).

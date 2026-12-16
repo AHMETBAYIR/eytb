@@ -90,7 +90,12 @@ class SabrClient(
 
                 SabrUmp.NEXT_REQUEST_POLICY -> runCatching { NextRequestPolicy.decode(part.payload) }
                     .getOrNull()
-                    ?.let { policy -> policy.playbackCookie?.let { nextCookie = it } }
+                    // **Boş çerez çerez değildir** (2026-12-16): sunucu SABR'i reddettiğinde
+                    // `NextRequestPolicy` alan 7'yi boş (`3a 00`) gönderiyor; bunu "ilerleme"
+                    // saymak okuyucuyu sessizce akış sonuna götürüyordu.
+                    ?.let { policy ->
+                        policy.playbackCookie?.takeIf { it.isNotEmpty() }?.let { nextCookie = it }
+                    }
 
                 SabrUmp.FORMAT_INITIALIZATION_METADATA ->
                     runCatching { FormatInitializationMetadata.decode(part.payload) }

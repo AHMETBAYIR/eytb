@@ -184,6 +184,21 @@ data class VideoOption(
          * filtrelenerek uygulanır (ADR-0026).
          */
         const val AUTO_ID: String = "video-auto"
+
+        /**
+         * **SABR'siz seçim** kimliği — yalnız `:playback` kullanır: SABR yolu oynatma anında
+         * reddedilirse (sunucu medya vermiyor) servis aynı videoyu bu kimlikle yeniden çözer
+         * ve kaynak SABR dışı en iyi adayı (HLS/doğrudan) seçer. Menüde **görünmez**:
+         * [VideoStreams.videoOptions] listesine girmez. Tanınmayan kimlik gibi yok sayılmaz;
+         * kaynağın bu kimlik için ayrı dalı vardır. Karar değildir: seçim yine kapıdan geçer.
+         */
+        const val NO_SABR_ID: String = "video-no-sabr"
+
+        /**
+         * [ContentSource.noteStreamFailure] yolu adı: SABR okuyucusunun reddi (`sabr: no media`).
+         * Tek kaynak — `:playback` bildirir, `:data-extractor` hatırlar; iki modül de buraya bakar.
+         */
+        const val SABR_FAILURE_PATH: String = "sabr"
     }
 }
 
@@ -511,6 +526,21 @@ interface ContentSource {
      *   kapıyı açmaz, yalnız yok sayılır.
      */
     fun streams(video: VideoId, option: String? = null): VideoStreams
+
+    /**
+     * Oynatıcı bu videonun akışında bir **kaynak hatası** gördü; kaynak bunu bir sonraki
+     * [streams] çağrısında hesaba katabilir. Neden var: bazı videolarda SABR sunucusu hiç
+     * medya vermiyor (2026-12-16 ölçümü: 22/22 itag reddedildi). Oynatıcı videoyu
+     * [VideoOption.NO_SABR_ID] ile yeniden çözer; kaynak da aynı hatayı bir daha
+     * yaşatmamak için reddi kısa süre hatırlar (o videoda SABR satırı sunulmaz, token
+     * üretilmez).
+     *
+     * Varsayılan no-op: kaynağı olmayan test sahteleri için. **Yetki vermez/almaz**:
+     * allowlist, bütçe ve pencere kararına dokunmaz; yalnız kaynağın kendi tercihini eğler.
+     *
+     * @param path hangi yol reddedildi (`"sabr"` — SABR okuyucusunun `sabr: …` hatası).
+     */
+    fun noteStreamFailure(video: VideoId, path: String) {}
 
     /**
      * Videonun **sunulan** kalite seçenekleri (çözünürlük azalan, yükseklik başına tek satır).

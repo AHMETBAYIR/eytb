@@ -298,4 +298,39 @@ class SabrStreamReaderTest {
         assertTrue(reloadError.message!!.contains("reload player response"))
         assertNotNull(reloadError.message)
     }
+
+    /**
+     * **Sunucu reddi** (2026-12-16, cihazda "video oynatılmıyor" — OK9-Q8P6s-s): SABR bazı
+     * videolarda hiç medya vermiyor; yanıt yalnız `SABR_CONTEXT_UPDATE` + `SNACKBAR_MESSAGE` +
+     * **boş çerezli** `NEXT_REQUEST_POLICY`. Eskiden boş çerez "ilerleme" sayılıyor, ikinci
+     * istekten sonra sessizce EOF dönüyordu; ExoPlayer boş veriyi konteyner sanıp hata veriyordu.
+     */
+    @Test
+    fun `server refusal with empty cookie is an error before any media, not end of stream`() {
+        val refusal = listOf(
+            UmpPart(SabrUmp.SABR_CONTEXT_UPDATE, byteArrayOf(0x08, 0x05, 0x10, 0x04)),
+            UmpPart(SabrUmp.SNACKBAR_MESSAGE, byteArrayOf(0x08, 0x01)),
+            UmpPart(SabrUmp.NEXT_REQUEST_POLICY, byteArrayOf(0x3a, 0x00)), // alan 7, uzunluk 0
+        )
+        val fetcher = FakeFetcher { captured, _ -> response(captured.url, refusal) }
+        val reader = SabrStreamReader(SabrClient(fetcher, "TestAgent/1.0"), streams(), itag = 243)
+        reader.open(0)
+        val error = assertThrows<IOException> { reader.read(ByteArray(8), 0, 8) }
+        assertEquals("sabr: empty media response", error.message)
+        assertEquals(1, fetcher.calls.size, "boş çerez ilerleme değildir: ikinci istek atılmaz")
+        assertFalse(error.message!!.contains("googlevideo"))
+    }
+
+    @Test
+    fun `server refusal with rotating cookie fails with no media before any byte`() {
+        // Reddin başka biçimi: çerez her yanıtta değişiyor ama medya hiç gelmiyor. Döngü yok:
+        // `maxConsecutiveEmpty` boş yanıttan sonra medya yoksa hata, sessiz EOF değil.
+        val fetcher = FakeFetcher { captured, n ->
+            response(captured.url, listOf(cookiePolicy(byteArrayOf(n.toByte()))))
+        }
+        val reader = SabrStreamReader(SabrClient(fetcher, "TestAgent/1.0"), streams(), itag = 243)
+        reader.open(0)
+        val error = assertThrows<IOException> { reader.read(ByteArray(8), 0, 8) }
+        assertEquals("sabr: no media", error.message)
+    }
 }

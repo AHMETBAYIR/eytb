@@ -348,6 +348,12 @@ class GatedContentSourceTest {
         val requestedOptions = mutableListOf<String?>()
         var channelResult: ChannelSummary? = null
         var failOnStreams = false
+        /** Oyuncudan gelen kaynak hatası bildirimleri — kapıdan olduğu gibi geçmeli. */
+        val failureNotes = mutableListOf<Pair<String, String>>()
+
+        override fun noteStreamFailure(video: VideoId, path: String) {
+            failureNotes += video.value to path
+        }
 
         override fun channelUploads(channel: ChannelId, cursor: UploadsCursor?): UploadsPage {
             totalCalls++
@@ -375,5 +381,21 @@ class GatedContentSourceTest {
 
         override fun searchChannels(query: String): List<ChannelSummary> =
             listOfNotNull(channelResult)
+    }
+
+    /**
+     * **Oyuncunun kaynak hatası bildirimi kapıdan geçer** (2026-12-16, SABR reddi): bildirim
+     * bir karar değildir — allowlist/bütçe/pencere sorulmaz, ağ çağrısı olmaz; yalnız kaynağın
+     * kendi hatırlamasına gider. Geçmezse aynı video bir sonraki açılışta yine SABR'e yönlenir.
+     */
+    @Test
+    fun `oynatici kaynak hatasi bildirimi kaynaga oldugu gibi gecer ve aga cikmaz`() {
+        val kaynak = RecordingSource()
+        val kapi = GatedContentSource(kaynak, motor())
+
+        kapi.noteStreamFailure(video, VideoOption.SABR_FAILURE_PATH)
+
+        assertEquals(listOf(video.value to VideoOption.SABR_FAILURE_PATH), kaynak.failureNotes)
+        assertEquals(0, kaynak.totalCalls, "bildirim kaynak çağrısı değildir")
     }
 }

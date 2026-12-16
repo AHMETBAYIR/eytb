@@ -42,6 +42,9 @@ import org.schabi.newpipe.extractor.stream.StreamType
 import org.schabi.newpipe.extractor.stream.VideoStream
 import java.util.Locale
 
+/** SABR reddi ne kadar süre hatırlanır; sonra bir kez daha denenir (sunucu tarafı geçici olabilir). */
+internal const val SABR_REFUSAL_TTL_MS = 30 * 60_000L
+
 /**
  * Extractor'a dayanan [ContentSource].
  *
@@ -111,6 +114,27 @@ class NewPipeContentSource(
             ContentCountry("US"),
         )
     }
+
+    /**
+     * **SABR reddi hatırlaması** (2026-12-16): bazı videolarda SABR sunucusu hiç medya
+     * vermiyor (ölçüm: 22/22 itag; yanıt yalnız `SABR_CONTEXT_UPDATE` + `SNACKBAR_MESSAGE` +
+     * boş çerezli `NEXT_REQUEST_POLICY`). Oynatıcı bunu `sabr: no media` olarak bildirir ve
+     * videoyu [VideoOption.NO_SABR_ID] ile yeniden çözer; burada da o video için SABR bir süre
+     * **sunulmaz**: satırlar menüye girmez, token üretilmez, varsayılan doğrudan HLS/doğrudan
+     * aday olur. İlk açılışta bir kez ödenen token maliyeti tekrar etmesin.
+     */
+    private val sabrRefusedUntil = HashMap<String, Long>()
+
+    override fun noteStreamFailure(video: VideoId, path: String) {
+        if (path != VideoOption.SABR_FAILURE_PATH) return
+        synchronized(sabrRefusedUntil) {
+            sabrRefusedUntil[video.value] = nowMs() + SABR_REFUSAL_TTL_MS
+        }
+    }
+
+    /** SABR yolu bu video için yakın zamanda reddedildi mi? Yalnız sayı tutulur; adres yok. */
+    internal fun sabrRefused(video: VideoId): Boolean =
+        synchronized(sabrRefusedUntil) { (sabrRefusedUntil[video.value] ?: 0L) > nowMs() }
 
     /** Gömme oynatıcı yedeği: extractor'ın istemcisi akış veremezse (LOGIN_REQUIRED) o çağrılır. */
     private val embeddedPlayer =
@@ -657,6 +681,7 @@ class NewPipeContentSource(
     private companion object {
         /** ADR-0018 önbellek TTL ve boyutları (bkz. alan KDoc'ları). */
         const val EMBEDDED_TTL_MS = 10 * 60_000L
+
         const val EMBEDDED_CACHE_MAX = 4
         const val STREAM_INFO_TTL_MS = 2 * 60_000L
         const val STREAM_INFO_CACHE_MAX = 2
@@ -919,7 +944,8 @@ class NewPipeContentSource(
         // davranış): WebPO token'ı yalnız kullanıcı SABR seçeneğini açıkça seçince üretilir.
         // Token üretilemezse istek SABR akışına dönüşmez; HLS/progressive seçimine düşer
         // (tokensiz SABR 60. saniyede `attestation required` ile kesilirdi).
-        val sabrBase = e.sabrUrl != null && e.sabrConfigB64 != null
+        // Reddedilen videoda SABR **yok sayılır**: satır sunulmaz, token üretilmez (bkz. `noteStreamFailure`).
+        val sabrBase = e.sabrUrl != null && e.sabrConfigB64 != null && !sabrRefused(video)
         val sabrAudio: SabrFormatInfo? =
             if (sabrBase) {
             e.sabrAudioFormats
@@ -1160,10 +1186,13 @@ class NewPipeContentSource(
         // **Varsayılan seçim** (option == null ya da tanınmayan kimlik): kodek öncelikli
         // ortak havuz. Açıkça istenen SABR seçimi token üretemediyse burada SABR yeniden
         // denenmez; HLS/direct kendi varsayılanına düşer.
+        // Servisin SABR'siz yeniden çözümlemesi (SABR reddedildi): tanınan bir kimliktir;
+        // havuzdan SABR çıkarılır, kalan adaylar aynı kodek önceliğiyle yarışır.
+        val noSabr = option == VideoOption.NO_SABR_ID
         val optionKnown = option != null && allOptions.any { it.id == option }
         var preferred: VideoChoice? = null
-        if (!optionKnown && requestedSabr == null) {
-            val best = bestChoice(includeSabr = true)
+        if ((!optionKnown || noSabr) && requestedSabr == null) {
+            val best = bestChoice(includeSabr = !noSabr)
             if (best is VideoChoice.Sabr) {
                 val format = sabrVideos[best.index]
                 val poToken = resolvePoToken()

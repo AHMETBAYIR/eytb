@@ -1,6 +1,7 @@
 package dev.eytb.data
 
 import dev.eytb.gate.DownloadOption
+import dev.eytb.gate.VideoOption
 import dev.eytb.policy.VideoId
 import java.util.Base64
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -124,6 +125,7 @@ class EmbeddedStreamsTest {
         maxHeight: Int = 720,
         supportedCodecs: Set<String> = setOf(TrackSelector.VP9, TrackSelector.H264),
         poTokenProvider: PoTokenProvider? = null,
+        nowMs: () -> Long = { System.currentTimeMillis() },
     ): NewPipeContentSource {
         // Varyant playlist isteği: segment adresi RAW_SEG taşır (completeNsig çözmeli).
         val playlist = """
@@ -145,6 +147,7 @@ class EmbeddedStreamsTest {
             supportedVideoCodecs = supportedCodecs,
             jsEvaluator = FakeJs(solvedSeg),
             poTokenProvider = poTokenProvider,
+            nowMs = nowMs,
         )
     }
 
@@ -693,5 +696,64 @@ class EmbeddedStreamsTest {
         assertEquals("video-300", streams.selectedVideoOption)
         assertEquals("", streams.videoDashManifest)
         assertFalse(streams.videoOptions.any { it.id == "video-247" })
+    }
+
+    /**
+     * **SABR reddi** (2026-12-16, cihaz: video açılmıyor). Bazı videolarda SABR sunucusu hiç
+     * medya vermiyor; oynatıcı okuyucudan `sabr: …` hatası alınca videoyu
+     * [VideoOption.NO_SABR_ID] ile yeniden çözer ve kaynağa reddi bildirir.
+     */
+    @Test
+    fun `sabr reddinde no-sabr kimligi hls secer, kaynak reddi hatirlar`() {
+        var now = 1_000_000L
+        val tokenCalls = ArrayList<String>()
+        val source = source(
+            poTokenProvider = PoTokenProvider { _, _ -> tokenCalls += "call"; "WEBPO_TOKEN_T" },
+            nowMs = { now },
+        )
+        val withSabr = embedded(
+            sabrUrl = sabrUrl,
+            sabrConfigB64 = sabrConfig,
+            sabrVideoFormats = listOf(sabrVideo),
+            sabrAudioFormats = listOf(sabrAudio),
+            visitorData = "VISITOR_DATA_1",
+        )
+        val video = VideoId("OK9-Q8P6s-s")
+
+        // Servisin SABR'siz yeniden çözümlemesi: HLS kazanır, token üretilmez. Reddi henüz
+        // bildirilmediği için SABR satılları menüde durur.
+        val sabrsiz = source.embeddedStreams(video, withSabr, VideoOption.NO_SABR_ID)
+        assertEquals("video-300", sabrsiz.selectedVideoOption)
+        assertNotNull(sabrsiz.hlsUrl)
+        assertNull(sabrsiz.sabr)
+        assertTrue(tokenCalls.isEmpty(), "SABR'siz seçim token istememeli")
+        assertEquals(
+            listOf("video-300", "video-93", "video-243", "video-91"),
+            sabrsiz.videoOptions.map { it.id },
+        )
+
+        // Oynatıcı reddi bildirdi: aynı videoda SABR satırları kalkar, varsayılan HLS olur,
+        // token üretilmez (ilk açılışta ödenen maliyet tekrar etmez).
+        source.noteStreamFailure(video, VideoOption.SABR_FAILURE_PATH)
+        val sonra = source.embeddedStreams(video, withSabr, null)
+        assertEquals("video-300", sonra.selectedVideoOption)
+        assertNull(sonra.sabr)
+        assertEquals(listOf("video-300", "video-93", "video-91"), sonra.videoOptions.map { it.id })
+        assertTrue(tokenCalls.isEmpty(), "reddedilen videoda token üretilmemeli")
+        // Artık menüde olmayan SABR kimliği açıkça istenirse de HLS'e düşer.
+        val acik = source.embeddedStreams(video, withSabr, "video-243")
+        assertEquals("video-300", acik.selectedVideoOption)
+        assertNull(acik.sabr)
+
+        // Başka video etkilenmez.
+        val baska = source.embeddedStreams(VideoId("j6F-bXTR2K0"), withSabr, null)
+        assertEquals("video-243", baska.selectedVideoOption)
+        assertEquals(1, tokenCalls.size)
+
+        // Reddin ömrü doldu: aynı videoda SABR bir kez daha denenir (sunucu tarafı geçici olabilir).
+        now += SABR_REFUSAL_TTL_MS + 1
+        val sonra2 = source.embeddedStreams(video, withSabr, null)
+        assertEquals("video-243", sonra2.selectedVideoOption)
+        assertEquals(2, tokenCalls.size)
     }
 }

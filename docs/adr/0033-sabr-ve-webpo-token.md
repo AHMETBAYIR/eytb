@@ -88,3 +88,33 @@ engeller). Canary SABR protokolünü tokensız ölçer; attested akış yalnız 
 - **Token yoksa/üretilemezse** o seçim SABR dışı en iyi adaya düşer (HLS/direct, yoksa
   progressive); satır menüden kaymaz, oynatma "bir dakika sonra donan" akışa bağlanmaz.
 - `AGENTS.md` (WebPO bakım maddesi) ve `tools/README.md` (köprü kanıtı) aynı gün doğrultuldu.
+
+## Ek (2026-12-16, akşam): SABR reddi — bazı videolarda sunucu hiç medya vermiyor
+
+**Ölçüm** (cihaz logu + JVM'de gerçek kod yoluyla yeniden üretim; video `OK9-Q8P6s-s`, "video
+oynatılmıyor"): varsayılan seçim SABR AV1 (`video-398`) oldu; sunucu **22 itag'ın hiçbiri** için
+medya göndermedi — her yanıt yalnız `SABR_CONTEXT_UPDATE` (57) + `SNACKBAR_MESSAGE` (67, `08 01`)
++ `NEXT_REQUEST_POLICY` (35, **alan 7 boş**: `3a 00`). Kontrol: SABR'in çalıştığı videoda
+(`j6F-bXTR2K0`) 6/6 itag medya verdi. Token'dan bağımsız (cihazda token'lı yanıt aynı).
+
+**Eski davranış (kusurlar):**
+1. `SabrClient` boş playback çerezini çerez saydı → okuyucu "ilerleme" sanıp ikinci isteği attı,
+   sonra sessizce EOF → ExoPlayer boş veriyi konteyner saydı (`ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED`).
+2. Progressive yedeği son sağlam kareyi (`lastGoodFrame`) istiyor; hata 0. saniyede olduğu için
+   kare yoktu → yedek uygulanmadı → hata kartı. "Tekrar dene" yine SABR'i seçti → çıkmaz.
+
+**Karar:**
+- `SabrClient`: boş çerez = çerez yok. `SabrStreamReader`: bu itag'ten **hiç medya sunulmadan**
+  ilerleme durursa `IOException` (`sabr: empty media response` / `sabr: no media`), sessiz EOF değil.
+- `PlaybackService.onPlayerError` sırası: ısınma tekrarı → **SABR reddi** → URL yenileme (ADR-0016)
+  → progressive yedeği (ADR-0017) → kart. SABR reddinde karar `SabrFailurePolicy` (saf): yol
+  `SABR_VOD`, hata okuyucunun (`sabr: …`), canlı değil, nesil başına bir kez. Aynı video **kapıdan**
+  `VideoOption.NO_SABR_ID` ile yeniden çözümlenir → kaynak aynı yanıtın HLS/doğrudan adaylarından
+  en iyisini seçer (360p yedeğinden iyi). Bu, "attestation → progressive" notunun yerine geçer.
+- `ContentSource.noteStreamFailure(video, "sabr")` (kapıdan geçer, karar değildir): kaynak
+  (`NewPipeContentSource`) reddi **30 dk** hatırlar — o videoda SABR satırları menüye girmez,
+  token üretilmez, varsayılan doğrudan HLS/doğrudan olur. Ömür dolunca SABR bir kez daha denenir.
+
+**Sınır:** red oynatma anında öğrenilir; ilk açılış bir kez token maliyetini öder (~0,5–1,5 sn) ve
+SABR satırları o ilk açılışta menüde görünür. Testler: `SabrStreamReaderTest` (+2), `SabrEmptyCookieTest`,
+`EmbeddedStreamsTest`, `GatedContentSourceTest`, `SabrFailurePolicyTest` (3).

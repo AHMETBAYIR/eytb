@@ -28,7 +28,10 @@ import java.util.Base64
  *   aynı yanıtta medya varsa önce onu sunar, sonra `IOException("sabr: attestation required")`
  *   fırlatır. ExoPlayer bunu oynatma hatasına çevirir; mevcut hata/yedek akışı devreye girer.
  * - İlerleme yoksa (`selected` sonrası medya yok ve çerez değişmedi) sonsuz döngü kurmaz:
- *   akış sonu (EOF) döner.
+ *   bu itag'ten **hiç medya sunulmadıysa** `IOException("sabr: no media")` fırlatır (sunucu
+ *   reddi — 2026-12-16 ölçümü: bazı videolarda her itag için yalnız `SABR_CONTEXT_UPDATE` +
+ *   `SNACKBAR_MESSAGE` + boş çerez gelir; sessiz EOF oynatıcıda "konteyner çözülemedi"
+ *   oluyordu), medya sunulduysa akış sonu (EOF) döner.
  */
 class SabrStreamReader(
     private val client: SabrClient,
@@ -49,6 +52,8 @@ class SabrStreamReader(
     private var responsesHandled = 0
     private var consecutiveEmpty = 0
     private var eof = false
+    /** Bu itag için hiç medya sunuldu mu? Sunulmadıysa "ilerleme yok" akış sonu değil, **reddir**. */
+    private var deliveredAny = false
     private var failure: IOException? = null
 
     private val chunks = ArrayDeque<ByteArray>()
@@ -67,6 +72,7 @@ class SabrStreamReader(
         responsesHandled = 0
         consecutiveEmpty = 0
         eof = false
+        deliveredAny = false
         failure = null
         chunks.clear()
         current = null
@@ -234,6 +240,7 @@ class SabrStreamReader(
 
         if (ownBytes > 0) {
             consecutiveEmpty = 0
+            deliveredAny = true
             return
         }
         consecutiveEmpty += 1
@@ -242,10 +249,13 @@ class SabrStreamReader(
             if (responsesHandled == 1) {
                 throw IOException("sabr: empty media response")
             }
+            // Hiç medya gelmeden ilerleme durdu: bu akış sonu değil, sunucu bu formatı vermiyor.
+            if (!deliveredAny) throw IOException(NO_MEDIA)
             eof = true
             return
         }
         if (consecutiveEmpty >= maxConsecutiveEmpty) {
+            if (!deliveredAny) throw IOException(NO_MEDIA)
             eof = true
         }
     }
@@ -273,5 +283,8 @@ class SabrStreamReader(
         const val DEFAULT_CLIENT_VERSION = "2.20261215.00.00"
         /** Aynı okuma çağrısında izlenecek saf yönlendirme üst sınırı (sonsuz döngü yok). */
         const val MAX_REDIRECT_HOPS = 4
+
+        /** Sunucu bu format için medya vermiyor (hiç medya sunulmadan ilerleme durdu). */
+        const val NO_MEDIA = "sabr: no media"
     }
 }
