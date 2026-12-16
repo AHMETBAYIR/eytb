@@ -8,6 +8,7 @@ import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.TransferListener
 import dev.eytb.gate.NsigUrls
 import java.io.ByteArrayOutputStream
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * **HLS yedeğinin `n` (nsig) sarmalayıcısı** — okuma sırasında adresleri/metinleri çözülmüş
@@ -22,6 +23,9 @@ import java.io.ByteArrayOutputStream
  *   baştan sona okunur, [NsigUrls.rewritePlaylist] ile yeniden yazılır ve bellekte sunulur;
  * - parça (segment) yanıtları **belleğe alınmaz**; yalnız istek adresindeki bilinen `n`
  *   değiştirilir ve akış doğrudan geçirilir (büyük dosyalar RAM'de biriktirilmez).
+ * - Hazırlıkta `completeNsig` için indirilen varyant playlist metni
+ *   (`prefetchedPlaylists`) varsa aynı dönüşümlerle buradan sunulur, upstream hiç açılmaz;
+ *   girdi **bir kez** tüketilir (sonraki açılış normal ağ yoluna düşer).
  *
  * Eşleme boşsa hiçbir değişiklik yapılmaz (davranış birebir `upstream`).
  */
@@ -31,11 +35,14 @@ internal class NsigRewriteDataSource(
     private val nsig: Map<String, String>,
     /** Otomatik (ABR) HLS tavanı: master playlist bu yükseklikten yüksek varyantlardan süzülür. */
     private val maxHeight: Int? = null,
+    /** Prefetch edilmiş playlist metinleri (anahtar nihai adres); `Factory` içinde paylaşılır. */
+    private val prefetchedPlaylists: MutableMap<String, String> = ConcurrentHashMap(),
 ) : DataSource {
 
     private var playlistBytes: ByteArray? = null
     private var playlistPos = 0
     private var openedUri: Uri? = null
+    private var upstreamOpened = false
 
     override fun addTransferListener(transferListener: TransferListener) {
         upstream.addTransferListener(transferListener)
@@ -44,22 +51,62 @@ internal class NsigRewriteDataSource(
     override fun open(dataSpec: DataSpec): Long {
         val original = dataSpec.uri.toString()
         val rewritten = NsigUrls.rewrite(original, nsig)
-        val spec = if (rewritten != original) dataSpec.withUri(Uri.parse(rewritten)) else dataSpec
-        val length = upstream.open(spec)
-        openedUri = upstream.uri ?: spec.uri
-        val contentType = upstream.responseHeaders?.entries
-            ?.firstOrNull { it.key.equals("Content-Type", ignoreCase = true) }
-            ?.value?.firstOrNull()
-        if ((nsig.isNotEmpty() || maxHeight != null) && NsigUrls.isPlaylist(spec.uri.toString(), contentType)) {
-            val text = String(readFully(), Charsets.UTF_8)
-            val filtered = maxHeight?.let { NsigUrls.filterMasterByHeight(text, it) } ?: text
-            val rewrittenText = NsigUrls.rewritePlaylist(filtered, nsig)
-            val bytes = rewrittenText.toByteArray(Charsets.UTF_8)
+        val routed = routeOpen(original) { target ->
+            val spec = if (target != original) dataSpec.withUri(Uri.parse(target)) else dataSpec
+            val length = upstream.open(spec)
+            upstreamOpened = true
+            openedUri = upstream.uri ?: spec.uri
+            val contentType = upstream.responseHeaders?.entries
+                ?.firstOrNull { it.key.equals("Content-Type", ignoreCase = true) }
+                ?.value?.firstOrNull()
+            if ((nsig.isNotEmpty() || maxHeight != null) &&
+                NsigUrls.isPlaylist(spec.uri.toString(), contentType)
+            ) {
+                val text = String(readFully(), Charsets.UTF_8)
+                val bytes = processPlaylist(text)
+                playlistBytes = bytes
+                playlistPos = 0
+                bytes.size.toLong()
+            } else {
+                length
+            }
+        }
+        if (routed.prefetched) {
+            openedUri = Uri.parse(rewritten)
+        }
+        return routed.length
+    }
+
+    /**
+     * Prefetch girdisini (varsa) tüketip playlist baytlarını hazırlar; yoksa [openUpstream]
+     * çağrılır. URI tiplerine dokunmadığı için JVM testlerinde doğrudan çağrılabilir.
+     */
+    internal fun routeOpen(original: String, openUpstream: (String) -> Long): Routed {
+        val rewritten = NsigUrls.rewrite(original, nsig)
+        val prefetched = takePrefetched(original, rewritten)
+        if (prefetched != null) {
+            val bytes = processPlaylist(prefetched)
             playlistBytes = bytes
             playlistPos = 0
-            return bytes.size.toLong()
+            return Routed(length = bytes.size.toLong(), prefetched = true)
         }
-        return length
+        return Routed(length = openUpstream(rewritten), prefetched = false)
+    }
+
+    internal data class Routed(val length: Long, val prefetched: Boolean)
+
+    /** Anahtar nihai (rewrite edilmiş) ya da istenen adres olabilir; girdi bir kez tüketilir. */
+    private fun takePrefetched(original: String, rewritten: String): String? {
+        prefetchedPlaylists.remove(rewritten)?.let { return it }
+        if (original != rewritten) return prefetchedPlaylists.remove(original)
+        return null
+    }
+
+    /** Ağ playlist yanıtıyla birebir aynı dönüşüm: önce yükseklik süzme, sonra n rewrite. */
+    private fun processPlaylist(text: String): ByteArray {
+        val filtered = maxHeight?.let { NsigUrls.filterMasterByHeight(text, it) } ?: text
+        val rewrittenText = NsigUrls.rewritePlaylist(filtered, nsig)
+        return rewrittenText.toByteArray(Charsets.UTF_8)
     }
 
     /** Açık akışın tamamını okur (yalnız playlist yanıtları için çağrılır). */
@@ -94,15 +141,23 @@ internal class NsigRewriteDataSource(
         playlistBytes = null
         playlistPos = 0
         openedUri = null
-        upstream.close()
+        if (upstreamOpened) {
+            upstreamOpened = false
+            upstream.close()
+        }
     }
 
     class Factory(
         private val upstream: DataSource.Factory,
         private val nsig: Map<String, String>,
         private val maxHeight: Int? = null,
+        prefetchedPlaylists: Map<String, String> = emptyMap(),
     ) : DataSource.Factory {
+        /** Tüm `createDataSource()` örneklerince paylaşılan, thread-safe, tek kullanımlık girdiler. */
+        private val sharedPrefetched: MutableMap<String, String> =
+            ConcurrentHashMap(prefetchedPlaylists)
+
         override fun createDataSource(): DataSource =
-            NsigRewriteDataSource(upstream.createDataSource(), nsig, maxHeight)
+            NsigRewriteDataSource(upstream.createDataSource(), nsig, maxHeight, sharedPrefetched)
     }
 }

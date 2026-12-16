@@ -358,6 +358,16 @@ data class VideoStreams(
      */
     val hlsNsig: Map<String, String> = emptyMap(),
     /**
+     * Hazırlıkta `completeNsig` için bir kez indirilen varyant playlist metinleri:
+     * anahtar **nihai** (n çözülmüş) playlist adresi, değer ham yanıt gövdesi.
+     *
+     * ExoPlayer varyant playlist'ini ikinci kez ağdan çekmesin diye `:playback`
+     * (`NsigRewriteDataSource`) bu metni bir kez kullanır: `maxHeight` süzme ve
+     * `NsigUrls.rewritePlaylist` ağ yanıtındaki gibi uygulanır. Girdi tükenince
+     * (bir sonraki açılış) normal upstream yolu çalışır. Boş = prefetch yok.
+     */
+    val hlsPrefetchedPlaylists: Map<String, String> = emptyMap(),
+    /**
      * Otomatik (ABR) HLS'te üst sınır (piksel yüksekliği): master playlist bu yükseklikten
      * yüksek `RESOLUTION` satırlarından arındırılır (veri tasarrufu 480p tavanı dahil).
      * `null` = süzme yok. Yalnız `AUTO_ID` seçildiğinde doludur (ADR-0026).

@@ -5,6 +5,7 @@ import android.content.Intent
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.util.Log
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
@@ -352,6 +353,8 @@ class PlaybackService : MediaSessionService() {
         requestedStartMs: Long,
         /** Kalite seçeneği kimliği; `null` = kaynağın kendi seçimi (kalite değişimi değil). */
         option: String? = null,
+        /** Hazırlama isteğinin başladığı an (monotonik) — `hazır_ms` logu için. */
+        startedAtMs: Long,
     ): Resolution {
         // Profil **burada**, yani hazırlama anında yakalanır: oynatma sürerken yapılan
         // geçiş, sürmekte olan oynatmanın geçmiş satırını başka çocuğa yazmaz.
@@ -412,6 +415,9 @@ class PlaybackService : MediaSessionService() {
             null
         }
 
+        // İlk açılış gecikmesi: hazırlama isteğinden kaynak hazır olana kadar geçen monotonik
+        // süre (logcat `EytbPlayback`). Yalnız sayı — adres/kimlik dışı gizlilik riski yok.
+        val hazirMs = SystemClock.elapsedRealtime() - startedAtMs
         Log.i(
             TAG,
             "kaynak hazır: video=${LogRef.of(videoId)} path=${built.path} " +
@@ -426,7 +432,7 @@ class PlaybackService : MediaSessionService() {
                 // oynadı" sorusu bu iki alanla cevaplanıyor (log = kanıt, `dump` değil).
                 "live=${streams.isLive} hls=${streams.liveHlsUrl != null} " +
                 "hlsVod=${streams.hlsUrl != null} tek=${built.path == SourcePath.PROGRESSIVE_SINGLE} " +
-                "yedek=${fallback?.path ?: "-"}",
+                "yedek=${fallback?.path ?: "-"} hazır_ms=$hazirMs",
         )
 
         // **Canlı yayın** (ticket 37): kaydedilmiş bir konum yok, olmamalı da. Media3 canlı
@@ -699,6 +705,7 @@ class PlaybackService : MediaSessionService() {
         // Kanıt bu satır: her hazırlama yeni bir nesil açar, art arda iki dokunuşta `nesil=`
         // iki kez artar. Oynatıcı yeniden kurulmaz — yalnız kaynak yeniden çözülür.
         Log.i(TAG, "hazırlama başladı video=${LogRef.of(videoId)} nesil=$generation")
+        val startedAtMs = SystemClock.elapsedRealtime()
 
         // Kalite seçimi: kimlik, **yetki değil**; `streams()` içinde kapı yeniden karar verir.
         // `null` = kaynağın kendi seçimi (menü hiç açılmadı) — davranış eskisiyle aynı.
@@ -727,7 +734,7 @@ class PlaybackService : MediaSessionService() {
         val settled = SettableFuture.create<SessionResult>()
         ioExecutor.execute {
             val resolution = try {
-                resolveStreams(videoId, startMs, option)
+                resolveStreams(videoId, startMs, option, startedAtMs)
             } catch (e: Exception) {
                 Resolution.Failed(PlaybackErrorClassifier.classifyThrowable(e))
             }
@@ -812,12 +819,17 @@ class PlaybackService : MediaSessionService() {
         ioExecutor.execute {
             // `resolve` bir turda en fazla bir kez çağrılır; PLAY kararı hemen ardından
             // geldiği için tek yuvalı tutmak yeterli (çözümlemeyi iki kez yapmıyoruz).
+            val stepStartedAtMs = SystemClock.elapsedRealtime()
             var last: Resolution? = null
             var lastSkip: DenyReason? = null
             val step = try {
                 cursor.step(
                     resolve = { id ->
-                        val resolution = resolveStreams(id, Playback.START_FROM_RESUME)
+                        val resolution = resolveStreams(
+                            id,
+                            Playback.START_FROM_RESUME,
+                            startedAtMs = stepStartedAtMs,
+                        )
                         last = resolution
                         resolution.toOutcome()
                     },
@@ -1316,9 +1328,10 @@ class PlaybackService : MediaSessionService() {
             TAG,
             "URL yenileme: video=${LogRef.of(videoId)} nesil=$token http=$httpStatus konum=${startMs}ms",
         )
+        val refreshStartedAtMs = SystemClock.elapsedRealtime()
         ioExecutor.execute {
             val resolution = try {
-                resolveStreams(videoId, startMs, option)
+                resolveStreams(videoId, startMs, option, refreshStartedAtMs)
             } catch (e: Exception) {
                 Resolution.Failed(PlaybackErrorClassifier.classifyThrowable(e))
             }

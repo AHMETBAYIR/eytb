@@ -147,7 +147,12 @@ internal class StreamSources(private val dataSourceFactory: DataSource.Factory) 
             "${LogRef.of(streams.videoId.value)}: HLS yedeği ama manifest adresi yok"
         }
         val rewriting =
-            NsigRewriteDataSource.Factory(dataSourceFactory, streams.hlsNsig, streams.hlsMaxHeight)
+            NsigRewriteDataSource.Factory(
+                dataSourceFactory,
+                streams.hlsNsig,
+                streams.hlsMaxHeight,
+                streams.hlsPrefetchedPlaylists,
+            )
         val base = HlsMediaSource.Factory(rewriting)
             .createMediaSource(mediaItem.buildUpon().setUri(Uri.parse(url)).build())
         return SubtitleSources.merge(base, streams.subtitles, dataSourceFactory)
@@ -221,8 +226,12 @@ internal class StreamSources(private val dataSourceFactory: DataSource.Factory) 
         }
         // Canlı HLS de yedekten geldiyse (`hlsNsig` dolu) playlist/parça adreslerindeki `n`
         // değerleri okuma sırasında yazılır (ADR-0021 canlı yedeği).
-        val factory = if (streams.hlsNsig.isNotEmpty()) {
-            NsigRewriteDataSource.Factory(dataSourceFactory, streams.hlsNsig)
+        val factory = if (streams.hlsNsig.isNotEmpty() || streams.hlsPrefetchedPlaylists.isNotEmpty()) {
+            NsigRewriteDataSource.Factory(
+                dataSourceFactory,
+                streams.hlsNsig,
+                prefetchedPlaylists = streams.hlsPrefetchedPlaylists,
+            )
         } else {
             dataSourceFactory
         }

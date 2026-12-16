@@ -42,6 +42,8 @@ import java.util.Base64
 internal class WebEmbeddedPlayer(
     private val fetcher: HttpFetcher,
     private val solver: YoutubeNsigSolver? = null,
+    /** Player JS'inin kalıcı deposu (cross-launch); varsayılan bellek dışına yazmaz. */
+    private val playerJsStore: PlayerJsStore = PlayerJsStore.None,
 ) {
 
     /** HLS varyantı — master manifestteki `#EXT-X-STREAM-INF` satırından. */
@@ -500,14 +502,27 @@ internal class WebEmbeddedPlayer(
      * Seçilen varyantın playlist metnindeki (segment URL'leri) bilinmeyen `n` değerlerini
      * çözer ve [nsig]'e ekler. Playlist indirilemezse `false`.
      */
-    fun completeNsig(playerJs: String, playlistUrl: String, nsig: MutableMap<String, String>): Boolean {
+    fun completeNsig(playerJs: String, playlistUrl: String, nsig: MutableMap<String, String>): Boolean =
+        completeNsigAndGetText(playerJs, playlistUrl, nsig) != null
+
+    /**
+     * [completeNsig] ile aynı işi yapar ve indirilen playlist metnini (n çözülmüş adresin
+     * gövdesi) döndürür — çağıran bu metni `VideoStreams.hlsPrefetchedPlaylists` ile
+     * oynatıcıya taşıyıp aynı playlist'in ikinci kez indirilmesini önleyebilir.
+     * İndirilemezse ya da bilinmeyen `n` tamamen çözülemezse `null`.
+     */
+    fun completeNsigAndGetText(
+        playerJs: String,
+        playlistUrl: String,
+        nsig: MutableMap<String, String>,
+    ): String? {
         val response = fetcher.execute(
             method = "GET",
             url = NsigUrls.rewrite(playlistUrl, nsig),
             headers = mapOf("User-Agent" to listOf(UA)),
             body = null,
         )
-        if (response.code !in 200..299 || response.body.isEmpty()) return false
+        if (response.code !in 200..299 || response.body.isEmpty()) return null
         val text = String(response.body, Charsets.UTF_8)
         val unknown = text.split('\n')
             .map { it.trim() }
@@ -515,10 +530,10 @@ internal class WebEmbeddedPlayer(
             .flatMap { NsigUrls.values(it) }
             .filter { !covered(it, nsig) }
             .distinct()
-        if (unknown.isEmpty()) return true
-        val solved = solver?.solve(playerJs, unknown) ?: return false
+        if (unknown.isEmpty()) return text
+        val solved = solver?.solve(playerJs, unknown) ?: return null
         nsig.putAll(solved)
-        return unknown.all { it in nsig }
+        return if (unknown.all { it in nsig }) text else null
     }
 
     /** Adres(ler)deki bilinmeyen `n` değerlerini çözer; çözülemeyen olursa sessiz kalır (usable süzer). */
@@ -593,11 +608,22 @@ internal class WebEmbeddedPlayer(
         return out
     }
 
-    /** Player JS'ini indirir; indirilemezse `null`. Önce [playerJsCache]'e bakar (ADR-0018). */
+    /**
+     * Player JS'ini getirir; indirilemezse `null`. Sıra: bellek ([playerJsCache]) → kalıcı
+     * depo ([playerJsStore]) → HTTP. Ağdan gelen metin hem belleğe hem diske yazılır
+     * (cross-launch cold-start: sonraki süreçte 2 MB yeniden indirilmez).
+     */
     private fun fetchPlayerJs(jsUrl: String): String? {
         val cacheKey = playerJsCacheKey(jsUrl)
         synchronized(playerJsCache) {
             playerJsCache[cacheKey]?.let { return it }
+        }
+        val fromDisk = runCatching { playerJsStore.load(cacheKey) }
+            .getOrNull()
+            ?.takeIf { it.isNotEmpty() }
+        if (fromDisk != null) {
+            rememberPlayerJs(cacheKey, fromDisk)
+            return fromDisk
         }
         val url = if (jsUrl.startsWith("http")) jsUrl else "https://www.youtube.com$jsUrl"
         val response = fetcher.execute(
@@ -608,13 +634,19 @@ internal class WebEmbeddedPlayer(
         )
         if (response.code !in 200..299 || response.body.isEmpty()) return null
         val code = String(response.body, Charsets.UTF_8)
+        rememberPlayerJs(cacheKey, code)
+        runCatching { playerJsStore.save(cacheKey, code) }
+        return code
+    }
+
+    /** Bellek önbelleğine yazar; sınır aşılınca eski kayıtları temizler (en fazla 2). */
+    private fun rememberPlayerJs(cacheKey: String, code: String) {
         synchronized(playerJsCache) {
             if (playerJsCache.size >= PLAYER_JS_CACHE_MAX && !playerJsCache.containsKey(cacheKey)) {
                 playerJsCache.clear()
             }
             playerJsCache[cacheKey] = code
         }
-        return code
     }
 
     companion object {

@@ -255,6 +255,34 @@ class WebEmbeddedPlayerTest {
     }
 
     @Test
+    fun `completeNsigAndGetText cozulmus n ile gunceller ve indirilen playlist metnini doner`() {
+        val variantPlaylist = """
+            #EXTM3U
+            #EXT-X-VERSION:3
+            #EXTINF:5.0,
+            https://rr7---sn.googlevideo.com/videoplayback/id/x/n/RAW_SEG/itag/300/a
+        """.trimIndent()
+        val fetcher = FakeFetcher { call ->
+            if (call.url.contains("hls_playlist")) {
+                HttpResult(200, emptyMap(), variantPlaylist.toByteArray(), call.url)
+            } else {
+                HttpResult(404, emptyMap(), ByteArray(0), call.url)
+            }
+        }
+        val nsig = mutableMapOf("RAW_N" to "SOLVED_N")
+        val text = WebEmbeddedPlayer(fetcher, YoutubeNsigSolver(FakeJs(solvedOutput)))
+            .completeNsigAndGetText("player-js", "https://manifest.googlevideo.com/api/manifest/hls_playlist/itag/300/n/RAW_N/x", nsig)
+        assertEquals(variantPlaylist, text)
+        assertEquals("SOLVED_SEG", nsig["RAW_SEG"])
+        // İndirilemezse null.
+        val failing = FakeFetcher { HttpResult(404, emptyMap(), ByteArray(0), it.url) }
+        assertNull(
+            WebEmbeddedPlayer(failing, YoutubeNsigSolver(FakeJs(solvedOutput)))
+                .completeNsigAndGetText("player-js", "https://manifest.googlevideo.com/api/manifest/hls_playlist/itag/300/n/RAW_N/x", mutableMapOf()),
+        )
+    }
+
+    @Test
     fun `sunucunun dondugu cozulmus n tekrar cozulmez - ikinci cozum cagrisi olmaz`() {
         // Olculdu: cozulmus n ile istenen playlist metni varyant adreslerini de cozulmus n ile tasir.
         val masterSolved = """
@@ -561,6 +589,76 @@ class WebEmbeddedPlayerTest {
         assertEquals(1, jsFetches.size, "aynı id+varyant farklı yerel ayar yolunda önbellekten gelir")
         assertNotNull(player.fetch(VideoId("v3")))
         assertEquals(2, jsFetches.size, "farklı varyant ayrı anahtar üretir")
+    }
+
+    @Test
+    fun `diskteki player JS HTTP istegi olmadan kullanilir`() {
+        val stored = mapOf("abc-player_ias" to """var x = {signatureTimestamp:20796001}; // DISK""")
+        val store = object : PlayerJsStore {
+            override fun load(key: String): String? = stored[key]
+            override fun save(key: String, js: String) = Unit
+        }
+        val jsFetches = mutableListOf<String>()
+        val fetcher = FakeFetcher { call ->
+            when {
+                call.url.startsWith("https://www.youtube.com/embed/") -> {
+                    val html = embedHtml.replace(
+                        "/s/player/abc/base.js",
+                        "/s/player/abc/player_ias.vflset/en_US/base.js",
+                    )
+                    HttpResult(200, emptyMap(), html.toByteArray(), call.url)
+                }
+                call.url.contains("/s/player/") -> {
+                    jsFetches += call.url
+                    HttpResult(200, emptyMap(), playerJs.toByteArray(), call.url)
+                }
+                call.url.startsWith("https://www.youtube.com/youtubei/v1/player") ->
+                    HttpResult(200, emptyMap(), playerOk.toByteArray(), call.url)
+                else -> HttpResult(404, emptyMap(), ByteArray(0), call.url)
+            }
+        }
+        val result = WebEmbeddedPlayer(fetcher, YoutubeNsigSolver(FakeJs(solvedOutput)), store)
+            .fetch(VideoId("j6F-bXTR2K0"))
+        assertNotNull(result)
+        assertEquals("var x = {signatureTimestamp:20796001}; // DISK", result!!.playerJs)
+        assertTrue(jsFetches.isEmpty(), "diskteki JS için HTTP isteği yapılmamalı")
+        assertTrue(fetcher.calls.none { it.url.contains("/s/player/") })
+    }
+
+    @Test
+    fun `indirilen player JS turetilen anahtarla diske kaydedilir`() {
+        val saved = linkedMapOf<String, String>()
+        val store = object : PlayerJsStore {
+            override fun load(key: String): String? = saved[key]
+            override fun save(key: String, js: String) {
+                saved[key] = js
+            }
+        }
+        val jsFetches = mutableListOf<String>()
+        val fetcher = FakeFetcher { call ->
+            when {
+                call.url.startsWith("https://www.youtube.com/embed/") -> {
+                    val html = embedHtml.replace(
+                        "/s/player/abc/base.js",
+                        "/s/player/abc/player_ias.vflset/en_US/base.js",
+                    )
+                    HttpResult(200, emptyMap(), html.toByteArray(), call.url)
+                }
+                call.url.contains("/s/player/") -> {
+                    jsFetches += call.url
+                    HttpResult(200, emptyMap(), playerJs.toByteArray(), call.url)
+                }
+                call.url.startsWith("https://www.youtube.com/youtubei/v1/player") ->
+                    HttpResult(200, emptyMap(), playerOk.toByteArray(), call.url)
+                else -> HttpResult(404, emptyMap(), ByteArray(0), call.url)
+            }
+        }
+        val result = WebEmbeddedPlayer(fetcher, YoutubeNsigSolver(FakeJs(solvedOutput)), store)
+            .fetch(VideoId("j6F-bXTR2K0"))
+        assertNotNull(result)
+        assertEquals(1, jsFetches.size)
+        assertEquals("abc-player_ias", saved.keys.single())
+        assertEquals(playerJs, saved["abc-player_ias"])
     }
 
     @Test

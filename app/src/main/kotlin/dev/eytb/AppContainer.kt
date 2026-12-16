@@ -448,6 +448,10 @@ class AppContainer(internal val context: Context) {
             // ön-işlenmiş player yeniden üretilmez (filesDir/yt-preprocessed, sha256 ad).
             preprocessedStore =
                 dev.eytb.FilePreprocessedStore(java.io.File(context.filesDir, "yt-preprocessed")),
+            // Player JS kalıcılığı (cross-launch): 2 MB base.js sonraki açılışlarda diskten
+            // okunur (filesDir/yt-playerjs, sha256 ad, en fazla 2 dosya LRU).
+            playerJsStore =
+                dev.eytb.FilePlayerJsStore(java.io.File(context.filesDir, "yt-playerjs")),
         )
 
     /**

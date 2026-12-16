@@ -87,16 +87,20 @@ class NewPipeContentSource(
      */
     jsEvaluator: JsEvaluator? = null,
     /**
-     * WebPO (BotGuard) PO-token tedarikçisi — `:app` sağlar. `null` ise ya da üretim
-     * başarısızsa **SABR seçenekleri sunulmaz**: tokensız SABR 60. saniyede
-     * `attestation required` ile kesilir, bu yüzden "bir dakika sonra donan" bir kalite
-     * satırı menüye konmaz (0.9.1 kararı). HLS/progressive yedekleri etkilenmez.
+     * WebPO (BotGuard) PO-token tedarikçisi — `:app` sağlar. Token **yalnız SABR
+     * seçeneği açıkça seçildiğinde** üretilir (ilk çözümlemede/ menü kurulumunda
+     * üretilmez). Sağlayıcı yoksa ya da üretim başarısızsa SABR akışı döndürülmez ve
+     * seçim normal HLS/progressive yoluna düşer: tokensız SABR 60. saniyede
+     * `attestation required` ile kesilir, bu yüzden "bir dakika sonra donan" bir akış
+     * başlatılmaz. HLS/progressive yedekleri etkilenmez.
      */
     private val poTokenProvider: PoTokenProvider? = null,
     /** Testte zamanı ilerletmek için; üründe duvar saati (ADR-0018 önbellek TTL'leri). */
     private val nowMs: () -> Long = { System.currentTimeMillis() },
     /** `preprocessed_player` kalıcı deposu (ADR-0027); varsayılan yalnız bellek. */
     preprocessedStore: PreprocessedStore = PreprocessedStore.None,
+    /** Player JS'inin kalıcı deposu (cross-launch cold-start); varsayılan yalnız bellek. */
+    playerJsStore: PlayerJsStore = PlayerJsStore.None,
 ) : ContentSource {
 
     init {
@@ -109,7 +113,11 @@ class NewPipeContentSource(
 
     /** Gömme oynatıcı yedeği: extractor'ın istemcisi akış veremezse (LOGIN_REQUIRED) o çağrılır. */
     private val embeddedPlayer =
-        WebEmbeddedPlayer(fetcher, jsEvaluator?.let { YoutubeNsigSolver(it, preprocessedStore) })
+        WebEmbeddedPlayer(
+            fetcher,
+            jsEvaluator?.let { YoutubeNsigSolver(it, preprocessedStore) },
+            playerJsStore,
+        )
 
     /**
      * **Embedded yedeği önbelleği** (ADR-0018): aynı videonun kalite değişimi ya da kısa süre
@@ -125,9 +133,9 @@ class NewPipeContentSource(
         val nsig: MutableMap<String, String>,
         val checkedPlaylists: MutableSet<String>,
         val atMs: Long,
-        /** SABR WebPO token'ı (yalnız önbellekli yolda, bir kez üretilir; yoksa `null`). */
+        /** SABR WebPO token'ı (yalnız SABR seçimi yapıldığında, bir kez üretilir; yoksa `null`). */
         var poToken: String? = null,
-        /** Token üretimi bir kez denendi mi (başarısızlıkta tekrar denemesin). */
+        /** Token üretimi bir kez denendi mi (SABR seçimi başarısızsa aynı girişte tekrar denenmesin). */
         var poTokenTried: Boolean = false,
     )
 
@@ -778,33 +786,35 @@ class NewPipeContentSource(
             option,
             e.nsig.toMutableMap(),
             mutableSetOf(),
-            mintPoToken(e, video),
+            resolvePoToken = { mintPoToken(e, video) },
         )
 
     /**
-     * Önbellekli yedekten akış üretir: paylaşılan `nsig` + çözülmüş playlist kümesi (ADR-0018)
-     * ve **bir kez üretilen** WebPO token. Token yoksa SABR satırı sunulmaz; başarısız
-     * üretim önbellek ömründe (10 dk) tekrar denenmez — üretim ana sayfa + WebView
-     * (ağır) olduğundan her kalite listesi çiziminde yinelenmemeli.
+     * Önbellekli yedekten akış üretir: paylaşılan `nsig` + çözülmüş playlist kümesi (ADR-0018).
+     * WebPO token'ı **yalnız SABR seçeneği açıkça istenince** üretilir ve girişte saklanır;
+     * başarısız üretim önbellek ömründe (10 dk) tekrar denenmez — üretim ana sayfa + WebView
+     * (ağır) olduğundan her kalite listesi çiziminde yinelenmemeli. İlk çözümleme (varsayılan
+     * HLS/progressive) bu yüzden token maliyetini hiç ödemez.
      */
     internal fun embeddedStreams(
         video: VideoId,
         entry: CachedEmbedded,
         option: String?,
-    ): VideoStreams {
-        if (!entry.poTokenTried) {
-            entry.poTokenTried = true
-            entry.poToken = mintPoToken(entry.embedded, video)
-        }
-        return buildEmbeddedStreams(
+    ): VideoStreams =
+        buildEmbeddedStreams(
             video,
             entry.embedded,
             option,
             entry.nsig,
             entry.checkedPlaylists,
-            entry.poToken,
+            resolvePoToken = {
+                if (!entry.poTokenTried) {
+                    entry.poTokenTried = true
+                    entry.poToken = mintPoToken(entry.embedded, video)
+                }
+                entry.poToken
+            },
         )
-    }
 
 
     /**
@@ -836,7 +846,7 @@ class NewPipeContentSource(
         option: String?,
         nsigCache: MutableMap<String, String>,
         checkedPlaylists: MutableSet<String>,
-        poToken: String?,
+        resolvePoToken: () -> String?,
     ): VideoStreams {
         val durationMs = e.durationSeconds * 1000
         // **Tek dosyalık (muxed) indirme** (ADR-0028): progressive akış varsa (HLS dalında
@@ -897,16 +907,13 @@ class NewPipeContentSource(
         // çözebildiği aileler sunulur; varsayılan seçim HLS varyantı (ör. `video-300`)
         // olarak kalır, SABR ancak menüden seçilirse oynar.
         //
-        // **Token yoksa seçenek sunulmaz** (0.9.1): tokensiz SABR 60. saniyede
-        // `attestation required` ile kesilir ve oynatma yedeğe düşer — bu, kullanıcıya
-        // "(vp9) bir dakika sonra donuyor" olarak görünür. Token akışı başarısızsa
-        // (`poToken == null`) SABR satırı menüde **hiç çıkmaz**; HLS/progressive
-        // yedekleri zaten yerinde. Token önbellekli yolda `CachedEmbedded.poToken`'da
-        // bir kez üretilip tutulur; önbelleksiz test yolunda doğrudan üretilir.
-        val sabrPoToken: String? =
-            if (e.sabrUrl != null && e.sabrConfigB64 != null) poToken else null
+        // SABR satırları **token maliyetini ödemeden** menüde görünür (0.9.1 öncesi
+        // davranış): WebPO token'ı yalnız kullanıcı SABR seçeneğini açıkça seçince üretilir.
+        // Token üretilemezse istek SABR akışına dönüşmez; HLS/progressive seçimine düşer
+        // (tokensiz SABR 60. saniyede `attestation required` ile kesilirdi).
+        val sabrBase = e.sabrUrl != null && e.sabrConfigB64 != null
         val sabrAudio: SabrFormatInfo? =
-            if (e.sabrUrl != null && e.sabrConfigB64 != null && sabrPoToken != null) {
+            if (sabrBase) {
             e.sabrAudioFormats
                 .filter {
                     it.itag > 0 &&
@@ -921,9 +928,7 @@ class NewPipeContentSource(
         } else {
             null
         }
-        val sabrVideos: List<SabrFormatInfo> = if (
-            e.sabrUrl != null && e.sabrConfigB64 != null && sabrAudio != null && sabrPoToken != null
-        ) {
+        val sabrVideos: List<SabrFormatInfo> = if (sabrBase && sabrAudio != null) {
             e.sabrVideoFormats
                 .filter {
                     it.itag > 0 && it.height > 0 &&
@@ -1017,11 +1022,10 @@ class NewPipeContentSource(
             audioFormat: SabrFormatInfo,
             options: List<VideoOption>,
             selectedId: String,
+            poToken: String,
         ): VideoStreams {
             val videoUrl = e.sabrUrl!!
             val configB64 = e.sabrConfigB64!!
-            // Token yukarıda (`sabrPoToken`) tek seferde üretildi; burada yalnız kullanılır.
-            val poToken = sabrPoToken
             val videoMime = selectedVideo.mimeType.substringBefore(';').trim().ifBlank { "video/webm" }
             val audioMime = audioFormat.mimeType.substringBefore(';').trim().ifBlank { "audio/webm" }
             return VideoStreams(
@@ -1088,13 +1092,18 @@ class NewPipeContentSource(
             )
         }
 
-        // Açıkça SABR seçeneği istenmişse (ör. `video-243`) HLS/progressive'e bakılmaz.
+        // Açıkça SABR seçeneği istenmişse (ör. `video-243`) token **bu anda** üretilir.
+        // Sağlayıcı yoksa/başarısızsa SABR akışı dönülmez; aşağıdaki normal HLS/progressive
+        // seçimi (bilinmeyen kimlik davranışı) neyi gerçekten seçtiyse onu döndürür.
         val requestedSabr = option?.let { id ->
             sabrVideos.firstOrNull { format -> VideoOption.idOf(format.itag) == id }
                 ?.takeIf { sabrAudio != null }
         }
         if (requestedSabr != null) {
-            return sabrVideoStreams(requestedSabr, sabrAudio!!, allOptions, option!!)
+            val poToken = resolvePoToken()
+            if (poToken != null) {
+                return sabrVideoStreams(requestedSabr, sabrAudio!!, allOptions, option!!, poToken)
+            }
         }
 
         if (e.hlsVariants.isNotEmpty()) {
@@ -1108,11 +1117,16 @@ class NewPipeContentSource(
                 val nsig = nsigCache
                 // Master'daki varyant URL'leri zaten n'si çözülmüş; her varyant playlist'inin
                 // segment n'leri de okuma sırasında çözülebilsin diye hepsi çözülür (bir kez).
+                // İndirilen metin oynatıcıya prefetch olarak taşınır: Media3 aynı varyant
+                // playlist'ini ikinci kez ağdan çekmez.
+                val prefetched = LinkedHashMap<String, String>()
                 for (v in e.hlsVariants) {
-                    if (v.url !in checkedPlaylists &&
-                        embeddedPlayer.completeNsig(e.playerJs, v.url, nsig)
-                    ) {
-                        checkedPlaylists += v.url
+                    if (v.url !in checkedPlaylists) {
+                        val fetched = embeddedPlayer.completeNsigAndGetText(e.playerJs, v.url, nsig)
+                        if (fetched != null) {
+                            checkedPlaylists += v.url
+                            prefetched[NsigUrls.rewrite(v.url, nsig)] = fetched
+                        }
                     }
                 }
                 val rep = e.hlsVariants[chosenIndex]
@@ -1142,6 +1156,7 @@ class NewPipeContentSource(
                     liveHlsUrl = null,
                     hlsUrl = master,
                     hlsNsig = nsig.toMap(),
+                    hlsPrefetchedPlaylists = prefetched,
                     hlsMaxHeight = videoHeightCap(),
                     progressiveUrl = e.progressiveUrl,
                 )
@@ -1152,12 +1167,18 @@ class NewPipeContentSource(
                 // aynı çıkar; yine de bilinmeyen varsa çözülür).
                 val nsig = nsigCache
                 // Playlist bir kez çözüldüyse (aynı video kalite değişimi) ağa tekrar çıkma.
-                if (chosen.url !in checkedPlaylists &&
-                    embeddedPlayer.completeNsig(e.playerJs, chosen.url, nsig)
-                ) {
-                    checkedPlaylists += chosen.url
+                // İlk indirmede metin prefetch olarak oynatıcıya verilir (ikinci GET yok).
+                var prefetchedText: String? = null
+                if (chosen.url !in checkedPlaylists) {
+                    val fetched = embeddedPlayer.completeNsigAndGetText(e.playerJs, chosen.url, nsig)
+                    if (fetched != null) {
+                        checkedPlaylists += chosen.url
+                        prefetchedText = fetched
+                    }
                 }
                 val hlsUrl = NsigUrls.rewrite(chosen.url, nsig)
+                val prefetched =
+                    if (prefetchedText != null) mapOf(hlsUrl to prefetchedText) else emptyMap()
                 return VideoStreams(
                     videoId = video,
                     channelId = ChannelId(e.channelId),
@@ -1201,6 +1222,7 @@ class NewPipeContentSource(
                     hlsUrl = hlsUrl,
                     // Anlık görüntü: paylaşılan nsig sonradan büyüse de oynatmaya giden harita sabit.
                     hlsNsig = nsig.toMap(),
+                    hlsPrefetchedPlaylists = prefetched,
                     // HLS oynatma sırasında hata verirse `PlaybackService` bu adrese tek
                     // seferlik düşer (ADR-0017): aynı yanıttan gelen itag 18 (360p).
                     progressiveUrl = e.progressiveUrl,
@@ -1273,16 +1295,8 @@ class NewPipeContentSource(
 
         val progressiveUrl = e.progressiveUrl
         if (progressiveUrl == null) {
-            // Ne HLS ne progressive: yalnız SABR adaptif çifti varsa varsayılan onu açar.
-            val defaultSabr = sabrVideos.firstOrNull()
-            if (defaultSabr != null && sabrAudio != null) {
-                return sabrVideoStreams(
-                    defaultSabr,
-                    sabrAudio,
-                    allOptions,
-                    VideoOption.idOf(defaultSabr.itag),
-                )
-            }
+            // Ne HLS ne progressive: ilk çözümlemede token üretilmez, dolayısıyla SABR
+            // akışı da başlatılamaz (SABR açık seçimde yukarıda döndü).
             throw IllegalStateException(
                 "${LogRef.of(video.value)}: yedek akış yok (ne HLS varyantı ne progressive)",
             )
