@@ -49,8 +49,8 @@ Canary (gerçek YouTube) | 2026-12-16: **PASS** — `fallback=j6F-bXTR2K0 varian
 - Kanallar (Flow'un kanal sayfası: Videolar · Canlı · Oynatma listeleri · Hakkında; listeler
   kitaplığa kaydedilebilir — **izin vermez**, ADR-0007)
 - Geçmiş (silme **ebeveyne** ait) · Listeler (yerel + kaydedilen kanal listeleri + **kanal içe aktarma**)
-- Oynatıcı: hız 0,5×–2× · altyazı · kalite menüsü (AV1 → VP9 → H.264, çözünürlük önce) ·
-  sessizlik atlama · canlı yayın (`CANLI`, seek/hız/indirme yok) · DVR indirilebilir
+- Oynatıcı: hız 0,5×–2× · altyazı · kalite menüsü (AV1 → VP9 → H.264 **kodek önceliği**, ADR-0035) ·
+  **dublaj seçimi** (ses izleri; özgün/dublaj, ADR-0036) · sessizlik atlama · canlı yayın (`CANLI`, seek/hız/indirme yok) · DVR indirilebilir
 - İndirme: çözünürlük/kodek/ses-only seçenekleri · **iz demeti** modeli (mux yok, ADR-0010) ·
   kesinti kurtarma, yer ön kontrolü, kuyruk
 - **Arka planda oynatma düğmesi** (ADR-0013, ticket 84): oynatıcıda `Arka planda oynat` →

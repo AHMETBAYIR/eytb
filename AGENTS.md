@@ -176,6 +176,10 @@ Bakım yükünün tam listesi. Bir şey burada değilse güncel tutulmak zorunda
   `*.googlevideo.com`, **tek yer**; genişletmek bilinçli karar), `:gate/StreamDurations`
   (reklam dikilen akış uzar), `:data-extractor/StreamRouting` (LIVE→HLS, POST_LIVE→DVR,
   VOD+DASH→OTF), RSS tazelik (`latestUploads`). ADR-0002 tetikleyicisi: canary **3 gün üst
+  **Dublaj seçimi** (ADR-0036): extractor `audioStreams`'ı (`audioTrackId`/`audioTrackType`)
+  `:data-extractor/AudioTrackSelection` ile izlere gruplanır; varsayılan **özgün** izdir, her izin kendi
+  DASH manifesti `VideoStreams.audioTracks` ile `:playback`e gider (`StreamSources` merge eder).
+  Yalnız PROGRESSIVE yol (normal DASH) — HLS/SABR embedded yolu ve OTF/DVR tek seslidir.
   üste** 403/429 ise tarayıcı taklidi yeniden değerlendirilir.
 - **Media3 / ExoPlayer** (`libs.versions.toml` → `media3`, şu an `1.11.1`) — oynatma, oturum,
   bildirim. Fırsatçı yükseltme; yükseltmede `:playback:test` + `:canary:run`.

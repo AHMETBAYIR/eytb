@@ -103,7 +103,8 @@ internal fun PlayerSettingsAudioPage(
         availableAudioTracks.forEachIndexed { index, track ->
             MediaAudioTrackRow(
                 label = audioTrackDisplayLabel(track, index),
-                supportingText = track.language.takeIf { it.isNotBlank() },
+                // Alt yazı türdür ("Dublaj"/"Orijinal"); ham dil kodu ("tr") etiketin içinde zaten var.
+                supportingText = track.kindLabel?.takeIf { it.isNotBlank() },
                 selected = index == currentAudioTrack,
                 shape = flowRowGroupShape(index, availableAudioTracks.size),
                 onClick = { onTrackSelected(index) },
@@ -157,3 +158,14 @@ internal fun audioTrackDisplayLabel(
     track: AudioTrackOption?,
     fallbackIndex: Int,
 ): String = track?.label?.takeIf { it.isNotBlank() } ?: audioTrackFallbackLabel(fallbackIndex)
+
+@Composable
+/** Ana ayarlar satırının sağ değeri: "Türkçe (Dublaj)" — tür biliniyorsa parantezle eklenir. */
+internal fun audioTrackSummaryLabel(
+    track: AudioTrackOption?,
+    fallbackIndex: Int,
+): String {
+    val base = audioTrackDisplayLabel(track, fallbackIndex)
+    val kind = track?.kindLabel?.takeIf { it.isNotBlank() } ?: return base
+    return "$base ($kind)"
+}

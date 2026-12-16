@@ -65,7 +65,7 @@ fun SettingsMenuDialog(
             PlayerSettingsPage.Main -> "Oynatıcı Ayarları"
             PlayerSettingsPage.Quality -> "Kalite"
             PlayerSettingsPage.Speed -> "Oynatma Hızı"
-            PlayerSettingsPage.Audio -> "Ses Parçası"
+            PlayerSettingsPage.Audio -> "Dublaj"
             PlayerSettingsPage.Subtitles -> "Altyazılar"
             PlayerSettingsPage.Statistics -> "İstatistikler"
         }

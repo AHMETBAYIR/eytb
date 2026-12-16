@@ -472,6 +472,8 @@ class PlaybackService : MediaSessionService() {
             TAG,
             "kaynak hazır: video=${LogRef.of(videoId)} path=${built.path} " +
                 "itag video=${streams.video.itag} ses=${streams.audio.itag} " +
+                // Dublaj izi sayısı (0/1 = tek ses; >1 = ayarlarda "Dublaj" seçimi var).
+                "sesIz=${streams.audioTracks.size} " +
                 "res=${streams.video.width}x${streams.video.height} codec=${streams.video.codecs} " +
                 // Altyazı sayısı sonuç türünü değiştirmez (`PlaybackOutcome.SourcePath` tel
                 // formatı sabit); teşhis için yalnız logda görünür: "altyazı neden yok".

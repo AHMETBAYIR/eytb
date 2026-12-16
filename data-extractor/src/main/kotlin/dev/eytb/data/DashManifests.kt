@@ -56,7 +56,13 @@ internal object DashManifests {
      * @param durationSecondsFallback `StreamInfo.getDuration()` — yalnızca `approxDurationMs`
      *   bilinmiyorsa kullanılır.
      */
-    fun of(stream: Stream, isVideoOnly: Boolean, durationSecondsFallback: Long): PlayableTrack {
+    fun of(
+        stream: Stream,
+        isVideoOnly: Boolean,
+        durationSecondsFallback: Long,
+        /** Yalnız ses: AdaptationSet `lang` etiketine yazılacak tam BCP-47 kodu (`zh-Hans`). */
+        languageTag: String? = null,
+    ): PlayableTrack {
         val itag = checkNotNull(stream.itagItem) {
             "itag künyesi olmayan akış: ${stream.id} — manifest üretilemez"
         }
@@ -81,7 +87,23 @@ internal object DashManifests {
             channels = itag.audioChannels,
         )
 
-        return PlayableTrack(track, manifestOf(track, itag, durationSecondsFallback))
+        return PlayableTrack(track, withLanguage(manifestOf(track, itag, durationSecondsFallback), languageTag))
+    }
+
+    /**
+     * Ses manifestinin `AdaptationSet@lang` etiketini **tam BCP-47 koduyla** değiştirir
+     * (`zh` → `zh-Hans`). Extractor etiketi `Locale.getLanguage()` ile yazıyor; betik alt
+     * etiketi (Hans/Hant) kayboluyordu, iki Çince dublaj menüde aynı görünürdü. Etiket
+     * yoksa uydurulmaz, yeniden yazılmaz — extractor ne yazdıysa o kalır.
+     */
+    internal fun withLanguage(manifest: String, languageTag: String?): String {
+        val tag = languageTag?.trim()?.takeIf { it.isNotEmpty() && it != "und" } ?: return manifest
+        val pattern = Regex("""(<AdaptationSet\b[^>]*\blang=")[^"]*(")""")
+        return if (pattern.containsMatchIn(manifest)) {
+            pattern.replaceFirst(manifest, "$1$tag$2")
+        } else {
+            manifest.replaceFirst("<AdaptationSet", "<AdaptationSet lang=\"$tag\"")
+        }
     }
 
     /**

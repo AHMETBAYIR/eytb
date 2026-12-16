@@ -42,8 +42,12 @@ data class QualityOption(
 
 /** Flow: `player.AudioTrackOption`. */
 data class AudioTrackOption(
+    /** Görünen ad: Türkçe dil adı ("Türkçe") ya da "Ses Parçası N". */
     val label: String,
+    /** BCP-47 dil kodu ("tr"); bilinmiyorsa boş. */
     val language: String,
+    /** Tür etiketi: "Dublaj" / "Orijinal" / "Betimleme" / "Alternatif"; yoksa `null`. */
+    val kindLabel: String? = null,
 )
 
 /** Flow: `player.SubtitleOption`. Bizde kaynak altyazı üretmediği için liste boş kalıyor. */
@@ -163,12 +167,7 @@ data class PlayerSettingsState(
                 currentQualityKey = selectedOption?.id,
                 effectiveQuality = playingHeight.takeIf { it > 0 } ?: (selectedOption?.height ?: 0),
                 availableAudioTracks =
-                    audioFormats.map { (format, _) ->
-                        AudioTrackOption(
-                            label = format.label ?: format.language ?: "Ses Parçası",
-                            language = format.language.orEmpty(),
-                        )
-                    },
+                    audioFormats.mapIndexed { index, (format, _) -> audioTrackOptionOf(format, index) },
                 currentAudioTrack = selectedAudioIndex,
                 availableSubtitles =
                     textFormats.mapIndexed { index, (format, _) ->

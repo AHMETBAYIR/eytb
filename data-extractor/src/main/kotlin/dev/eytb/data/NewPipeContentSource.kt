@@ -1,5 +1,7 @@
 package dev.eytb.data
 
+import dev.eytb.gate.AudioKind
+import dev.eytb.gate.AudioTrackStreams
 import dev.eytb.gate.ChannelDetails
 import dev.eytb.gate.ChannelPlaylist
 import dev.eytb.gate.ChannelSummary
@@ -35,12 +37,13 @@ import org.schabi.newpipe.extractor.playlist.PlaylistInfoItem
 import org.schabi.newpipe.extractor.search.SearchInfo
 import org.schabi.newpipe.extractor.services.youtube.linkHandler.YoutubeSearchQueryHandlerFactory
 import org.schabi.newpipe.extractor.stream.AudioStream
+import org.schabi.newpipe.extractor.stream.AudioTrackType
+import java.util.Locale
 import org.schabi.newpipe.extractor.stream.DeliveryMethod
 import org.schabi.newpipe.extractor.stream.StreamInfo
 import org.schabi.newpipe.extractor.stream.StreamInfoItem
 import org.schabi.newpipe.extractor.stream.StreamType
 import org.schabi.newpipe.extractor.stream.VideoStream
-import java.util.Locale
 
 /** SABR reddi ne kadar süre hatırlanır; sonra bir kez daha denenir (sunucu tarafı geçici olabilir). */
 internal const val SABR_REFUSAL_TTL_MS = 30 * 60_000L
@@ -443,20 +446,35 @@ class NewPipeContentSource(
         // Seçim bilinçli: `firstOrNull()` listenin BAŞINI alır, ki o 240p/48kbps'dir — çocuk
         // uygulamasında kabul edilemez. Aşağıdaki seçiciler kodek uyumluluğunu ve bir üst
         // çözünürlük sınırını esas alır.
+        // **Ses izleri / dublaj** (2026-12-16): extractor dublajlı videoda her dil için ayrı
+        // ses akışları verir (`audioTrackId` "tr.3", tür ORIGINAL/DUBBED…; ölçüm: 23 dil × 5
+        // itag = 115 akış). Varsayılan **özgün** izdir (yoksa ilk iz); diğer izler oynatıcıda
+        // seçilebilir (ayarlarda "Dublaj"). Dublajsız videoda tek grup vardır, davranış aynı.
+        val audioInfos = info.audioStreams.mapIndexed { index, stream -> stream.toInfo(index) }
+        val audioGroups = AudioTrackSelection.groups(audioInfos)
+        // Özgün iz (groups sıralamasında ilk) — ses seçimi, indirme ve DASH manifesti bununla.
+        val defaultAudioMembers = audioGroups.firstOrNull()?.members.orEmpty()
+        val defaultAudioCandidates =
+            defaultAudioMembers.map { info.audioStreams[it.index].toCandidate() }
+        // İndirme seçenekleri yalnız **varsayılan izden** türetilir: tüm dilleri karıştırmak
+        // "Ses 128 kbps" satırının hangi dil olduğunu belirsiz bırakırdı.
+        val audioCandidates =
+            defaultAudioCandidates.ifEmpty { info.audioStreams.map { it.toCandidate() } }
+
         var audioStream: AudioStream? = null
 
-        val audioCandidates = info.audioStreams.map { it.toCandidate() }
-
         // **Yalnız ses** seçimi (ticket 33): indirme popup'ı `audio-140` gibi bir kimlik
-        // gönderdiğinde o itag seçilir. Tanınmayan kimlik **hata değil** — seçiciye düşülür
-        // (kimlik bir tercih, izin değil; bkz. `ContentSource.streams` KDoc'u).
+        // gönderdiğinde o itag (varsayılan izden) seçilir. Tanınmayan kimlik **hata değil** —
+        // seçiciye düşülür (kimlik bir tercih, izin değil; bkz. `ContentSource.streams` KDoc'u).
         val requestedAudioItag = option
             ?.takeIf { DownloadOption.kindOf(it) == DownloadOption.Kind.AUDIO }
             ?.let { DownloadOption.itagOf(it) }
-        val audioIndex = requestedAudioItag
-            ?.let { itag -> info.audioStreams.indexOfFirst { it.itagItem?.id == itag }.takeIf { it >= 0 } }
-            ?: TrackSelector.pickAudioIndex(audioCandidates)
-        if (audioIndex != null) audioStream = info.audioStreams[audioIndex]
+        val audioMemberIndex =
+            requestedAudioItag?.let { itag -> defaultAudioMembers.firstOrNull { it.itag == itag } }
+                ?: defaultAudioMembers.getOrNull(
+                    TrackSelector.pickAudioIndex(defaultAudioCandidates) ?: -1,
+                )
+        if (audioMemberIndex != null) audioStream = info.audioStreams[audioMemberIndex.index]
 
         val candidates = info.videoOnlyStreams.map { it.toCandidate() }
 
@@ -530,11 +548,57 @@ class NewPipeContentSource(
             }
 
             Creator.PROGRESSIVE -> {
-                audioTrack = DashManifests.of(audio, isVideoOnly = false, info.duration)
+                audioTrack =
+                    DashManifests.of(
+                        audio,
+                        isVideoOnly = false,
+                        durationSecondsFallback = info.duration,
+                        languageTag = audioGroups.firstOrNull()?.language,
+                    )
                 // `isVideoOnly` alanı v0.27.1'de deprecated; getter'ı kullan.
                 videoTrack = DashManifests.of(videoTrackSource, videoTrackSource.isVideoOnly(), info.duration)
             }
         }
+
+        // **Dublaj izleri**: birden çok ses izi varsa her izin kendi DASH manifesti oynatıcıya
+        // taşınır (`VideoStreams.audioTracks`, özgün ilk). Yalnız PROGRESSIVE üreticide kurulur:
+        // OTF üreticisi iz başına ağ isteği yapar, DVR/canlı yollarında dublaj menüsü yoktur.
+        // Bir izin manifesti kurulamazsa o iz atlanır (video açılmamazlık etmez); birden çok iz
+        // kalmazsa liste boş kalır — tek ses yolu (`audio`/`audioDashManifest`).
+        val audioTracks: List<AudioTrackStreams> =
+            if (audioGroups.size > 1 && creator == Creator.PROGRESSIVE) {
+                audioGroups
+                    .mapNotNull { group ->
+                        val groupCandidates =
+                            group.members.map { info.audioStreams[it.index].toCandidate() }
+                        val chosen =
+                            group.members.getOrNull(
+                                TrackSelector.pickAudioIndex(groupCandidates) ?: -1,
+                            ) ?: return@mapNotNull null
+                        runCatching {
+                            val playable =
+                                DashManifests.of(
+                                    stream = info.audioStreams[chosen.index],
+                                    isVideoOnly = false,
+                                    durationSecondsFallback = info.duration,
+                                    languageTag = group.language,
+                                )
+                            AudioTrackStreams(
+                                track = playable.track,
+                                dashManifest = playable.dashManifest,
+                                language = group.language,
+                                name = group.name,
+                                kind = group.kind,
+                                audioTrackId = group.audioTrackId,
+                                isAutoDubbed = group.isAutoDubbed,
+                            )
+                        }.getOrNull()
+                    }
+                    .let { tracks -> if (tracks.size > 1) tracks else emptyList() }
+            } else {
+                emptyList()
+            }
+
 
         return VideoStreams(
             videoId = video,
@@ -544,6 +608,7 @@ class NewPipeContentSource(
             audio = audioTrack.track,
             video = videoTrack.track,
             audioDashManifest = audioTrack.dashManifest,
+            audioTracks = audioTracks,
             videoDashManifest = videoTrack.dashManifest,
             // Altyazı **ek**: listesi boş olabilir ve olmaması oynatmayı etkilemez.
             // Eşleme (mime beyaz listesi, benzersiz kimlik) `Subtitles.kt` içinde.
@@ -714,6 +779,40 @@ class NewPipeContentSource(
             // (MPD'ye de bu gidiyor) varsa o kazanır, yoksa `averageBitrate`e düşülür.
             bitrate = maxOf(bitrate, averageBitrate),
         )
+
+        /** `AudioStream` → saf ses izi künyesi (dublaj gruplaması, `AudioTrackSelection`). */
+        fun AudioStream.toInfo(index: Int): AudioStreamInfo = AudioStreamInfo(
+            index = index,
+            itag = itagItem?.id ?: 0,
+            codec = codec.orEmpty(),
+            bitrate = maxOf(bitrate, averageBitrate),
+            audioTrackId = audioTrackId?.takeIf { it.isNotBlank() },
+            language = languageOf(audioTrackId, audioLocale),
+            name = audioTrackName?.takeIf { it.isNotBlank() },
+            kind = audioKindOf(audioTrackType),
+            isAutoDubbed = itagItem?.isAutoGenerated ?: false,
+        )
+
+        /** BCP-47 biçimi (`en`, `tr`, `zh-Hans`…); `audioTrackId` öneki ("zh-Hans.3") daha kesin. */
+        private val BCP47 = Regex("^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*$")
+
+        /**
+         * Dil kodu: önce `audioTrackId` öneki (`zh-Hans.3` → `zh-Hans`; extractor `Locale`
+         * dönüşümünde betik alt etiketi düşebiliyor), sonra `audioLocale`; bilinmiyorsa `null`.
+         */
+        fun languageOf(audioTrackId: String?, locale: Locale?): String? {
+            val fromId = audioTrackId?.substringBefore('.')?.takeIf { it.isNotEmpty() && BCP47.matches(it) }
+            if (fromId != null) return fromId
+            return locale?.toLanguageTag()?.takeIf { it.isNotBlank() && !it.equals("und", ignoreCase = true) }
+        }
+
+        fun audioKindOf(type: AudioTrackType?): AudioKind = when (type) {
+            AudioTrackType.ORIGINAL -> AudioKind.ORIGINAL
+            AudioTrackType.DUBBED -> AudioKind.DUBBED
+            AudioTrackType.DESCRIPTIVE -> AudioKind.DESCRIPTIVE
+            AudioTrackType.SECONDARY -> AudioKind.SECONDARY
+            null -> AudioKind.UNKNOWN
+        }
 
         /** Extractor'ın `StreamType`'ı → ürünün üç türü. Tek çeviri noktası (ticket 37). */
         fun natureOf(streamType: StreamType): StreamNature = when (streamType) {

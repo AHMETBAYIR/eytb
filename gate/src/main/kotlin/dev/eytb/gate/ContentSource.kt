@@ -244,6 +244,39 @@ data class SabrStreams(
     val visitorData: String? = null,
 )
 
+/** Ses izinin türü — YouTube `audioTrack` / DASH `Role` karşılığı (özgün, dublaj, betimleme…). */
+enum class AudioKind {
+    ORIGINAL,
+    DUBBED,
+    DESCRIPTIVE,
+    SECONDARY,
+    UNKNOWN,
+}
+
+/**
+ * **Seçilebilir bir ses izi** (özgün dil / dublaj) — 2026-12-16.
+ *
+ * Extractor dublajlı videoda her dil için ayrı ses akışları verir (`audioTrackId` "tr.3",
+ * tür ORIGINAL/DUBBED…). Her iz oynatıcıya **kendi tek-`Representation`'lı DASH manifestiyle**
+ * taşınır; `:playback` hepsini birleştirir, seçim Media3 `Tracks` üzerinden ayarlarda yapılır.
+ *
+ * Adres taşır → yalnız `:playback` (kapıdan geçmiş `VideoStreams` içinde) görür; `:app`
+ * görmez (ADR-0001). İndirme varsayılan (özgün) sesi kullanır; bu liste yalnız oynatma içindir.
+ */
+data class AudioTrackStreams(
+    val track: StreamTrack,
+    val dashManifest: String,
+    /** BCP-47 dil kodu (`tr`, `en`, `zh-Hans`); bilinmiyorsa `null`. */
+    val language: String? = null,
+    /** YouTube'un verdiği ad (`Turkish`, `English original`); bilinmiyorsa `null`. */
+    val name: String? = null,
+    val kind: AudioKind = AudioKind.UNKNOWN,
+    /** YouTube `audioTrackId` (`tr.3`) — gruplama/teşhis; adres değil. */
+    val audioTrackId: String? = null,
+    /** Otomatik dublaj (`isAutoDubbed`) mi? */
+    val isAutoDubbed: Boolean = false,
+)
+
 /**
  * Oynatılabilir akışlar. `channelId` burada taşınır çünkü **içerik kapısı**'nın
  * kararını verebilmesi için videonun hangi kanala ait olduğunu bilmesi gerekir —
@@ -275,6 +308,13 @@ data class VideoStreams(
     /** Ses parçası için tek `Representation`'lı DASH MPD metni. */
     val audioDashManifest: String,
     /** Video parçası için tek `Representation`'lı DASH MPD metni. */
+    /**
+     * **Ses izleri** (dublaj seçimi): özgün + dublajlar, varsayılan (özgün) iz ilk sırada.
+     * Boş = tek ses izi (`audio`/`audioDashManifest` yeterlidir) — dublajsız video, HLS,
+     * SABR, canlı. Doluysa her izin kendi manifesti vardır ve `:playback` videoyu hepsiyle
+     * birleştirir; seçim oynatıcı ayarlarındaki "Dublaj" sayfasında yapılır.
+     */
+    val audioTracks: List<AudioTrackStreams> = emptyList(),
     val videoDashManifest: String,
     /**
      * Altyazı parçaları. **Boş liste normaldir** — her videoda altyazı yok.

@@ -74,6 +74,14 @@ import java.io.ByteArrayInputStream
  * `sq=0`'sız taban adres) — DASH kurulamazsa hata anlamlı bir sonuca dönüşür, sessiz
  * "yavaş yol"a düşülmez.
  */
+/**
+ * DASH yolunda videoyla birleştirilecek **ses manifestleri** (saf, JVM testli):
+ * dublaj varsa her izin kendi manifesti ([VideoStreams.audioTracks] sırasıyla, özgün ilk),
+ * yoksa yalnız seçili sesin manifesti ([VideoStreams.audioDashManifest]).
+ */
+internal fun dashAudioManifestTexts(streams: VideoStreams): List<String> =
+    streams.audioTracks.map { it.dashManifest }.ifEmpty { listOf(streams.audioDashManifest) }
+
 @UnstableApi
 internal class StreamSources(private val dataSourceFactory: DataSource.Factory) {
 
@@ -246,8 +254,6 @@ internal class StreamSources(private val dataSourceFactory: DataSource.Factory) 
         // BaseURI olarak `Uri.EMPTY` geçiliyor: üretilen MPD'nin `<BaseURL>`'ü mutlaktır
         // ve extractor onu tırnaksız yazıyor (canary bunu doğruluyor:
         // "BaseURL akış adresiyle aynı değil" assertion'ı). Yani göreli çözümleme yok.
-        val audioManifest = ByteArrayInputStream(streams.audioDashManifest.toByteArray(Charsets.UTF_8))
-            .use { parser.parse(Uri.EMPTY, it) }
         val videoManifest = ByteArrayInputStream(streams.videoDashManifest.toByteArray(Charsets.UTF_8))
             .use { parser.parse(Uri.EMPTY, it) }
 
@@ -256,13 +262,21 @@ internal class StreamSources(private val dataSourceFactory: DataSource.Factory) 
         // Sıra önemli: `MergingMediaSource` birincil kaynağın metadata'sını görünür yüzey
         // olarak kullanır; video birincil olsun.
         val video = factory.createMediaSource(videoManifest, mediaItem)
-        val audio = factory.createMediaSource(audioManifest, mediaItem)
+        // **Ses izleri** (dublaj, 2026-12-16): dublajlı videoda her dil ayrı manifestten gelir
+        // (`VideoStreams.audioTracks`, özgün ilk). ExoPlayer seçili olmayan ses izlerini
+        // yüklemez; seçim `Tracks` üzerinden yapılır (varsayılan özgün: `Role main`).
+        val audioSources =
+            dashAudioManifestTexts(streams).map { text ->
+                val audioManifest = ByteArrayInputStream(text.toByteArray(Charsets.UTF_8))
+                    .use { parser.parse(Uri.EMPTY, it) }
+                factory.createMediaSource(audioManifest, mediaItem)
+            }
 
         return MergingMediaSource(
             /* adjustPeriodTimeOffsets= */ true,
             /* clipDurations= */ true,
             video,
-            audio,
+            *audioSources.toTypedArray(),
         )
     }
 

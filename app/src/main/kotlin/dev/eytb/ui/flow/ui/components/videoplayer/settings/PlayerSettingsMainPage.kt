@@ -94,15 +94,15 @@ internal fun PlayerSettingsMainPage(
         )
     }
 
-    // "Ses Ayarları" bölümü yalnızca gerçekten birden fazla ses parçası varsa görünür: tek
-    // parçalı bir videoda "Ses Parçası 1" satırı, olmayan bir seçim sunar.
+    // "Dublaj" bölümü yalnızca **birden fazla ses izi** varsa görünür (dublajlı video): tek
+    // izli videoda "Orijinal" satırı, olmayan bir seçim sunardı.
     if (playerState.availableAudioTracks.size > 1) {
         FlowSectionHeader("Ses Ayarları")
         FlowRowGroup {
             FlowNavRow(
-                title = "Ses Parçası",
+                title = "Dublaj",
                 trailingText =
-                    audioTrackDisplayLabel(
+                    audioTrackSummaryLabel(
                         playerState.availableAudioTracks.getOrNull(playerState.currentAudioTrack),
                         playerState.currentAudioTrack,
                     ),

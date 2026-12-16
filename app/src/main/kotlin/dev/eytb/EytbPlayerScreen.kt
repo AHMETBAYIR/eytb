@@ -819,6 +819,11 @@ internal fun EytbPlayerScreen(
                     TrackSelectionOverride(live.mediaTrackGroup, decision.trackIndex),
                 )
                 .build()
+        Log.i(
+            TAG,
+            "ses izi seçildi: dil=${decision.language ?: "-"} parça=${decision.trackIndex} " +
+                "grup=${live.mediaTrackGroup.id}",
+        )
         return true
     }
 
