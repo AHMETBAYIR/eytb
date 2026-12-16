@@ -133,6 +133,9 @@ class EytbApplication : Application() {
                             state.container.session.onProcessStart()
                             state.container.onForegroundChanged(true)
                         }
+                        // **Günlük güncelleme denetimi** (2026-12-16): günde en fazla bir kez,
+                        // arka plan iş parçacığında; yeni sürüm varsa EytbRoot popup gösterir.
+                        state.container.startDailyUpdateCheck()
                     }
                     is StartupState.Failed -> {
                         startupFailure = state.error
@@ -150,6 +153,8 @@ class EytbApplication : Application() {
                     container?.session?.onProcessStart()
                     // Süre sayımı önplanda başlar; kilit kararı da bu kenarda tazelenir.
                     container?.onForegroundChanged(true)
+                    // Yeni güne geçildiyse güncelleme denetimi (günde bir kez; saklanan güne bakar).
+                    container?.startDailyUpdateCheck()
                 }
 
                 override fun onStop(owner: LifecycleOwner) {

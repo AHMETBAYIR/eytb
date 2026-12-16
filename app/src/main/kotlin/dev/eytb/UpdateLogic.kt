@@ -43,6 +43,21 @@ internal data class UpdateInfo(
 
 internal class UpdateException(message: String) : Exception(message)
 
+/**
+ * **Günlük güncelleme denetimi** (2026-12-16): günde en fazla bir kez. [lastCheckDay]
+ * saklanan son denetim günü (`YYYY-MM-DD`, politika yereli), [today] bugünkü yerel gün.
+ * Farklıysa (ya da hiç denetlenmediyse) denetim zamanı gelmiştir.
+ */
+internal fun updateCheckDue(lastCheckDay: String?, today: String): Boolean =
+    lastCheckDay != today
+
+/**
+ * Güncelleme **popup'ı** bugün gösterilsin mi? Günlük denetimde yeni sürüm bulunduysa ve
+ * bugün henüz popup gösterilmediyse gösterilir — günde en fazla bir popup.
+ */
+internal fun updatePromptDue(lastPromptDay: String?, today: String): Boolean =
+    lastPromptDay != today
+
 /** Sürüm adı: `vX.Y.Z` / `X.Y.Z`, boşsa `null`. */
 internal fun normalizeVersion(tag: String): String? =
     tag.trim().removePrefix("v").removePrefix("V").takeIf { it.isNotEmpty() && it.any(Char::isDigit) }

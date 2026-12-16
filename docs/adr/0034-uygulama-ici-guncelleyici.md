@@ -70,3 +70,27 @@ satırları `<sha256>  <assetname>` biçimindedir.
 - ADR-0014'teki "güncelleme kontrolü kullanıcıyı tarayıcıya çıkarır; uygulama kendiliğinden
   ağa çıkmaz" ifadesi bu kararla güncellenmiştir: uygulama yine kendiliğinden ağa çıkmaz,
   ancak kullanıcı düğmeye basınca sabit API'ye gider ve istenirse APK'yı indirir.
+
+## Ek (2026-12-16): günlük otomatik denetim + popup
+
+Ürün sahibi kararı: güncellemeler **her gün** denetlenir ve yeni sürüm varsa kullanıcıya
+**popup** gösterilir; ayrıca her video akışında kodek tercihi AV1 → VP9 → AVC1/H.264 olur.
+
+- **Günlük denetim** (`AppContainer.startDailyUpdateCheck`): uygulama açılışında ve her
+  öne gelişte (`EytbApplication`: startup `Ready` + `ProcessLifecycleOwner.onStart`)
+  çağrılır; saklanan son denetim günü (`ParentStore.KEY_UPDATE_CHECK_DAY`, politika yereli
+  `YYYY-MM-DD`) bugünkü günden farklıysa arka plan iş parçacığında sabit GitHub Releases
+  API'sine **tek** istek atar. Günde en fazla bir denetim; `Offline` bayrağı açıkken ağa
+  çıkılmaz ve gün işaretlenmez. Arka plan bileşeni/zamanlanmış iş (WorkManager/JobScheduler/
+  AlarmManager) **yoktur**; denetim yalnız uygulama öne geldiğinde çalışır.
+- **Popup** (`UpdatePrompt.kt`, `EytbRoot`): denetim yeni sürüm bulduysa ve bugün popup
+  gösterilmediyse (`ParentStore.KEY_UPDATE_PROMPT_DAY`) modal `AlertDialog` açılır. "Güncelle"
+  izin kontrolünden sonra `downloadApk` (SHA-256 + imza doğrulaması) → `installApk` (sistem
+  kurulum ekranı) akışını ilerleme ile yürütür; "Daha sonra" popup'ı kapatır. `pendingUpdate`
+  Compose durumudur; `dismissUpdatePrompt` temizler.
+- **Zamanlama**: gün hesabı `clock.policyLocalAt(now()).toLocalDate()` (bütçeyle aynı yerel
+  gün) ile yapılır. Denetim başarısız olsa da gün işaretlenir (günde tek denetim ilkesi);
+  ertesi gün yeniden denenir.
+- **Manuel kart** (ebeveyn ekranındaki "Güncellemeleri denetle") aynen kalır.
+- **Sınırlar**: cihazda popup/izin akışı uçtan uca test edilmedi (birim testler + kaynak
+  düzeyi testler); uygulama hiç açılmazsa denetim de çalışmaz (arka plan zamanlayıcı yok).

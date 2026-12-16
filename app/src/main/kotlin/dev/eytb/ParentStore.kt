@@ -553,6 +553,22 @@ class ParentStore(context: Context) : ParentPinStore {
         editor.commit()
     }
 
+    // ------------------------------------------------------------- günlük güncelleme
+
+    /** Son günlük güncelleme denetiminin yerel günü (`YYYY-MM-DD`); yoksa `null`. */
+    fun updateCheckDay(): String? = prefs.getString(KEY_UPDATE_CHECK_DAY, null)
+
+    fun saveUpdateCheckDay(day: String) {
+        prefs.edit().putString(KEY_UPDATE_CHECK_DAY, day).commit()
+    }
+
+    /** Güncelleme popup'ının en son gösterildiği yerel gün (`YYYY-MM-DD`); yoksa `null`. */
+    fun updatePromptDay(): String? = prefs.getString(KEY_UPDATE_PROMPT_DAY, null)
+
+    fun saveUpdatePromptDay(day: String) {
+        prefs.edit().putString(KEY_UPDATE_PROMPT_DAY, day).commit()
+    }
+
     // -------------------------------------------------------------------- görünüm
 
     /**
@@ -871,6 +887,14 @@ class ParentStore(context: Context) : ParentPinStore {
          * cihaz ayarıdır, profilin kısıtı değil. Bu yüzden `PROFILE_KEYS`'e girmez.
          */
         const val KEY_SUBTITLE_DEFAULT_ON = "subtitle_default_on"
+
+        /**
+         * Günlük güncelleme denetimi (2026-12-16): denetimin yapıldığı son yerel gün ve
+         * popup'ın gösterildiği son yerel gün (`YYYY-MM-DD`). **Global** (cihaz başına) —
+         * güncelleme profil ayarı değil.
+         */
+        const val KEY_UPDATE_CHECK_DAY = "update_check_day"
+        const val KEY_UPDATE_PROMPT_DAY = "update_prompt_day"
 
         // ---------------------------------------------------------------- profiller
 

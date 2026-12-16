@@ -185,4 +185,48 @@ class AppUpdatesTest {
         assertTrue("withContext(Dispatchers.IO)" in parent)
         assertTrue("installApk(context, file)" in parent)
     }
+
+    @Test
+    fun `gunluk guncelleme denetimi ve popup kablolamasi yerinde`() {
+        val logic = source("UpdateLogic.kt")
+        assertTrue("updateCheckDue(" in logic)
+        assertTrue("updatePromptDue(" in logic)
+
+        val store = source("ParentStore.kt")
+        assertTrue("KEY_UPDATE_CHECK_DAY = \"update_check_day\"" in store)
+        assertTrue("KEY_UPDATE_PROMPT_DAY = \"update_prompt_day\"" in store)
+        assertTrue("fun updateCheckDay(" in store)
+        assertTrue("fun saveUpdateCheckDay(" in store)
+        assertTrue("fun updatePromptDay(" in store)
+        assertTrue("fun saveUpdatePromptDay(" in store)
+
+        val container = source("AppContainer.kt")
+        assertTrue("var pendingUpdate: UpdateInfo?" in container)
+        assertTrue("fun startDailyUpdateCheck()" in container)
+        assertTrue("updateCheckDue(store.updateCheckDay(), today)" in container)
+        assertTrue("checkForUpdate(fetcher, currentVersionName(context))" in container)
+        assertTrue("updatePromptDue(store.updatePromptDay(), today)" in container)
+        assertTrue("fun dismissUpdatePrompt()" in container)
+        assertTrue("Offline.enabled" in container, "çevrimdışı bayrağı denetimi atlamalı")
+
+        val app = source("EytbApplication.kt")
+        assertTrue(
+            Regex("""startDailyUpdateCheck\(\)""").findAll(app).count() >= 2,
+            "açılış + öne gelme kenarında tetiklenmeli",
+        )
+
+        val root = source("EytbRoot.kt")
+        assertTrue("container.pendingUpdate?.let" in root)
+        assertTrue("UpdatePromptDialog(container, info)" in root)
+
+        val prompt = source("UpdatePrompt.kt")
+        listOf(
+            "downloadApk(",
+            "installApk(context, file)",
+            "canRequestPackageInstalls",
+            "openInstallPermissionSettings",
+            "dismissUpdatePrompt()",
+            "AlertDialog(",
+        ).forEach { marker -> assertTrue(marker in prompt, "UpdatePrompt.kt içinde olmalı: $marker") }
+    }
 }

@@ -146,6 +146,11 @@ Bakım yükünün tam listesi. Bir şey burada değilse güncel tutulmak zorunda
   (`<sha256>  <ad>` biçimi), API alanları (`tag_name`, `assets[].name/browser_download_url/size`,
   `draft`/`prerelease`). Depo/varlık adlandırması veya API biçimi değişirse `UpdateLogicTest`
   + `AppUpdatesTest` güncellenir; cihazda bilinmeyen-kaynak izni akışı ayrıca elle sınanır.
+  Günlük denetim (2026-12-16): `AppContainer.startDailyUpdateCheck` uygulama açılışında/öne
+  gelişte çağrılır; `ParentStore.KEY_UPDATE_CHECK_DAY` (`update_check_day`) ve
+  `KEY_UPDATE_PROMPT_DAY` (`update_prompt_day`) yerel gün (`YYYY-MM-DD`) tutar; yeni sürüm
+  varsa `EytbRoot` → `UpdatePrompt.kt` modal popup'ı gösterir (günde en fazla bir popup;
+  arka plan zamanlayıcı/WorkManager yok).
 - **Canary** — `.github/workflows/canary.yml` her gün `23 3 * * *` (03:23 UTC) koşar:
   `:canary:run` + `.github/scripts/canary-pin-gate.sh`. **Kırmızıysa release durur.**
   Pin taşındıysa yeşil canary olmadan sürüm adayı değildir. Pin gate **yalnız NewPipeExtractor**

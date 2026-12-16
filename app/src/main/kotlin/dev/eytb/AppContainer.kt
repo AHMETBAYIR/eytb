@@ -395,6 +395,17 @@ class AppContainer(internal val context: Context) {
         private set
 
     /**
+     * **Günlük güncelleme popup'ı** için bulunan yeni sürüm; `null` = popup yok. Günlük
+     * denetim arka plan iş parçacığında bulur, buraya ana iş parçacığından yazar; `EytbRoot`
+     * okur ve modal dialog gösterir. Kullanıcı "Daha sonra" derse [dismissUpdatePrompt] temizler.
+     */
+    internal var pendingUpdate: UpdateInfo? by mutableStateOf(null)
+        private set
+
+    /** Aynı anda tek günlük güncelleme denetimi. */
+    private val updateCheckRunning = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    /**
      * **Liste süzgeci makbuzları** (ticket 36): "allowlist dışı kanalın videosu listeden
      * düştü" iddiasının cihazdaki kanıtı. Yalnız son 24 kayıt, bellek içinde.
      */
@@ -979,6 +990,40 @@ class AppContainer(internal val context: Context) {
             rows,
             nameOf = { id -> runCatching { channelLabel(ChannelId(id)) }.getOrElse { id } },
         )
+    }
+
+    /**
+     * **Günlük güncelleme denetimi** (2026-12-16): günde en fazla bir kez GitHub Releases
+     * API'sine bakar ([updateCheckDue]); yeni sürüm varsa kullanıcıya popup gösterilmek üzere
+     * [pendingUpdate] doldurulur. Arka plan iş parçacığında çalışır (ağ; main thread'e
+     * dokunmaz), aynı anda tek denetim. `Offline` bayrağı açıkken ağa çıkılmaz ve gün
+     * işaretlenmez (çevrimdışı testi ağı bozmaz). Arka plan bileşeni/zamanlanmış iş yoktur:
+     * uygulama öne geldikçe çağrılır ve saklanan güne bakar.
+     */
+    fun startDailyUpdateCheck() {
+        if (Offline.enabled) return
+        if (!updateCheckRunning.compareAndSet(false, true)) return
+        Thread({
+            try {
+                val today = clock.policyLocalAt(now()).toLocalDate().toString()
+                if (!updateCheckDue(store.updateCheckDay(), today)) return@Thread
+                val result = checkForUpdate(fetcher, currentVersionName(context))
+                store.saveUpdateCheckDay(today)
+                if (result is UpdateCheck.Available && updatePromptDue(store.updatePromptDay(), today)) {
+                    store.saveUpdatePromptDay(today)
+                    mainHandler.post { pendingUpdate = result.info }
+                }
+            } catch (_: Exception) {
+                // Sessiz: güncelleme denetimi oynatmayı/uygulamayı etkilemez.
+            } finally {
+                updateCheckRunning.set(false)
+            }
+        }, "eytb-update-check").start()
+    }
+
+    /** Güncelleme popup'ı kapatıldı ("Daha sonra" ya da işlem sonu). */
+    fun dismissUpdatePrompt() {
+        pendingUpdate = null
     }
 
     fun engineFor(profile: Profile): PolicyEngine {

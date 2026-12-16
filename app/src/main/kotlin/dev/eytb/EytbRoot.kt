@@ -422,6 +422,10 @@ fun EytbRoot(container: AppContainer, onPinScreenVisible: (Boolean) -> Unit) {
             }
         }
     }
+
+    // **Günlük güncelleme popup'ı** (2026-12-16): günlük denetim yeni sürüm bulduysa kökün
+    // üstünde modal dialog. `pendingUpdate` Compose durumudur; "Daha sonra" temizler.
+    container.pendingUpdate?.let { info -> UpdatePromptDialog(container, info) }
 }
 
 @Composable

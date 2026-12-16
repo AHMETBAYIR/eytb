@@ -247,4 +247,18 @@ class UpdateLogicTest {
             file.delete()
         }
     }
+
+    @Test
+    fun `gunluk guncelleme denetimi gunde bir kez yapilir`() {
+        assertTrue(updateCheckDue(null, "2026-12-16"), "hiç denetlenmediyse due")
+        assertFalse(updateCheckDue("2026-12-16", "2026-12-16"), "aynı gün tekrar denetlenmez")
+        assertTrue(updateCheckDue("2026-12-15", "2026-12-16"), "gün değişince denetlenir")
+    }
+
+    @Test
+    fun `guncelleme popupi gunde en fazla bir kez gosterilir`() {
+        assertTrue(updatePromptDue(null, "2026-12-16"), "bugün gösterilmediyse")
+        assertFalse(updatePromptDue("2026-12-16", "2026-12-16"), "aynı gün ikinci popup yok")
+        assertTrue(updatePromptDue("2026-12-15", "2026-12-16"), "yeni gün yeniden gösterilir")
+    }
 }
