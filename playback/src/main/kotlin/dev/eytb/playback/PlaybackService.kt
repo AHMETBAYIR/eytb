@@ -189,6 +189,8 @@ class PlaybackService : MediaSessionService() {
             .setConnectTimeoutMs(CONNECT_TIMEOUT_MS)
             .setReadTimeoutMs(READ_TIMEOUT_MS)
             .setAllowCrossProtocolRedirects(true)
+            // HLS/DASH parçaları sıkıştırılmamış okunmalı (ölçüm: `docs/research/hls-throttling.md`).
+            .setDefaultRequestProperties(PlaybackHttpDefaults.DEFAULT_REQUEST_PROPERTIES)
         streamSources = StreamSources(DefaultDataSource.Factory(this, httpFactory))
 
         val exoPlayer = ExoPlayer.Builder(this, LegacySubtitleRenderersFactory(this))
@@ -278,6 +280,7 @@ class PlaybackService : MediaSessionService() {
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session
 
     override fun onDestroy() {
+        cancelWarmupRetry()
         stopWatchWrites()
         recordResume()
         flushResume()
@@ -491,6 +494,8 @@ class PlaybackService : MediaSessionService() {
         newPlayback: Boolean = true,
     ): Boolean {
         val exoPlayer = player ?: return false
+        // Yeni kaynak uygulanıyor: eski oynatmanın bekleyen ısınma tekrarı düşer.
+        cancelWarmupRetry()
 
         if (newPlayback) {
             // **Oynatma başına** kural (ADR-0013): düğme kalıcı değil; her yeni video/oynatma
@@ -667,10 +672,22 @@ class PlaybackService : MediaSessionService() {
     private var progressiveFallbackGeneration: Long? = null
 
     /**
+     * 403 ısınma tekrarının hangi nesilde denendiği (2026-12-16 ölçümü): aynı nesilde en
+     * fazla bir kez; yeni hazırlama (yeni nesil) hakkı sıfırlar. Karar
+     * [WarmupRetryPolicy]'de.
+     */
+    private var warmupRetriedGeneration: Long? = null
+
+    /** Bekleyen ısınma tekrarı görevi — yeni hazırlama/durdurma/çıkışta iptal edilir. */
+    private var warmupRetryTask: Runnable? = null
+
+    /**
      * Tek video. Kuyruk varsa **bırakılır** (yoksa `STATE_ENDED` eski listeyi sürdürürdü);
      * kalite değişiminde (`option != null`) liste korunur.
      */
     private fun prepareSingle(args: Bundle): ListenableFuture<SessionResult> {
+        // Yeni hazırlama bekleyen ısınma tekrarıyla yarışmamalı: önce iptal.
+        cancelWarmupRetry()
         val generation = prepareGeneration.begin()
         val videoId = args.getString(Playback.EXTRA_VIDEO_ID)
             ?: return Futures.immediateFuture(
@@ -747,6 +764,7 @@ class PlaybackService : MediaSessionService() {
      * Kuyruk "önceden onaylanmış" değil (ADR-0001).
      */
     private fun prepareQueue(args: Bundle): ListenableFuture<SessionResult> {
+        cancelWarmupRetry()
         val ids = args.getStringArrayList(Playback.EXTRA_QUEUE_IDS)
         val startIndex = args.getInt(Playback.EXTRA_QUEUE_START_INDEX, 0)
         if (ids.isNullOrEmpty() || startIndex !in ids.indices) {
@@ -892,6 +910,7 @@ class PlaybackService : MediaSessionService() {
             finishQueue()
             return
         }
+        cancelWarmupRetry()
         advancing = true
         // Sıradaki öğe **yeni bir istek değil**: süren hazırlığın nesli korunur, ama araya
         // giren bir durdurma (nesil artışı) bu adımı yine düşürür.
@@ -955,6 +974,8 @@ class PlaybackService : MediaSessionService() {
      * (`AbstractPlayerService.kt:493-522`): **önce konum, sonra `stop()`.**
      */
     private fun stopFunnel(reason: String) {
+        // Bekleyen ısınma tekrarı (varsa) durdurmayla birlikte iptal edilir.
+        cancelWarmupRetry()
         // 1. Süren hazırlık: tek sayaç, iki hazırlama yolu. IO'dan dönen sonuç artık düşer.
         prepareGeneration.invalidate()
         // 2–4. Sıra tek yerde: [StopFunnel] (karar tablosu `StopFunnelTest`). Konum, oynatıcı
@@ -1142,6 +1163,22 @@ class PlaybackService : MediaSessionService() {
             recordResumeOnError()
 
             val httpStatus = httpStatusOf(error)
+            // **Isınma tekrarı** (2026-12-16 ölçümü): taze googlevideo adresi yeni hostta
+            // ilk istekte 403 dönebilir, birkaç saniye sonra aynı adres 206 verir. URL'yi
+            // hemen yenilemek yerine aynı çözülmüş medya kısa bir gecikmeyle bir kez
+            // yeniden denenir. Döngü yoktur: nesil başına bir kez; ikinci hata URL
+            // yenilemeye (ADR-0016) düşer.
+            if (
+                WarmupRetryPolicy.shouldWarmupRetry(
+                    httpStatus = httpStatus,
+                    isLive = currentIsLive,
+                    generation = prepareGeneration.current(),
+                    retriedGeneration = warmupRetriedGeneration,
+                ) && scheduleWarmupRetry(httpStatus, error)
+            ) {
+                return
+            }
+
             // **Süresi dolmuş adres** (ADR-0016): uzun duraklatmadan sonra imza süresi dolar
             // (403/404/410). Tek seferlik yeniden çözümleme aynı konum ve kaliteyle devam
             // eder; kullanıcıya kart gösterilmez. Döngü yoktur: `UrlRefreshPolicy` bir
@@ -1204,6 +1241,52 @@ class PlaybackService : MediaSessionService() {
     // ------------------------------------------------------------------ zorunlu durdurma
 
     /**
+     * **403 ısınma tekrarı** — hata sonrası aynı zaten çözülmüş medyayı kısa gecikmeyle
+     * bir kez yeniden hazırlar. `false` = planlanamadı (oynatıcı/video yok), çağıran
+     * doğrudan URL yenilemeye geçer.
+     *
+     * Bekleyen görev nesil + video kimliği denetler; yeni hazırlama, durdurma, kalite
+     * değişimi ve çıkış [cancelWarmupRetry] ile iptal eder — yeni `prepare()` ile yarışmaz.
+     * Konum son sağlam kareden geri yüklenir; log yalnız `LogRef` taşır (adres yok).
+     */
+    private fun scheduleWarmupRetry(httpStatus: Int?, error: PlaybackException): Boolean {
+        val videoId = currentVideoId ?: return false
+        val exoPlayer = player ?: return false
+        cancelWarmupRetry()
+        val generation = prepareGeneration.current()
+        warmupRetriedGeneration = generation
+        val wasPlaying = exoPlayer.playWhenReady
+        val startMs = lastGoodFrame.frameFor(videoId)?.positionMs ?: exoPlayer.currentPosition.coerceAtLeast(0L)
+        val retry = Runnable {
+            warmupRetryTask = null
+            if (!prepareGeneration.isCurrent(generation) || currentVideoId != videoId) return@Runnable
+            val p = player ?: return@Runnable
+            Log.i(
+                TAG,
+                "ısınma tekrarı: video=${LogRef.of(videoId)} nesil=$generation http=$httpStatus " +
+                    "konum=${startMs}ms durum=${error.errorCodeName}",
+            )
+            p.seekTo(startMs)
+            p.prepare()
+            p.playWhenReady = wasPlaying
+        }
+        warmupRetryTask = retry
+        mainHandler.postDelayed(retry, WarmupRetryPolicy.WARMUP_RETRY_DELAY_MS)
+        Log.i(
+            TAG,
+            "ısınma tekrarı planlandı: video=${LogRef.of(videoId)} nesil=$generation http=$httpStatus " +
+                "gecikme=${WarmupRetryPolicy.WARMUP_RETRY_DELAY_MS}ms",
+        )
+        return true
+    }
+
+    /** Bekleyen ısınma tekrarını iptal eder (yeni hazırlama/durdurma/çıkış). */
+    private fun cancelWarmupRetry() {
+        warmupRetryTask?.let { mainHandler.removeCallbacks(it) }
+        warmupRetryTask = null
+    }
+
+    /**
      * **Süresi dolmuş akış adresini yenile** (ADR-0016) — `onPlayerError`'dan (main thread).
      *
      * Karar [UrlRefreshPolicy.shouldRefresh]'de: yalnız HTTP 403/404/410, canlı değil ve aynı
@@ -1213,6 +1296,7 @@ class PlaybackService : MediaSessionService() {
      * karedeki konumdan devam eder; kullanıcıya hata kartı gösterilmez.
      */
     private fun tryRefreshExpiredStreams(httpStatus: Int?): Boolean {
+        cancelWarmupRetry()
         val videoId = currentVideoId ?: return false
         if (!UrlRefreshPolicy.shouldRefresh(
                 httpStatus = httpStatus,
