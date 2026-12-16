@@ -28,6 +28,7 @@ package dev.eytb.ui.flow.ui.components.videoplayer.settings
 
 import androidx.media3.common.Format
 import androidx.media3.common.Tracks
+import dev.eytb.PlayerStatsSnapshot
 import dev.eytb.gate.VideoOption
 
 /** Flow: `player.QualityOption`. Bizde seçilebilir tek akış var; alanlar adları korunarak taşındı. */
@@ -79,6 +80,8 @@ data class PlayerSettingsState(
      * çizilmiyor** (`showsSpeedControls`).
      */
     val isLive: Boolean = false,
+    /** **İstatistikler** sayfası (meraklısı için): oynatıcının anlık teknik dökümü. */
+    val statistics: PlayerStatsSnapshot = PlayerStatsSnapshot(),
 ) {
     /**
      * CC düğmesi ve "Açıklamalı Altyazılar" bölümü **tek** kurala bakar: metin izi yoksa
@@ -115,6 +118,8 @@ data class PlayerSettingsState(
             selectedVideoOption: String? = null,
             /** **Canlı yayın** (ticket 37): hız satırı çizilmez. */
             isLive: Boolean = false,
+            /** **İstatistikler** sayfası için anlık teknik döküm (saf veri). */
+            statistics: PlayerStatsSnapshot = PlayerStatsSnapshot(),
         ): PlayerSettingsState {
             val videoFormats = tracks.formatsOf(C_TRACK_TYPE_VIDEO)
             val selectedVideo = videoFormats.firstOrNull { it.second }
@@ -177,7 +182,8 @@ data class PlayerSettingsState(
                 playbackSpeed = playbackSpeed,
                 isLive = isLive,
                 isLooping = isLooping,
-            isSkipSilenceEnabled = isSkipSilenceEnabled,
+                isSkipSilenceEnabled = isSkipSilenceEnabled,
+                statistics = statistics,
             )
         }
 

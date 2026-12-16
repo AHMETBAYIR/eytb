@@ -55,6 +55,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.C
+import androidx.media3.common.Format
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
@@ -341,6 +342,10 @@ internal fun EytbPlayerScreen(
     // da olurdu ama bu ekran zaten dört alanı aynı yerden okuyor.
     var playbackState by remember { mutableIntStateOf(Player.STATE_IDLE) }
     var tracks by remember { mutableStateOf<Tracks?>(null) }
+    // **İstatistikler sayfası** (2026-12-16): 250 ms yoklamasında tazelenen ek ölçümler.
+    var bufferedPositionMs by remember { mutableLongStateOf(0L) }
+    var isLoadingNow by remember { mutableStateOf(false) }
+    var runtimeMetrics by remember { mutableStateOf(PlaybackRuntime.metrics) }
     // Metin izleri düz liste: seçicideki satır (`SubtitleOption.index`) ile aynı sırada.
     val subtitleTracks = remember(tracks) { textTracksOf(tracks) }
     // Ses parçaları da **düz liste**: menüdeki satır (`PlayerSettingsState.currentAudioTrack`)
@@ -470,6 +475,9 @@ internal fun EytbPlayerScreen(
             // Canlı uçtan gecikme: düğmenin kararı bu sayıdan (`PlayerSeekPolicy`).
             liveOffsetMs = player.currentLiveOffset
             if (!scrubbing) positionMs = player.currentPosition.coerceAtLeast(0L)
+            bufferedPositionMs = player.bufferedPosition.coerceAtLeast(0L)
+            isLoadingNow = player.isLoading
+            runtimeMetrics = PlaybackRuntime.metrics
             val mediaIdNow = player.currentMediaItem?.mediaId
             if (mediaIdNow != null) {
                 hadMedia = true
@@ -970,6 +978,65 @@ internal fun EytbPlayerScreen(
     // Kalite listesi **hazırlanan** öğe için: kuyrukta sıradaki video açıldığında liste de
     // onunla değişir (medya öğesi kimliği anahtardır, ekrandaki `videoId` değil).
     val qualityOfPlayingItem = PlaybackRuntime.qualityOf(currentMediaId())
+    val isLiveNow = playingIsLive
+    val stateLabel =
+        when {
+            isPlaying -> "Oynatılıyor"
+            playbackState == Player.STATE_BUFFERING -> "Tamponlanıyor"
+            playbackState == Player.STATE_READY -> "Hazır (duraklatıldı)"
+            playbackState == Player.STATE_ENDED -> "Bitti"
+            playbackState == Player.STATE_IDLE -> "Boşta"
+            else -> "Bilinmiyor"
+        }
+    val selectedQualityOption =
+        qualityOfPlayingItem?.selectedOption?.let { id ->
+            qualityOfPlayingItem.options.firstOrNull { it.id == id }
+        }
+    val selectedVideoFormat = remember(tracks) { selectedFormatOf(tracks, C.TRACK_TYPE_VIDEO) }
+    val selectedAudioFormat = remember(tracks) { selectedFormatOf(tracks, C.TRACK_TYPE_AUDIO) }
+    val statsSnapshot =
+        PlayerStatsSnapshot(
+            sourcePath = (outcome as? PlaybackOutcome.Prepared)?.sourcePath,
+            qualityOption =
+                selectedQualityOption?.let { option ->
+                    buildString {
+                        append(option.id)
+                        if (option.height > 0) append(" · ${option.height}p")
+                        if (option.codec.isNotBlank()) append(" · ${option.codec}")
+                        if (option.bitrate > 0) append(" · ${option.bitrate / 1000} kbps")
+                    }
+                },
+            qualityOptionsCount = qualityOfPlayingItem?.options?.size ?: 0,
+            videoWidth = selectedVideoFormat?.width ?: 0,
+            videoHeight = selectedVideoFormat?.height ?: 0,
+            videoFps = selectedVideoFormat?.frameRate ?: 0f,
+            videoCodec = selectedVideoFormat?.codecs,
+            videoMime =
+                selectedVideoFormat?.sampleMimeType ?: selectedVideoFormat?.containerMimeType,
+            videoBitrate = selectedVideoFormat?.bitrate ?: 0,
+            videoDecoder = runtimeMetrics.videoDecoder,
+            videoRenderedFrames = runtimeMetrics.videoRenderedFrames,
+            videoDroppedFrames = runtimeMetrics.videoDroppedFrames,
+            audioCodec = selectedAudioFormat?.codecs,
+            audioMime =
+                selectedAudioFormat?.sampleMimeType ?: selectedAudioFormat?.containerMimeType,
+            audioBitrate = selectedAudioFormat?.bitrate ?: 0,
+            audioSampleRate = selectedAudioFormat?.sampleRate ?: 0,
+            audioChannels = selectedAudioFormat?.channelCount ?: 0,
+            audioLanguage = selectedAudioFormat?.language,
+            audioDecoder = runtimeMetrics.audioDecoder,
+            bandwidthEstimateBps = runtimeMetrics.bandwidthEstimateBps,
+            stateLabel = stateLabel,
+            isPlaying = isPlaying,
+            isLoading = isLoadingNow,
+            isLive = isLiveNow,
+            liveOffsetMs = liveOffsetMs,
+            positionMs = positionMs,
+            durationMs = durationMs,
+            bufferedPositionMs = bufferedPositionMs,
+            bufferAheadMs = (bufferedPositionMs - positionMs).coerceAtLeast(0L),
+            playbackSpeed = speed,
+        )
     val settingsState =
         PlayerSettingsState.from(
             tracks = tracks ?: Tracks.EMPTY,
@@ -979,7 +1046,8 @@ internal fun EytbPlayerScreen(
             videoOptions = qualityOfPlayingItem?.options.orEmpty(),
             selectedVideoOption = qualityOfPlayingItem?.selectedOption,
             // Hız satırı/hapı canlıda **hiç** çizilmiyor (ticket 37).
-            isLive = playingIsLive,
+            isLive = isLiveNow,
+            statistics = statsSnapshot,
         )
     val subtitlesEnabled = settingsState.selectedSubtitleIndex != null
 
@@ -1575,6 +1643,18 @@ private fun textTracksOf(tracks: Tracks?): List<TextTrackRef> =
             }
         }
         .orEmpty()
+
+/** Seçili video/ses izinin `Format`'ı — "İstatistikler" sayfası için (yoksa `null`). */
+private fun selectedFormatOf(tracks: Tracks?, type: Int): Format? {
+    val groups = tracks?.groups ?: return null
+    for (group in groups) {
+        if (group.type != type) continue
+        for (index in 0 until group.length) {
+            if (group.isTrackSelected(index)) return group.getTrackFormat(index)
+        }
+    }
+    return null
+}
 
 /** Oynatıcının bildirdiği **ses izi**. Düz liste sırası `PlayerSettingsState`'in
  * `availableAudioTracks`'i ile aynıdır: ikisi de `Tracks.groups`'u aynı şekilde düzleştirir.

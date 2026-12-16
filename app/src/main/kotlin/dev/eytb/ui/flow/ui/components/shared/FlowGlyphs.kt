@@ -286,4 +286,13 @@ object FlowGlyphs {
                 "M12,8 v5 l4.28,2.54 0.72,-1.21 -3.5,-2.08 V8 H12 z",
         )
     }
+
+    /** "İstatistikler" satırı (2026-12-16) — Material `Info` glifi. */
+    val Info: ImageVector by lazy {
+        glyph(
+            "Info",
+            "M12,2 C6.48,2 2,6.48 2,12 s4.48,10 10,10 10,-4.48 10,-10 S17.52,2 12,2 z " +
+                "M13,17 h-2 v-6 h2 v6 z M13,9 h-2 L11,7 h2 v2 z",
+        )
+    }
 }

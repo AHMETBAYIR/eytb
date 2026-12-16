@@ -140,6 +140,8 @@ object PlaybackRuntime {
         val videoId: String,
         val options: List<VideoOption>,
         val selectedOption: String?,
+        /** Hangi yolla oynatıldığı (DASH/HLS/SABR/progressive) — "İstatistikler" sayfası için. */
+        val sourcePath: SourcePath? = null,
     )
 
     @Volatile
@@ -154,6 +156,33 @@ object PlaybackRuntime {
     /** `:app` tarafı: "şu an oynayan **medya öğesi**" için liste (kuyrukta videoId'den farklı). */
     fun qualityOf(mediaId: String?): PreparedQuality? =
         preparedQuality?.takeIf { mediaId != null && it.videoId == mediaId }
+
+    /**
+     * **Meraklısı için istatistikler** (2026-12-16) — servis ExoPlayer'dan toplar, oynatıcı
+     * ayarlarındaki "İstatistikler" sayfası okur. Adres/imza/kimlik taşımaz: yalnız teknik
+     * sayılar ve çözücü adları. Değerler main thread'e yayınlanmadan okunabilir (`@Volatile`).
+     */
+    data class Metrics(
+        /** Seçili kaynağın yolu (DASH/HLS/SABR/progressive); hazırlıkta yayınlanır. */
+        val sourcePath: SourcePath? = null,
+        /** Seçili video/ses kod çözücüsü adı (ör. `c2.qti.av1.decoder`). */
+        val videoDecoder: String? = null,
+        val audioDecoder: String? = null,
+        /** Video çözücü sayaçları (ExoPlayer `DecoderCounters`). */
+        val videoRenderedFrames: Int = 0,
+        val videoDroppedFrames: Int = 0,
+        /** Tahmini bant genişliği (bit/s), `DefaultBandwidthMeter` ölçümü. */
+        val bandwidthEstimateBps: Long = 0L,
+    )
+
+    @Volatile
+    var metrics: Metrics = Metrics()
+        private set
+
+    /** `:playback` içi: servis oynatıcıdan topladığı istatistikleri yayınlar. */
+    internal fun publishMetrics(value: Metrics) {
+        metrics = value
+    }
 
     private val playingListeners = CopyOnWriteArrayList<(Boolean) -> Unit>()
 

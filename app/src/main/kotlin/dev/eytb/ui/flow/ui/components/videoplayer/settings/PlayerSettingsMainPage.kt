@@ -128,4 +128,17 @@ internal fun PlayerSettingsMainPage(
             )
         }
     }
+
+    // **İstatistikler** (2026-12-16): meraklısı için teknik döküm — kodek, bit hızı, tampon,
+    // çözücü, bant genişliği tahmini. Her videoda erişilebilir; içerik sırrı/adres taşımaz.
+    FlowSectionHeader("Gelişmiş")
+    FlowRowGroup {
+        FlowNavRow(
+            title = "İstatistikler",
+            supportingText = "Kodek, bit hızı, tampon, çözücü…",
+            leadingIcon = FlowGlyphs.Info,
+            shape = flowRowGroupShape(0, 1),
+            onClick = { onNavigateToPage(PlayerSettingsPage.Statistics) },
+        )
+    }
 }

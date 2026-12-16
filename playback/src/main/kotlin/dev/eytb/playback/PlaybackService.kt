@@ -17,7 +17,9 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.source.MediaSource
+import androidx.media3.exoplayer.upstream.DefaultBandwidthMeter
 import androidx.media3.session.CommandButton
 import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.MediaSession
@@ -86,6 +88,13 @@ class PlaybackService : MediaSessionService() {
     private var player: ExoPlayer? = null
     private var session: MediaSession? = null
     private var streamSources: StreamSources? = null
+
+    // **Meraklısı için istatistikler** (2026-12-16): bant genişliği tahmini ve kod çözücü
+    // adları serviste toplanır; `PlaybackRuntime.metrics` üzerinden ayarlar sayfasına gider.
+    private var bandwidthMeter: DefaultBandwidthMeter? = null
+    @Volatile private var videoDecoderName: String? = null
+    @Volatile private var audioDecoderName: String? = null
+    @Volatile private var bandwidthEstimateBps: Long = 0L
 
     /** `ExoPlayer`'ın uygulama looper'ı; kaynağı kurmak ve `prepare()` için zorunlu. */
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -194,7 +203,10 @@ class PlaybackService : MediaSessionService() {
             .setDefaultRequestProperties(PlaybackHttpDefaults.DEFAULT_REQUEST_PROPERTIES)
         streamSources = StreamSources(DefaultDataSource.Factory(this, httpFactory))
 
+        val meter = DefaultBandwidthMeter.Builder(this).build()
+        bandwidthMeter = meter
         val exoPlayer = ExoPlayer.Builder(this, LegacySubtitleRenderersFactory(this))
+            .setBandwidthMeter(meter)
             // Altyazı: `SingleSampleMediaSource` ham `application/ttml+xml` örnekleri üretiyor,
             // Media3 1.11'in `TextRenderer`'ı ise yalnız önceden ayrıştırılmış cues kabul
             // ediyor. Legacy yolu açan fabrika o yüzden burada (gerekçe: aynı dosyanın KDoc'u).
@@ -211,7 +223,43 @@ class PlaybackService : MediaSessionService() {
             .setHandleAudioBecomingNoisy(true)
             .build()
         exoPlayer.addListener(PlayerListener())
+        exoPlayer.addAnalyticsListener(
+            object : AnalyticsListener {
+                override fun onVideoDecoderInitialized(
+                    eventTime: AnalyticsListener.EventTime,
+                    decoderName: String,
+                    initializedTimestampMs: Long,
+                    initializationDurationMs: Long,
+                ) {
+                    videoDecoderName = decoderName
+                    publishRuntimeMetrics()
+                }
+
+                override fun onAudioDecoderInitialized(
+                    eventTime: AnalyticsListener.EventTime,
+                    decoderName: String,
+                    initializedTimestampMs: Long,
+                    initializationDurationMs: Long,
+                ) {
+                    audioDecoderName = decoderName
+                    publishRuntimeMetrics()
+                }
+
+                override fun onBandwidthEstimate(
+                    eventTime: AnalyticsListener.EventTime,
+                    @Suppress("UNUSED_PARAMETER") totalBytesLoaded: Int,
+                    @Suppress("UNUSED_PARAMETER") elapsedMs: Long,
+                    bitrateEstimate: Long,
+                ) {
+                    if (bitrateEstimate > 0L) {
+                        bandwidthEstimateBps = bitrateEstimate
+                        publishRuntimeMetrics()
+                    }
+                }
+            },
+        )
         player = exoPlayer
+        mainHandler.postDelayed(metricsTicker, METRICS_INTERVAL_MS)
 
         session = MediaSession.Builder(this, exoPlayer)
             .setId(SESSION_ID)
@@ -283,6 +331,8 @@ class PlaybackService : MediaSessionService() {
     override fun onDestroy() {
         cancelWarmupRetry()
         stopWatchWrites()
+        mainHandler.removeCallbacks(metricsTicker)
+        PlaybackRuntime.publishMetrics(PlaybackRuntime.Metrics())
         recordResume()
         flushResume()
         // "Her ihtimale karşı": `stopSelf()`/sistem kaynaklı her ölüm yolu bildirimi
@@ -549,8 +599,13 @@ class PlaybackService : MediaSessionService() {
                 videoId = videoId,
                 options = resolution.options,
                 selectedOption = resolution.selectedOption,
+                sourcePath = resolution.outcome.sourcePath,
             ),
         )
+        // Yeni kaynak = yeni kod çözücüler: önceki videonun çözücü adları istatistiğe sızmasın.
+        videoDecoderName = null
+        audioDecoderName = null
+        publishRuntimeMetrics()
         // Yeni bir hazırlama = yeni bir umut: durdurma mandalı sıfırlanır.
         haltedFor = null
         // Ve arıza kartı kalkar: düzelmiş oynatmanın üstünde "İnternet yok" kalmamalı.
@@ -1012,6 +1067,8 @@ class PlaybackService : MediaSessionService() {
             teardown = {
                 // Kalite listesi oynatmayla yaşar: duran oynatmanın menüsü olmaz.
                 PlaybackRuntime.publishPreparedQuality(null)
+                // İstatistik sayfası da oynatmayla yaşar: durmuş oynatmanın sayaçları kalmasın.
+                PlaybackRuntime.publishMetrics(PlaybackRuntime.Metrics())
                 // Arıza kartı da oynatmayla yaşar: çıkıştan sonra açılan ekranda eski hata
                 // görünmesin.
                 PlaybackRuntime.publishPlayerFailure(null)
@@ -1625,6 +1682,36 @@ class PlaybackService : MediaSessionService() {
         }
     }
 
+    /** 1 sn'de bir: çözücü sayaçları + bant genişliği → `PlaybackRuntime.metrics`. */
+    private val metricsTicker = object : Runnable {
+        override fun run() {
+            publishRuntimeMetrics()
+            mainHandler.postDelayed(this, METRICS_INTERVAL_MS)
+        }
+    }
+
+    /**
+     * **Meraklısı için istatistikler** — yalnız teknik sayılar/çözücü adları; adres/imza yok.
+     * `DecoderCounters.ensureUpdated()` çağrılır (alanlar oynatma thread'inden güncelleniyor).
+     */
+    private fun publishRuntimeMetrics() {
+        val exo = player
+        val video = exo?.videoDecoderCounters
+        runCatching { video?.ensureUpdated() }
+        PlaybackRuntime.publishMetrics(
+            PlaybackRuntime.Metrics(
+                sourcePath = PlaybackRuntime.preparedQuality?.sourcePath,
+                videoDecoder = videoDecoderName,
+                audioDecoder = audioDecoderName,
+                videoRenderedFrames = video?.renderedOutputBufferCount ?: 0,
+                videoDroppedFrames = video?.droppedBufferCount ?: 0,
+                bandwidthEstimateBps =
+                    bandwidthEstimateBps.takeIf { it > 0L }
+                        ?: (bandwidthMeter?.bitrateEstimate ?: 0L),
+            ),
+        )
+    }
+
     /**
      * Bildirimdeki **Durdur** düğmesi (ticket 84): Media3'ün varsayılan bildirimi yalnız
      * oynat/duraklat verir; durdur özel komutuyla ([Playback.ACTION_STOP]) aynı huniye
@@ -1659,6 +1746,9 @@ class PlaybackService : MediaSessionService() {
 
         /** İzleme konumu yazma aralığı (ticket 12: "10 sn'de bir"). */
         const val WATCH_WRITE_INTERVAL_MS = 10_000L
+
+        /** İstatistik sayacı yayın aralığı (ms). */
+        const val METRICS_INTERVAL_MS = 1_000L
 
         /** googlevideo agresif bir UA'ya ihtiyaç duymuyor ama masaüstü UA'sı en güvenli ortak payda. */
         const val USER_AGENT =

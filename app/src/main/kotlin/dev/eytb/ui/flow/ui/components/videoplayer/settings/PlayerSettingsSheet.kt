@@ -67,6 +67,7 @@ fun SettingsMenuDialog(
             PlayerSettingsPage.Speed -> "Oynatma Hızı"
             PlayerSettingsPage.Audio -> "Ses Parçası"
             PlayerSettingsPage.Subtitles -> "Altyazılar"
+            PlayerSettingsPage.Statistics -> "İstatistikler"
         }
     val backPage = if (currentPage == PlayerSettingsPage.Main) null else PlayerSettingsPage.Main
 
@@ -162,6 +163,11 @@ fun SettingsMenuDialog(
                         },
                     )
                 }
+
+                // **Meraklısı için istatistikler** (2026-12-16): canlı teknik döküm.
+                PlayerSettingsPage.Statistics -> {
+                    PlayerSettingsStatisticsPage(playerState.statistics)
+                }
             }
         }
     }
@@ -173,6 +179,7 @@ enum class PlayerSettingsPage {
     Speed,
     Audio,
     Subtitles,
+    Statistics,
 }
 
 private val SheetContentVerticalPadding = 12.dp
