@@ -24,11 +24,30 @@ class TrackSelectorTest {
     )
 
     @Test
-    fun `ilk eleman degil sinirdaki en yuksek cozunurluk secilir`() {
+    fun `kodek cozunurlukten once gelir - vp9 144p avc1 720pe tercih edilir`() {
+        // Ürün kararı (2026-12-16): varsa öncelikli olarak AV1 → VP9 → AVC1/H.264.
+        // `video` listesinde sınır 720 iken VP9 yalnız 144p'de (1080p sınır üstü); kodek
+        // önceliği çözünürlükten önce geldiği için 144p VP9 seçilir.
         val index = TrackSelector.pickVideoIndex(video)
 
-        assertEquals(5, index)                                   // itag 136, 720p
-        assertEquals(720, video[index!!].height)
+        assertEquals(1, index)                                   // itag 278, 144p VP9
+        assertEquals(144, video[index!!].height)
+        assertEquals("vp9", video[index!!].codec)
+    }
+
+    @Test
+    fun `kodek onceligi icinde en yuksek cozunurluk secilir`() {
+        // Aynı kodek ailesinde (VP9) sınır içindeki en yüksek çözünürlük, sonra bit hızı.
+        val list = listOf(
+            Candidate(itag = 1, codec = "vp9", height = 360, bitrate = 700_000),
+            Candidate(itag = 2, codec = "vp9", height = 720, bitrate = 1_500_000),
+            Candidate(itag = 3, codec = "vp9", height = 1080, bitrate = 3_000_000),
+            Candidate(itag = 4, codec = "avc1.640028", height = 720, bitrate = 2_000_000),
+        )
+        val index = TrackSelector.pickVideoIndex(list, maxHeight = 720)
+        assertEquals(1, index)
+        assertEquals(720, list[index!!].height)
+        assertEquals("vp9", list[index!!].codec)
     }
 
     @Test
@@ -74,14 +93,20 @@ class TrackSelectorTest {
     }
 
     @Test
-    fun `cozunurluk kodekten once gelir`() {
-        // 720p vp9, 480p av1'e tercih edilir: görüntü kalitesi kodek verimliliğinden önce.
+    fun `kodek cozunurlukten once gelir - av1 480p vp9 720pe tercih edilir`() {
+        // Ürün kararı (2026-12-16): varsa öncelikli olarak AV1 → VP9 → AVC1/H.264; kodek
+        // çözünürlükten önce gelir. Cihaz AV1 çözebiliyorsa 480p AV1, 720p VP9'a tercih edilir.
         val mixed = listOf(
             Candidate(itag = 1, codec = "av01.0.04M.08", height = 480, bitrate = 500_000),
             Candidate(itag = 2, codec = "vp9", height = 720, bitrate = 900_000),
         )
-        val index = TrackSelector.pickVideoIndex(mixed, maxHeight = 1080)
-        assertEquals(720, mixed[index!!].height)
+        val index = TrackSelector.pickVideoIndex(
+            mixed,
+            maxHeight = 1080,
+            supportedCodecs = setOf(TrackSelector.AV1, TrackSelector.VP9, TrackSelector.H264),
+        )
+        assertEquals(480, mixed[index!!].height)
+        assertEquals("av01.0.04M.08", mixed[index!!].codec)
     }
 
     @Test
@@ -119,12 +144,14 @@ class TrackSelectorTest {
 
     @Test
     fun `veri tasarrufu tavaninda 480p secilir`() {
-        // Ticket 17 (D12): veri tasarrufu açıkken tavan 480p. Aynı liste, iki farklı tavan —
-        // kural tavandan bağımsız çalışıyor, tavan yalnız sınırı taşıyor.
-        val index = TrackSelector.pickVideoIndex(video, maxHeight = 480)
+        // Ticket 17 (D12): veri tasarrufu açıkken tavan 480p. Kodek önceliği (2026-12-16)
+        // korunur: tavan içinde kalan en iyi kodek (VP9) seçilir.
+        val list = video + Candidate(itag = 244, codec = "vp9", height = 480, bitrate = 900_000)
+        val index = TrackSelector.pickVideoIndex(list, maxHeight = 480)
 
-        assertEquals(4, index)                                   // itag 135, 480p
-        assertEquals(480, video[index!!].height)
+        assertEquals(480, list[index!!].height)
+        assertEquals("vp9", list[index!!].codec)
+        assertEquals(8, index)                                   // eklenen itag 244
     }
 
     @Test
@@ -243,14 +270,16 @@ class TrackSelectorTest {
     }
 
     @Test
-    fun `secici menudeki ilk satiri secer`() {
-        // İki liste aynı sıradan türüyor: menüde "seçili" görünen satır, hiç seçim
-        // yapılmasaydı oynayacak olan temsildir. Ayrışırlarsa kullanıcı 720p seçip 480p
-        // izleyebilir.
+    fun `varsayilan secim menude bir satir olarak bulunur`() {
+        // Menü yükseklik azalan listelenir; varsayılan seçim kodek önceliğine göre ayrıca
+        // belirlenir (pickVideoIndex) ve seçilen temsil menüde bir satır olarak mutlaka vardır
+        // — yoksa seçili kalite menüde görünmezdi.
         val options = TrackSelector.videoOptions(video, maxHeight = 720)
         val picked = TrackSelector.pickVideoIndex(video, maxHeight = 720)
 
-        assertEquals(options.first().id, VideoOption.idOf(video[picked!!].itag))
+        val pickedId = VideoOption.idOf(video[picked!!].itag)
+        assertTrue(options.any { it.id == pickedId }) { "seçilen $pickedId menüde yok: $options" }
+        assertEquals("vp9", options.single { it.id == pickedId }.codec)
     }
 
     @Test

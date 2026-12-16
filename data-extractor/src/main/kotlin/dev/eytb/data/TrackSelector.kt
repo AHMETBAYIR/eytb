@@ -77,9 +77,12 @@ object TrackSelector {
     /**
      * Video parçası seçimi.
      *
-     * Sıra: H.264 tercih (evrensel donanım desteği) → sınıra kadar en yüksek çözünürlük →
-     * en yüksek bit hızı. Sınırın **altında** hiç aday yoksa en küçüğü seçilir, en büyüğü
-     * değil: sınırın niyeti gereksiz büyük indirmeyi önlemek.
+     * Sıra (ürün kararı, 2026-12-16): **kodek önce** — AV1 → VP9 → H.264 — sonra sınıra kadar
+     * en yüksek çözünürlük, sonra en yüksek bit hızı. Kodek tercihi **çözünürlükten önce**
+     * gelir: video AV1 sunuyorsa 480p AV1, 720p VP9'a tercih edilir (varsa öncelikli olarak
+     * AV1 → VP9 → AVC1/H.264). Kodek `supportedCodecs` dışındaysa (cihaz çözemiyorsa) hiç
+     * yarışmaz. Sınırın **altında** hiç aday yoksa en küçüğü seçilir, en büyüğü değil:
+     * sınırın niyeti gereksiz büyük indirmeyi önlemek.
      *
      * Dönen değer, `candidates` listesindeki **indeks**tir.
      */
@@ -97,8 +100,9 @@ object TrackSelector {
      * Menü yalnız *ne var* sorusunu cevaplar. Aynı yükseklikte iki kodek (VP9 + H.264) iki
      * satır olsaydı kullanıcıya anlamı olmayan bir seçim sorulurdu; NewPipe da listeyi
      * yükseklik başına tekilleştiriyor (`ListHelper.getSortedStreamVideosList`). Kalan aday,
-     * seçicinin **kendi** tercih sırasına göre en iyisidir — yani menüdeki `720p` satırı, hiç
-     * seçim yapılmasaydı oynayacak olan temsildir.
+     * seçicinin **kendi** tercih sırasına göre en iyisidir (yükseklik başına en iyi kodek).
+     * Menü yükseklik azalan sıralanır; **varsayılan seçim** kodek önceliğine göre ayrıca
+     * belirlenir (`pickVideoIndex`) ve o satır menüde mutlaka bulunur.
      *
      * ## Sınır (ebeveyn ayarı) menüyü de bağlar
      *
@@ -154,11 +158,11 @@ object TrackSelector {
 
         val withinCap = pool.filter { it.value.height in 1..maxHeight }
         if (withinCap.isNotEmpty()) {
-            // Sıra: çözünürlük (görsel kalite) → **kodek tercihi** (aynı kalitede daha az veri)
-            // → bit hızı. Kodek ikinci sırada, çünkü 480p AV1'i 720p VP9'a tercih etmek
-            // kullanıcıya daha kötü görüntü verirdi.
+            // Sıra: **kodek tercihi (AV1 → VP9 → H.264)** → çözünürlük (sınır içinde en
+            // yüksek) → bit hızı. Ürün kararı (2026-12-16): varsa öncelikli olarak AV1,
+            // yoksa VP9, yoksa H.264 — kodek çözünürlükten önce gelir.
             return withinCap.sortedWith(
-                compareBy({ -it.value.height }, { codecRank(it.value.codec) }, { -it.value.bitrate }),
+                compareBy({ codecRank(it.value.codec) }, { -it.value.height }, { -it.value.bitrate }),
             )
         }
 

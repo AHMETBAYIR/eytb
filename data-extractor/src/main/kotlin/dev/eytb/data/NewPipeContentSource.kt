@@ -334,6 +334,13 @@ class NewPipeContentSource(
         }
     }
 
+    /** Kodek öncelikli ortak varsayılan seçimin kaynağı (HLS varyantı / doğrudan adaptif / SABR). */
+    private sealed interface VideoChoice {
+        data class Hls(val index: Int) : VideoChoice
+        data class Direct(val index: Int) : VideoChoice
+        data class Sabr(val index: Int) : VideoChoice
+    }
+
     /** Yedeği önbelleğe yazar (en fazla [EMBEDDED_CACHE_MAX] video). */
     internal fun rememberEmbedded(video: VideoId, e: WebEmbeddedPlayer.Embedded): CachedEmbedded {
         val entry = CachedEmbedded(
@@ -1017,6 +1024,54 @@ class NewPipeContentSource(
             .sortedByDescending { it.height }
         val allOptions = if (hasAuto) listOf(autoOption) + baseOptions else baseOptions
 
+        // **Kodek öncelikli varsayılan seçim** (2026-12-16): HLS varyantları, doğrudan
+        // adaptif formatlar ve SABR formatları tek aday havuzunda yarışır; sıra
+        // AV1 → VP9 → AVC1/H.264 (`TrackSelector`), sonra sınıra kadar en yüksek çözünürlük,
+        // sonra bit hızı. SABR adayı kazanırsa WebPO token bu anda üretilir; token yoksa ya
+        // da üretilemezse SABR dışı en iyi adaya (HLS/direct) düşülür — tokensiz SABR
+        // 60. saniyede `attestation required` ile kesilirdi.
+        val choiceCandidates = ArrayList<TrackSelector.Candidate>()
+        val choiceKinds = ArrayList<VideoChoice>()
+        for ((i, v) in e.hlsVariants.withIndex()) {
+            choiceCandidates += TrackSelector.Candidate(v.itag, v.codec, v.height, v.bitrate, v.fps)
+            choiceKinds += VideoChoice.Hls(i)
+        }
+        for ((i, v) in directVideos.withIndex()) {
+            choiceCandidates +=
+                TrackSelector.Candidate(
+                    v.itag,
+                    v.codecs.ifBlank { v.mimeType },
+                    v.height,
+                    v.bitrate,
+                    v.fps,
+                )
+            choiceKinds += VideoChoice.Direct(i)
+        }
+        if (sabrAudio != null) {
+            for ((i, v) in sabrVideos.withIndex()) {
+                choiceCandidates +=
+                    TrackSelector.Candidate(
+                        v.itag,
+                        v.codecs.ifBlank { v.mimeType },
+                        v.height,
+                        v.bitrate,
+                        v.fps,
+                    )
+                choiceKinds += VideoChoice.Sabr(i)
+            }
+        }
+        fun bestChoice(includeSabr: Boolean): VideoChoice? {
+            val kept =
+                choiceCandidates.indices.filter {
+                    includeSabr || choiceKinds[it] !is VideoChoice.Sabr
+                }
+            if (kept.isEmpty()) return null
+            val subset = kept.map { choiceCandidates[it] }
+            val index = TrackSelector.pickVideoIndex(subset, videoHeightCap(), supportedVideoCodecs)
+                ?: return null
+            return choiceKinds[kept[index!!]]
+        }
+
         fun sabrVideoStreams(
             selectedVideo: SabrFormatInfo,
             audioFormat: SabrFormatInfo,
@@ -1106,12 +1161,38 @@ class NewPipeContentSource(
             }
         }
 
+        // **Varsayılan seçim** (option == null ya da tanınmayan kimlik): kodek öncelikli
+        // ortak havuz. Açıkça istenen SABR seçimi token üretemediyse burada SABR yeniden
+        // denenmez; HLS/direct kendi varsayılanına düşer.
+        val optionKnown = option != null && allOptions.any { it.id == option }
+        var preferred: VideoChoice? = null
+        if (!optionKnown && requestedSabr == null) {
+            val best = bestChoice(includeSabr = true)
+            if (best is VideoChoice.Sabr) {
+                val format = sabrVideos[best.index]
+                val poToken = resolvePoToken()
+                if (poToken != null) {
+                    return sabrVideoStreams(
+                        format,
+                        sabrAudio!!,
+                        allOptions,
+                        VideoOption.idOf(format.itag),
+                        poToken,
+                    )
+                }
+                preferred = bestChoice(includeSabr = false)
+            } else {
+                preferred = best
+            }
+        }
+
         if (e.hlsVariants.isNotEmpty()) {
             val wantsAuto = option == VideoOption.AUTO_ID && hasAuto
             val requested = option?.let { id -> allOptions.firstOrNull { it.id == id } }
             val chosenIndex = requested?.let { chosen ->
                 candidates.indexOfFirst { VideoOption.idOf(it.itag) == chosen.id }.takeIf { it >= 0 }
-            } ?: TrackSelector.pickVideoIndex(candidates, videoHeightCap(), supportedVideoCodecs)
+            } ?: (preferred as? VideoChoice.Hls)?.index
+                ?: TrackSelector.pickVideoIndex(candidates, videoHeightCap(), supportedVideoCodecs)
             if (wantsAuto && chosenIndex != null) {
                 val master = e.hlsMasterUrl!!
                 val nsig = nsigCache
@@ -1252,6 +1333,7 @@ class NewPipeContentSource(
                             VideoOption.idOf(it.itag) == chosen.id
                         }.takeIf { it >= 0 }
                     }
+                    ?: (preferred as? VideoChoice.Direct)?.index
                     ?: TrackSelector.pickVideoIndex(directCandidates, videoHeightCap(), supportedVideoCodecs)
                 if (chosenIndex != null) {
                     val chosen = directVideos[chosenIndex]
