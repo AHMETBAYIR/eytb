@@ -11,6 +11,7 @@
 
 package dev.eytb
 
+import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageInfo
@@ -358,6 +359,13 @@ internal fun installApk(context: Context, apkFile: File): InstallOutcome {
         )
         val intent = Intent(Intent.ACTION_VIEW).apply {
             setDataAndType(uri, "application/vnd.android.package-archive")
+            // İçerik URI'si `ClipData`'ya da konur: seçici (ResolverActivity) üzerinden
+            // seçilen kurucu uygulamaya (sistem paket yükleyici ya da üçüncü taraf
+            // yükleyiciler) `FLAG_GRANT_READ_URI_PERMISSION` izninin aktarılması için
+            // gereklidir; yalnız `data` üzerindeki URI ile bazı seçiciler izni taşımıyor
+            // (2026-12-16 cihaz kanıtı: AppManager/InstallWithOptions "Permission Denial:
+            // opening provider ... FileProvider" ile düştü).
+            clipData = ClipData.newRawUri("apk", uri)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         context.startActivity(intent)

@@ -109,6 +109,27 @@ class AppUpdatesTest {
             "URI izni verilebilmeli",
         )
 
+        // **Ayrı sınıf zorunlu**: aynı sınıf (androidx.core.content.FileProvider) iki
+        // authority ile bildirilirse Android ikisini tek ContentProviderRecord'da
+        // birleştiriyor ve "authority ... does not match the one of the contentProvider:
+        // dev.eytb.files.crash" SecurityException'ı atıyor (2026-12-16 cihaz kanıtı).
+        val allProviders = Regex("""<provider[\s\S]*?</provider>""").findAll(manifest).toList()
+        val updatesBlock = allProviders.firstOrNull { "files.updates" in it.value }
+        assertTrue(updatesBlock != null, "updates provider bloğu bulunmalı")
+        assertTrue(
+            "android:name=\".UpdateFileProvider\"" in updatesBlock!!.value ||
+                "dev.eytb.UpdateFileProvider" in updatesBlock.value,
+            "updates provider kendi sınıfını kullanmalı (FileProvider sınıfı iki authority ile bildirilemez)",
+        )
+        assertFalse(
+            "android:name=\"androidx.core.content.FileProvider\"" in updatesBlock.value,
+            "updates provider, crash provider'ıyla aynı sınıfı kullanmamalı",
+        )
+        val crashBlock = allProviders.firstOrNull { "files.crash" in it.value }
+        assertTrue(crashBlock != null && "androidx.core.content.FileProvider" in crashBlock.value)
+        val providerClass = source("UpdateFileProvider.kt")
+        assertTrue("class UpdateFileProvider : FileProvider()" in providerClass)
+
         val paths = repoRoot().resolve("app/src/main/res/xml/update_paths.xml")
         assertTrue(paths.isFile, "res/xml/update_paths.xml bulunmalı")
         val xml = paths.readText()
@@ -141,6 +162,7 @@ class AppUpdatesTest {
     @Test
     fun `kurulum izni ve FileProvider akisi kaynakta`() {
         val updates = source("AppUpdates.kt")
+        assertTrue("ClipData.newRawUri" in updates, "seçiciye URI izni ClipData ile taşınmalı")
         listOf(
             "canRequestPackageInstalls",
             "Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES",

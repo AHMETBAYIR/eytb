@@ -75,10 +75,15 @@
         <!--
           **Uygulama içi güncelleme APK'sı** (ADR-0034). `exported="false"`, yalnız URI
           izniyle okunur; verilen tek yol `updates/` (`res/xml/update_paths.xml`).
-          `files.crash` provider'ı değişmeden kalır; iki provider'ın yetkileri ayrıdır.
+          `files.crash` provider'ı (`androidx.core.content.FileProvider`) değişmeden kalır.
+          **Ayrı alt sınıf** (`UpdateFileProvider`) zorunlu: aynı sınıf adı iki authority ile
+          bildirilirse Android ikisini tek provider kaydında birleştiriyor ve URI açılışında
+          "authority ... does not match the one of the contentProvider" SecurityException'ı
+          atıyor (2026-12-16 cihaz kanıtı: sistem kurulum ekranı "Failed to create a staging
+          session"). İki provider'ın yetkileri ve yolları ayrıdır.
         -->
         <provider
-            android:name="androidx.core.content.FileProvider"
+            android:name=".UpdateFileProvider"
             android:authorities="${applicationId}.files.updates"
             android:exported="false"
             android:grantUriPermissions="true">
