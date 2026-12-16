@@ -28,6 +28,9 @@ Kaynaklar bölüm sonundaki birincil belgelerdir (erişim: 2026-12-16).
    (`UploadedAtText`) yapıya çevrilip `:app`'te çoğul kaynaklarıyla yazılır.
 6. **Geçiş aşamalı**: (a) altyapı + test bekçisi, (b) `:app` ekranları (Flow UI 92 dosya dahil),
    (c) modül metinleri → kod, (d) İngilizce çeviri, (e) (istenirse) uygulama içi dil seçici.
+7. **Hedef diller (ürün sahibi, 2026-12-16): İngilizce, Arapça, Çince.** İngilizce `values-en`;
+   Arapça `values-ar` (**RTL** + Doğu Arap rakamları kararı); Çince `values-zh-rCN` (Basitleştirilmiş) ve
+   önerilen ek `values-zh-rTW` (Geleneksel) — ayrıntı §4.
 
 ## 1. Bugünkü durum (ölçüm)
 
@@ -189,7 +192,134 @@ Ek notlar (birincil belgeler):
 8. **Çeviri akışı**: TR→EN ilk çeviri elle; sonrası için Android Studio Translations Editor ya da
    dış araç (Weblate GPL uyumlu; Crowdin/POEditor). `values/` = TR (kaynak), `values-en/` = hedef.
 
-## 4. Riskler ve tuzaklar
+## 4. Hedef diller: İngilizce, Arapça, Çince
+
+Ürün sahibinin verdiği hedef: **İngilizce, Arapça, Çince "gibi diller"**. Aşağıdaki tablo ve notlar
+bu üç dil ailesi için resource kurulumu, yazı yönü (RTL), rakamlar, çoğul ve yazı tipi kararlarını
+kapsar; başka diller (ör. Almanca, Fransızca, İspanyolca) aynı şablonla yalnız `values-<dil>` +
+`locale_config` satırı ekler.
+
+### 4.1 Kaynak dizini / locale adı / APK süzgeci
+
+| Dil | Dizin | `locale_config.xml` / `localeConfig` adı | `resourceConfigurations` | Not |
+|---|---|---|---|---|
+| Türkçe (varsayılan) | `values/` | `tr` (ya da `tr-TR`) | `tr` | desteklenmeyen her dil buraya düşer; **tam** olmalı |
+| İngilizce | `values-en/` | `en` | `en` | kısmi çeviri olabilir |
+| Arapça | `values-ar/` | `ar` | `ar` | **RTL**; §4.2 |
+| Çince (Basitleştirilmiş) | `values-zh-rCN/` | `zh-CN` (ya da `zh-Hans`) | `zh-rCN` (ya da `b+zh+Hans`) | §4.3 |
+| Çince (Geleneksel) | `values-zh-rTW/` | `zh-TW` (ya da `zh-Hant`) | `zh-rTW` (ya da `b+zh+Hant`) | önerilir; aksi hâlde HK/TW cihazı varsayılana düşer |
+
+- BCP-47 ad biçimi (`zh-Hans`, `zh-Hans-MO`) ve betik nitelikli kaynak biçimi (`b+zh+Hans+MO`)
+  Android'in `app-languages` belgesindeki örneklerdedir (`locale_config.xml` örneği: `en-US`,
+  `en-GB`, `fr`, `ja`, `zh-Hans-MO`, `zh-Hant-MO`; `resourceConfigurations` örneği:
+  `b+zh+Hans+MO`, `b+zh+Hant+MO`).
+- **Yalnız `values-zh-rCN` göndermek yetmez**: bölge eşleşmesi tutmayan `zh-Hant`/`zh-TW`
+  cihazları `values/`'a (Türkçe) düşer. Ya `values-zh-rTW` de eklenir ya da tüm Çince için
+  dilsiz bölgesiz `values-zh` (Basitleştirilmiş metin) kullanılır. Öneri: ikisini birden
+  (`zh-rCN` + `zh-rTW`) — çeviri maliyeti bir dil daha, kapsama tam.
+- Dil seçici listesi yalnız kendi dilinde yazılır: **Türkçe · English · العربية · 简体中文 ·
+  繁體中文**, + "Sistem" (cihaz dili). `AppCompatDelegate.setApplicationLocales` /
+  `LocaleListCompat.forLanguageTags("ar")`, `"zh-CN"`, `"zh-TW"`.
+- `android:localeConfig` / AGP otomatik `generateLocaleConfig`: `resources.properties`'te
+  `unqualifiedResLocale = tr`; belge, elle `locale_config.xml` ile otomatiğin **birlikte
+  kullanılamayacağını** (build hatası) söylüyor.
+
+### 4.2 Arapça — RTL, bidi, rakamlar
+
+- **RTL açık**: manifestte `android:supportsRtl="true"` zaten var. Belge: bu bayrak `true` ve
+  `targetSdkVersion >= 17` iken "various RTL APIs are activated and used by the system so your
+  app can display RTL layouts"; `false` iken "layouts are always left-to-right". Bizim
+  targetSdk 36 → Arapça seçilince Compose `LocalLayoutDirection = Rtl` alır, `Row/Column`,
+  `Arrangement.Start/End`, `Alignment.CenterStart`, `padding(start/end)` otomatik aynalanır.
+- **Kod taraması (ölçüm)**: `app/.../kotlin/dev/eytb` içinde `Alignment.Left/Right` **0**;
+  `Arrangement/Alignment.Start/End` 2 yer (`FlowSheetHeader.kt:106`, `PlayerBottomBar.kt:174`) —
+  ikisi de yön farkındalıklı. `EytbPlayerScreen.kt:545` `LocalLayoutDirection`'ı okuyor.
+  `MediaSeekBar` zaman çizelgesini **bilinçli olarak LTR sabitliyor**
+  (`CompositionLocalProvider(LocalLayoutDirection provides Ltr)`) — RTL'de de soldan sağa akar;
+  istenirse `remember` ile yön farkındalığı yapılır (ürün kararı; testte gözle bakılmalı).
+- **İkon aynalama**: `FlowGlyphs.glyph()` `ImageVector.Builder`'a yön-aynalama bayrağı
+  (`autoMirror`, `ui` 1.12 aar'daki builder ctor'unda boolean olarak var — `javap`) geçmiyor;
+  geri oku ve chevron gibi yönlü glifler RTL'de ayna**lanmaz**. `autoMirror = true` (ya da
+  yön farkındalıklı glif seçimi) eklenmeli. Lint'in `RtlHardcoded`/`RtlCompat`/`RtlEnabled`
+  denetimleri belgeli (lint yapılandırma örneği); Arapça öncesi açılmalı.
+- **Bidi (karışık yönlü metin)**: Arapça arayüzde Latin kanal/video adları, "PIN", "%", saat
+  sayaçları, sayılar geçer. Cümleler **parça birleştirilerek değil** yer tutuculu kaynakla
+  yazılmalı (`%1$s`), böylece kelime sırası dile göre doğru kurulur; gerektiğinde izolasyon
+  karakterleri (`⁦…⁩` LRI/PDI) ya da `android.text.BidiFormatter` kullanılır.
+  `String.format(locale, …)` + `NumberFormat` olmadan yapılan elle biçimlendirme bidi'yi de
+  bozar.
+- **Rakamlar (ölçüldü, JVM 21)**: `NumberFormat.getNumberInstance` sonuçları:
+  `tr → 1.234,5` · `en → 1,234.5` · `zh-Hans/zh-Hant → 1,234.5` ·
+  **`ar → ١٬٢٣٤٫٥`** (Doğu Arap rakamları, `DecimalFormatSymbols.getZeroDigit()='٠'`).
+  Yani `ar` locale'inde varsayılan sayı biçimi Doğu Arap rakamlarıdır. Bugünkü elle biçimlendirme
+  (`PlayerStatistics.oneDecimal`: `Locale.US` + `'.'→','`; `DownloadRows`/`DownloadPreflight`
+  `oneDecimal`) Arapça'da yanlış olur → `NumberFormat`/`String.format(uiLocale, …)`.
+  Ürün kararı: Arapça arayüzde Doğu Arap rakamları mı, Latin rakamlar mı (`Locale.forLanguageTag("ar-u-nu-latn")`
+  ya da `NumberFormat.setNumberingSystem`... ile sabitlenebilir)? İkisi de UI locale'ten tek
+  yerden türetilmeli.
+- **Tipografi**: `letterSpacing` Arapça bitişik yazımda istenmez (varsayılan 0 kalsın); Arapça
+  çengelli harfler satır yüksekliğini artırabilir — `lineHeight` sabitlerini taşma açısından
+  kontrol et. Sistem Arapça yazı tipi (Noto Naskh) cihazda doğrulanmalı.
+- **Girdi/gezinme**: PIN alanı RTL'de `TextAlign`/yön; `@Preview(locale = "ar")` ile önizleme
+  (`localization` belgesi RTL önizlemeyi `@Preview(locale = "ar")` ile öneriyor).
+
+### 4.3 Çince — Basitleştirilmiş / Geleneksel
+
+- **İki hedef**: `zh-CN` (简体中文) ve `zh-TW`/`zh-HK` (繁體中文). Dil seçicide ikisi ayrı satır
+  olmalı (bir Çinli kullanıcı hangi yazısı olduğunu ayırt eder). En az `zh-CN` + `zh-TW`; tek
+  yazıya inilirse `values-zh` (Basitleştirilmiş, tüm `zh` cihazlarına hizmet) mantıklıdır.
+- **Çoğul**: Çince dilbilgisel çoğul ayrımı yapmaz — `string-resource` belgesi: "some languages
+  (such as Chinese) don't make these grammatical distinctions at all, so you'll always get the
+  other string." Yani `plurals` içinde yalnız `other` doldurulur; "1 video" ve "5 video" aynı
+  biçimdir, sayı `%1$d` ile kalır.
+- **Satır kırılma tipografisi**: CJK karakterler arasında boşluk olmadan kırılır; Compose/Android
+  bunu kendisi yapar. `maxLines`/sabit yükseklik/rozet genişliği taşma testi ister (kısa metin
+  beklentisi Çince'de *daha kısa* olduğu için genelde rahat; başlık/buton `ellipsis` davranışına bak).
+  Noktalama tam genişlikte (、。，！？) çeviride kullanılır; arayüz fontu sistem CJK yazı tipi
+  (Noto Sans CJK) cihazda doğrulanmalı; APK'ya CJK font gömmek büyük boyut demek — tercih edilmez.
+- **Büyük/küçük harf yok**: `uppercase()`/`capitalize` Çince'yi değiştirmez; İngilizce için
+  `Locale` kuralı, Türkçe için `i/İ` kuralı geçerli; kimlik karşılaştırmaları `Locale.ROOT`.
+- **Biçim**: `NumberFormat zh` Batı rakamı ve `1,234.5` (ölçüldü); tarih yok, göreli tarih
+  çoğul kaynaklarla yazılır ("%1$d gün önce" → "%1$d 天前").
+- **Dil adı tutarlılığı**: `AudioTrackLabels.languageDisplayName` şu an sabit `tr` locale ile
+  "Çince (Basitleştirilmiş)" / "Çince (Geleneksel)" üretiyor (kaynak: `Locale.getDisplayScript`);
+  UI dili Çince olunca bu adlar da UI locale'iyle ("简体中文"/"繁體中文") üretilmeli.
+
+### 4.4 Terim sözlüğü taslağı (çeviri tutarlılığı için; ana dil onayı gerekir)
+
+| TR | EN | AR | ZH-Hans |
+|---|---|---|---|
+| Ebeveyn | Parent | أحد الوالدين (الوالدين) | 家长 |
+| Kanal | Channel | قناة | 频道 |
+| İzin listesi | Allowlist | قائمة القنوات المسموح بها | 允许的频道列表 |
+| Günlük süre / bütçe | Daily limit / budget | الوقت اليومي / الميزانية اليومية | 每日时长 |
+| Program penceresi | Schedule window | فترة الاستخدام | 使用时段 |
+| Ek süre (bonus) | Bonus time | وقت إضافي | 额外时长 |
+| Geçmiş | History | السجل | 历史记录 |
+| Listeler | Playlists | قوائم التشغيل | 播放列表 |
+| İndirme | Download | تنزيل | 下载 |
+| Altyazı | Subtitles | ترجمة | 字幕 |
+| Dublaj | Dubbing | دبلجة | 配音 |
+| Kalite | Quality | الجودة | 画质 |
+| Hız | Speed | السرعة | 速度 |
+| Sessiz kısımları atla | Skip silence | تخطي الأجزاء الصامتة | 跳过无声部分 |
+| Arka planda oynat | Play in background | التشغيل في الخلفية | 后台播放 |
+| Canlı yayın | Live | بث مباشر | 直播 |
+| PIN | PIN | رمز PIN | PIN 码 |
+| Ayarlar | Settings | الإعدادات | 设置 |
+
+Not: çeviriler makine/öneri taslağıdır; Arapça ve Çince için ana dil konuşuru son okuması
+(özellikle kullanıcıya görünen kısa düğme metinleri ve ebeveyn uyarıları) önerilir.
+
+### 4.5 Bu diller için ek test matrisi
+
+| Dil | Kontrol |
+|---|---|
+| `en` | Uzun metin taşması (`en-XA` pseudo-locale ile büyütme); buton/satır `ellipsis`; `@Preview(locale="en")` |
+| `ar` | RTL ayna: `Row` sırası, geri/chevron ikonları, çekmece/sheet kapatma, oynatıcı dokunma/gesture, PIN alanı, sayılar (Doğu/Latin kararı); `@Preview(locale="ar")`; screenshot: feed, oynatıcı, ayarlar sheet, ebeveyn ekranı |
+| `zh-rCN`/`zh-rTW` | Satır kırılma, düğme genişliği, tam genişlik noktalama, `plurals` → yalnız `other`; `@Preview(locale="zh-rCN")`/`("zh-rTW")` |
+
+## 5. Riskler ve tuzaklar
 
 - **`configChanges` içinde `locale|layoutDirection` var** (manifest: "yazı boyutu/dil değişimi
   etkinliği yeniden kuruyor…" notuyla eklenmiş). AppCompat belgesi: `setApplicationLocales`
@@ -225,7 +355,7 @@ Ek notlar (birincil belgeler):
 - **Kapsam**: `ui/flow` uyarlamasındaki 92 dosya Flow lisans başlığını korur; `stringResource`'e
   dönüşüm "uyarlama"dır, başlık/atıf değişmez.
 
-## 5. Geçiş planı (öneri)
+## 6. Geçiş planı (öneri)
 
 | Aşama | İş | Ölçü / çıktı |
 |---|---|---|
@@ -233,14 +363,14 @@ Ek notlar (birincil belgeler):
 | 1. `:app` çekirdek ekranlar | `EytbRoot`, `MainActivity`, `PinScreens`, `ParentScreen` + ebeveyn sekmeleri, `DownloadsScreen`, `PlaylistsTab`, `HistoryTab`, `ChannelsTab`, ayar/oynatıcı yüzeyleri | ~695 aday literal (kök) → `strings.xml` + `stringResource` |
 | 2. Flow UI | `ui/flow` 92 dosya (player controls/settings, shared components, screens) | ~144 aday literal; Flow UI dosya başlıkları korunur |
 | 3. Modül metinleri | `UploadedAtText` → yaş kovası; `PlayerFailures` → `:app`; `ChannelImport.summary`; `DownloadErrors` kullanıcı satırı | `:gate/:playback/:download` metinsiz; testler yapıya göre |
-| 4. İngilizce | `values-en/strings.xml` çevirisi; parity + `@Preview(locale="en")`; cihazda ekran/taşma kontrolü (`en-XA` pseudo-locale) | `values-en` tam |
+| 4. Çeviriler | `values-en`, `values-ar` (RTL), `values-zh-rCN` (+ `values-zh-rTW` kararı); parity + `@Preview(locale="en"/"ar"/"zh-rCN")`; cihazda RTL/taşma/satır kırılma kontrolü (`en-XA` pseudo-locale) | EN + AR + ZH tam |
 | 5. Dil seçici (opsiyonel) | `appcompat` + `AppCompatActivity` + tema + `AppLocalesMetadataHolderService` + `ParentScreen` "Uygulama dili" satırı; `configChanges` kararı; verification-metadata | 13+ sistem ayarı + uygulama içi seçici |
 | 6. Yayın | Sürüm notu, `v1-kapanis` güncellemesi, cihaz kanıtı | — |
 
 Aşama 0–2 tek başına kullanıcıya değer getirir (sistem dili İngilizce olan cihazda İngilizce UI);
 5. aşama ayrı karar (yeni bağımlılık + tema/taban sınıf değişimi).
 
-## 6. Kaynaklar (birincil; erişim 2026-12-16)
+## 7. Kaynaklar (birincil; erişim 2026-12-16)
 
 - Android — Per-app language preferences: https://developer.android.com/guide/topics/resources/app-languages
   (`LocaleManager`, `android:localeConfig`, `generateLocaleConfig` + `resources.properties`,
@@ -272,4 +402,10 @@ Aşama 0–2 tek başına kullanıcıya değer getirir (sistem dili İngilizce o
   (`org.jetbrains.compose.components:components-resources`, `composeResources/` — KMP odaklı)
 - Lyricist: https://github.com/adrielcafe/lyricist (MIT, KSP üretimi, XML işleyicide
   `few`/`many` çoğul sınırı)
+- Android — `application` manifest öğesi (`android:supportsRtl` tanımı):
+  https://developer.android.com/guide/topics/manifest/application-element
+- Android — Lint (`RtlHardcoded`/`RtlCompat`/`RtlEnabled` yapılandırma örneği):
+  https://developer.android.com/studio/write/lint
+- Ölçüm (kendi çalıştırmamız, JVM 21 `NumberFormat.getNumberInstance`): `tr 1.234,5` ·
+  `en 1,234.5` · `ar ١٬٢٣٤٫٥` · `zh 1,234.5`
 - Not: `localization-checklist` sayfası 2026-12-16'da 404 dönüyor (kullanılmadı).
