@@ -1,5 +1,6 @@
 package dev.eytb
 
+import java.io.File
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -76,5 +77,20 @@ class UsageReportTest {
             nameOf = { error("boş kanal için çağrılmamalı: '$it'") },
         )
         assertTrue(report.isEmpty())
+    }
+
+    @Test
+    fun `appcontainer ad cozucu hata verince bos ad verir - ham kimlik karta basilmaz`() {
+        // 16 Aralık denetimi: çökme düzeltmesindeki düşüş ham kimliği (`UC…`) basıyordu;
+        // kural tek yerde: boş ad → "kanal" (yukarıdaki test).
+        val src =
+            listOf(File("src/main/kotlin/dev/eytb/AppContainer.kt"), File("app/src/main/kotlin/dev/eytb/AppContainer.kt"))
+                .firstOrNull { it.isFile }
+                ?.readText()
+                ?: error("AppContainer.kt bulunamadı")
+        assertTrue(
+            """channelLabel(ChannelId(id)) }.getOrElse { "" }""" in src,
+            "ad çözücü hata verince düşüş boş ad olmalı; 'kanal' etiketini tek kural yazar",
+        )
     }
 }

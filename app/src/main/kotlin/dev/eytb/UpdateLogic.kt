@@ -11,7 +11,6 @@ package dev.eytb
 
 import com.grack.nanojson.JsonObject
 import com.grack.nanojson.JsonParser
-import java.io.File
 import java.net.URI
 import java.security.MessageDigest
 import java.util.Locale
@@ -160,10 +159,6 @@ internal fun parseLatestReleaseJson(json: String, currentVersion: String): Updat
     )
 }
 
-/** Kısa ad: aynı ayrıştırma. */
-internal fun parseLatestRelease(json: String, currentVersion: String): UpdateCheck =
-    parseLatestReleaseJson(json, currentVersion)
-
 internal fun isSafeVersionName(version: String): Boolean =
     version.isNotBlank() &&
         ".." !in version &&
@@ -223,18 +218,10 @@ private fun isHexSha256(value: String): Boolean =
 internal fun sha256Hex(bytes: ByteArray): String =
     bytesToHex(MessageDigest.getInstance("SHA-256").digest(bytes))
 
-/** Dosyanın SHA-256 özeti, küçük harf 64 hex (16 KB tamponla akış). */
-internal fun sha256Hex(file: File): String {
-    val digest = MessageDigest.getInstance("SHA-256")
-    file.inputStream().use { input ->
-        val buffer = ByteArray(16 * 1024)
-        while (true) {
-            val read = input.read(buffer)
-            if (read < 0) break
-            digest.update(buffer, 0, read)
-        }
-    }
-    return bytesToHex(digest.digest())
+/** Baytı `12.3` biçiminde MB'a çevirir (kayıt/yerel ayardan bağımsız; kart ve popup paylaşır). */
+internal fun formatMegabytes(bytes: Long): String {
+    val tenths = (bytes * 10L) / (1024L * 1024L)
+    return "${tenths / 10}.${tenths % 10}"
 }
 
 internal fun bytesToHex(bytes: ByteArray): String {

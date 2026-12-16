@@ -72,13 +72,13 @@ class WebPoTokenProvider(
     ) {
         /** Ömrü ms'ye çevirir; geçersiz/aşırı değerlerde [fallback] (güvenli öntanımlı). */
         fun ttlMs(fallback: Long): Long =
-            ttlSecs?.takeIf { it > 0 && it <= MAX_TTL_SECS }?.let { it * 1000L } ?: fallback
+            ttlMsOf(ttlSecs, fallback)
     }
 
     /** JNN yedeği üretim sonucu — token + sunucu ömrü. */
     private data class JnnResult(val token: String, val ttlSecs: Long? = null) {
         fun ttlMs(fallback: Long): Long =
-            ttlSecs?.takeIf { it > 0 && it <= MAX_TTL_SECS }?.let { it * 1000L } ?: fallback
+            ttlMsOf(ttlSecs, fallback)
     }
 
     private val lock = Any()
@@ -517,3 +517,11 @@ class WebPoTokenProvider(
 """
     }
 }
+
+/**
+ * Sunucu ömrü (`estimatedTtlSecs`) → ms. Geçersiz (≤ 0) ya da aşırıysa (üst sınır
+ * [WebPoTokenProvider.MAX_TTL_SECS]) güvenli öntanımlıya düşer. Sayfa akışı ve JNN yedeği
+ * aynı kuralı kullanır — iki kopya iki farklı ömür demekti.
+ */
+private fun ttlMsOf(ttlSecs: Long?, fallback: Long): Long =
+    ttlSecs?.takeIf { it > 0 && it <= WebPoTokenProvider.MAX_TTL_SECS }?.let { it * 1000L } ?: fallback

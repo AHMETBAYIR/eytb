@@ -988,7 +988,9 @@ class AppContainer(internal val context: Context) {
         // bir kimlik değeri kartı çökertmesin: `ChannelId` boşta `IllegalArgumentException` atar.
         return buildUsageReport(
             rows,
-            nameOf = { id -> runCatching { channelLabel(ChannelId(id)) }.getOrElse { id } },
+            // Ad bulunamazsa **boş ad**: "kanal" etiketini tek kural yazar (`buildUsageReport`),
+            // ham `UC…` kimliği karta basılmaz (16 Aralık denetimi).
+            nameOf = { id -> runCatching { channelLabel(ChannelId(id)) }.getOrElse { "" } },
         )
     }
 

@@ -233,7 +233,7 @@ class WebEmbeddedPlayerTest {
     }
 
     @Test
-    fun `completeNsig varyant playlist metnindeki yeni segment n degerini cozer`() {
+    fun `completeNsigAndGetText varyant playlist metnindeki yeni segment n degerini cozer`() {
         val variantPlaylist = """
             #EXTM3U
             #EXT-X-VERSION:3
@@ -247,9 +247,9 @@ class WebEmbeddedPlayerTest {
             }
         }
         val nsig = mutableMapOf("RAW_N" to "SOLVED_N")
-        val ok = WebEmbeddedPlayer(fetcher, YoutubeNsigSolver(FakeJs(solvedOutput)))
-            .completeNsig("player-js", "https://manifest.googlevideo.com/api/manifest/hls_playlist/itag/300/n/RAW_N/x", nsig)
-        assertTrue(ok)
+        val text = WebEmbeddedPlayer(fetcher, YoutubeNsigSolver(FakeJs(solvedOutput)))
+            .completeNsigAndGetText("player-js", "https://manifest.googlevideo.com/api/manifest/hls_playlist/itag/300/n/RAW_N/x", nsig)
+        assertNotNull(text)
         assertEquals("SOLVED_SEG", nsig["RAW_SEG"])
         assertEquals("SOLVED_N", nsig["RAW_N"])
     }
@@ -313,7 +313,7 @@ class WebEmbeddedPlayerTest {
     }
 
     @Test
-    fun `completeNsig playlist zaten cozulmus n tasiyorsa ek cozum cagirmaz`() {
+    fun `completeNsigAndGetText playlist zaten cozulmus n tasiyorsa ek cozum cagirmaz`() {
         val variantPlaylist = """
             #EXTM3U
             #EXTINF:5.0,
@@ -327,10 +327,10 @@ class WebEmbeddedPlayerTest {
             }
         }
         val nsig = mutableMapOf("RAW_N" to "SOLVED_N")
-        // Motor sonucu null (çözüm yapılamaz) olsa bile: bilinmeyen n yok → true, eşleme değişmez.
-        val ok = WebEmbeddedPlayer(fetcher, YoutubeNsigSolver(FakeJs(null)))
-            .completeNsig("player-js", "https://manifest.googlevideo.com/api/manifest/hls_playlist/itag/300/n/SOLVED_N/x", nsig)
-        assertTrue(ok)
+        // Motor sonucu null (çözüm yapılamaz) olsa bile: bilinmeyen n yok → metin dolu, eşleme değişmez.
+        val text = WebEmbeddedPlayer(fetcher, YoutubeNsigSolver(FakeJs(null)))
+            .completeNsigAndGetText("player-js", "https://manifest.googlevideo.com/api/manifest/hls_playlist/itag/300/n/SOLVED_N/x", nsig)
+        assertNotNull(text)
         assertEquals(mapOf("RAW_N" to "SOLVED_N"), nsig)
     }
 

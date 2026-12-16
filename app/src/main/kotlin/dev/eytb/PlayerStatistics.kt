@@ -1,7 +1,7 @@
 /*
  * eytb — GPL-3.0. Oynatıcı ayarlarındaki **"İstatistikler"** sayfası (2026-12-16).
  *
- * "Meraklısı için" teknik döküm: akış yolu, seçili kalite, video/ses kodek ve konteyner,
+ * "Meraklısı için" teknik döküm: akış yolu, seçili kalite, video/ses kodek ve MIME türü,
  * bit hızları, kod çözücü adları, çerçeve sayaçları, bant genişliği tahmini, konum/tampon.
  * URL, imza veya video kimliği **yoktur** (ADR-0001: adres arayüze gelmez; içerik sırrı yok).
  * Bu dosya Android tipi içermez; biçimlendirme saf fonksiyonlarla JVM'de test edilir.
@@ -32,12 +32,14 @@ data class PlayerStatsSnapshot(
     val videoHeight: Int = 0,
     val videoFps: Float = 0f,
     val videoCodec: String? = null,
+    /** Örnek MIME türü (`Format.sampleMimeType`; ör. `video/x-vnd.on2.vp9`), yoksa konteyner MIME'ı. */
     val videoMime: String? = null,
     val videoBitrate: Int = 0,
     val videoDecoder: String? = null,
     val videoRenderedFrames: Int = 0,
     val videoDroppedFrames: Int = 0,
     val audioCodec: String? = null,
+    /** Örnek MIME türü (ör. `audio/opus`), yoksa konteyner MIME'ı. */
     val audioMime: String? = null,
     val audioBitrate: Int = 0,
     val audioSampleRate: Int = 0,
@@ -85,7 +87,7 @@ internal fun playerStatsSections(s: PlayerStatsSnapshot): List<StatsSection> {
                     StatRow("Çözünürlük", resolutionLabel(s.videoWidth, s.videoHeight)),
                     StatRow("Kare hızı", formatFps(s.videoFps)),
                     StatRow("Kodek", s.videoCodec?.takeIf { it.isNotBlank() } ?: "—"),
-                    StatRow("Konteyner", s.videoMime?.takeIf { it.isNotBlank() } ?: "—"),
+                    StatRow("MIME türü", s.videoMime?.takeIf { it.isNotBlank() } ?: "—"),
                     StatRow("Bit hızı", formatBitrate(s.videoBitrate.toLong())),
                     StatRow("Kod çözücü", s.videoDecoder?.takeIf { it.isNotBlank() } ?: "—"),
                     StatRow(
@@ -105,7 +107,7 @@ internal fun playerStatsSections(s: PlayerStatsSnapshot): List<StatsSection> {
             rows =
                 listOf(
                     StatRow("Kodek", s.audioCodec?.takeIf { it.isNotBlank() } ?: "—"),
-                    StatRow("Konteyner", s.audioMime?.takeIf { it.isNotBlank() } ?: "—"),
+                    StatRow("MIME türü", s.audioMime?.takeIf { it.isNotBlank() } ?: "—"),
                     StatRow("Bit hızı", formatBitrate(s.audioBitrate.toLong())),
                     StatRow("Örnekleme", formatSampleRate(s.audioSampleRate)),
                     StatRow(

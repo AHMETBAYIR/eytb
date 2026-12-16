@@ -6,7 +6,6 @@
 
 package dev.eytb
 
-import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -230,22 +229,24 @@ class UpdateLogicTest {
     }
 
     @Test
-    fun `dosya ozeti akista hesaplanir ve kurcalanma yakalanir`() {
-        val dir = File("build/tmp").apply { mkdirs() }
-        val file = File(dir, "update-hash-${System.nanoTime()}.bin")
-        try {
-            val bytes = "eytb apk içeriği".toByteArray()
-            file.writeBytes(bytes)
-            val expected = sha256Hex(bytes)
-            assertEquals(64, expected.length)
-            assertEquals(expected, sha256Hex(file))
-            assertTrue(verifySha256(expected, sha256Hex(file)))
+    fun `sha256Hex kucuk harf 64 hex verir ve kurcalanma yakalanir`() {
+        val bytes = "eytb apk içeriği".toByteArray()
+        val expected = sha256Hex(bytes)
+        assertEquals(64, expected.length)
+        assertTrue(expected.all { it in '0'..'9' || it in 'a'..'f' })
+        assertTrue(verifySha256(expected, sha256Hex(bytes)))
+        // Bayt dizisi değişirse özet değişir: indirme doğrulaması bunu yakalar.
+        assertFalse(verifySha256(expected, sha256Hex("kurcalanmış içerik".toByteArray())))
+    }
 
-            file.writeBytes("kurcalanmış içerik".toByteArray())
-            assertFalse(verifySha256(expected, sha256Hex(file)))
-        } finally {
-            file.delete()
-        }
+    @Test
+    fun `formatMegabytes bayti onda bir mb yazar`() {
+        assertEquals("0.0", formatMegabytes(0L))
+        assertEquals("0.1", formatMegabytes(153_600L))
+        assertEquals("1.0", formatMegabytes(1024L * 1024L))
+        // 12,3 MiB'nin biraz üstü: tam bölme eşiğin altına düşmesin.
+        assertEquals("12.3", formatMegabytes(12_901_484L))
+        assertEquals("13.3", formatMegabytes(13_952_664L))
     }
 
     @Test

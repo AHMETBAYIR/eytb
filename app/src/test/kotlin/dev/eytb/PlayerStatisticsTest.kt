@@ -31,13 +31,13 @@ class PlayerStatisticsTest {
             videoHeight = 360,
             videoFps = 30f,
             videoCodec = "vp09.00.21.08",
-            videoMime = "video/webm",
+            videoMime = "video/x-vnd.on2.vp9",
             videoBitrate = 235_000,
             videoDecoder = "c2.qti.vp9.decoder",
             videoRenderedFrames = 1200,
             videoDroppedFrames = 3,
             audioCodec = "opus",
-            audioMime = "audio/webm",
+            audioMime = "audio/opus",
             audioBitrate = 128_000,
             audioSampleRate = 48_000,
             audioChannels = 2,
@@ -67,12 +67,14 @@ class PlayerStatisticsTest {
         assertEquals("640×360", row(s, "Video", "Çözünürlük"))
         assertEquals("30 fps", row(s, "Video", "Kare hızı"))
         assertEquals("vp09.00.21.08", row(s, "Video", "Kodek"))
-        assertEquals("video/webm", row(s, "Video", "Konteyner"))
+        // Etiket "MIME türü": ExoPlayer `sampleMimeType`'ı örnek türünü verir (`video/webm` gibi
+        // konteyner değil) — etiket yanlış olmasın diye konteyner denmez.
+        assertEquals("video/x-vnd.on2.vp9", row(s, "Video", "MIME türü"))
         assertEquals("235 kbps", row(s, "Video", "Bit hızı"))
         assertEquals("c2.qti.vp9.decoder", row(s, "Video", "Kod çözücü"))
         assertEquals("1200 çizildi · 3 düşürüldü", row(s, "Video", "Çerçeve"))
         assertEquals("opus", row(s, "Ses", "Kodek"))
-        assertEquals("audio/webm", row(s, "Ses", "Konteyner"))
+        assertEquals("audio/opus", row(s, "Ses", "MIME türü"))
         assertEquals("128 kbps", row(s, "Ses", "Bit hızı"))
         assertEquals("48 kHz", row(s, "Ses", "Örnekleme"))
         assertEquals("2 kanal", row(s, "Ses", "Kanal"))

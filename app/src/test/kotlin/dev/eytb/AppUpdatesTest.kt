@@ -36,9 +36,6 @@ class AppUpdatesTest {
 
     @Test
     fun `sabitler ve API adresi tam`() {
-        assertEquals("https://github.com/AHMETBAYIR/eytb/releases", RELEASES_URL)
-        assertTrue(RELEASES_URL.startsWith("https://"), "https olmalı")
-        assertFalse(RELEASES_URL.endsWith("/"), "sonda eğik çizgi olmamalı")
         assertEquals(
             "https://api.github.com/repos/AHMETBAYIR/eytb/releases/latest",
             LATEST_RELEASE_API_URL,
@@ -189,6 +186,7 @@ class AppUpdatesTest {
     fun `guncelleyicide arka plan bileseni yok`() {
         val updates = source("AppUpdates.kt")
         val logic = source("UpdateLogic.kt")
+        val install = source("UpdateInstall.kt")
         listOf(
             "WorkManager",
             "JobScheduler",
@@ -200,12 +198,15 @@ class AppUpdatesTest {
         ).forEach { forbidden ->
             assertFalse(forbidden in updates, "güncelleme yolunda olmamalı: $forbidden")
             assertFalse(forbidden in logic, "güncelleme mantığında olmamalı: $forbidden")
+            assertFalse(forbidden in install, "indirme/kurulum akışında olmamalı: $forbidden")
         }
         val parent = source("ParentScreen.kt")
         assertTrue("checkForUpdate(container.fetcher" in parent)
-        assertTrue("downloadApk(" in parent)
-        assertTrue("withContext(Dispatchers.IO)" in parent)
-        assertTrue("installApk(context, file)" in parent)
+        listOf("downloadApk(", "withContext(Dispatchers.IO)", "installApk(context, file)").forEach {
+            assertTrue(it in install, "indirme/kurulum akışı tek yerde olmalı (UpdateInstall.kt): $it")
+        }
+        assertTrue("UpdateInstaller(context, container.fetcher)" in parent, "kart akışı paylaşmalı")
+        assertFalse("downloadApk(" in parent, "kartın kendi indirme kopyası olmamalı")
     }
 
     @Test
@@ -241,14 +242,31 @@ class AppUpdatesTest {
         assertTrue("container.pendingUpdate?.let" in root)
         assertTrue("UpdatePromptDialog(container, info)" in root)
 
+        val install = source("UpdateInstall.kt")
         val prompt = source("UpdatePrompt.kt")
         listOf(
-            "downloadApk(",
-            "installApk(context, file)",
-            "canRequestPackageInstalls",
-            "openInstallPermissionSettings",
+            "UpdateInstaller(context, container.fetcher)",
+            "InstallStateContent(installer = installer, scope = scope)",
             "dismissUpdatePrompt()",
             "AlertDialog(",
         ).forEach { marker -> assertTrue(marker in prompt, "UpdatePrompt.kt içinde olmalı: $marker") }
+        // İzin/indirme/kurulum çağrıları popup'a kopyalanmaz; tek sahibi UpdateInstall.kt.
+        listOf("canRequestPackageInstalls", "openInstallPermissionSettings").forEach {
+            assertTrue(it in install, "UpdateInstall.kt içinde olmalı: $it")
+        }
+    }
+
+    @Test
+    fun `indirme akisi tek kopya - iki yuzey ayni sahibi kullanir`() {
+        val owners =
+            uiDir().listFiles().orEmpty()
+                .filter { it.isFile && it.name.endsWith(".kt") }
+                // Tanım (`fun downloadApk(`) AppUpdates.kt'tadır; sayılan **çağrı** yeridir.
+                .filter { "downloadApk(" in it.readText().replace("fun downloadApk(", "") }
+                .map { it.name }
+        assertEquals(listOf("UpdateInstall.kt"), owners, "indirme akışı yalnız UpdateInstall.kt'ta olmalı")
+        val shared = "InstallStateContent(installer = installer, scope = scope)"
+        assertTrue(shared in source("ParentScreen.kt"), "kart akışın çizimini paylaşmalı")
+        assertTrue(shared in source("UpdatePrompt.kt"), "popup akışın çizimini paylaşmalı")
     }
 }

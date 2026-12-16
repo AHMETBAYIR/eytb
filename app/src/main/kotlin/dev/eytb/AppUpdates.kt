@@ -1,12 +1,14 @@
 /*
- * eytb — GPL-3.0. Uygulama içi **elle** güncelleyici (ADR-0034; ADR-0014'ün "ağ kodu yok"
- * kuralını ürün sahibi kararıyla değiştirir).
+ * eytb — GPL-3.0. Uygulama içi güncelleyici (ADR-0034; ADR-0014'ün "ağ kodu yok" kuralını
+ * ürün sahibi kararıyla değiştirir).
  *
- * Tek yol: ebeveyn PIN'i arkasındaki "Güncellemeleri denetle" düğmesi → sabit GitHub
- * Releases API'si (`LATEST_RELEASE_API_URL`) → kullanıcı "İndir ve kur"a basarsa
+ * İki yüzey, tek akış: ebeveyn PIN'i arkasındaki "Güncellemeleri denetle" düğmesi ve günlük
+ * denetim popup'ı (`UpdatePrompt.kt`; `AppContainer.startDailyUpdateCheck`) → sabit GitHub
+ * Releases API'si (`LATEST_RELEASE_API_URL`) → kullanıcı "Güncelle"ye basarsa
  * `SHA256SUMS` + `eytb-<sürüm>.apk` indirme → SHA-256 ve imza sertifikası doğrulaması →
- * `FileProvider` ile sistem kurulum ekranı. Arka plan denetimi, zamanlanmış istek,
- * otomatik kurulum, indirme yöneticisi veya analytics yoktur.
+ * `FileProvider` ile sistem kurulum ekranı. Zamanlanmış iş/arka plan bileşeni, otomatik
+ * kurulum, indirme yöneticisi veya analytics yoktur; kendiliğinden olan yalnızca **günde bir**
+ * denetimdir ve yalnız uygulama ön plandayken olur.
  */
 
 package dev.eytb
@@ -28,9 +30,6 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
 
-/** İnsan için GitHub Releases sayfası (yalnız sabit; tarayıcı açma yolu artık yok). */
-internal const val RELEASES_URL = "https://github.com/AHMETBAYIR/eytb/releases"
-
 /** Sabit GitHub Releases API adresi — başka uç nokta yok (ADR-0034). */
 internal const val LATEST_RELEASE_API_URL =
     "https://api.github.com/repos/AHMETBAYIR/eytb/releases/latest"
@@ -41,10 +40,11 @@ internal const val UPDATE_CHECK_LABEL = "Güncellemeleri denetle"
 internal const val UPDATE_SECTION_TITLE = "Güncellemeler"
 
 internal const val UPDATE_DESCRIPTION =
-    "Güncelleme yalnız bu düğmeye basınca denetlenir: sabit GitHub Releases API'sine tek istek " +
-        "gönderilir; indirme ancak \"İndir ve kur\"a basınca başlar. İndirilen APK'nın SHA-256 " +
-        "özeti SHA256SUMS ile ve imza sertifikası yüklü uygulamayla doğrulanır. Arka planda " +
-        "veya kendiliğinden denetim yoktur."
+    "Bu düğme sabit GitHub Releases API'sine tek istek atar; ayrıca uygulama günde bir kez, " +
+        "açıldığında kendiliğinden denetler ve yeni sürüm varsa uyarır (zamanlanmış iş veya arka " +
+        "plan bileşeni yoktur). İndirme yalnız \"Güncelle\"ye basınca başlar. İndirilen APK'nın " +
+        "SHA-256 özeti SHA256SUMS ile ve imza sertifikası yüklü uygulamayla doğrulanır; kurulum " +
+        "sistem ekranında onaylanır."
 
 internal const val UPDATE_CHECKING = "Denetleniyor…"
 internal const val UPDATE_DOWNLOAD_LABEL = "İndir ve kur"
@@ -125,7 +125,7 @@ internal fun checkForUpdate(fetcher: HttpFetcher, currentVersion: String): Updat
 
 /** İndirilen APK'ların tek dizini: `filesDir/updates/` — `FileProvider` yalnız burayı açar. */
 internal fun updateFilesDir(context: Context): File =
-    File(context.filesDir, "updates")
+    File(context.filesDir, UPDATE_DIR_NAME)
 
 private fun downloadFailure(message: String): Result<File> =
     Result.failure(UpdateException(message))

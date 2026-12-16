@@ -33,7 +33,7 @@ import java.util.Base64
  *    çözülür (ham değerle googlevideo 403 döner; bkz. [YoutubeNsigSolver]).
  * 6. HLS varsa: master manifesti çekilir, varyantlar (144p…1080p) ayrıştırılır, varyant
  *    adreslerindeki `n` değerleri de çözülür. **Seçilen varyantın** playlist metnindeki
- *    segment `n` değerleri çağıran tarafta [completeNsig] ile çözülür.
+ *    segment `n` değerleri çağıran tarafta [completeNsigAndGetText] ile çözülür.
  *
  * Her istek [HttpFetcher]'dan geçer: `Offline` bayrağı, imzalı URL gizliliği (loglama yok) ve
  * zaman sayacı (`ServerTimeFetcher`) yedeğe de uygulanır. Adresler loglanmaz; çözülmüş akış
@@ -77,7 +77,7 @@ internal class WebEmbeddedPlayer(
         val hlsVariants: List<Variant> = emptyList(),
         /** `n` eşlemesi (`ham → çözülmüş`); oynatıcı playlist/parça adreslerini bununla değiştirir. */
         val nsig: Map<String, String> = emptyMap(),
-        /** Player JS'i — seçilen varyantın playlist n değerlerini çözmek için [completeNsig]. */
+        /** Player JS'i — seçilen varyantın playlist n değerlerini çözmek için [completeNsigAndGetText]. */
         val playerJs: String = "",
         /** Akışı hangi istemci verdi (`web_embedded`, `tv_samsung`, `visionos`, `mweb`). */
         val client: String = "web_embedded",
@@ -499,17 +499,10 @@ internal class WebEmbeddedPlayer(
     }
 
     /**
-     * Seçilen varyantın playlist metnindeki (segment URL'leri) bilinmeyen `n` değerlerini
-     * çözer ve [nsig]'e ekler. Playlist indirilemezse `false`.
-     */
-    fun completeNsig(playerJs: String, playlistUrl: String, nsig: MutableMap<String, String>): Boolean =
-        completeNsigAndGetText(playerJs, playlistUrl, nsig) != null
-
-    /**
-     * [completeNsig] ile aynı işi yapar ve indirilen playlist metnini (n çözülmüş adresin
-     * gövdesi) döndürür — çağıran bu metni `VideoStreams.hlsPrefetchedPlaylists` ile
-     * oynatıcıya taşıyıp aynı playlist'in ikinci kez indirilmesini önleyebilir.
-     * İndirilemezse ya da bilinmeyen `n` tamamen çözülemezse `null`.
+     * Seçilen varyantın playlist metnini indirir, bilinmeyen `n` değerlerini (segment URL'leri)
+     * çözer, [nsig]'e ekler ve metni (n çözülmüş adresin gövdesi) döndürür — çağıran bu metni
+     * `VideoStreams.hlsPrefetchedPlaylists` ile oynatıcıya taşıyıp aynı playlist'in ikinci kez
+     * indirilmesini önleyebilir. İndirilemezse ya da bilinmeyen `n` tamamen çözülemezse `null`.
      */
     fun completeNsigAndGetText(
         playerJs: String,

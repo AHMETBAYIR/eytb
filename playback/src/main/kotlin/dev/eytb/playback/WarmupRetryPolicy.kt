@@ -21,8 +21,8 @@ object WarmupRetryPolicy {
      *  2.5 sn: çoğu durumda tekrarı kısa tutar, başarısızsa URL yenileme devreye girer. */
     const val WARMUP_RETRY_DELAY_MS: Long = 2_500L
 
-    /** Isınma tekrarına giren HTTP durum kodları — URL yenilemeyle aynı sınıf. */
-    val RETRY_HTTP: Set<Int> = setOf(403, 404, 410)
+    /** Isınma tekrarına giren HTTP durum kodları — URL yenilemeyle **aynı küme** (tek kaynak). */
+    val RETRY_HTTP: Set<Int> = UrlRefreshPolicy.EXPIRED_HTTP
 
     /**
      * `onPlayerError` yolunda URL yenilemeden önce aynı medya yeniden denenmeli mi?

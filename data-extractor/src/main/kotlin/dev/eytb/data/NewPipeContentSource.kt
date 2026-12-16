@@ -87,9 +87,10 @@ class NewPipeContentSource(
      */
     jsEvaluator: JsEvaluator? = null,
     /**
-     * WebPO (BotGuard) PO-token tedarikçisi — `:app` sağlar. Token **yalnız SABR
-     * seçeneği açıkça seçildiğinde** üretilir (ilk çözümlemede/ menü kurulumunda
-     * üretilmez). Sağlayıcı yoksa ya da üretim başarısızsa SABR akışı döndürülmez ve
+     * WebPO (BotGuard) PO-token tedarikçisi — `:app` sağlar. Token **seçim anında**
+     * üretilir: SABR seçeneği açıkça istendiğinde ya da kodek öncelikli varsayılan havuz
+     * SABR'ı kazandığında (ADR-0035); menü kurulumunda/ilk yanıtta üretilmez.
+     * Sağlayıcı yoksa ya da üretim başarısızsa SABR akışı döndürülmez ve
      * seçim normal HLS/progressive yoluna düşer: tokensız SABR 60. saniyede
      * `attestation required` ile kesilir, bu yüzden "bir dakika sonra donan" bir akış
      * başlatılmaz. HLS/progressive yedekleri etkilenmez.
@@ -123,7 +124,7 @@ class NewPipeContentSource(
      * **Embedded yedeği önbelleği** (ADR-0018): aynı videonun kalite değişimi ya da kısa süre
      * içindeki tekrar oynatması, embed sayfası + player JS + player isteği + `n` çözümünü
      * **tekrarlamaz**; seçilen varyantın playlist'i de bir kez çözüldüyse (`checkedPlaylists`)
-     * yeniden indirilmez. `nsig` paylaşılan bir haritadır: `completeNsig` yeni değerleri oraya
+     * yeniden indirilmez. `nsig` paylaşılan bir haritadır: `completeNsigAndGetText` yeni değerleri oraya
      * ekler ve sonraki kalite seçimleri ondan yararlanır.
      *
      * TTL 10 dk (URL ömrü ~6 sa; süresi dolmuş adres senaryosu ADR-0016'nın yenilemesidir).
@@ -776,7 +777,7 @@ class NewPipeContentSource(
      * ([VideoOption], kimlik `video-<itag>`) dönüşür; seçim `streams(video, option)` ile geri
      * gelir (normal yoldaki DASH temsili seçimiyle aynı sözleşme — `TrackSelector`). Seçilen
      * varyantın playlist adresi + `n` eşlemesi ([VideoStreams.hlsUrl]/[VideoStreams.hlsNsig])
-     * döner; playlist metnindeki segment `n` değerleri de burada çözülür (`completeNsig`).
+     * döner; playlist metnindeki segment `n` değerleri de burada çözülür (`completeNsigAndGetText`).
      *
      * **HLS yoksa** tek dosyalık (muxed) progressive itag 18 (360p) döner.
      * İki yolda da altyazı ve indirme **sunulmaz**; süre/başlık/kanal `videoDetails`'tendir,
@@ -911,8 +912,8 @@ class NewPipeContentSource(
         }
         // **SABR adaptif seçenekleri**: `web_embedded` yanıtının URL'siz `adaptiveFormats`
         // listesinden VP9/AV1 video + Opus ses çifti. Yalnız H.264 olmayan ve cihazın
-        // çözebildiği aileler sunulur; varsayılan seçim HLS varyantı (ör. `video-300`)
-        // olarak kalır, SABR ancak menüden seçilirse oynar.
+        // çözebildiği aileler sunulur. Varsayılan seçim aşağıdaki ortak havuzda belirlenir
+        // (kodek öncelikli; SABR kazanabilir — ADR-0035), açık seçim olduğu gibi oynar.
         //
         // SABR satırları **token maliyetini ödemeden** menüde görünür (0.9.1 öncesi
         // davranış): WebPO token'ı yalnız kullanıcı SABR seçeneğini açıkça seçince üretilir.
@@ -1032,19 +1033,14 @@ class NewPipeContentSource(
         // 60. saniyede `attestation required` ile kesilirdi.
         val choiceCandidates = ArrayList<TrackSelector.Candidate>()
         val choiceKinds = ArrayList<VideoChoice>()
-        for ((i, v) in e.hlsVariants.withIndex()) {
-            choiceCandidates += TrackSelector.Candidate(v.itag, v.codec, v.height, v.bitrate, v.fps)
+        // Aday nesneleri yukarıda (`candidates`, `directCandidates`) aynı sırayla kuruldu;
+        // ikinci kez kurmak yerine aynıları havuza girer.
+        for (i in candidates.indices) {
+            choiceCandidates += candidates[i]
             choiceKinds += VideoChoice.Hls(i)
         }
-        for ((i, v) in directVideos.withIndex()) {
-            choiceCandidates +=
-                TrackSelector.Candidate(
-                    v.itag,
-                    v.codecs.ifBlank { v.mimeType },
-                    v.height,
-                    v.bitrate,
-                    v.fps,
-                )
+        for (i in directCandidates.indices) {
+            choiceCandidates += directCandidates[i]
             choiceKinds += VideoChoice.Direct(i)
         }
         if (sabrAudio != null) {

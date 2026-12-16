@@ -78,10 +78,6 @@ internal class FilePlayerJsStore(
     internal companion object {
         const val _MAX_FILES = 2
 
-        fun sha256(key: String): String =
-            MessageDigest
-                .getInstance("SHA-256")
-                .digest(key.toByteArray(Charsets.UTF_8))
-                .joinToString("") { "%02x".format(it) }
+        fun sha256(key: String): String = sha256Hex(key.toByteArray(Charsets.UTF_8))
     }
 }
