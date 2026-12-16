@@ -433,6 +433,12 @@ The decision, and why:
   your knowledge or permission"). The app currently declares only `NonFreeNet`; that
   stays true.
 
+  > **Note (2026-12-16, ADR-0034 addendum):** since 0.12.0 the app **does** check for updates
+  > once a day, by product-owner decision — only while it is in the foreground, with no
+  > scheduled job. F-Droid is no longer a target (AGENTS.md); if it became one again, this
+  > would fall under `Tracking` and the decision would have to be revisited. The parent-card
+  > text and the README state the daily check explicitly.
+
 What we ship instead is **text**, in three places that already exist: the README status
 paragraph (canonical), the release notes of the last good version, and — if we are listed
 on f-droid.org — a note in the fdroiddata description. That last one has a trap: a

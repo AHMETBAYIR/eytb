@@ -19,6 +19,9 @@ yoksa 360p progressive) ve ADR-0016 ile süresi dolmuş adres yenilemesi geldi. 
 ### 1. Ek InnerTube istemci zinciri (`WebEmbeddedPlayer`)
 `web_embedded` (56) kullanışlı akış vermezse sırayla **android_vr (28) → ios (5) → tv (7) →
 mweb (2)** denenir; ilk akış veren kazanır (`Embedded.client` hangisi olduğunu taşır).
+
+> **Not (2026-12-16):** zincir değişti — `tv_samsung → visionos → mweb`; bkz. dosya sonundaki
+> "Ek (2026-12-16)".
 İstemci tablosu yt-dlp `_base.py` `INNERTUBE_CLIENTS`'tan (2026-12); embed sayfasından alınan
 `visitorData` + player JS'ten çıkan `sts` ortaktır, ortak `parseResponse` akışı süzer.
 
@@ -63,3 +66,19 @@ Sonraki sayfalarda (cursor != null) RSS yedeği yoktur — sayfa extractor'ın i
 - Cihaz kanıtı (2026-12-15): `web_embedded` refactoründen sonra Murat videosu HLS ile oynuyor
   (`path=HLS_VOD ... yedek=PROGRESSIVE_SINGLE`); HLS hatası cihazda yapay olarak tetiklenmedi
   (karar birim testli), RSS yedeği ağ kesintisi simülasyonuyla canary/cihazda ayrıca denenmedi.
+
+## Ek (2026-12-16): zincir yenilendi (`yt-dlp-study` §9A, commit `0402e60`)
+
+- Zincir artık **`web_embedded` (56) → `tv_samsung` (TVHTML5 5.20260707, istemci 7) →
+  `visionos` (VISIONOS 1.02, istemci 101) → `mweb` (2)**. `android_vr`, `ios` ve `tv`
+  kaldırıldı — 2026-12-16 ölçümü: `android_vr` GVS PO token ister (token yoksa formatlar
+  403), `ios` hiçbir format vermez, `tv` 7.20260707 UNPLAYABLE. `mweb` de token ister; yalnız
+  **son çare** olarak durur (işe yaramazsa maliyeti bir ret isteğidir).
+- `tv_samsung` doğrudan adresli `adaptiveFormats` verir (avc1/vp9/av01; `signatureCipher`
+  `url=` üzerindeki `n` çözülür) → normal DASH çifti gibi (`DashManifests.adaptiveStream/of`).
+  `visionos` yalnız HLS verir. Aynı yanıtta HLS varsa HLS kazanır.
+- Ölçüm: 4 normal videonun 3'ünde tam VP9/AV1 merdiveni; `j6F-bXTR2K0` gated kaldı
+  (`web_embedded` kazanıyor). Yanıtta `Cookie: SOCS=CAI` (misafir onayı) taşınır; player JS
+  önbellek anahtarı `<playerId>-<varyant>`.
+- İlk istek bazen 403 verip 3–12 sn sonra 206 dönebiliyor (ısınma) → ADR-0016 ek.
+- İstemci tablosu `WebEmbeddedPlayer.EXTRA_CLIENTS` — bakım yüzeyi (`AGENTS.md`).

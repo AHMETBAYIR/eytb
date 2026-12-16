@@ -47,6 +47,8 @@ daha sonra.
   > **Not (ADR-0034):** Bu kural ürün sahibi kararıyla değiştirildi. Düğme artık sabit GitHub
   > Releases API'sini elle denetler, kullanıcı dokunuşuyla APK indirir, SHA-256 + imza
   > doğrular ve sistem kurulum ekranını açar; ayrıntı `docs/adr/0034-uygulama-ici-guncelleyici.md`.
+  > 0.12.0'dan itibaren ayrıca **günde bir** otomatik denetim yapar (yalnız uygulama açıkken)
+  > ve yeni sürümü popup ile bildirir — aşağıdaki "kendiliğinden ağa çıkmaz" ifadesinin bilinçli istisnası.
 - İlk paylaşılan sürüm **0.2.0** (versionCode 2)'dir.
 - İmzalı derlemelerde ebeveyn ekranındaki **"Tanılama"** kartı tek dosyalık bir rapor sunar
   (uygulama detayı ticket'ta: 80).
@@ -81,5 +83,5 @@ filtresi ertelendi.
   commit kimlikleri değişmiştir; eski kimliklere atıflar notludur.
 - Debug'dan release'e geçen her cihaz bir kez veri kaybeder (`applicationId` aynı); çocuk
   cihazlarına debug kurulmaz.
-- Güncelleme kontrolü kullanıcıyı tarayıcıya çıkarır; uygulama kendiliğinden ağa çıkmaz.
+- Güncelleme kontrolü kullanıcıyı tarayıcıya çıkarır; uygulama kendiliğinden ağa çıkmaz. *(ADR-0034: tarayıcı yolu kaldırıldı; 0.12.0'dan itibaren günde bir güncelleme denetimi hariç uygulama kendiliğinden ağa çıkmaz.)*
 - Çok cihazlı kullanımda senkron/hesap yoktur; cihazlar birbirinden bağımsızdır.

@@ -133,9 +133,10 @@ tools/device-proofs.sh install                      # assembleDebug + install -r
 **SABR kanıtı (0.9.1, ADR-0033):** `op tracks` çıktısında `sabr{videoItag,audioItag,token,tokenLen,visitor}`
 yalnız SABR seçiliyken (`--es option video-243`) görünür; token **yazılmaz** (var/yok + uzunluk).
 `op po --es video <id>` token üretimini tetikler ve `{"token":true,"tokenLen":120,"ms":…}` döner —
-ikinci çağrı önbellekten gelir (ölçülen: sayfa akışı ilk üretim, sonra ~0 ms). Token yoksa SABR
-seçeneği `op tracks` menüsünde **hiç görünmez** (0.9.1 kararı). Yalnız debug köprüsü; release'te yok
-(`BridgeOpsReleaseTest` bekçisi).
+ikinci çağrı önbellekten gelir (ölçülen: sayfa akışı ilk üretim, sonra ~0 ms).
+SABR satırları menüde her zaman görünür (0.10.1: token seçim anında üretilir); token yoksa
+SABR'lı seçim HLS/direct'e düşer (0.9.1'in "hiç görünmez" kuralı kalktı — ADR-0033 ek).
+Yalnız debug köprüsü; release'te yok (`BridgeOpsReleaseTest` bekçisi).
 
 Köprü çağrıları `state.json` **değişene kadar** bekler (nanosaniye mtime + içerik özeti;
 `before` broadcast'ten önce alınır — önbellekli hızlı yanıtlar kaçmasın diye). `op ui` tabanlı

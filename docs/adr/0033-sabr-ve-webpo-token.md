@@ -52,6 +52,8 @@ YouTube ana sayfası BotGuard challenge'ından (`ytcfg`/`EVENT_ID`/`window.ytAtN
   "360p VP9" satırı kullanıcıya "bir dakika sonra donan" bir kalite olarak görünüyordu. Artık
   `poToken == null` iken (sağlayıcı yok/hata/null/visitorData yok) satır hiç çıkmaz; token önbellekli
   yolda `CachedEmbedded.poToken`'da bir kez üretilir. Açıkça `video-243` istenirse HLS'ye düşer.
+  *(0.10.1'de değişti: satır her zaman listelenir, token seçim anında üretilir — bkz. aşağıdaki*
+  *"Ek (2026-12-16)".)*
 - **Canary SABR protokolü ölçer** (8. adım): `t0:http=200,media>0,status∈{1,2}` ve tokensız sınır
   `t60:status=3,media=0`. Sınır kayarsa `sınır=değişti` notu (hata değil) — token gerekliliği yeniden
   değerlenir. Canary'nin 7b adımındaki "Otomatik" (height=0) yanlış kırmızılığı da giderildi.
@@ -66,8 +68,23 @@ YouTube ana sayfası BotGuard challenge'ından (`ytcfg`/`EVENT_ID`/`window.ytAtN
 
 ## Sınırlar
 
-SABR yalnız `web_embedded` yedeğinde (normal videolar extractor DASH/HLS yolu), opt-in (“360p VP9”) ve
-**yalnız token üretilirse** sunulur; varsayılan HLS avc1 720p/360p/144p değişmedi. HLS varyant/segment
-playlist'lerinin `n` yeniden yazımı yok. Token ömrü sunucudan (`estimatedTtlSecs`); BotGuard/requestKey
-değişimi sessizce "SABR satırı yok" moduna düşer (HLS/progressive oynar). Canary SABR protokolünü tokensız
-ölçer; attested akış yalnız cihazda kanıtlı.
+SABR yalnız `web_embedded` yedeğinde (normal videolar extractor DASH/HLS yolu). Satırlar yanıtın
+URL'siz `adaptiveFormats` kayıtlarından listelenir; token **seçim anında** üretilir (aşağıdaki "Ek").
+Token ömrü sunucudan (`estimatedTtlSecs`); BotGuard/requestKey değişimi sessizce null token'a düşer:
+SABR'lı seçim o zaman SABR dışı en iyi adaya düşer (HLS/direct ya da progressive). HLS playlist'lerindeki
+`n` değerleri okuma sırasında çözülür (`:playback/NsigRewriteDataSource`; `covered()` çift çözmeyi
+engeller). Canary SABR protokolünü tokensız ölçer; attested akış yalnız cihazda kanıtlı.
+
+## Ek (2026-12-16): tembel token ve kodek öncelikli varsayılan
+
+- **Satır her zaman listelenir** (0.10.1, `5dbe47a`): SABR seçenekleri (`video-<itag>`) yanıtın
+  URL'siz `adaptiveFormats` kayıtlarından menüye girer; token **seçim anında** üretilir. Gerekçe:
+  ilk çözümleme token maliyetini (ana sayfa + WebView; ölçülen 0,5–1,5 sn) ödüyordu. 0.9.1'in
+  "token yoksa satır hiç çıkmaz" kuralı yürürlükten kalktı.
+- **Varsayılan seçim SABR olabilir** (0.12.0, `a09b4b0`; ADR-0035): HLS varyantları, `tv_samsung`
+  doğrudan formatları ve SABR formatları tek havuzda kodek öncelikli yarışır; SABR kazanırsa
+  token o anda üretilir (`EmbeddedStreamsTest`: "varsayılan SABR seçimi için token üretilmeli").
+  Ürün sahibi 16 Aralık denetiminde bu davranışı onayladı: eşit kodek/yükseklikte HLS'e geçilmedi.
+- **Token yoksa/üretilemezse** o seçim SABR dışı en iyi adaya düşer (HLS/direct, yoksa
+  progressive); satır menüden kaymaz, oynatma "bir dakika sonra donan" akışa bağlanmaz.
+- `AGENTS.md` (WebPO bakım maddesi) ve `tools/README.md` (köprü kanıtı) aynı gün doğrultuldu.

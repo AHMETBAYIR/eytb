@@ -50,7 +50,7 @@ muxed) + `hlsManifestUrl`. İsteğin tarifi:
   kaynaklarında) + `:data-extractor/JsEvaluator` arayüzü üzerinden yapılır; `:app` bunu
   `WebViewJsEvaluator` (WebView/V8) ile uygular. `:data-extractor` hiçbir JS motoruna bağlı
   kalmaz (JVM testlerinde sahte değerlendirici).
-- Ek istemciler (`android_vr → ios → tv → mweb`), HLS→progressive düşüşü ve kanal sayfası RSS
+- Ek istemciler (o gün `android_vr → ios → tv → mweb`; bugünkü zincir **ADR-0017** ek'inde: `tv_samsung → visionos → mweb`), HLS→progressive düşüşü ve kanal sayfası RSS
   yedeği ayrı bir katman olarak **ADR-0017**'de tanımlandı.
 - **Hesap/giriş yoktur, çerez saklanmaz, TLS parmak izi taklidi yapılmaz** (ADR-0002'nin
   "tarayıcı taklidi yok" maddesi geçerli). Yedek yalnız gömme oynatıcı istemcisinin herkese

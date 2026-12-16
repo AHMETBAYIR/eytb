@@ -42,3 +42,19 @@ yayın değilse, **aynı hazırlama neslinde en fazla bir kez** otomatik yenilem
   üretilemedi; karar birim testli, akış entegrasyonu dolaylı olarak `:playback:test`
   (193/0) ve `:canary:run` ile korunur. Cihazda kanıtlanan diğer oynatıcı yolları için
   bkz. `docs/v1-kapanis.md`/commit mesajları.
+
+## Ek (2026-12-16): 403 ısınma tekrarı — URL yenilemeden önce
+
+Ölçüm (`docs/research/yt-dlp-study.md` §8.2): `tv_samsung` yanıtındaki taze googlevideo adresleri
+yeni bir hostda **ilk istekte 403** verebiliyor; aynı adres ve başlıklarla 3–12 sn sonraki istek 206
+dönüyor. Bu zaman aşımı değil, **ısınma** — adresi hemen yenilemek (bu ADR) gereksiz yeniden
+çözümleme + oynatma kesintisi demekti. Bu yüzden `onPlayerError` sırası artık:
+
+0. `WarmupRetryPolicy` — hata 403/404/410 ise ve canlı değilse **2500 ms** sonra aynı çözülmüş
+   medya **bir kez** yeniden denenir (nesil başına bir hak; yeni hazırlama/durdurma iptal eder).
+1. `UrlRefreshPolicy` (bu ADR) — aynı sınıf hata tekrar ederse bir kez yenile.
+2. `StreamFallbackPolicy` (ADR-0017) — progressive yedeğe düş.
+3. Hata kartı.
+
+2500 ms, ölçülen 3–12 sn'lik gecikmenin tamamını kapsamayabilir; bilinçli olarak kısa tutuldu —
+başarısızsa 1. adım devreye girer. Kaynak: `:playback/WarmupRetryPolicy`, `WarmupRetryPolicyTest`.

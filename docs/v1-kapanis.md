@@ -62,8 +62,8 @@ Canary (gerçek YouTube) | 2026-12-16: **PASS** — `fallback=j6F-bXTR2K0 varian
   InnerTube istemcisi (istemci no 56, `Referer: reddit.com`) → `hlsManifestUrl` master HLS →
   `n`-sig çözümü (yt-dlp-ejs scriptleri, **WebView/V8**; `:app/WebViewJsEvaluator`) → kalite
   menüsü (720p/360p/144p; veri tasarrufunda 360p/144p) ya da HLS yoksa tek dosyalık progressive
-  itag 18 360p; extra istemci zinciri `android_vr → ios → tv → mweb` (ADR-0017, ucuz sigorta —
-  Murat videosunda hepsi LOGIN_REQUIRED, yalnız `web_embedded` çalıştı); **yedek altyazı** TTML
+  itag 18 360p; extra istemci zinciri `tv_samsung → visionos → mweb` (ADR-0017 ek, 2026-12-16;
+  `android_vr`/`ios`/`tv` ölçümle kaldırıldı — Murat videosunda yalnız `web_embedded` çalıştı); **yedek altyazı** TTML
   (ADR-0020); **yedek canlı yayın** (`videoDetails.isLive` → `liveHlsUrl`, ADR-0021); oynatma
   içinde HLS→progressive düşüşü (generation başına bir kez); 403/404/410'da **adres yenileme**
   (ADR-0016, generation başına bir kez, kalite/konum/playWhenReady korunur, kapı yeniden karar
@@ -82,8 +82,9 @@ Canary (gerçek YouTube) | 2026-12-16: **PASS** — `fallback=j6F-bXTR2K0 varian
 - İlk açılış tanıtımı: iki ekran + **`Atla`** (tek dokunuşta hepsi) + ebeveynden yeniden açma
 - **Tanılama raporu** (ticket 80): ebeveyn "Dışa aktar" → tek düz metin dosya (`eytb-tanilama.txt`,
   9 bölüm, kanal adı+kimlik, sayılar) paylaşım sayfasıyla; **izleme geçmişi/başlık/arama asla yok**
-- **Güncellemeleri denetle** düğmesi (ticket 81): tarayıcıda GitHub Releases sayfası; uygulamada
-  **ağ kodu yok**, otomatik denetim yok (ADR-0014)
+- **Uygulama içi güncelleyici** (ticket 81 → ADR-0034): ebeveyn kartında elle denetim + **günde bir**
+  otomatik denetim ve popup (0.12.0); SHA-256 + imza doğrulaması, sistem kurulum ekranı; ayrı
+  `UpdateFileProvider` alt sınıfı (0.12.1 kurucu düzeltmesi)
 - **Çökme raporu** (yerel, kırmızılandırılmış; otomatik gönderim yok) + **log'larda** video/kanal
   kimliği ve URL yok (`LogRef`)
 

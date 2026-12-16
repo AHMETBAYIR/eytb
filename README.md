@@ -32,8 +32,11 @@ cihazında kalan bir Android uygulaması.
 - **İndirme:** çözünürlük/kodek/ses-only seçenekleri, iz demeti (mux yok), kesinti kurtarma, kuyruk.
 - **Tanılama raporu:** ebeveyn "Dışa aktar" der, tek dosya paylaşılır; **izleme geçmişi, başlık,
   arama asla içinde yoktur** — hiçbir şey otomatik gönderilmez.
-- **Güncellemeleri denetle:** tarayıcıda bu deponun Releases sayfasını açar (uygulamada güncelleme
-  ağ kodu yok).
+- **Uygulama içi güncelleme:** ebeveyn ekranındaki "Güncellemeleri denetle" sabit GitHub Releases
+  API'sine bakar; uygulama ayrıca **günde bir kez** (yalnız açıkken; zamanlanmış iş yok) kendiliğinden
+  denetler ve yeni sürümü popup ile bildirir. İndirme yalnız dokunuşla başlar; APK'nın SHA-256'sı
+  `SHA256SUMS` ile, imza sertifikası yüklü uygulamayla doğrulanır; kurulum sistem ekranında onaylanır
+  ([ADR-0034](docs/adr/0034-uygulama-ici-guncelleyici.md)).
 - **Reklamsız — yapısal olarak:** YouTube'un oynatıcısı kullanılmaz; ham ses/video akışlarından
   DASH manifestini uygulamanın kendisi üretir ve doğrular.
 

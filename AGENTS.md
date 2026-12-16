@@ -83,6 +83,12 @@ Kapsam ve kararlar: `.scratch/eytb-v1/spec.md`, `docs/adr/`, `GLOSSARY.md`.
 - **Tarayıcı taklidi (TLS parmak izi) yok**: HTTP katmanı düz `HttpURLConnection`. YouTube'un bloklaması TLS'ten değil, InnerTube istemci matrisi + PO token'dan geliyor (ADR-0002'deki tetikleyiciye bakınız).
 - **LOGIN_REQUIRED'da `web_embedded` yedeği** (ADR-0015): extractor'ın istemcisi "oturum doğrulaması" derse `:data-extractor/WebEmbeddedPlayer` gömme oynatıcı istemcisini (`WEB_EMBEDDED_PLAYER`, istemci no 56) dener; akış adreslerindeki `n` (nsig) parametresi `YoutubeNsigSolver` ile yt-dlp-ejs çözücü scriptleri kullanılarak çözülür, JS motoru `:app/WebViewJsEvaluator` (WebView/V8)'dır; çözülmüş `n` tekrar çözülmez (`covered`). Yedek akış **HLS**'tir (`SourcePath.HLS_VOD`): varyantlardan kalite menüsü kurulur (ürün tavanı 720p / veri tasarrufu 480p), playlist/parça `n` değerleri `:playback/NsigRewriteDataSource` ile okuma sırasında yazılır; HLS yoksa tek dosyalık progressive (itag 18, 360p, `SourcePath.PROGRESSIVE_SINGLE`) döner. Katmanlı yedekler (ADR-0017): `web_embedded` akış veremezse sırayla `tv_samsung → visionos → mweb` denenir (`tv_samsung` doğrudan adresli adaptif formatlar → DASH çifti, `visionos` HLS); HLS oynatma sırasında hata verirse aynı yanıttan gelen progressive'e **bir kez** düşülür (`StreamFallbackPolicy`); kanal sayfası extractor'dan gelemezse RSS son ~15 video verir (`rssUploadsFallback`, süre/thumbnail yok, `degraded`). Bu videolarda altyazı `captions` alanından (TTML) gelir; indirme sunulmaz. 403/404/410 hatasında URL yenilemeden önce aynı çözülmüş medya 2.5 sn sonra bir kez yeniden denenir (`WarmupRetryPolicy`); başarısızsa ADR-0016 yenilemesi devreye girer. Yedek başarısızsa davranış eski: `SignInRequired` kartı. Hesap/giriş yok, çerez saklanmaz (`SOCS=CAI` misafir onayı hariç), TLS taklidi yok.
 
+- **Kodek önceliği (ADR-0035)**: bizim seçtiğimiz her video izinde sıra **AV1 → VP9 → AVC1/H.264**
+  → sınır içinde en yüksek çözünürlük → bit hızı. Kural **mutlak**: 144p VP9, 720p avc1'i yener
+  (ürün sahibi kararı, 16 Aralık denetimi). Tek yer `:data-extractor/TrackSelector` (`ranked`/
+  `codecRank`); normal DASH listesi ve yedek yolun varsayılan havuzu (HLS + doğrudan + SABR)
+  buna bakar. **Uygulanmaz** (bilinen sınır): "Otomatik" (ABR) satırı ve canlı HLS — orada
+  Media3 seçer. Yan etki: havuzu SABR kazanırsa WebPO token'ı o anda üretilir (ADR-0033 ek).
 ## Komutlar
 
 ```bash
@@ -136,8 +142,10 @@ Bakım yükünün tam listesi. Bir şey burada değilse güncel tutulmak zorunda
   `window.ytAtN`), `jnn-pa` WAA `/Create` + `/GenerateIT` endpoint'leri + `requestKey`
   (`O43z0dpjhgX20SCx4KAo`) + API anahtarı + VM sözleşmesi (`webPoSignalOutput`) ve `CONTENT` binding
   (videoId). Kaynak referans: `references/flow` `PageBootstrap`/`PagePoToken`, `bgutils-js` 4.0.3,
-  `references/youtubei-js`; değişince token sessizce null'a düşer ve **SABR seçeneği menüden kaybolur**
-  (HLS/progressive oynar; log: `EytbPo`). Token ömrü `GenerateIT` `estimatedTtlSecs` (ölçülen 12 sa,
+  `references/youtubei-js`; değişince token sessizce null'a düşer: SABR satırları menüde **kalır**
+  (yanıttan listelenir), SABR'lı seçim ya da SABR'ın kazandığı varsayılan havuz HLS/direct'e düşer
+  (log: `EytbPo`). Token **seçim anında** üretilir (0.10.1: ilk çözümleme ödemez); varsayılan havuz
+  SABR'ı kazanabilir (ADR-0035, ADR-0033 ek). Token ömrü `GenerateIT` `estimatedTtlSecs` (ölçülen 12 sa,
   üst sınır 24 sa; alan yoksa 30 dk). JNN yedeği + negatif önbellek (1 dk) korunur. Cihaz kanıtı:
   debug köprüsü `op po --es video <id>` (token var/yok + süre) ve `op tracks` → `sabr{…}`.
 - **Uygulama içi güncelleyici** (`app/src/main/kotlin/dev/eytb/UpdateLogic.kt`,
