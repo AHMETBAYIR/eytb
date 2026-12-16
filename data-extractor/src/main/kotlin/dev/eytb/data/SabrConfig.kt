@@ -11,7 +11,13 @@ data class SabrByteRange(
     val end: Long = 0L,
 )
 
-/** `streamingData.adaptiveFormats[]` içinden SABR için gereken alanlar. */
+/**
+ * `streamingData.adaptiveFormats[]` içinden çıkarılan alanlar.
+ *
+ * Hem SABR (URL'siz formatlar; `serverAbrStreamingUrl` üzerinden UMP) hem doğrudan adresli
+ * adaptif formatlar (`tv_samsung` yanıtı; `url` dolu) aynı künyeyi kullanır. `url` boşsa
+ * format SABR'a aittir; doluysa `n` değeri çözülmüş doğrudan adrestir.
+ */
 data class SabrFormatInfo(
     val itag: Int,
     val mimeType: String,
@@ -25,6 +31,16 @@ data class SabrFormatInfo(
     val audioSampleRate: Int? = null,
     val lastModified: Long? = null,
     val xtags: String? = null,
+    /** Doğrudan adres (n çözülmüş); SABR/URL'siz formatlarda boş. */
+    val url: String = "",
+    /** Kare/sn (video); bilinmiyorsa 0. */
+    val fps: Int = 0,
+    /** DRC işaretli ses formatı mı; bilinmiyorsa `null`. */
+    val isDrc: Boolean? = null,
+    /** Yaklaşık süre (ms); bilinmiyorsa `null` (manifest süre yedeğine düşer). */
+    val approxDurationMs: Long? = null,
+    /** Dosya boyutu (bayt); bilinmiyorsa `null`. */
+    val contentLength: Long? = null,
 )
 
 /**
@@ -57,10 +73,7 @@ data class SabrConfig(
                 ?.takeIf { it.isNotEmpty() }
                 ?: return null
             val configBytes = decodeBase64Url(encodedConfig)?.takeIf { it.isNotEmpty() } ?: return null
-            val formats = streamingData.getArray("adaptiveFormats")
-                ?.filterIsInstance<JsonObject>()
-                ?.mapNotNull { formatOf(it) }
-                .orEmpty()
+            val formats = adaptiveFormatsOf(streamingData)
             return SabrConfig(
                 serverAbrStreamingUrl = url,
                 videoPlaybackUstreamerConfig = configBytes,
@@ -68,11 +81,24 @@ data class SabrConfig(
             )
         }
 
+        /**
+         * `streamingData.adaptiveFormats[]` — SABR URL'si olmasa da okunur (tv_samsung yanıtı).
+         * URL taşıyan formatlarda `url` doldurulur; `signatureCipher` çözülemez (imza çözücü
+         * yok) — yalnız doğrudan `url` kullanılır. `n` burada çözülmez (çağıran çözer).
+         */
+        internal fun adaptiveFormatsOf(streamingData: JsonObject): List<SabrFormatInfo> =
+            streamingData.getArray("adaptiveFormats")
+                ?.filterIsInstance<JsonObject>()
+                ?.mapNotNull { formatOf(it) }
+                .orEmpty()
+
         private fun formatOf(obj: JsonObject): SabrFormatInfo? {
             val itag = obj.int("itag") ?: return null
             val mimeType = obj.string("mimeType").orEmpty()
             val codecs = obj.string("codecs")?.takeIf { it.isNotBlank() }
-                ?: codecsFromMimeType(mimeType)
+                ?: obj.string("mimeType")?.let { codecsFromMimeType(it) }
+                ?: ""
+            val url = obj.string("url")?.trim()?.takeIf { it.isNotEmpty() }.orEmpty()
             return SabrFormatInfo(
                 itag = itag,
                 mimeType = mimeType,
@@ -86,6 +112,11 @@ data class SabrConfig(
                 audioSampleRate = obj.int("audioSampleRate"),
                 lastModified = obj.long("lastModified"),
                 xtags = obj.string("xtags")?.takeIf { it.isNotEmpty() },
+                url = url,
+                fps = obj.int("fps") ?: 0,
+                isDrc = obj["isDrc"] as? Boolean,
+                approxDurationMs = obj.long("approxDurationMs"),
+                contentLength = obj.long("contentLength"),
             )
         }
 

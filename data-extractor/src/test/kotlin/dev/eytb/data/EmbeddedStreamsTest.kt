@@ -4,6 +4,7 @@ import dev.eytb.gate.DownloadOption
 import dev.eytb.policy.VideoId
 import java.util.Base64
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -80,6 +81,8 @@ class EmbeddedStreamsTest {
         sabrConfigB64: String? = null,
         sabrVideoFormats: List<SabrFormatInfo> = emptyList(),
         sabrAudioFormats: List<SabrFormatInfo> = emptyList(),
+        directVideoFormats: List<SabrFormatInfo> = emptyList(),
+        directAudioFormats: List<SabrFormatInfo> = emptyList(),
         visitorData: String? = null,
     ) = WebEmbeddedPlayer.Embedded(
         progressiveUrl = progressive,
@@ -102,6 +105,8 @@ class EmbeddedStreamsTest {
         sabrClientVersion = if (sabrUrl != null) "2.20261214.00.00" else "",
         sabrVideoFormats = sabrVideoFormats,
         sabrAudioFormats = sabrAudioFormats,
+        directVideoFormats = directVideoFormats,
+        directAudioFormats = directAudioFormats,
         visitorData = visitorData,
         subtitles = listOf(
             dev.eytb.gate.SubtitleTrack(
@@ -462,5 +467,166 @@ class EmbeddedStreamsTest {
         val tokenless = source().embeddedStreams(VideoId("j6F-bXTR2K0"), withSabr, null)
         assertTrue(tokenless.videoOptions.isEmpty())
         assertEquals(18, tokenless.video.itag)
+    }
+
+    // ------------------------------------------------------------ doğrudan adaptif (tv_samsung)
+
+    private fun directVideo(
+        itag: Int,
+        codec: String,
+        mime: String,
+        width: Int,
+        height: Int,
+        fps: Int,
+        bitrate: Int,
+        n: String = "SOLVED_V$itag",
+    ) = SabrFormatInfo(
+        itag = itag,
+        mimeType = "$mime; codecs=\"$codec\"",
+        codecs = codec,
+        width = width,
+        height = height,
+        bitrate = bitrate,
+        initRange = SabrByteRange(0, 217),
+        indexRange = SabrByteRange(218, 900),
+        lastModified = 1_700_000_000_000_000L,
+        url = "https://rr1---sn.googlevideo.com/videoplayback?itag=$itag&n=$n&sig=x",
+        fps = fps,
+    )
+
+    private fun directAudio(
+        itag: Int,
+        codec: String,
+        mime: String,
+        bitrate: Int,
+        n: String = "SOLVED_A$itag",
+    ) = SabrFormatInfo(
+        itag = itag,
+        mimeType = "$mime; codecs=\"$codec\"",
+        codecs = codec,
+        width = 0,
+        height = 0,
+        bitrate = bitrate,
+        initRange = SabrByteRange(0, 599),
+        indexRange = SabrByteRange(600, 999),
+        audioChannels = 2,
+        audioSampleRate = 48_000,
+        lastModified = 1_700_000_000_000_000L,
+        url = "https://rr1---sn.googlevideo.com/videoplayback?itag=$itag&n=$n&sig=x",
+    )
+
+    private val directVideos = listOf(
+        directVideo(137, "avc1.640028", "video/mp4", 1920, 1080, 30, 2_500_000),
+        directVideo(247, "vp09.00.40.08", "video/webm", 1280, 720, 60, 1_500_000),
+        directVideo(248, "av01.0.05M.08", "video/webm", 854, 480, 30, 600_000),
+        directVideo(136, "avc1.4d401f", "video/mp4", 640, 360, 30, 400_000),
+        directVideo(135, "avc1.4d401f", "video/mp4", 480, 240, 30, 250_000),
+    )
+    private val directAudios = listOf(
+        directAudio(251, "opus", "audio/webm", 130_000),
+        directAudio(140, "mp4a.40.2", "audio/mp4", 128_000),
+    )
+
+    @Test
+    fun `dogrudan adaptif formatlar ses+video parca ve DASH manifestleri uretir - varsayilan 720p vp9`() {
+        val streams = source().embeddedStreams(
+            VideoId("j6F-bXTR2K0"),
+            embedded(hls = emptyList(), directVideoFormats = directVideos, directAudioFormats = directAudios),
+            null,
+        )
+        assertNull(streams.hlsUrl)
+        // Tavan 720: 1080p elenir; varsayılan destek {vp9, h264} olduğundan AV1 (248) yok.
+        assertEquals(listOf("video-247", "video-136", "video-135"), streams.videoOptions.map { it.id })
+        assertEquals("video-247", streams.selectedVideoOption)
+        assertEquals(247, streams.video.itag)
+        assertEquals(720, streams.video.height)
+        assertEquals(60, streams.video.fps)
+        assertEquals("video/webm", streams.video.mimeType)
+        assertEquals("vp09.00.40.08", streams.video.codecs)
+        assertTrue(streams.video.isVideoOnly)
+        // Ses: mp4a tercihi (uyumluluk), en yüksek bit hızı.
+        assertEquals(140, streams.audio.itag)
+        assertEquals("audio/mp4", streams.audio.mimeType)
+        assertEquals("mp4a.40.2", streams.audio.codecs)
+        assertEquals(128_000, streams.audio.bitrate)
+        // Üretilmiş manifestler: tek Representation, googlevideo BaseURL, çözülmüş n.
+        assertTrue(streams.videoDashManifest.contains("<Representation"))
+        assertTrue(streams.audioDashManifest.contains("<Representation"))
+        assertTrue(streams.videoDashManifest.contains("https://rr1---sn.googlevideo.com/videoplayback"))
+        assertTrue(streams.videoDashManifest.contains("n=SOLVED_V247"))
+        assertTrue(streams.audioDashManifest.contains("n=SOLVED_A140"))
+        assertFalse(streams.videoDashManifest.contains("RAW_"))
+        // Altyazı ve muxed indirme yedeği korunur.
+        assertEquals(1, streams.subtitles.size)
+        assertEquals("single-18", streams.downloadOptions.single().id)
+    }
+
+    @Test
+    fun `dogrudan adaptifte acik video-itag secimi ve bilinmeyen kimlik varsayilana duser`() {
+        val source = source()
+        val av1Source = source(supportedCodecs = setOf(TrackSelector.AV1, TrackSelector.VP9, TrackSelector.H264))
+        val av1 = av1Source.embeddedStreams(
+            VideoId("j6F-bXTR2K0"),
+            embedded(hls = emptyList(), directVideoFormats = directVideos, directAudioFormats = directAudios),
+            "video-248",
+        )
+        assertEquals("video-248", av1.selectedVideoOption)
+        assertEquals(248, av1.video.itag)
+        assertEquals(480, av1.video.height)
+        assertEquals("av01.0.05M.08", av1.video.codecs)
+        assertTrue(av1.videoDashManifest.contains("n=SOLVED_V248"))
+
+        val unknown = av1Source.embeddedStreams(
+            VideoId("j6F-bXTR2K0"),
+            embedded(hls = emptyList(), directVideoFormats = directVideos, directAudioFormats = directAudios),
+            "video-999",
+        )
+        assertEquals("video-247", unknown.selectedVideoOption)
+        assertEquals(247, unknown.video.itag)
+    }
+
+    @Test
+    fun `dogrudan adaptifte veri tasarrufu tavani ve kodek yetenegi secimi daraltir`() {
+        val valid = embedded(
+            hls = emptyList(),
+            directVideoFormats = directVideos,
+            directAudioFormats = directAudios,
+        )
+        val capped = source(maxHeight = 480).embeddedStreams(VideoId("j6F-bXTR2K0"), valid, null)
+        assertEquals(listOf("video-136", "video-135"), capped.videoOptions.map { it.id })
+        assertEquals("video-136", capped.selectedVideoOption)
+
+        // AV1 çözebilen cihazda 480p satırı AV1 olur; aynı yükseklikte kodek tercihi AV1 > H.264.
+        val av1Capped = source(
+            maxHeight = 480,
+            supportedCodecs = setOf(TrackSelector.AV1, TrackSelector.VP9, TrackSelector.H264),
+        ).embeddedStreams(VideoId("j6F-bXTR2K0"), valid, null)
+        assertEquals(listOf("video-248", "video-136", "video-135"), av1Capped.videoOptions.map { it.id })
+        assertEquals("video-248", av1Capped.selectedVideoOption)
+        assertTrue(av1Capped.videoDashManifest.contains("n=SOLVED_V248"))
+
+        // AV1 çözemeyen cihaz: 480p satırı H.264 olur (yukarıdaki capped zaten öyle).
+        val h264Only = source(maxHeight = 480, supportedCodecs = setOf(TrackSelector.H264))
+            .embeddedStreams(VideoId("j6F-bXTR2K0"), valid, null)
+        assertEquals(listOf("video-136", "video-135"), h264Only.videoOptions.map { it.id })
+        assertEquals("video-136", h264Only.selectedVideoOption)
+        assertTrue(h264Only.videoDashManifest.contains("n=SOLVED_V136"))
+    }
+
+    @Test
+    fun `HLS varsa dogrudan adaptif formatlar yok sayilir - HLS davranisi kazanir`() {
+        val streams = source().embeddedStreams(
+            VideoId("j6F-bXTR2K0"),
+            embedded(
+                directVideoFormats = directVideos,
+                directAudioFormats = directAudios,
+            ),
+            null,
+        )
+        assertNotNull(streams.hlsUrl)
+        assertTrue(streams.hlsUrl!!.contains("/itag/300/"))
+        assertEquals("video-300", streams.selectedVideoOption)
+        assertEquals("", streams.videoDashManifest)
+        assertFalse(streams.videoOptions.any { it.id == "video-247" })
     }
 }

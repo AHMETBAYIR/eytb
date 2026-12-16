@@ -24,6 +24,8 @@ object TrackSelector {
         val height: Int,
         /** Video için bit hızı, ses için ortalama bit hızı. */
         val bitrate: Int,
+        /** Video kare/sn; bilinmiyorsa `0` (menü etiketi ayrımı için). */
+        val fps: Int = 0,
     )
 
     /** Donanım kod çözücülerin pratikte her cihazda desteklediği kodek. */
@@ -123,6 +125,7 @@ object TrackSelector {
                     height = entry.value.height,
                     codec = entry.value.codec,
                     bitrate = entry.value.bitrate,
+                    fps = entry.value.fps,
                 )
             }
 

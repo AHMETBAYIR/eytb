@@ -22,7 +22,9 @@ class SabrConfigTest {
                     "mimeType": "video/webm; codecs=\"vp9\"",
                     "width": 640,
                     "height": 360,
+                    "fps": 30,
                     "bitrate": 235790,
+                    "url": "https://rr1---sn-test.googlevideo.com/videoplayback?itag=243&n=raw",
                     "lastModified": "1652616514065371",
                     "initRange": {"start": "0", "end": "219"},
                     "indexRange": {"start": "220", "end": "1196"}
@@ -66,6 +68,8 @@ class SabrConfigTest {
         assertEquals(640, video.width)
         assertEquals(360, video.height)
         assertEquals(235_790, video.bitrate)
+        assertEquals(30, video.fps)
+        assertEquals("https://rr1---sn-test.googlevideo.com/videoplayback?itag=243&n=raw", video.url)
         assertEquals(1_652_616_514_065_371L, video.lastModified)
         assertEquals(SabrByteRange(0, 219), video.initRange)
         assertEquals(SabrByteRange(220, 1196), video.indexRange)

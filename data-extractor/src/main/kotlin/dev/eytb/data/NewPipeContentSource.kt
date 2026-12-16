@@ -660,6 +660,7 @@ class NewPipeContentSource(
             codec = codec.orEmpty(),
             height = TrackSelector.heightOf(resolution),
             bitrate = bitrate,
+            fps = fps,
         )
 
         fun AudioStream.toCandidate(): TrackSelector.Candidate = TrackSelector.Candidate(
@@ -820,6 +821,15 @@ class NewPipeContentSource(
             .getOrNull()
             ?.takeIf { it.isNotBlank() }
     }
+    /** DASH manifesti için init/index aralıkları geçerli mi? */
+    private fun usableByteRanges(f: SabrFormatInfo): Boolean {
+        val init = f.initRange ?: return false
+        val index = f.indexRange ?: return false
+        return init.start >= 0 && init.end >= init.start &&
+            index.start >= 0 && index.end >= index.start &&
+            init.end <= Int.MAX_VALUE && index.end <= Int.MAX_VALUE
+    }
+
     private fun buildEmbeddedStreams(
         video: VideoId,
         e: WebEmbeddedPlayer.Embedded,
@@ -941,8 +951,44 @@ class NewPipeContentSource(
                 codec = TrackSelector.codecFamily(format.codecs)
                     ?: TrackSelector.codecFamily(format.mimeType).orEmpty(),
                 bitrate = format.bitrate,
+                fps = format.fps,
             )
         }
+
+        // **Doğrudan adresli adaptif formatlar** (tv_samsung yanıtı): HLS yoksa normal
+        // DASH çifti gibi ses + video parçası ve üretilmiş manifestler. HLS varsa mevcut
+        // HLS davranışı kazanır (bu liste boş kalır).
+        val directVideos =
+            if (e.hlsVariants.isEmpty()) {
+                e.directVideoFormats.filter {
+                    it.itag > 0 && it.url.isNotBlank() && it.height > 0 && usableByteRanges(it)
+                }
+            } else {
+                emptyList()
+            }
+        val directAudios =
+            if (e.hlsVariants.isEmpty()) {
+                e.directAudioFormats.filter {
+                    it.itag > 0 && it.url.isNotBlank() && usableByteRanges(it)
+                }
+            } else {
+                emptyList()
+            }
+        val directCandidates = directVideos.map {
+            TrackSelector.Candidate(
+                itag = it.itag,
+                codec = it.codecs.ifBlank { it.mimeType },
+                height = it.height,
+                bitrate = it.bitrate,
+                fps = it.fps,
+            )
+        }
+        val directOptions =
+            if (directAudios.isNotEmpty() && directCandidates.isNotEmpty()) {
+                TrackSelector.videoOptions(directCandidates, videoHeightCap(), supportedVideoCodecs)
+            } else {
+                emptyList()
+            }
 
         val candidates = e.hlsVariants.map {
             TrackSelector.Candidate(
@@ -950,6 +996,7 @@ class NewPipeContentSource(
                 codec = it.codec,
                 height = it.height,
                 bitrate = it.bitrate,
+                fps = it.fps,
             )
         }
         val hlsOptions = TrackSelector.videoOptions(candidates, videoHeightCap(), supportedVideoCodecs)
@@ -960,7 +1007,7 @@ class NewPipeContentSource(
         val autoOption = VideoOption(id = VideoOption.AUTO_ID, height = 0, codec = "", bitrate = 0)
         // Aynı yükseklikte HLS (avc1) + SABR (vp9/av01) yan yana durabilir: kimlikler
         // itag'dan farklıdır, sıra yükseklik azalan + kararlıdır.
-        val baseOptions = (hlsOptions + sabrOptions)
+        val baseOptions = (hlsOptions + directOptions + sabrOptions)
             .distinctBy { it.id }
             .sortedByDescending { it.height }
         val allOptions = if (hasAuto) listOf(autoOption) + baseOptions else baseOptions
@@ -1160,6 +1207,70 @@ class NewPipeContentSource(
                 )
             }
         }
+        // **Doğrudan adaptif çift** (HLS yok, tv_samsung): ses + video `StreamTrack` ve
+        // üretilmiş DASH manifestleri. Seçim `TrackSelector` ile; açık `video-<itag>`
+        // isteği varsa o itag alınır. Manifest üretilemezse progresif/SABR yollarına düşülür.
+        if (directOptions.isNotEmpty() && directAudios.isNotEmpty()) {
+            val audioIndex = TrackSelector.pickAudioIndex(
+                directAudios.map {
+                    TrackSelector.Candidate(
+                        itag = it.itag,
+                        codec = it.codecs,
+                        height = 0,
+                        bitrate = it.bitrate,
+                    )
+                },
+            )
+            val audioFormat = audioIndex?.let { directAudios[it] }
+            if (audioFormat != null) {
+                val requestedDirect = option?.let { id -> directOptions.firstOrNull { it.id == id } }
+                val chosenIndex = requestedDirect
+                    ?.let { chosen ->
+                        directCandidates.indexOfFirst {
+                            VideoOption.idOf(it.itag) == chosen.id
+                        }.takeIf { it >= 0 }
+                    }
+                    ?: TrackSelector.pickVideoIndex(directCandidates, videoHeightCap(), supportedVideoCodecs)
+                if (chosenIndex != null) {
+                    val chosen = directVideos[chosenIndex]
+                    val direct = try {
+                        val audioTrack = DashManifests.of(
+                            DashManifests.adaptiveStream(audioFormat),
+                            isVideoOnly = false,
+                            e.durationSeconds,
+                        )
+                        val videoTrack = DashManifests.of(
+                            DashManifests.adaptiveStream(chosen),
+                            isVideoOnly = true,
+                            e.durationSeconds,
+                        )
+                        val selectedId = VideoOption.idOf(chosen.itag)
+                        VideoStreams(
+                            videoId = video,
+                            channelId = ChannelId(e.channelId),
+                            title = e.title,
+                            durationSeconds = e.durationSeconds,
+                            audio = audioTrack.track,
+                            video = videoTrack.track,
+                            audioDashManifest = audioTrack.dashManifest,
+                            videoDashManifest = videoTrack.dashManifest,
+                            subtitles = e.subtitles,
+                            videoOptions = allOptions,
+                            selectedVideoOption = selectedId,
+                            downloadOptions = muxedOptions,
+                            isLive = false,
+                            isDvr = false,
+                            liveHlsUrl = null,
+                            progressiveUrl = e.progressiveUrl,
+                        )
+                    } catch (_: Exception) {
+                        null
+                    }
+                    if (direct != null) return direct
+                }
+            }
+        }
+
         val progressiveUrl = e.progressiveUrl
         if (progressiveUrl == null) {
             // Ne HLS ne progressive: yalnız SABR adaptif çifti varsa varsayılan onu açar.

@@ -69,6 +69,56 @@ class PlayerSettingsStateTest {
     }
 
     @Test
+    fun `ayni yukseklik ve ayni kodek ailesinde fps farkliysa etikete fps eklenir`() {
+        val rows = PlayerSettingsState.qualityRowsOf(
+            listOf(
+                VideoOption(id = "video-247", height = 720, codec = "vp9", bitrate = 1_500_000, fps = 30),
+                VideoOption(id = "video-248", height = 720, codec = "vp09.00.40.08", bitrate = 2_000_000, fps = 60),
+            ),
+        )
+        assertEquals(listOf("720p VP9 30fps", "720p VP9 60fps"), rows.map { it.label })
+    }
+
+    @Test
+    fun `fps esit ya da bilinmiyorsa eski etiket korunur`() {
+        val equal = PlayerSettingsState.qualityRowsOf(
+            listOf(
+                VideoOption(id = "video-1", height = 720, codec = "vp9", bitrate = 1, fps = 60),
+                VideoOption(id = "video-2", height = 720, codec = "vp9", bitrate = 2, fps = 60),
+            ),
+        )
+        assertEquals(listOf("720p VP9", "720p VP9"), equal.map { it.label })
+
+        val unknown = PlayerSettingsState.qualityRowsOf(
+            listOf(
+                VideoOption(id = "video-3", height = 720, codec = "vp9", bitrate = 1, fps = 0),
+                VideoOption(id = "video-4", height = 720, codec = "vp9", bitrate = 2, fps = 60),
+            ),
+        )
+        assertEquals(listOf("720p VP9", "720p VP9"), unknown.map { it.label })
+    }
+
+    @Test
+    fun `ayni yukseklikte av01 fps farki da etikete yazilir`() {
+        val rows = PlayerSettingsState.qualityRowsOf(
+            listOf(
+                VideoOption(id = "video-399", height = 1080, codec = "av01.0.08M.08", bitrate = 3_000_000, fps = 30),
+                VideoOption(id = "video-400", height = 1080, codec = "av01", bitrate = 4_000_000, fps = 60),
+            ),
+        )
+        assertEquals(listOf("1080p AV1 30fps", "1080p AV1 60fps"), rows.map { it.label })
+    }
+
+    @Test
+    fun `fps alani olmayan eski seceneklerin etiketi degismez`() {
+        val rows = PlayerSettingsState.qualityRowsOf(
+            listOf(VideoOption(id = "video-302", height = 720, codec = "vp9", bitrate = 2_000_000)),
+        )
+        assertEquals(listOf("720p"), rows.map { it.label })
+        assertEquals(0, VideoOption(id = "x", height = 1, codec = "", bitrate = 0).fps)
+    }
+
+    @Test
     fun `secenek listesi bossa menu bos`() {
         // Kaynak liste sunmuyorsa satır uydurulmaz: `PlayerSettingsState.from` bu durumda
         // `Tracks`'teki tek ize düşüyor (tek izli eski davranış), seçilemez satır üretmiyor.

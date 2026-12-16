@@ -163,6 +163,12 @@ data class VideoOption(
     val codec: String,
     /** Tepe bit hızı (bit/s) — aynı yükseklikteki adaylar arasında son belirleyici. */
     val bitrate: Int,
+    /**
+     * Kare/sn (`60`, `30`…); bilinmiyorsa `0`. Aynı yükseklik + aynı kodek ailesi iki satır
+     * olursa menü etiketini ayırmak için kullanılır (`720p VP9 60fps` / `720p VP9 30fps`).
+     * Varsayılan `0`: alanı doldurmayan eski kaynaklar/testler etiketlerini değiştirmez.
+     */
+    val fps: Int = 0,
 ) {
     companion object {
         /**

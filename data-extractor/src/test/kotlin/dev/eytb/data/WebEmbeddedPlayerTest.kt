@@ -164,6 +164,7 @@ class WebEmbeddedPlayerTest {
         assertEquals("https://www.youtube.com/embed/j6F-bXTR2K0?html5=1", embed.url)
         assertEquals(listOf("https://www.reddit.com/"), embed.headers["Referer"])
         assertTrue(embed.headers["User-Agent"]!!.single().contains("Safari"))
+        assertEquals("SOCS=CAI", embed.headers["Cookie"]?.single())
 
         // 2) player JS
         assertEquals("https://www.youtube.com/s/player/abc/base.js", fetcher.calls[1].url)
@@ -176,6 +177,7 @@ class WebEmbeddedPlayerTest {
         assertEquals(listOf("2.20261214.00.00"), player.headers["X-Youtube-Client-Version"])
         assertEquals(listOf("VD123"), player.headers["X-Goog-Visitor-Id"])
         val cookie = player.headers["Cookie"]!!.single()
+        assertTrue(cookie.contains("SOCS=CAI"))
         assertTrue(cookie.contains("VISITOR_INFO1_LIVE=abc"))
         assertTrue(cookie.contains("YSC=xyz"))
 
@@ -305,9 +307,10 @@ class WebEmbeddedPlayerTest {
     }
 
     @Test
-    fun `web_embedded akis vermezse ek istemciler sirayla denenir - ilk akis veren kazanir`() {
+    fun `web_embedded akis vermezse tv_samsung sonra visionos denenir - eski olu istemciler yok`() {
         val loginRequired = """{"playabilityStatus":{"status":"LOGIN_REQUIRED","reason":"Please sign in"}}"""
-        val fetchedClients = mutableListOf<String>()
+        val fetched = mutableListOf<String>()
+        val names = mutableListOf<String>()
         val fetcher = FakeFetcher { call ->
             when {
                 call.url.startsWith("https://www.youtube.com/embed/") ->
@@ -315,9 +318,11 @@ class WebEmbeddedPlayerTest {
                 call.url.endsWith("/base.js") -> HttpResult(200, emptyMap(), playerJs.toByteArray(), call.url)
                 call.url.startsWith("https://www.youtube.com/youtubei/v1/player") -> {
                     val who = call.headers["X-Youtube-Client-Name"]?.single() ?: "?"
-                    fetchedClients += who
-                    // web_embedded (56) ve android_vr (28) ret; ios (5) akis verir.
-                    if (who == "5") {
+                    fetched += who
+                    val body = JsonParser.`object`().from(call.body)
+                    names += body.getObject("context").getObject("client").getString("clientName").orEmpty()
+                    // tv_samsung (7) akış verir; web_embedded (56) ve sonrakiler reddeder.
+                    if (who == "7") {
                         HttpResult(200, emptyMap(), playerOk.toByteArray(), call.url)
                     } else {
                         HttpResult(200, emptyMap(), loginRequired.toByteArray(), call.url)
@@ -328,32 +333,234 @@ class WebEmbeddedPlayerTest {
         }
         val result = WebEmbeddedPlayer(fetcher, YoutubeNsigSolver(FakeJs(solvedOutput))).fetch(VideoId("j6F-bXTR2K0"))
         assertNotNull(result)
-        assertEquals("ios", result!!.client)
+        assertEquals("tv_samsung", result!!.client)
         assertEquals("UCLVKHszr1tVpK-lZdQrWjEw", result.channelId)
         assertNotNull(result.progressiveUrl)
-        // Deneme sırası: web_embedded (56) → android_vr (28) → ios (5); sonrakiler denenmedi.
-        assertEquals(listOf("56", "28", "5"), fetchedClients)
-        // ios isteği kendi başlıklarıyla gitmiş olmalı.
-        val iosCall = fetcher.calls.last { it.url.startsWith("https://www.youtube.com/youtubei/v1/player") }
-        assertEquals(listOf("21.26.4"), iosCall.headers["X-Youtube-Client-Version"])
-        val body = JsonParser.`object`().from(iosCall.body)
-        assertEquals("IOS", body.getObject("context").getObject("client").getString("clientName"))
+        // Sıra: web_embedded (56) → tv_samsung (7); sonrakiler denenmedi.
+        assertEquals(listOf("56", "7"), fetched)
+        assertEquals(listOf("WEB_EMBEDDED_PLAYER", "TVHTML5"), names)
+        val tvCall = fetcher.calls.last { it.url.startsWith("https://www.youtube.com/youtubei/v1/player") }
+        assertEquals(listOf("5.20260707"), tvCall.headers["X-Youtube-Client-Version"])
+        assertTrue(tvCall.headers["User-Agent"]!!.single().contains("Tizen 2.4.0"))
+        val client = JsonParser.`object`().from(tvCall.body)
+            .getObject("context").getObject("client")
+        assertEquals("Samsung", client.getString("deviceMake"))
+        assertEquals("UKS9800", client.getString("deviceModel"))
+        assertEquals("Tizen", client.getString("osName"))
+        assertEquals("2.4.0", client.getString("osVersion"))
     }
 
     @Test
-    fun `butun istemciler ret verirse yedek null doner`() {
+    fun `butun istemciler ret verirse yedek null doner - eski android_vr ios tv denenmez`() {
+        val loginRequired = """{"playabilityStatus":{"status":"LOGIN_REQUIRED","reason":"Please sign in"}}"""
+        val fetched = mutableListOf<String>()
+        val fetcher = FakeFetcher { call ->
+            when {
+                call.url.startsWith("https://www.youtube.com/embed/") ->
+                    HttpResult(200, emptyMap(), embedHtml.toByteArray(), call.url)
+                call.url.endsWith("/base.js") -> HttpResult(200, emptyMap(), playerJs.toByteArray(), call.url)
+                call.url.startsWith("https://www.youtube.com/youtubei/v1/player") -> {
+                    fetched += call.headers["X-Youtube-Client-Name"]?.single() ?: "?"
+                    HttpResult(200, emptyMap(), loginRequired.toByteArray(), call.url)
+                }
+                else -> HttpResult(404, emptyMap(), ByteArray(0), call.url)
+            }
+        }
+        assertNull(WebEmbeddedPlayer(fetcher, YoutubeNsigSolver(FakeJs(solvedOutput))).fetch(VideoId("j6F-bXTR2K0")))
+        // web_embedded → tv_samsung → visionos → mweb; android_vr (28), ios (5), tv (7, eski)
+        // zincirde yok: tv_samsung da 7 numarasını kullanır ama sürüm 5.20260707'dir.
+        assertEquals(listOf("56", "7", "101", "2"), fetched)
+        val versions = fetcher.calls
+            .filter { it.url.startsWith("https://www.youtube.com/youtubei/v1/player") }
+            .map { it.headers["X-Youtube-Client-Version"]?.single() }
+        assertEquals(listOf("2.20261214.00.00", "5.20260707", "1.02", "2.20260708.05.00"), versions)
+        val bodies = fetcher.calls
+            .filter { it.url.startsWith("https://www.youtube.com/youtubei/v1/player") }
+            .map { JsonParser.`object`().from(it.body).getObject("context").getObject("client") }
+        assertFalse(bodies.any { it.getString("clientName") == "IOS" })
+        assertFalse(bodies.any { it.getString("clientName") == "ANDROID_VR" })
+        assertFalse(bodies.any { it.getString("clientName") == "TVHTML5" && it.getString("clientVersion") != "5.20260707" })
+    }
+
+    private val tvSamsungDirect = """
+        {"playabilityStatus":{"status":"OK"},
+         "streamingData":{
+           "formats":[{"itag":18,
+             "url":"https://rr7---sn.googlevideo.com/videoplayback?expire=1&itag=18&n=RAW_P&sig=abc",
+             "mimeType":"video/mp4; codecs=\"avc1.42001E, mp4a.40.2\"",
+             "width":640,"height":360,"fps":30,"bitrate":450000}],
+           "adaptiveFormats":[
+             {"itag":247,"url":"https://rr1---sn.googlevideo.com/videoplayback?itag=247&n=RAW_V247&sig=v1",
+              "mimeType":"video/webm; codecs=\"vp09.00.40.08\"","width":1280,"height":720,"fps":60,
+              "bitrate":1500000,"lastModified":"1700000000000000","xtags":"",
+              "initRange":{"start":"0","end":"218"},"indexRange":{"start":"219","end":"900"}},
+             {"itag":140,"url":"https://rr1---sn.googlevideo.com/videoplayback?itag=140&n=RAW_A140&sig=a1",
+              "mimeType":"audio/mp4; codecs=\"mp4a.40.2\"","bitrate":128000,
+              "audioChannels":2,"audioSampleRate":"44100","isDrc":false,
+              "initRange":{"start":"0","end":"600"},"indexRange":{"start":"601","end":"1000"}}
+           ]},
+         "captions":{"playerCaptionsTracklistRenderer":{"captionTracks":[
+           {"baseUrl":"https://www.youtube.com/api/timedtext?v=j6F&lang=tr",
+            "name":{"simpleText":"Turkish"},"languageCode":"tr","vssId":".tr"}]}},
+         "videoDetails":{"videoId":"j6F-bXTR2K0","title":"Ornek Video","lengthSeconds":"321",
+           "channelId":"UCLVKHszr1tVpK-lZdQrWjEw"}}
+    """.trimIndent()
+
+    private val solvedDirect =
+        """{"type":"result","responses":[{"type":"result","data":{"RAW_P":"SOLVED_P","RAW_V247":"SOLVED_V247","RAW_A140":"SOLVED_A140"}}]}"""
+
+    @Test
+    fun `tv_samsung dogrudan adaptif formatlari n cozulmus adreslerle Embedded alanlarina doldurur`() {
         val loginRequired = """{"playabilityStatus":{"status":"LOGIN_REQUIRED","reason":"Please sign in"}}"""
         val fetcher = FakeFetcher { call ->
             when {
                 call.url.startsWith("https://www.youtube.com/embed/") ->
                     HttpResult(200, emptyMap(), embedHtml.toByteArray(), call.url)
                 call.url.endsWith("/base.js") -> HttpResult(200, emptyMap(), playerJs.toByteArray(), call.url)
-                call.url.startsWith("https://www.youtube.com/youtubei/v1/player") ->
-                    HttpResult(200, emptyMap(), loginRequired.toByteArray(), call.url)
+                call.url.startsWith("https://www.youtube.com/youtubei/v1/player") -> {
+                    val who = call.headers["X-Youtube-Client-Name"]?.single()
+                    HttpResult(
+                        200,
+                        emptyMap(),
+                        (if (who == "7") tvSamsungDirect else loginRequired).toByteArray(),
+                        call.url,
+                    )
+                }
                 else -> HttpResult(404, emptyMap(), ByteArray(0), call.url)
             }
         }
-        assertNull(WebEmbeddedPlayer(fetcher, YoutubeNsigSolver(FakeJs(solvedOutput))).fetch(VideoId("j6F-bXTR2K0")))
+        val js = FakeJs(solvedDirect)
+        val result = WebEmbeddedPlayer(fetcher, YoutubeNsigSolver(js)).fetch(VideoId("j6F-bXTR2K0"))
+        assertNotNull(result)
+        result!!
+        assertEquals("tv_samsung", result.client)
+        assertTrue(result.hlsVariants.isEmpty(), "tv_samsung HLS dondurmez")
+        // Progresif itag 18 yanıtta var ama doğrudan adaptif çift de dolu.
+        assertNotNull(result.progressiveUrl)
+        assertEquals(listOf(247), result.directVideoFormats.map { it.itag })
+        assertEquals(listOf(140), result.directAudioFormats.map { it.itag })
+        val video = result.directVideoFormats.single()
+        assertTrue(video.url.contains("n=SOLVED_V247"))
+        assertFalse(video.url.contains("RAW_V247"))
+        assertEquals(1280, video.width)
+        assertEquals(720, video.height)
+        assertEquals(60, video.fps)
+        assertEquals("vp09.00.40.08", video.codecs)
+        assertEquals(1_500_000, video.bitrate)
+        assertEquals(SabrByteRange(0, 218), video.initRange)
+        assertEquals(SabrByteRange(219, 900), video.indexRange)
+        assertEquals(1_700_000_000_000_000L, video.lastModified)
+        val audio = result.directAudioFormats.single()
+        assertTrue(audio.url.contains("n=SOLVED_A140"))
+        assertFalse(audio.url.contains("RAW_A140"))
+        assertEquals("mp4a.40.2", audio.codecs)
+        assertEquals(2, audio.audioChannels)
+        assertEquals(44_100, audio.audioSampleRate)
+        assertEquals(false, audio.isDrc)
+        assertEquals(1, result.subtitles.size)
+        // Çözücüye doğrudan adaptif adreslerin n değerleri de girmiş olmalı.
+        assertTrue(js.script!!.contains("RAW_V247"))
+        assertTrue(js.script!!.contains("RAW_A140"))
+        // tv_samsung isteği kendi başlık ve bağlamıyla gitmiş olmalı.
+        val tvCall = fetcher.calls.last { it.url.startsWith("https://www.youtube.com/youtubei/v1/player") }
+        assertEquals(listOf("7"), tvCall.headers["X-Youtube-Client-Name"])
+        assertEquals(listOf("5.20260707"), tvCall.headers["X-Youtube-Client-Version"])
+        assertTrue(tvCall.headers["User-Agent"]!!.single().contains("SMART-TV"))
+        assertEquals("SOCS=CAI", tvCall.headers["Cookie"]?.single())
+        val client = JsonParser.`object`().from(tvCall.body).getObject("context").getObject("client")
+        assertEquals("TVHTML5", client.getString("clientName"))
+        assertEquals("5.20260707", client.getString("clientVersion"))
+        assertEquals("Samsung", client.getString("deviceMake"))
+        assertEquals("UKS9800", client.getString("deviceModel"))
+        assertEquals("Tizen", client.getString("osName"))
+        assertEquals("2.4.0", client.getString("osVersion"))
+        assertFalse(client.getString("userAgent")!!.contains("Safari/605"))
+    }
+
+    @Test
+    fun `visionos HLS yaniti dondurur - basliklar ve baglam alanlari dogru`() {
+        val loginRequired = """{"playabilityStatus":{"status":"LOGIN_REQUIRED","reason":"Please sign in"}}"""
+        val fetcher = FakeFetcher { call ->
+            when {
+                call.url.startsWith("https://www.youtube.com/embed/") ->
+                    HttpResult(200, emptyMap(), embedHtml.toByteArray(), call.url)
+                call.url.endsWith("/base.js") -> HttpResult(200, emptyMap(), playerJs.toByteArray(), call.url)
+                call.url.startsWith("https://www.youtube.com/youtubei/v1/player") -> {
+                    val who = call.headers["X-Youtube-Client-Name"]?.single()
+                    val body = when (who) {
+                        "101" -> playerWithHls
+                        else -> loginRequired
+                    }
+                    HttpResult(200, emptyMap(), body.toByteArray(), call.url)
+                }
+                call.url.startsWith("https://manifest.googlevideo.com/api/manifest/hls_variant/") ->
+                    HttpResult(200, emptyMap(), masterPlaylist.toByteArray(), call.url)
+                else -> HttpResult(404, emptyMap(), ByteArray(0), call.url)
+            }
+        }
+        val result = WebEmbeddedPlayer(fetcher, YoutubeNsigSolver(FakeJs(solvedOutput))).fetch(VideoId("j6F-bXTR2K0"))
+        assertNotNull(result)
+        result!!
+        assertEquals("visionos", result.client)
+        assertEquals(2, result.hlsVariants.size)
+        assertTrue(result.hlsVariants.all { it.url.contains("/n/SOLVED_N/") })
+        assertFalse(result.hlsVariants.any { it.url.contains("RAW_N") })
+        val visionCall = fetcher.calls.last { it.url.startsWith("https://www.youtube.com/youtubei/v1/player") }
+        assertEquals(listOf("101"), visionCall.headers["X-Youtube-Client-Name"])
+        assertEquals(listOf("1.02"), visionCall.headers["X-Youtube-Client-Version"])
+        assertTrue(visionCall.headers["User-Agent"]!!.single().contains("Version/26.0 Safari"))
+        val client = JsonParser.`object`().from(visionCall.body)
+            .getObject("context").getObject("client")
+        assertEquals("VISIONOS", client.getString("clientName"))
+        assertEquals("1.02", client.getString("clientVersion"))
+        assertEquals("Apple", client.getString("deviceMake"))
+        assertEquals("RealityDevice17,1", client.getString("deviceModel"))
+        assertEquals("visionOS", client.getString("osName"))
+        assertEquals("26.5.23O471", client.getString("osVersion"))
+    }
+
+    @Test
+    fun `player JS onbellek anahtari id-varyanttir - ayni id+varyant farkli dil yolunda tek indirme`() {
+        assertEquals(
+            "abc-player_ias",
+            WebEmbeddedPlayer.playerJsCacheKey("https://www.youtube.com/s/player/abc/player_ias.vflset/en_US/base.js"),
+        )
+        assertEquals(
+            "abc-player_es6",
+            WebEmbeddedPlayer.playerJsCacheKey("/s/player/abc/player_es6.vflset/tr_TR/base.js"),
+        )
+        assertEquals(
+            "https://www.youtube.com/s/player/abc/base.js",
+            WebEmbeddedPlayer.playerJsCacheKey("https://www.youtube.com/s/player/abc/base.js"),
+        )
+
+        val jsFetches = mutableListOf<String>()
+        val fetcher = FakeFetcher { call ->
+            when {
+                call.url.startsWith("https://www.youtube.com/embed/") -> {
+                    val vid = call.url.substringAfter("/embed/").substringBefore('?')
+                    val path = when (vid) {
+                        "v1" -> "/s/player/abc/player_ias.vflset/en_US/base.js"
+                        "v2" -> "/s/player/abc/player_ias.vflset/tr_TR/base.js"
+                        else -> "/s/player/abc/player_es6.vflset/en_US/base.js"
+                    }
+                    HttpResult(200, emptyMap(), embedHtml.replace("/s/player/abc/base.js", path).toByteArray(), call.url)
+                }
+                call.url.contains("/s/player/") -> {
+                    jsFetches += call.url
+                    HttpResult(200, emptyMap(), playerJs.toByteArray(), call.url)
+                }
+                call.url.startsWith("https://www.youtube.com/youtubei/v1/player") ->
+                    HttpResult(200, emptyMap(), playerOk.toByteArray(), call.url)
+                else -> HttpResult(404, emptyMap(), ByteArray(0), call.url)
+            }
+        }
+        val player = WebEmbeddedPlayer(fetcher, YoutubeNsigSolver(FakeJs(solvedOutput)))
+        assertNotNull(player.fetch(VideoId("v1")))
+        assertNotNull(player.fetch(VideoId("v2")))
+        assertEquals(1, jsFetches.size, "aynı id+varyant farklı yerel ayar yolunda önbellekten gelir")
+        assertNotNull(player.fetch(VideoId("v3")))
+        assertEquals(2, jsFetches.size, "farklı varyant ayrı anahtar üretir")
     }
 
     @Test

@@ -2,11 +2,13 @@ package dev.eytb.data
 
 import dev.eytb.gate.ByteRange
 import dev.eytb.gate.StreamTrack
+import org.schabi.newpipe.extractor.MediaFormat
 import org.schabi.newpipe.extractor.services.youtube.ItagItem
 import org.schabi.newpipe.extractor.services.youtube.dashmanifestcreators.CreationException
 import org.schabi.newpipe.extractor.services.youtube.dashmanifestcreators.YoutubeOtfDashManifestCreator
 import org.schabi.newpipe.extractor.services.youtube.dashmanifestcreators.YoutubePostLiveStreamDvrDashManifestCreator
 import org.schabi.newpipe.extractor.services.youtube.dashmanifestcreators.YoutubeProgressiveDashManifestCreator
+import org.schabi.newpipe.extractor.stream.DeliveryMethod
 import org.schabi.newpipe.extractor.stream.Stream
 
 /** Bir extractor akışının ürüne giren iki hâli: DTO künyesi ve ondan üretilen DASH manifesti. */
@@ -80,6 +82,82 @@ internal object DashManifests {
         )
 
         return PlayableTrack(track, manifestOf(track, itag, durationSecondsFallback))
+    }
+
+    /**
+     * Doğrudan adresli adaptif formatı ([SabrFormatInfo], `url` dolu) [Stream]'e çevirir.
+     *
+     * `tv_samsung` yanıtındaki `adaptiveFormats` extractor'ın `VideoStream`/`AudioStream`
+     * nesnelerinden gelmiyor; manifest üreticisi ise `Stream.itagItem` istiyor. Burada
+     * `ItagItem` yanıttaki künyeyle (itag, mime, codec, çözünürlük, fps, bit hızı, init/index
+     * aralığı, lastModified/xtags/isDrc) kurulur — uydurma alan yok, olmayan alan varsayılan.
+     */
+    internal fun adaptiveStream(format: SabrFormatInfo): Stream {
+        val mediaFormat = mediaFormatOf(format)
+        return AdaptiveStream(
+            itag = adaptiveItag(format, mediaFormat),
+            url = format.url,
+            format = mediaFormat,
+        )
+    }
+
+    private fun adaptiveItag(format: SabrFormatInfo, mediaFormat: MediaFormat): ItagItem {
+        val isVideo = format.mimeType.startsWith("video/", ignoreCase = true)
+        val item = ItagItem(
+            format.itag,
+            if (isVideo) ItagItem.ItagType.VIDEO_ONLY else ItagItem.ItagType.AUDIO,
+            mediaFormat,
+            if (isVideo) "${format.width}x${format.height}" else null,
+            format.fps,
+        )
+        item.setBitrate(format.bitrate)
+        item.setWidth(format.width)
+        item.setHeight(format.height)
+        item.setFps(format.fps)
+        item.setInitStart(format.initRange?.start?.toInt() ?: -1)
+        item.setInitEnd(format.initRange?.end?.toInt() ?: -1)
+        item.setIndexStart(format.indexRange?.start?.toInt() ?: -1)
+        item.setIndexEnd(format.indexRange?.end?.toInt() ?: -1)
+        item.setCodec(format.codecs)
+        item.setSampleRate(format.audioSampleRate ?: -1)
+        item.setAudioChannels(format.audioChannels ?: -1)
+        item.setLastModified(format.lastModified ?: ItagItem.LAST_MODIFIED_UNKOWN)
+        if (format.xtags != null) item.setXtags(format.xtags)
+        if (format.isDrc != null) item.setIsDrc(format.isDrc)
+        format.approxDurationMs?.let { item.setApproxDurationMs(it) }
+        format.contentLength?.let { item.setContentLength(it) }
+        return item
+    }
+
+    private fun mediaFormatOf(format: SabrFormatInfo): MediaFormat {
+        val mime = format.mimeType.substringBefore(';').trim().lowercase()
+        return when (mime) {
+            "video/mp4" -> MediaFormat.MPEG_4
+            "video/webm" -> MediaFormat.WEBM
+            "audio/mp4", "audio/m4a" -> MediaFormat.M4A
+            "audio/webm" -> if (format.codecs.contains("opus", ignoreCase = true)) {
+                MediaFormat.WEBMA_OPUS
+            } else {
+                MediaFormat.WEBMA
+            }
+            else -> MediaFormat.getFromMimeType(mime)
+                ?: if (mime.startsWith("video/")) MediaFormat.MPEG_4 else MediaFormat.M4A
+        }
+    }
+
+    private class AdaptiveStream(
+        private val itag: ItagItem,
+        url: String,
+        format: MediaFormat,
+    ) : Stream(
+        "itag-${itag.id}",
+        url,
+        true,
+        format,
+        DeliveryMethod.PROGRESSIVE_HTTP,
+        null,
+    ) {
+        override fun getItagItem(): ItagItem = itag
     }
 
     /**

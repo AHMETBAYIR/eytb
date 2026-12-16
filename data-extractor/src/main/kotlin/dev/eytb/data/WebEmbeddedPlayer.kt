@@ -77,7 +77,7 @@ internal class WebEmbeddedPlayer(
         val nsig: Map<String, String> = emptyMap(),
         /** Player JS'i — seçilen varyantın playlist n değerlerini çözmek için [completeNsig]. */
         val playerJs: String = "",
-        /** Akışı hangi istemci verdi (`web_embedded`, `android_vr`, `ios`, `tv`, `mweb`). */
+        /** Akışı hangi istemci verdi (`web_embedded`, `tv_samsung`, `visionos`, `mweb`). */
         val client: String = "web_embedded",
         /** Embed bağlamındaki `INNERTUBE_CONTEXT.client.visitorData` — WebPO streaming token bağlaması. */
         val visitorData: String? = null,
@@ -101,6 +101,13 @@ internal class WebEmbeddedPlayer(
         val sabrVideoFormats: List<SabrFormatInfo> = emptyList(),
         /** URL'siz `adaptiveFormats` ses adayları (Opus tercihi çağıranda). */
         val sabrAudioFormats: List<SabrFormatInfo> = emptyList(),
+        /**
+         * Doğrudan adresli (`url`) `adaptiveFormats` video adayları — `tv_samsung` yanıtı.
+         * Adreslerdeki `n` çözülmüştür; DASH manifesti bunlardan üretilir.
+         */
+        val directVideoFormats: List<SabrFormatInfo> = emptyList(),
+        /** Doğrudan adresli `adaptiveFormats` ses adayları (`n` çözülmüş). */
+        val directAudioFormats: List<SabrFormatInfo> = emptyList(),
     )
 
     /** Bir InnerTube istemci kimliği — `web_embedded` dışındaki ek denemeler için. */
@@ -135,6 +142,8 @@ internal class WebEmbeddedPlayer(
         val sabrClientVersion: String = "",
         val sabrVideoFormats: List<SabrFormatInfo> = emptyList(),
         val sabrAudioFormats: List<SabrFormatInfo> = emptyList(),
+        val directVideoFormats: List<SabrFormatInfo> = emptyList(),
+        val directAudioFormats: List<SabrFormatInfo> = emptyList(),
         val visitorData: String? = null,
     )
 
@@ -157,6 +166,9 @@ internal class WebEmbeddedPlayer(
                 "User-Agent" to listOf(UA),
                 "Accept-Language" to listOf(ACCEPT_LANG),
                 "Referer" to listOf(EMBED_REFERER),
+                // yt-dlp misafir oturumda SOCS=CAI gönderiyor; gömme sayfası çerezsiz
+                // istekte bu onay çerezini bekliyor.
+                "Cookie" to listOf(SOCS_COOKIE),
             ),
             body = null,
         )
@@ -209,7 +221,8 @@ internal class WebEmbeddedPlayer(
             "Origin" to listOf("https://www.youtube.com"),
             "X-Goog-Visitor-Id" to listOf(visitorData),
         )
-        if (cookies.isNotEmpty()) embedHeaders["Cookie"] = listOf(cookies)
+        // SOCS=CAI yanıtın Set-Cookie'siyle birleştirilir; yanıt aynı adı verdiyse o korunur.
+        embedHeaders["Cookie"] = listOf(mergedCookies(cookies))
 
         val embedResponse = runCatching {
             fetcher.execute(
@@ -270,6 +283,7 @@ internal class WebEmbeddedPlayer(
             "X-Youtube-Client-Version" to listOf(extra.version),
             "Origin" to listOf("https://www.youtube.com"),
             "X-Goog-Visitor-Id" to listOf(visitorData),
+            "Cookie" to listOf(SOCS_COOKIE),
         )
         return fetcher.execute(
             method = "POST",
@@ -311,10 +325,18 @@ internal class WebEmbeddedPlayer(
         // URL'siz adaptif formatlar. SABR URL'si de `n` taşır; çözülmeden 403 döner.
         val sabrConfig = SabrConfig.fromPlayerResponse(json)
         val rawSabr = sabrConfig?.serverAbrStreamingUrl?.takeIf { it.isNotBlank() }
+        // Doğrudan adresli adaptif formatlar (tv_samsung): SABR URL'si olmasa da okunur.
+        val adaptiveFormats = SabrConfig.adaptiveFormatsOf(streaming)
+        val rawDirect = adaptiveFormats.filter { it.url.isNotBlank() }
 
-        // n (nsig): progresif URL + HLS manifesti + SABR URL'si (varsa) tek çözüm çağrısında.
+        // n (nsig): progresif URL + HLS manifesti + SABR URL'si + doğrudan adaptif adresler
+        // (varsa) tek çözüm çağrısında.
         val nsig = LinkedHashMap<String, String>()
-        solveBestEffort(playerJs, listOfNotNull(rawProgressive, rawHls, rawSabr), nsig)
+        solveBestEffort(
+            playerJs,
+            listOfNotNull(rawProgressive, rawHls, rawSabr) + rawDirect.map { it.url },
+            nsig,
+        )
 
         val progressiveUrl = rawProgressive
             ?.takeIf { usable(it, nsig) }
@@ -334,8 +356,24 @@ internal class WebEmbeddedPlayer(
         } else {
             null
         }
+        // Doğrudan adaptif formatlar: `n` çözülemeyen adres kullanılamaz (ham n → 403).
+        val solvedDirect = rawDirect
+            .filter { usable(it.url, nsig) }
+            .map { it.copy(url = NsigUrls.rewrite(it.url, nsig)) }
+        val directVideos = solvedDirect.filter {
+            it.mimeType.startsWith("video/", ignoreCase = true)
+        }
+        val directAudios = solvedDirect.filter {
+            it.mimeType.startsWith("audio/", ignoreCase = true)
+        }
+        val hasDirectPair = directVideos.isNotEmpty() && directAudios.isNotEmpty()
 
-        if (progressiveUrl == null && variants.isEmpty() && hlsMaster == null && sabrUrl == null) return null
+        if (
+            progressiveUrl == null && variants.isEmpty() && hlsMaster == null &&
+            sabrUrl == null && !hasDirectPair
+        ) {
+            return null
+        }
 
         // Canlı yayın: **yalnız `videoDetails.isLive == true`** güvenilir işarettir. Ölçüldü
         // (2026-12-15): `playabilityStatus.liveStreamability` VOD yanıtında da dolu geliyor —
@@ -371,6 +409,8 @@ internal class WebEmbeddedPlayer(
             } else {
                 emptyList()
             },
+            directVideoFormats = directVideos,
+            directAudioFormats = directAudios,
             visitorData = visitorData.takeIf { it.isNotBlank() },
         )
     }
@@ -427,6 +467,8 @@ internal class WebEmbeddedPlayer(
             sabrClientVersion = parsed.sabrClientVersion,
             sabrVideoFormats = parsed.sabrVideoFormats,
             sabrAudioFormats = parsed.sabrAudioFormats,
+            directVideoFormats = parsed.directVideoFormats,
+            directAudioFormats = parsed.directAudioFormats,
         )
 
     /**
@@ -553,8 +595,9 @@ internal class WebEmbeddedPlayer(
 
     /** Player JS'ini indirir; indirilemezse `null`. Önce [playerJsCache]'e bakar (ADR-0018). */
     private fun fetchPlayerJs(jsUrl: String): String? {
+        val cacheKey = playerJsCacheKey(jsUrl)
         synchronized(playerJsCache) {
-            playerJsCache[jsUrl]?.let { return it }
+            playerJsCache[cacheKey]?.let { return it }
         }
         val url = if (jsUrl.startsWith("http")) jsUrl else "https://www.youtube.com$jsUrl"
         val response = fetcher.execute(
@@ -566,10 +609,10 @@ internal class WebEmbeddedPlayer(
         if (response.code !in 200..299 || response.body.isEmpty()) return null
         val code = String(response.body, Charsets.UTF_8)
         synchronized(playerJsCache) {
-            if (playerJsCache.size >= PLAYER_JS_CACHE_MAX && !playerJsCache.containsKey(jsUrl)) {
+            if (playerJsCache.size >= PLAYER_JS_CACHE_MAX && !playerJsCache.containsKey(cacheKey)) {
                 playerJsCache.clear()
             }
-            playerJsCache[jsUrl] = code
+            playerJsCache[cacheKey] = code
         }
         return code
     }
@@ -591,6 +634,28 @@ internal class WebEmbeddedPlayer(
         private const val CLIENT_NUMBER = "56"
         private const val PLAYER_JS_CACHE_MAX = 2
 
+        /** Misafir oturum onay çerezi (yt-dlp misafir isteklerinde gönderiyor). */
+        internal const val SOCS_COOKIE = "SOCS=CAI"
+
+        /** `Set-Cookie` çerezleriyle SOCS=CAI'yi tek `Cookie` başlığına birleştirir. */
+        internal fun mergedCookies(cookies: String): String {
+            val parts = cookies.split(';').map { it.trim() }.filter { it.isNotEmpty() }
+            if (parts.any { it.substringBefore('=').trim().equals("SOCS", ignoreCase = true) }) {
+                return parts.joinToString("; ")
+            }
+            return (listOf(SOCS_COOKIE) + parts).joinToString("; ")
+        }
+
+        /** `/s/player/<id>/<dosya>.vflset/...` → `<id>-<dosya>`; kalıp yoksa tam URL. */
+        internal fun playerJsCacheKey(jsUrl: String): String {
+            val m = PLAYER_JS_KEY.find(jsUrl) ?: return jsUrl
+            val id = m.groupValues[1]
+            val variant = m.groupValues[2]
+            return "$id-$variant"
+        }
+
+        private val PLAYER_JS_KEY = Regex("""/s/player/([^/]+)/([^/]+)\.vflset/""")
+
         private val STS = Regex("""(?:signatureTimestamp|sts)\s*:\s*(\d{5,8})""")
 
         /**
@@ -603,42 +668,41 @@ internal class WebEmbeddedPlayer(
          * `web_embedded` akış verdi.
          */
         private val EXTRA_CLIENTS = listOf(
+            // tv_samsung — yt-dlp varsayılanı (TVHTML5 5.20260707 / 7, Samsung UKS9800, Tizen
+            // 2.4.0). Ölçüldü (2026-12-16): normal videolarda doğrudan adresli adaptif
+            // formatlar veriyor (avc1/vp9/av01 + opus/mp4a), HLS yok. Kapılı videoda
+            // (j6F-bXTR2K0) LOGIN_REQUIRED döner; web_embedded ilk sırada kalır.
             ExtraClient(
-                key = "android_vr",
-                name = "ANDROID_VR",
-                version = "1.65.10",
-                number = "28",
-                userAgent = "com.google.android.apps.youtube.vr.oculus/1.65.10 " +
-                    "(Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
+                key = "tv_samsung",
+                name = "TVHTML5",
+                version = "5.20260707",
+                number = "7",
+                userAgent = "Mozilla/5.0 (SMART-TV; Linux; Tizen 2.4.0) AppleWebKit/538.1 " +
+                    "(KHTML, like Gecko) Version/2.4.0 TV Safari/538.1",
                 extra = mapOf(
-                    "deviceMake" to "Oculus",
-                    "deviceModel" to "Quest 3",
-                    "androidSdkVersion" to 32,
-                    "osName" to "Android",
-                    "osVersion" to "12L",
+                    "deviceMake" to "Samsung",
+                    "deviceModel" to "UKS9800",
+                    "osName" to "Tizen",
+                    "osVersion" to "2.4.0",
                 ),
             ),
+            // visionos — yt-dlp varsayılanı (VISIONOS 1.02 / 101, RealityDevice17,1). Yalnız
+            // HLS (`hlsManifestUrl`: avc1 + vp09) verir; `n` player JS ile çözülür.
             ExtraClient(
-                key = "ios",
-                name = "IOS",
-                version = "21.26.4",
-                number = "5",
-                userAgent = "com.google.ios.youtube/21.26.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
+                key = "visionos",
+                name = "VISIONOS",
+                version = "1.02",
+                number = "101",
+                userAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 " +
+                    "(KHTML, like Gecko) Version/26.0 Safari/605.1.15",
                 extra = mapOf(
                     "deviceMake" to "Apple",
-                    "deviceModel" to "iPhone16,2",
-                    "osName" to "iPhone",
-                    "osVersion" to "18.3.2.22D82",
+                    "deviceModel" to "RealityDevice17,1",
+                    "osName" to "visionOS",
+                    "osVersion" to "26.5.23O471",
                 ),
             ),
-            ExtraClient(
-                key = "tv",
-                name = "TVHTML5",
-                version = "7.20260707.07.00",
-                number = "7",
-                userAgent = "Mozilla/5.0 (ChromiumStylePlatform) Cobalt/25.lts.30.1034943-gold " +
-                    "(unlike Gecko), Unknown_TV_Unknown_0/Unknown_TV_Unknown_0",
-            ),
+            // mweb — token'lı çalışma yolu; son çare olarak korunur.
             ExtraClient(
                 key = "mweb",
                 name = "MWEB",
