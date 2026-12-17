@@ -788,8 +788,10 @@ class AppContainer(internal val context: Context) {
     }
 
     /**
-     * Tek düz metin raporun girdisi (ticket 80). Yalnız **sayılar ve ayarlar**: izleme
-     * geçmişi, video başlığı, arama terimi buraya hiç okunmaz.
+     * Tek düz metin raporun girdisi (ticket 80 + 2026-12-17 ayrıntı). İzleme geçmişi, arama
+     * terimi ve başarılı izlemelerin başlığı buraya hiç okunmaz; video başlığı **yalnız**
+     * arıza günlüğünden (`recentFailures`) gelir. Çökme dosyaları redakte edilmiş tam
+     * içerikleriyle eklenir.
      */
     internal fun diagnosticsReportInput(): ReportInput {
         val env = CrashRecorder.environment(context)
@@ -802,6 +804,22 @@ class AppContainer(internal val context: Context) {
             failureSummary()
                 .filterValues { it > 0 }
                 .mapKeys { DiagnosticsTexts.label(it.key) }
+        val failureEvents =
+            runCatching {
+                dev.eytb.playback.PlayerFailureCounts.recentFailures().map { event ->
+                    FailureEntry(
+                        atMs = event.atMs,
+                        kind = DiagnosticsTexts.label(event.kind),
+                        videoId = event.videoId,
+                        title = event.title,
+                        sourcePath = event.sourcePath,
+                        option = event.option,
+                        positionMs = event.positionMs,
+                        detail = event.detail,
+                    )
+                }
+            }.getOrDefault(emptyList())
+        val crashRecords = runCatching { diagnostics.records() }.getOrDefault(emptyList())
         return ReportInput(
             packageName = context.packageName,
             versionName = env.appVersionName,
@@ -810,6 +828,8 @@ class AppContainer(internal val context: Context) {
             deviceModel = env.deviceModel,
             androidRelease = env.androidRelease,
             sdkInt = env.sdkInt,
+            deviceMaker = env.deviceMaker,
+            deviceAbi = env.deviceAbi,
             profileCount = store.profileIds().size,
             channels = allowlist().map { id -> ChannelEntry(name = channelLabel(id), id = id.value) },
             windowStart = window?.start?.toString(),
@@ -829,6 +849,8 @@ class AppContainer(internal val context: Context) {
             downloadsHidden = runCatching { hiddenDownloadCount() }.getOrDefault(0),
             failureCounts = failures,
             nowMs = System.currentTimeMillis(),
+            crashRecords = crashRecords,
+            failureEvents = failureEvents,
         )
     }
 

@@ -30,6 +30,18 @@ data class CrashDigest(
 )
 
 /**
+ * Tanılama raporuna giren **tam** (redakte edilmiş) çökme kaydı (2026-12-17).
+ *
+ * Özet sayıları yetmiyordu: veli/ürün sahibi "hangi istisna, hangi yığın, hangi çıkış
+ * nedeni" görmek istedi. Metin zaten [CrashStore]'un redaksiyonlu yolundan geçti; dışa
+ * aktarma yolunda bir kez daha [CrashRedactor]'dan geçirilir (derinlemesine savunma).
+ */
+data class CrashRecord(
+    val fileName: String,
+    val text: String,
+)
+
+/**
  * "Tanılama" kartının arka ucu: özet, dışa aktarma, silme.
  *
  * Dışa aktarma **yeniden üretmez**: diskteki (zaten redakte edilmiş) raporları okur ve
@@ -67,6 +79,19 @@ class Diagnostics(
 
     /** Diskteki redakte raporlar — veli göndermeden önce **ne gideceğini** görür (§8.3). */
     fun files(): List<File> = store.files()
+
+    /** Tanılama raporu için tam kayıtlar (en yeni önce, redakte edilmiş metin). */
+    fun records(): List<CrashRecord> =
+        store.files().map { file ->
+            val raw = runCatching { file.readText() }.getOrNull().orEmpty()
+            val text =
+                if (raw.isBlank()) {
+                    ""
+                } else {
+                    CrashRedactor.redactLines(raw.lineSequence().toList()).joinToString("\n")
+                }
+            CrashRecord(fileName = file.name, text = text)
+        }
 
     /**
      * Dışa aktarılacak **tek** metin; kayıt yoksa `null` (boş dosya paylaşmak yanıltıcı olur).

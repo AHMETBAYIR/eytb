@@ -92,6 +92,41 @@ class DiagnosticsTest {
 
     /** **Silme gerçekten siler**: çökme dosyaları *ve* dışa aktarma kopyası. */
     @Test
+    fun `tam kayitlar redakte edilmis metni ve dosya adini tasir`() {
+        val (store, _, diagnostics) = fixture()
+        seed(
+            store,
+            "https://rr3---sn-4g5e6nsl.googlevideo.com/videoplayback?expire=1&id=SENTINEL-ID&sig=SENTINEL-SIG " +
+                "dQw4w9WgXcQ",
+        )
+        val record = diagnostics.records().single()
+        assertTrue(record.fileName.endsWith(".txt"))
+        assertTrue(record.text.contains("java.io.IOException"), "istisna sınıfı okunur kalmalı")
+        assertTrue(record.text.contains("<url>"), "URL maskesi görünmeli")
+        listOf("SENTINEL", "googlevideo.com", "dQw4w9WgXcQ").forEach { secret ->
+            assertFalse(record.text.contains(secret), "kayıtta sızan değer: $secret")
+        }
+    }
+
+    @Test
+    fun `oynatma baglami satirinda video kimligi gorunur adres gizlenir`() {
+        val report =
+            CrashReport.capture(
+                IllegalStateException("boom"),
+                "main",
+                env,
+                now,
+                playbackContext = "video=dQw4w9WgXcQ · title=\"Örnek\" · yol=HLS_VOD · kaynak=https://rr1---sn-x.googlevideo.com/x?sig=GIZLI",
+            )
+        val rendered = CrashReportText.render(report)
+        assertTrue(rendered.contains("playback: video=dQw4w9WgXcQ · title=\"Örnek\" · yol=HLS_VOD"), "oynatma bağlamı okunur kalmalı")
+        val redacted = CrashRedactor.redactLines(rendered.lineSequence().toList()).joinToString("\n")
+        assertTrue(redacted.contains("playback: video=dQw4w9WgXcQ"), "yeniden redaksiyon video kimliğini silmemeli")
+        assertFalse(redacted.contains("googlevideo.com"), "URL sızmamalı")
+        assertFalse(redacted.contains("GIZLI"), "imza sızmamalı")
+    }
+
+    @Test
     fun `silme gercekten siler`() {
         val (store, root, diagnostics) = fixture()
         seedFirst(store)

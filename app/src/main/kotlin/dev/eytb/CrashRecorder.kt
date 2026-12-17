@@ -72,7 +72,14 @@ object CrashRecorder {
             throwable: Throwable,
         ) {
             try {
-                val report = CrashReport.capture(throwable, thread.name, environment(context), System.currentTimeMillis())
+                val report =
+                    CrashReport.capture(
+                        throwable,
+                        thread.name,
+                        environment(context),
+                        System.currentTimeMillis(),
+                        playbackContext = playbackContext(),
+                    )
                 val result = CrashRecorder.store(context).write(report)
                 // Log'a yalnız **sayı**: parmak izi, sayaç, bayt. Mesaj yok, yığın yok.
                 Log.i(TAG, "çökme yazıldı: id=${result.crashId} ×${result.count} ${result.bytes}B ${result.outcome}")
@@ -91,6 +98,26 @@ object CrashRecorder {
      * sürüm adı/kodu zaten `PackageManager`'da — yani kullanıcının gördüğü değerin ta kendisi.
      * `buildType` ise `debuggable` bayrağından okunur: iki varyantımız var, ikisi de doğru çıkar.
      */
+    /**
+     * Çökme anında oynatılan video (2026-12-17): rapor "hangi videonun nasıl çöktüğünü"
+     * göstersin. Yalnız **etkin oturum** varken dolar (`preparedQuality != null` ve
+     * `nowPlaying` aynı video); oynatma yoksa `null`. Adres/imza taşımaz.
+     */
+    private fun playbackContext(): String? =
+        runCatching {
+            val quality = dev.eytb.playback.PlaybackRuntime.preparedQuality ?: return null
+            val playing =
+                dev.eytb.playback.PlaybackRuntime.nowPlaying
+                    ?.takeIf { it.videoId == quality.videoId } ?: return null
+            buildString {
+                append("video=").append(playing.videoId)
+                append(" · title=\"").append(playing.title.replace('"', ' ').take(140)).append('"')
+                quality.sourcePath?.let { append(" · yol=").append(it.name) }
+                quality.selectedOption?.let { append(" · kalite=").append(it) }
+                if (playing.isLive) append(" · canlı")
+            }
+        }.getOrNull()
+
     internal fun environment(context: Context): CrashEnvironment {
         val runtime = Runtime.getRuntime()
         val info =

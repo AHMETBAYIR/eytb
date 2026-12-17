@@ -49,6 +49,7 @@ object CrashReportText {
             appendLine("message: ${oneLine(report.exceptionMessage ?: "none")}")
             appendLine("oom: ${report.oom}")
             appendLine("heap: ${report.heapUsedMb} / ${report.heapMaxMb} MB")
+            report.playbackContext?.let { appendLine("playback: ${oneLine(it)}") }
             if (report.causes.isNotEmpty()) {
                 appendLine("causes:")
                 report.causes.forEach { appendLine("  ${it.exceptionClass}: ${oneLine(it.message ?: "none")}") }

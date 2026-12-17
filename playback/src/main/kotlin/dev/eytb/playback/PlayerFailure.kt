@@ -35,12 +35,11 @@ import dev.eytb.gate.VideoOption
  * ## Sayaç (ticket 77) — eski cümlenin yerine geçen kural
  *
  * Eskiden burada "oynatıcı hatası geçmişe de denetim kaydına da yazılmaz, log satırı yeter"
- * yazıyordu. Artık **yalnız tür sayılıyor**: [FailureKindCounter] üç değerin
- * ([FailureKind.NO_NETWORK], [FailureKind.STREAM_UNRESOLVED], [FailureKind.CODEC_UNSUPPORTED])
- * kaç kez olduğunu **yerel** olarak, **kayan 7 günlük** pencerede tutar (`:app` tarafında
- * `SharedPreferences`'a yazılır; süreç ölürse sayı kaybolmaz). Video kimliği, kanal, başlık,
- * serbest metin **yok**: sayaç "bu hafta 3 kez kodek hatası" cümlesini kurar, "hangi video"
- * sorusunu kurmaz.
+ * yazıyordu. Artık tür **sayılıyor** ve (2026-12-17, ürün sahibi) ayrıntılı hata günlüğü
+ * tutuluyor: [FailureKindCounter] üç değerin kaç kez olduğunu kayan 7 günlük pencerede
+ * sayar; [PlaybackFailureLog] son 30 arızanın video kimliği/başlık/kaynak yolu/kalite/konum
+ * ve teknik ayrıntısını taşır (tanılama raporu için). Başarılı izleme kaydı değildir;
+ * adres/imza serbest metinden temizlenir.
  *
  * **Hâlâ denetim kaydı değil.** Denetim kaydı ([dev.eytb.gate.DenialRecorder]) bir **kapı
  * kararını** yazar: kim, hangi video, hangi gerekçe. Buradaki tür ise kapı kararı değil,

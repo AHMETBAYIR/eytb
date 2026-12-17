@@ -37,6 +37,7 @@ class CrashReportShapeTest {
             "oom",
             "heapUsedMb",
             "heapMaxMb",
+            "playbackContext",
         )
 
     private fun fieldsOf(k: Class<*>): Set<String> =

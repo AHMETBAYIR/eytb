@@ -13,8 +13,10 @@ import dev.eytb.playback.FailureCountStore
  * ([FeedVisitStore] ile aynı gerekçe). Ayrı dosya (`eytb_failures`): bütçe/geçmiş/liste
  * dosyalarına karışmaz, `op reset` yalnız kendi dosyasını siler.
  *
- * Anahtar da değer de yalnız **gün + tür sayısı**. Video kimliği, kanal, adres yok — bu
- * sınıf bir oynatma yolu **açmıyor** (ADR-0001) ve allowlist'ten haberi yok.
+ * İki anahtar var: `weekly` (gün + tür sayısı) ve `events` (son 30 ayrıntılı arıza kaydı,
+ * 2026-12-17). İkincisi yalnız **arıza** anında yazılır; başarılı izleme kaydı değildir,
+ * adres/imza `PlaybackFailureLog` tarafından temizlenir. Bu sınıf bir oynatma yolu
+ * **açmıyor** (ADR-0001) ve allowlist'ten haberi yok.
  *
  * ## Tek anahtar
  *
@@ -34,11 +36,18 @@ class PrefsFailureCountStore(context: Context) : FailureCountStore {
         prefs.edit().putString(KEY, encoded).commit()
     }
 
+    override fun loadEvents(): String? = prefs.getString(KEY_EVENTS, null)
+
+    override fun saveEvents(encoded: String) {
+        prefs.edit().putString(KEY_EVENTS, encoded).commit()
+    }
+
     /** Yalnız test/teşhis ve **sıfırlama** (ticket 45): sayaç dosyasını boşaltır. */
     fun wipe(): Boolean = prefs.edit().clear().commit()
 
     private companion object {
         const val PREFS_FILE = "eytb_failures"
         const val KEY = "weekly"
+        const val KEY_EVENTS = "events"
     }
 }

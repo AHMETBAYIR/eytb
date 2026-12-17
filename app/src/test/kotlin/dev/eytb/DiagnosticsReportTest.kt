@@ -11,6 +11,7 @@
 
 package dev.eytb
 
+import dev.eytb.crash.CrashRecord
 import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -69,6 +70,28 @@ class DiagnosticsReportTest {
             downloadsHidden = 0,
             failureCounts = mapOf("ağ hatası" to 2, "kodek hatası" to 1),
             nowMs = nowMs,
+            deviceMaker = "Google",
+            deviceAbi = "arm64-v8a",
+            crashRecords =
+                listOf(
+                    CrashRecord(
+                        fileName = "abcdef12.txt",
+                        text = "exception: java.lang.IllegalStateException\nmessage: örnek\n---\nat dev.eytb.X.y(X.kt:12)",
+                    ),
+                ),
+            failureEvents =
+                listOf(
+                    FailureEntry(
+                        atMs = nowMs - 60_000L,
+                        kind = "akış hatası",
+                        videoId = "dQw4w9WgXcQ",
+                        title = "Örnek Video",
+                        sourcePath = "HLS_VOD",
+                        option = "video-18",
+                        positionMs = 15_000L,
+                        detail = "errorCode=ERROR_CODE_IO_BAD_HTTP_STATUS(2004) http=403",
+                    ),
+                ),
         )
 
     private fun emptyInput(): ReportInput =
@@ -91,6 +114,8 @@ class DiagnosticsReportTest {
             downloadsActive = 0,
             downloadsHidden = 0,
             failureCounts = emptyMap(),
+            crashRecords = emptyList(),
+            failureEvents = emptyList(),
         )
 
     private fun source(name: String): String =
@@ -119,6 +144,68 @@ class DiagnosticsReportTest {
         assertTrue(report.contains("dev.eytb 0.1.0 (1) · debug"), "derleme kimliği sürüm + tür taşımalı")
         assertTrue(report.contains("Pixel 7"))
         assertTrue(report.contains("14 (API 34)"))
+        assertTrue(report.contains("ABI: arm64-v8a"))
+    }
+
+    @Test
+    fun `cokme kayitlari tam ayrinti ve yiginla rapora girer`() {
+        val stack = "java.lang.IllegalStateException: boom\n\tat dev.eytb.CrashX.run(CrashX.kt:42)"
+        val report =
+            buildDiagnosticsReport(
+                emptyInput().copy(
+                    crashFileCount = 1,
+                    crashTotalSeen = 2,
+                    crashLastSeenMs = nowMs,
+                    crashRecords = listOf(CrashRecord(fileName = "abc12345.txt", text = stack)),
+                ),
+            )
+        assertTrue(report.contains("### Çökme kaydı 1/1 — abc12345.txt"), "çökme kaydı başlığı yok")
+        assertTrue(report.contains("java.lang.IllegalStateException: boom"), "istisna mesajı yok")
+        assertTrue(report.contains("at dev.eytb.CrashX.run(CrashX.kt:42)"), "yığın karesi yok")
+        assertTrue(report.contains("  # eytb crash report") || report.contains("  java.lang.IllegalStateException"), "kayıt girintili olmalı")
+    }
+
+    @Test
+    fun `oynatma hatasi video kimligi baslik yolu ve ayrintisiyla yazilir`() {
+        val report =
+            buildDiagnosticsReport(
+                emptyInput().copy(
+                    failureCounts = mapOf("akış hatası" to 1),
+                    failureEvents =
+                        listOf(
+                            FailureEntry(
+                                atMs = nowMs,
+                                kind = "akış hatası",
+                                videoId = "abc123DEF45",
+                                title = "İlginç Video",
+                                sourcePath = "HLS_VOD",
+                                option = "video-18",
+                                positionMs = 125_000L,
+                                detail = "errorCode=ERROR_CODE_IO_BAD_HTTP_STATUS(2004) http=403",
+                            ),
+                        ),
+                ),
+            )
+        assertTrue(report.contains("### Son oynatma hataları (en yeni önce)"), "başlık yok")
+        listOf(
+            "abc123DEF45",
+            "\"İlginç Video\"",
+            "yol: HLS_VOD",
+            "kalite: video-18",
+            "konum: 125 sn",
+            "errorCode=ERROR_CODE_IO_BAD_HTTP_STATUS(2004) http=403",
+            "2023-11-14 22:13:20 UTC",
+        ).forEach { assertTrue(report.contains(it), "ayrıntı eksik: $it\n$report") }
+    }
+
+    @Test
+    fun `ayrintisiz eski sayaclar icin not dusulur`() {
+        val report =
+            buildDiagnosticsReport(
+                emptyInput().copy(failureCounts = mapOf("akış hatası" to 13)),
+            )
+        assertTrue(report.contains("- akış hatası: 13"))
+        assertTrue(report.contains("Ayrıntılı arıza kaydı yok"), "eski sayaçlar için açıklama yok")
     }
 
     @Test
@@ -197,7 +284,7 @@ class DiagnosticsReportTest {
         val start = builder.indexOf("fun buildDiagnosticsReport(")
         assertTrue(start >= 0, "buildDiagnosticsReport bulunmalı")
         val body = stripComments(builder.substring(start))
-        listOf("neverPrinted", "watchJournal", "videoTitles", "searchTerms", "profileNames", ".title")
+        listOf("neverPrinted", "watchJournal", "videoTitles", "searchTerms", "profileNames")
             .forEach { forbidden ->
                 assertFalse(body.contains(forbidden), "rapor gövdesi yasak alana dokunmamalı: $forbidden")
             }
@@ -213,10 +300,13 @@ class DiagnosticsReportTest {
         val forbiddenCalls =
             Regex("""\b(watchRows|continueWatching|history|deleteHistory|clearHistory|videoSearch|search|searchWithLimit)\s*\(""")
         assertNull(forbiddenCalls.find(body), "toplayıcı geçmiş/arama çağırmamalı: ${forbiddenCalls.find(body)?.value}")
-        listOf(".title", "title =", "OkHttp", "HttpURLConnection", "java.net", "INTERNET")
+        listOf("OkHttp", "HttpURLConnection", "java.net", "INTERNET")
             .forEach { forbidden ->
                 assertFalse(body.contains(forbidden), "toplayıcıda yasak iz olmamalı: $forbidden")
             }
+        assertTrue(body.contains("recentFailures()"), "ayrıntılı arıza kaydı rapordan okunmalı")
+        assertTrue(body.contains("diagnostics.records()"), "tam çökme kayıtları rapordan okunmalı")
+        assertFalse(body.contains("watchRows("), "geçmiş satırları okunmamalı")
 
         val exportStart = container.indexOf("fun exportDiagnostics()")
         val nextFun = container.indexOf("\n    fun ", exportStart + 1)

@@ -48,6 +48,12 @@ data class CrashReport(
     val oom: Boolean,
     val heapUsedMb: Long,
     val heapMaxMb: Long,
+    /**
+     * Çökme anında oynatılan video bağlamı (2026-12-17, ürün sahibi: "hangi videonun nasıl
+     * çöktüğü"). Serbest biçimli ama **kapalı** bir künye: `videoId`, `title`, `yol`, `kalite`.
+     * Yalnız `:app` doldurur; başarılı izleme kaydı değildir, o an oynatılan videodur.
+     */
+    val playbackContext: String? = null,
 ) {
     data class CauseLine(val exceptionClass: String, val message: String?)
 
@@ -70,6 +76,7 @@ data class CrashReport(
             threadName: String,
             env: CrashEnvironment,
             nowMs: Long,
+            playbackContext: String? = null,
         ): CrashReport {
             val exceptionClass = throwable.javaClass.name
             val message = CrashRedactor.message(exceptionClass, throwable.message)
@@ -102,6 +109,8 @@ data class CrashReport(
                 oom = generateSequence(throwable) { it.cause }.take(MAX_CAUSES + 1).any { it is OutOfMemoryError },
                 heapUsedMb = env.heapUsedMb,
                 heapMaxMb = env.heapMaxMb,
+                playbackContext =
+                    playbackContext?.replace('\n', ' ')?.replace('\r', ' ')?.trim()?.take(240)?.takeIf { it.isNotEmpty() },
             )
         }
 

@@ -216,6 +216,12 @@ object CrashRedactor {
      */
     fun redact(input: String?): String? {
         if (input.isNullOrEmpty()) return input
+        // **Oynatma bağlamı satırı** (2026-12-17, ürün sahibi: "hangi videonun nasıl çöktüğü"):
+        // `playback: video=<id> · title="..." · yol=<yol> · kalite=<seçenek>`. Video kimliği
+        // burada **bilinçli** görünür kalır (raporda hangi video olduğunu göstermek için);
+        // URL/yol/e-posta/kanal gibi ortak sırlar yine maskelenir. Diğer serbest metinlerde
+        // video kimliği kuralı aynen sürer.
+        if (input.startsWith("playback: ")) return redactCommon(input)
         stackHeaderOf(input)?.let { return stackHeader(it) }
         // Bilinen önekli ama mesajsız başlık (`Caused by: java.lang.X`): sınıf adı zaten tek.
         if (STACK_HEADER_PREFIX.matches(input)) return input

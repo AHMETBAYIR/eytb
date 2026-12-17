@@ -562,7 +562,14 @@ class PlaybackService : MediaSessionService() {
         newPlayback: Boolean,
     ): SessionResult {
         when (resolution) {
-            is Resolution.Failed -> return PlaybackOutcomes.encode(resolution.outcome)
+            is Resolution.Failed -> {
+                // Hazırlama arızası (tek video) daha önce yalnız karta yansıyordu; artık
+                // sayaç + ayrıntılı günlüğe de yazılır (2026-12-17). Politika reddi `null`dir.
+                PlayerFailures.ofOutcome(resolution.outcome)?.let { failure ->
+                    recordPlayerFailure(failure = failure, videoId = videoId)
+                }
+                return PlaybackOutcomes.encode(resolution.outcome)
+            }
 
             is Resolution.Ready -> {
                 applyResolution(videoId, resolution, playWhenReady, newPlayback)
@@ -963,6 +970,7 @@ class PlaybackService : MediaSessionService() {
             // geldiği için tek yuvalı tutmak yeterli (çözümlemeyi iki kez yapmıyoruz).
             val stepStartedAtMs = SystemClock.elapsedRealtime()
             var last: Resolution? = null
+            var lastRequestedVideoId: String? = null
             var lastSkip: DenyReason? = null
             val step = try {
                 cursor.step(
@@ -973,6 +981,7 @@ class PlaybackService : MediaSessionService() {
                             startedAtMs = stepStartedAtMs,
                         )
                         last = resolution
+                        lastRequestedVideoId = id
                         resolution.toOutcome()
                     },
                     onSkip = { index, videoId, reason ->
@@ -1039,6 +1048,12 @@ class PlaybackService : MediaSessionService() {
                             // İlk hazırlama: gerekçe yanıtla döner, kart ekranda çıkar.
                             settled != null -> {
                                 pausePlayer()
+                                PlayerFailures.ofOutcome(outcome)?.let { failure ->
+                                    recordPlayerFailure(
+                                        failure = failure,
+                                        videoId = lastRequestedVideoId,
+                                    )
+                                }
                                 settled.set(PlaybackOutcomes.encode(outcome))
                             }
                             // Biten videodan sonra: denetleyicilere yayınla (`halt`).
@@ -1377,9 +1392,17 @@ class PlaybackService : MediaSessionService() {
                     selectedOption = quality?.selectedOption,
                 ),
             )
-            // Haftalık sayaç (ticket 77): **tür** sayılır, video kimliği sayılmaz. Eşleme
-            // yukarıda yapıldı; burada yalnız hazır sonucu yazıyoruz (ikinci sınıflandırma yok).
-            PlayerFailureCounts.record(failure.kind)
+            // Haftalık sayaç + ayrıntılı arıza günlüğü (2026-12-17): tür, video, başlık,
+            // kaynak yolu, kalite, konum ve teknik ayrıntı raporda görünür. Eşleme yukarıda
+            // yapıldı; burada yalnız hazır sonucu yazıyoruz (ikinci sınıflandırma yok).
+            recordPlayerFailure(
+                failure = failure,
+                videoId = currentVideoId,
+                title = currentTitle,
+                sourcePath = currentPath,
+                option = quality?.selectedOption,
+                positionMs = player?.currentPosition?.coerceAtLeast(0L),
+            )
             // Log satırı cihaz kanıtının dayanağı: tür Türkçe metne değil, buraya yazılır.
             // Ham istisna metni imzalı adres taşıyabilir: yalnız sınıf + gizlenmiş özet yazılır.
             Log.e(
@@ -1773,6 +1796,30 @@ class PlaybackService : MediaSessionService() {
         return true
     }
 
+    /**
+     * Arızayı hem sayaçta hem **ayrıntılı günlükte** kaydeder (2026-12-17): tanılama raporu
+     * hangi video + hangi hata + hangi kaynak yolu olduğunu gösterebilsin. Tek çağrı noktası;
+     * tür eşlemesi zaten [PlayerFailure] içinde yapıldı, ikinci sınıflandırma yok.
+     */
+    private fun recordPlayerFailure(
+        failure: PlayerFailure,
+        videoId: String?,
+        title: String? = null,
+        sourcePath: SourcePath? = null,
+        option: String? = null,
+        positionMs: Long? = null,
+    ) {
+        PlayerFailureCounts.record(
+            kind = failure.kind,
+            videoId = videoId,
+            title = title?.takeIf { it.isNotBlank() },
+            sourcePath = sourcePath?.name,
+            option = option,
+            positionMs = positionMs,
+            detail = failure.detail,
+        )
+    }
+
     /** Yenileme çözümlemesi başarısızsa: politika reddi → durdurma; arıza → hata kartı. */
     private fun failRefresh(videoId: String, outcome: PlaybackOutcome) {
         Log.w(TAG, "URL yenileme başarısız: video=${LogRef.of(videoId)} → ${LogRef.redact(outcome.toString())}")
@@ -1782,7 +1829,14 @@ class PlaybackService : MediaSessionService() {
         }
         val failure = PlayerFailures.ofOutcome(outcome)
         if (failure != null) {
-            PlayerFailureCounts.record(failure.kind)
+            recordPlayerFailure(
+                failure = failure,
+                videoId = videoId,
+                title = currentTitle.takeIf { currentVideoId == videoId },
+                sourcePath = currentPath.takeIf { currentVideoId == videoId },
+                option = PlaybackRuntime.qualityOf(videoId)?.selectedOption,
+                positionMs = player?.currentPosition?.coerceAtLeast(0L),
+            )
             PlaybackRuntime.publishPlayerFailure(
                 PlaybackRuntime.PlayerFailureNotice(videoId = videoId, failure = failure),
             )
@@ -1809,7 +1863,16 @@ class PlaybackService : MediaSessionService() {
         // Hazırlama arızası da sayılır (ticket 77): tür, hazır `PlayerFailures.ofOutcome`
         // eşlemesinden okunur — yeni bir sınıflandırma tablosu açılmıyor. Politika reddi
         // (`Refused`) `null` döner, yani reddin sayacı **yok**: o bir kapı kararı, arıza değil.
-        PlayerFailures.ofOutcome(outcome)?.let { PlayerFailureCounts.record(it.kind) }
+        PlayerFailures.ofOutcome(outcome)?.let { failure ->
+            recordPlayerFailure(
+                failure = failure,
+                videoId = currentVideoId,
+                title = currentTitle,
+                sourcePath = currentPath,
+                option = PlaybackRuntime.qualityOf(currentVideoId)?.selectedOption,
+                positionMs = player?.currentPosition?.coerceAtLeast(0L),
+            )
+        }
         // Log satırı cihaz kanıtının dayanağı: gerekçe adı burada yazılı.
         Log.w(TAG, "KAPI: oynatma durduruluyor → ${LogRef.redact(outcome.toString())}")
         pausePlayer()

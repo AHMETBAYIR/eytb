@@ -5,14 +5,26 @@
  * üretilir ve `FileProvider` + `ACTION_SEND` ile velinin seçtiği hedefe gider; bu dosyada
  * hiçbir ağ bağımlılığı ve Android tipi yoktur — girdi düz değerlerden oluşur.
  *
- * **Asla yazılmaz:** izleme geçmişi, video başlığı, arama terimi, profil adı. Bu kural
- * yapısal: [buildDiagnosticsReport] yalnız sayıları, ayarları ve izinli kanal adı/kimliğini
- * okur; [NeverPrinted] alanı bilinçli olarak hiç okunmaz (gizlilik sentinelleri oradan geçer).
+ * **Asla yazılmaz:** izleme geçmişi, başarılı izlemelerin video başlığı, arama terimi, profil
+ * adı. Bu kural yapısal: [buildDiagnosticsReport] yalnız sayıları, ayarları ve izinli kanal
+ * adı/kimliğini okur; [NeverPrinted] alanı bilinçli olarak hiç okunmaz (gizlilik sentinelleri
+ * oradan geçer).
+ *
+ * **Ayrıntılı hata kaydı (2026-12-17, ürün sahibi):** rapor artık "hangi videonun nasıl
+ * çöktüğünü" göstermek için (1) çökme dosyalarının tam redakte edilmiş içeriğini ve
+ * (2) oynatma arıza günlüğünü (video kimliği + başlık + kaynak yolu + kalite + konum +
+ * teknik ayrıntı) taşır. Video başlığı **yalnız arıza kaydında** vardır; izleme geçmişi
+ * başlıkları [NeverPrinted] üzerinden hâlâ hiç okunmaz.
  */
 
 package dev.eytb
 
 import dev.eytb.crash.CrashDigest
+import dev.eytb.crash.CrashRecord
+import java.time.Instant
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 
 /**
  * Rapora **asla** yazılmayan serbest metinler.
@@ -34,6 +46,18 @@ internal data class ChannelEntry(
     val id: String,
 )
 
+/** Oynatma arıza günlüğünün rapordaki tek satırı (2026-12-17). */
+internal data class FailureEntry(
+    val atMs: Long,
+    val kind: String,
+    val videoId: String?,
+    val title: String?,
+    val sourcePath: String?,
+    val option: String?,
+    val positionMs: Long?,
+    val detail: String,
+)
+
 /**
  * Raporun **tek** girdisi — düz değerler ve listeler (Android tipi yok).
  *
@@ -48,6 +72,8 @@ internal data class ReportInput(
     val deviceModel: String,
     val androidRelease: String,
     val sdkInt: Int,
+    val deviceMaker: String = "",
+    val deviceAbi: String = "",
     val profileCount: Int,
     val channels: List<ChannelEntry>,
     val windowStart: String?,
@@ -68,6 +94,10 @@ internal data class ReportInput(
     val failureCounts: Map<String, Int>,
     val nowMs: Long,
     val neverPrinted: NeverPrinted = NeverPrinted(),
+    /** Tam redakte edilmiş çökme kayıtları (dosyalardan; en yeni önce). */
+    val crashRecords: List<CrashRecord> = emptyList(),
+    /** Son 7 günün ayrıntılı oynatma arızaları (video başlığı yalnız burada). */
+    val failureEvents: List<FailureEntry> = emptyList(),
 )
 
 /** Bölüm başlıkları — sabit ve testli; velinin okuyacağı tam metinler. */
@@ -101,8 +131,10 @@ internal fun buildDiagnosticsReport(input: ReportInput): String =
         appendLine()
 
         appendLine("## ${DiagnosticsReportTexts.DEVICE}")
-        appendLine("Model: ${input.deviceModel}")
+        val maker = input.deviceMaker.takeIf { it.isNotBlank() }?.let { " ($it)" }.orEmpty()
+        appendLine("Model: ${input.deviceModel}$maker")
         appendLine("Android: ${input.androidRelease} (API ${input.sdkInt})")
+        if (input.deviceAbi.isNotBlank()) appendLine("ABI: ${input.deviceAbi}")
         appendLine()
 
         appendLine("## ${DiagnosticsReportTexts.PROFILES}")
@@ -141,6 +173,14 @@ internal fun buildDiagnosticsReport(input: ReportInput): String =
                 input.nowMs,
             ),
         )
+        if (input.crashRecords.isNotEmpty()) {
+            appendLine()
+            input.crashRecords.forEachIndexed { index, record ->
+                appendLine("### Çökme kaydı ${index + 1}/${input.crashRecords.size} — ${record.fileName}")
+                record.text.lineSequence().forEach { line -> appendLine("  $line") }
+                if (index != input.crashRecords.lastIndex) appendLine()
+            }
+        }
         appendLine()
 
         appendLine("## ${DiagnosticsReportTexts.EXITS}")
@@ -163,9 +203,33 @@ internal fun buildDiagnosticsReport(input: ReportInput): String =
 
         appendLine("## ${DiagnosticsReportTexts.FAILURES}")
         val failures = input.failureCounts.filterValues { it > 0 }.toSortedMap()
-        if (failures.isEmpty()) {
+        val events = input.failureEvents.sortedByDescending { it.atMs }
+        if (failures.isEmpty() && events.isEmpty()) {
             appendLine("Hata kaydı yok.")
         } else {
             failures.forEach { (kind, count) -> appendLine("- $kind: $count") }
+            if (events.isNotEmpty()) {
+                appendLine()
+                appendLine("### Son oynatma hataları (en yeni önce)")
+                events.forEach { event -> appendLine(formatFailureEntry(event)) }
+            } else {
+                appendLine("(Ayrıntılı arıza kaydı yok; yalnız sayaçlar.)")
+            }
         }
+    }
+
+private val REPORT_TIME: DateTimeFormatter =
+    DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss 'UTC'", Locale.ROOT).withZone(ZoneOffset.UTC)
+
+/** Tek arıza satırı: zaman · tür · video (kimlik + başlık) · yol/kalite/konum · ayrıntı. */
+private fun formatFailureEntry(e: FailureEntry): String =
+    buildString {
+        append("- ").append(REPORT_TIME.format(Instant.ofEpochMilli(e.atMs)))
+        append(" · ").append(e.kind)
+        append(" · video: ").append(e.videoId?.takeIf { it.isNotBlank() } ?: "-")
+        e.title?.takeIf { it.isNotBlank() }?.let { append(" · \"").append(it).append("\"") }
+        e.sourcePath?.takeIf { it.isNotBlank() }?.let { append(" · yol: ").append(it) }
+        e.option?.takeIf { it.isNotBlank() }?.let { append(" · kalite: ").append(it) }
+        e.positionMs?.let { append(" · konum: ").append(it / 1000).append(" sn") }
+        append(" · ayrıntı: ").append(e.detail)
     }

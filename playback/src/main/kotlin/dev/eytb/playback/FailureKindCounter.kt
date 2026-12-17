@@ -9,11 +9,11 @@ import java.time.ZoneOffset
  *
  * ## Ne sayıyor, ne saymıyor
  *
- * Yalnız üç [FailureKind] değeri sayılıyor. **Video kimliği, kanal, başlık, serbest metin
- * yok**: `record` yalnız `(tür, an)` alır, dönen harita yalnız enum anahtarı taşır. Bu
- * bilinçli bir sınır, kolaylık değil — sayaç "bu hafta 3 kez kodek hatası" cümlesini
- * kurabilmeli, "çocuk hangi videoyu açmaya çalıştı" sorusunu **kuramamalı** (ADR-0001'in
- * "tek içerik yolu" ruhu: bu depo bir oynatma yolu açmıyor).
+ * Yalnız üç [FailureKind] değeri sayılıyor. Sayaç **video kimliği, kanal, başlık, serbest
+ * metin taşımaz**: `record` yalnız `(tür, an)` alır, dönen harita yalnız enum anahtarı taşır
+ * — sayaç "bu hafta 3 kez kodek hatası" cümlesini kurar (ADR-0001'in "tek içerik yolu" ruhu).
+ * Ayrıntılı arıza günlüğü (2026-12-17, tanılama raporu için video/başlık/ayrıntı) ayrı ve
+ * sınırlı bir halka tamponunda yaşar: [PlaybackFailureLog].
  *
  * ## Neden sınırlı: gün kovaları
  *
@@ -125,6 +125,12 @@ interface FailureCountStore {
 
     /** Metnin tamamını yazar (kova sayısı sınırlı olduğu için tek yazma yeter). */
     fun save(encoded: String)
+
+    /** Ayrıntılı arıza kayıtları (2026-12-17); yoksa `null`. Varsayılan: desteklenmiyor. */
+    fun loadEvents(): String? = null
+
+    /** Ayrıntılı arıza kayıtlarının tamamı; boyut [PlaybackFailureLog] içinde sınırlı. */
+    fun saveEvents(encoded: String) {}
 }
 
 /**
@@ -138,6 +144,7 @@ interface FailureCountStore {
 object PlayerFailureCounts {
 
     private val counter = FailureKindCounter()
+    private val log = PlaybackFailureLog()
 
     @Volatile
     private var store: FailureCountStore? = null
@@ -151,6 +158,7 @@ object PlayerFailureCounts {
         this.store = store
         this.now = now
         counter.load(runCatching { store.load() }.getOrNull())
+        log.load(runCatching { store.loadEvents() }.getOrNull())
     }
 
     /**
@@ -159,18 +167,61 @@ object PlayerFailureCounts {
      */
     @Synchronized
     fun record(kind: FailureKind) {
-        counter.record(kind, now())
+        val at = now()
+        counter.record(kind, at)
         store?.let { runCatching { it.save(counter.encode()) } }
+    }
+
+    /**
+     * Arızayı say **ve** ayrıntılı kaydını tut (2026-12-17): rapor "hangi video, hangi
+     * hata, hangi kaynak yolu" sorusunu cevaplayabilsin. [detail] imza/URL taşıyamaz
+     * ([PlaybackFailureLog.sanitizeDetail] temizler); başarılı izleme kaydedilmez.
+     */
+    @Synchronized
+    fun record(
+        kind: FailureKind,
+        videoId: String?,
+        title: String?,
+        sourcePath: String?,
+        option: String?,
+        positionMs: Long?,
+        detail: String,
+    ) {
+        val at = now()
+        counter.record(kind, at)
+        log.add(
+            PlaybackFailureEvent(
+                atMs = at.toEpochMilli(),
+                kind = kind,
+                videoId = videoId,
+                title = title,
+                sourcePath = sourcePath,
+                option = option,
+                positionMs = positionMs,
+                detail = detail,
+            ),
+        )
+        store?.let {
+            runCatching {
+                it.save(counter.encode())
+                it.saveEvents(log.encode())
+            }
+        }
     }
 
     /** Son 7 günün tür başına toplamı — boş harita "arıza yok". */
     @Synchronized
     fun weekly(): Map<FailureKind, Int> = counter.weekly(now())
 
+    /** Ayrıntılı arıza kayıtları — en yeni önce, son 7 gün. */
+    @Synchronized
+    fun recentFailures(): List<PlaybackFailureEvent> = log.recent(now().toEpochMilli())
+
     /** Yalnız test/teşhis: süreç belleğini sıfırlar (disk dokunulmaz). */
     @Synchronized
     internal fun clearForTest() {
         counter.load(null)
+        log.clear()
         store = null
         now = { Instant.now() }
     }
