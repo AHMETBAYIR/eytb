@@ -439,7 +439,6 @@ class PlaybackService : MediaSessionService() {
         runCatching { mediaDatabase?.close() }
         mediaDatabase = null
         cacheReadFactory = null
-        SabrByteCache.clear()
         ioExecutor.shutdownNow()
         super.onDestroy()
     }
@@ -1809,8 +1808,9 @@ class PlaybackService : MediaSessionService() {
         fastState: FastSwitchState? = null,
     ): Boolean {
         // Canlı yayında ön-yükleme yok (tek HLS yolu). SABR özel POST akışı ortak HTTP
-        // önbelleğini kullanmaz ama baytları [SabrByteCache]'e yazar; o da ön-yüklenir.
-        if (resolution.isLive) return false
+        // önbelleğini kullanamaz; zaman tabanlı seek ile doğrudan akıcı maske yolundan
+        // geçilir (2026-12-17: bayt onbellegi yerine SabrSeekPosition).
+        if (resolution.isLive || resolution.streams.sabr != null) return false
         val active = player ?: return false
         val sources = streamSources ?: return false
         val item =

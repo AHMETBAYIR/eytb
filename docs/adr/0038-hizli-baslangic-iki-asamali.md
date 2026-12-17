@@ -151,3 +151,22 @@ düşmesin"*. Önceki maske sırasında mevcut kaynak `setMediaSource` ile hemen
    hata: `hedef ön-yüklenemedi (…) — mevcut akış kalıyor` / `ön-yükleme başarısız … doğrudan`.
 - **Testler**: `FastStartPolicyTest` preload karar tablosu + servis kablolaması (önbellek,
   sessiz oynatıcı, `finishPreloadReady` öncesi mevcut akışın korunması). Cihazda ölçülmedi.
+
+## Ek (2026-12-17): SABR zaman tabanlı seek (kalite değişimi/uzak konum)
+
+Cihaz ölçümü (0.12.16): SABR yedekli video 267. saniyeden devam ederken başka SABR kalitesine
+geçiş, `SabrStreamReader.open(position)` bayt atlaması yüzünden 38 MB indiriyordu (30+ sn;
+elle kalite değişimi kullanılamaz hale geliyordu). Çözüm Flow'un yaklaşımı:
+
+- `SabrSeekPosition` (Flow GPL-3 uyarlaması): Matroska extractor `Seekable` sarmalayıcısıyla
+  sahte seek konumu (`SEEK_FLAG + timeMs << 32`) üretir; `FLAG_DISABLE_SEEK_FOR_CUES` ile
+  cues aramasını kapatır.
+- `SabrDataSource.open`: sahte konumdan hedef ms'yi çözer; `SabrStreamReader.open(startTimeMs=hedef)`
+  ilk UMP isteğini `playerTimeMs=hedef` (ve `mediaStartTimeMs=hedef`) yapar — sunucu medyayı
+  o andan verir. Sahte olmayan konumda eski bayt atlama yalnız yedek kalır.
+- `StreamSources.sabrVod`: video/ses kaynakları bu extractors ile kurulur; SABR ön-yüklenmez
+  (ortak HTTP önbelleği yok; `startPreload` SABR'da false döner) ve geçiş doğrudan akıcı maske
+  yolundan (`fastHandover`) yapılır. Böylece elle kalite/kodek değişimi ve uzak konuma sıçrama
+  tek UMP isteği gecikmesine iner.
+- `SabrByteCache` denemesi (0.12.16 test build) geri alındı: SABR zaman-seek ile bayt önbelleği
+  gereksiz; önbellek yalnız HTTP (`SimpleCache`) hedeflerinde.

@@ -539,8 +539,14 @@ Flow `21/22/12` kullanıyordu) ve `ClientAbrState.playerTimeMs` int64 olarak kod
 
 `SabrUmp.kt` (özel non-LEB128 varint + UMP parçaları), `SabrClient.kt` (POST + UMP yanıt
 çözümleme; URL/imza loglanmaz) ve `SabrConfig.kt` (player JSON'undan
-`serverAbrStreamingUrl`/`videoPlaybackUstreamerConfig`/`adaptiveFormats`) bu depoda yazıldı;
-Flow'un Android'e bağlı `SabrStreamController`/`SabrDataSource` kodundan parça alınmadı.
+`serverAbrStreamingUrl`/`videoPlaybackUstreamerConfig`/`adaptiveFormats`) bu depoda yazıldı.
+**2026-12-17 istisnası:** `playback/…/SabrSeekPosition.kt` Flow'un
+`player/sabr/integration/SabrSeekPosition.kt` dosyasının GPL-3.0 uyarlamasıdır (sahte
+seek konumu + seekable Matroska extractor sarmalayıcısı; `SabrDataSource.open` zamanı
+buradan çözer, `SabrStreamReader.open(startTimeMs)` ilk UMP isteğini `playerTimeMs=hedef`
+yapar). Flow'un `SabrStreamController`/`SabrOrchestrator`/`SabrSegmentBuffer` kodu
+alınmadı; oynatma yolu bizim `SabrStreamReader` + Media3 `ProgressiveMediaSource` olarak
+kaldı.
 
 ### WebPO / BotGuard PO-token akışı (`:app`)
 

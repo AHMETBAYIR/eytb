@@ -129,6 +129,21 @@ class FastStartPolicyTest {
     }
 
     @Test
+    fun `sabr zaman tabanli seek konumu kodlanir ve cozulur`() {
+        val t = 267_382L
+        val fake = SabrSeekPosition.of(t)
+        assertEquals(t, SabrSeekPosition.targetMs(fake))
+        assertEquals(t, SabrSeekPosition.timeMs(fake))
+        // Devam baytı (artık) tam seek noktası değil ama zaman korunur.
+        val resumed = fake + 1_234L
+        assertEquals(null, SabrSeekPosition.targetMs(resumed))
+        assertEquals(t, SabrSeekPosition.timeMs(resumed))
+        // Sahte olmayan akışın başı: zaman yok, eski bayt yolu.
+        assertEquals(null, SabrSeekPosition.timeMs(0L))
+        assertEquals(null, SabrSeekPosition.targetMs(917_935L))
+    }
+
+    @Test
     fun `servis kablolamasi - hedef on-yukleme, ortak onbellek ve mevcut akis korunur`() {
         val service = source("PlaybackService.kt")
         assertTrue("val stagedFastStart = option == null && PlaybackRuntime.fastStartEnabled" in service)
@@ -160,12 +175,13 @@ class FastStartPolicyTest {
         assertTrue("LeastRecentlyUsedCacheEvictor(MEDIA_CACHE_MAX_BYTES)" in service)
         assertTrue("obtainCacheDataSourceFactory(" in service)
         assertTrue("val streams: VideoStreams" in service)
-        // SABR da ön-yüklenir: özel POST baytları SabrByteCache'e yazılır (HTTP önbelleği değil).
-        assertTrue("SabrByteCache" in service)
-        assertTrue("if (resolution.isLive) return false" in service)
+        // SABR ortak HTTP önbelleğini kullanmaz; zaman tabanlı seek (sahte seek konumu) ile
+        // doğrudan akıcı maske yolundan geçer.
+        assertTrue("resolution.isLive || resolution.streams.sabr != null" in service)
+        assertTrue("SabrSeekPosition.extractors(" in source("StreamSources.kt"))
         val sabr = source("SabrDataSource.kt")
-        assertTrue("SabrByteCache.read(streams, itag, currentOffset" in sabr)
-        assertTrue("SabrByteCache.write(streams, itag, currentOffset" in sabr)
+        assertTrue("SabrSeekPosition.timeMs(dataSpec.position)" in sabr)
+        assertTrue("startTimeMs = seekTime" in sabr)
         assertTrue("mediaCache?.release()" in service)
         // Maske ve temizleme sözleşmesi.
         assertTrue("PlaybackRuntime.publishFastHandover(true)" in service)

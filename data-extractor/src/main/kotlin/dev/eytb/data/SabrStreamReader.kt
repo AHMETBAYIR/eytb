@@ -61,13 +61,17 @@ class SabrStreamReader(
     private var currentPos = 0
     private var skipRemaining = 0L
 
-    /** Durumu sıfırlar; [position] > 0 ise baştaki baytlar atlanır (Media3 seek'i). */
-    fun open(position: Long = 0L) {
+    /**
+     * Durumu sıfırlar. [position] > 0 ise baştaki baytlar atlanır (eski bayt-tabanlı seek);
+     * [startTimeMs] > 0 ise ilk UMP isteği `playerTimeMs = startTimeMs` ile gider — sunucu
+     * medyayı doğrudan o andan verir (zaman tabanlı SABR seek, 2026-12-17).
+     */
+    fun open(position: Long = 0L, startTimeMs: Long = 0L) {
         url = streams.url
         cookie = null
         initializedItags.clear()
         headersByHeaderId.clear()
-        playerTimeMs = 0L
+        playerTimeMs = startTimeMs.coerceAtLeast(0L)
         requestCount = 0
         responsesHandled = 0
         consecutiveEmpty = 0

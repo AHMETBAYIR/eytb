@@ -196,7 +196,8 @@ Bakım yükünün tam listesi. Bir şey burada değilse güncel tutulmak zorunda
   eski kareyi korur, spinner/oynat ikonu oynamaz; **geçiş öncesi hedef ikinci sessiz
   oynatıcıyla ortak `SimpleCache`'e (64 MB LRU) indirilir, `PreloadVerdict.READY` olmadan
   mevcut akış bırakılmaz** (`preloadPlayer` — elle kalite/kodek değişimi dahil; SABR özel
-  POST olduğu için doğrudan maskeye düşer); kalite rozeti önce seçili seçeneğin yüksekliğini
+  POST olduğu için ön-yüklenmez: `SabrSeekPosition` sahte seek konumu + `SabrStreamReader.open(startTimeMs)`
+  ile ilk UMP isteği `playerTimeMs=hedef` yapar, geçiş doğrudan maskeye düşer); kalite rozeti önce seçili seçeneğin yüksekliğini
   kullanır, `Tracks` yalnız yedek — ADR-0038 ek). `:data-extractor`'a
   `VideoOption.FAST_START_ID` yeni bir seçim kimliğidir; menüde görünmez, `option == null` ve
   ayar açıkken `PlaybackService` kullanır.

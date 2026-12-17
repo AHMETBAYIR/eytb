@@ -1,6 +1,7 @@
 package dev.eytb.playback
 
 import android.net.Uri
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
@@ -182,24 +183,33 @@ internal class StreamSources(private val dataSourceFactory: DataSource.Factory) 
             sabr.userAgent.ifBlank { DEFAULT_SABR_USER_AGENT },
             sabr.visitorData,
         )
+        // **Zaman tabanlı seek** (2026-12-17): extractor sahte seek konumuyla seekable ilan
+        // edilir; ExoPlayer seek'i bayt atlamak yerine hedef zamanı SabrDataSource'a taşır.
+        val durationUs =
+            if (streams.durationSeconds > 0) streams.durationSeconds * 1_000_000L else C.TIME_UNSET
+        val extractors = SabrSeekPosition.extractors(durationUs)
+        // Akış sunucu tarafından tempolu: birleşik (merge) yükleyicilerin park etmemesi için
+        // kontrol aralığı sonsuz (Flow `SabrMediaSourceFactory.progressiveSource` ile aynı ders).
         val video = ProgressiveMediaSource.Factory(
             SabrDataSource.Factory(client, sabr, sabr.videoItag, uri),
-            DefaultExtractorsFactory(),
-        ).createMediaSource(
-            mediaItem.buildUpon()
-                .setUri(uri)
-                .setMimeType(sabr.videoMime)
-                .build(),
-        )
+            extractors,
+        ).setContinueLoadingCheckIntervalBytes(Int.MAX_VALUE)
+            .createMediaSource(
+                mediaItem.buildUpon()
+                    .setUri(uri)
+                    .setMimeType(sabr.videoMime)
+                    .build(),
+            )
         val audio = ProgressiveMediaSource.Factory(
             SabrDataSource.Factory(client, sabr, sabr.audioItag, uri),
-            DefaultExtractorsFactory(),
-        ).createMediaSource(
-            mediaItem.buildUpon()
-                .setUri(uri)
-                .setMimeType(sabr.audioMime)
-                .build(),
-        )
+            extractors,
+        ).setContinueLoadingCheckIntervalBytes(Int.MAX_VALUE)
+            .createMediaSource(
+                mediaItem.buildUpon()
+                    .setUri(uri)
+                    .setMimeType(sabr.audioMime)
+                    .build(),
+            )
         val base = MergingMediaSource(
             /* adjustPeriodTimeOffsets= */ true,
             /* clipDurations= */ true,

@@ -195,6 +195,19 @@ class SabrStreamReaderTest {
     }
 
     @Test
+    fun `open startTimeMs ilk istegi hedef zamanla gonderir`() {
+        val fetcher = FakeFetcher { captured, _ -> response(captured.url, emptyList()) }
+        val reader = SabrStreamReader(SabrClient(fetcher, "TestAgent/1.0"), streams(), itag = 243)
+        reader.open(position = 0L, startTimeMs = 267_382L)
+        assertThrows<IOException> { reader.read(ByteArray(4), 0, 4) }
+        assertEquals(1, fetcher.calls.size)
+        val body = SabrProto.fields(fetcher.calls[0].body!!)
+        assertEquals(267_382L, body.single { it.number == 4 }.asLong(), "mediaStartTimeMs hedef olmalı")
+        val state = SabrProto.fields(body.single { it.number == 1 }.asBytes())
+        assertEquals(267_382L, state.single { it.number == 28 }.asLong(), "clientAbrState.playerTimeMs hedef olmalı")
+    }
+
+    @Test
     fun `audio reader receives only its own itag bytes from the same response`() {
         val fetcher = FakeFetcher { captured, _ ->
             response(
