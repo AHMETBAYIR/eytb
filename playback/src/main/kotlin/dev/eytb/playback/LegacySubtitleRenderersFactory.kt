@@ -2,6 +2,7 @@ package dev.eytb.playback
 
 import android.content.Context
 import android.os.Looper
+import androidx.media3.common.C
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.Renderer
@@ -45,6 +46,17 @@ internal class LegacySubtitleRenderersFactory(
     context: Context,
     private val enable: Boolean = true,
 ) : DefaultRenderersFactory(context) {
+
+    init {
+        // **Kare düşürme eşiği** (ADR-0039, 2026-12-17): Media3 1.11 varsayılanı
+        // `DEFAULT_LATE_THRESHOLD_TO_DROP_DECODER_INPUT_US` (15 ms) ile "geç kalacak"
+        // tahmin edilen decoder girdisini düşürür. Cihazda temiz 720p HLS oynatmada
+        // (Bilgili Naci 11, HLS video-95, AVC, zero-touch 1 Hz sayaç logu) varsayılanla
+        // 30 sn'de +764 çizildi/+9 düşürüldü (%1,16) ölçüldü; `C.TIME_UNSET` ile bu
+        // mekanizma kapatılınca +1115 çizildi/+0 düşürüldü (%0,0). Kare decoder'dan
+        // geçer; gerçekten geç kalanı renderer kendi 30 ms eşiğiyle düşürmeye devam eder.
+        experimentalSetLateThresholdToDropDecoderInputUs(C.TIME_UNSET)
+    }
 
     override fun buildTextRenderers(
         context: Context,
