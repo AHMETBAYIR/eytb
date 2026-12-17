@@ -97,3 +97,25 @@ geçerken geçiş daha güzel yap sanki kullanıcı farketmeyecek gibi"*.
   kaynağın ilk tamponu) kaçınılmaz; hedeflenen, kullanıcının bunu siyah ekran/spinner/oynat ikonu
   sıçraması olarak değil, neredeyse kesintisiz bir kalite yükselmesi olarak yaşamasıdır. Cihazda
   geçiş süresi ölçülmedi.
+
+## Ek (2026-12-17): elle kalite/kodek değişimi de akıcı + kalite rozeti düzeltmesi
+
+Ürün sahibi: *"kalite göstergesi sürekli 360p gösteriyo büyük ihtimalle UI bugı, kullanıcı elle
+codec veya çözünürlük değiştirirkende geçiş smooth olmalı kesilme olmamalı"*.
+
+- **Kalite rozeti (`effectiveQualityHeight`)**: `PlayerSettingsState.from` artık alt bardaki
+  `effectiveQuality` için önce servisin seçtiği seçeneğin yüksekliğini (`PreparedQuality` →
+  `videoOptions` + `selectedVideoOption`) kullanır; `Tracks` Format yüksekliği yalnız seçenek
+  yoksa/eşleşmiyorsa (gizli hızlı kimlik, Otomatik satırı, Tracks-only kaynak) yedektir.
+  Arayüz 250 ms yoklamada `player.currentTracks` ve `PlaybackRuntime.preparedQuality`'yi
+  Compose durumuna tazeler; `Tracks` gecikse/360p'de kalsa bile rozet seçili 720p'yi gösterir.
+  (Oynayan gerçekten 360p AV1/VP9 ise rozet dürüstçe 360p kalır — kodek önceliği ADR-0035.)
+- **Elle kalite/kodek değişimi akıcı devir**: `chooseQuality` → `prepareSingle(option != null)`
+  eski kaynak oynamaya devam ederken çözülür. `install`/`applyResolution` artık uygulama
+  anındaki **canlı konumu** (`liveSwitchMs`) ve **o anki playWhenReady**'yi kullanır (tıklama
+  anındaki konum geri sarma yapmaz; çözümleme sırasında duraklatılan video kendiliğinden
+  oynamaya başlamaz). Oynatma sürüyorsa `smoothSwitch=true` ile aynı `PlaybackRuntime.fastHandover`
+  maskesi + `PlayerView.setKeepContentOnPlayerReset(true)` uygulanır: eski kare korunur,
+  tampon spinner'ı ve oynat/duraklat ikonu oynamaz, konum/süre çubuğu sıfıra düşmez. Log:
+  `kalite geçişi: akıcı devir video=… konum=…ms playWhenReady=…`.
+  Hata sonrası "Tekrar dene"/alt kalite (oynatıcı IDLE) yolu eski davranışta kalır (maske yok).

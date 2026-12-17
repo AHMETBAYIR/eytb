@@ -560,6 +560,10 @@ class PlaybackService : MediaSessionService() {
         resolution: Resolution,
         playWhenReady: Boolean,
         newPlayback: Boolean,
+        /** Elle kalite/kodek değişiminde **uygulama anındaki** canlı konum (eski kaynak oynarken). */
+        startPositionOverrideMs: Long? = null,
+        /** Aynı videoda akıcı kaynak değişimi (elle kalite/kodek) — eski kare korunur, spinner yok. */
+        smoothSwitch: Boolean = false,
     ): SessionResult {
         when (resolution) {
             is Resolution.Failed -> {
@@ -572,7 +576,14 @@ class PlaybackService : MediaSessionService() {
             }
 
             is Resolution.Ready -> {
-                applyResolution(videoId, resolution, playWhenReady, newPlayback)
+                applyResolution(
+                    videoId = videoId,
+                    resolution = resolution,
+                    playWhenReady = playWhenReady,
+                    newPlayback = newPlayback,
+                    startPositionOverrideMs = startPositionOverrideMs,
+                    fastHandover = smoothSwitch,
+                )
                 return PlaybackOutcomes.encode(resolution.outcome)
             }
         }
@@ -588,11 +599,12 @@ class PlaybackService : MediaSessionService() {
          * Yeni oynatmada arka planda yalnız ses modu kapanır ve video izi açılır (ticket 84).
          */
         newPlayback: Boolean = true,
-        /** Hızlı başlangıç → tercih geçişinde **canlı** konum: kaynağı buradan başlat. */
+        /** Hızlı başlangıç → tercih geçişi / elle kalite değişiminde **canlı** konum. */
         startPositionOverrideMs: Long? = null,
         /**
-         * Hızlı başlangıç → tercih geçişi mi? `true` ise kısa yeniden hazırlama sırasında
-         * arayüz eski kareyi korur ve tampon göstergesini yakıp söndürmez ([PlaybackRuntime.fastHandover]).
+         * Hızlı başlangıç → tercih geçişi ya da elle kalite/kodek değişimi mi? `true` ise kısa
+         * yeniden hazırlama sırasında arayüz eski kareyi korur ve tampon göstergesini yakıp
+         * söndürmez ([PlaybackRuntime.fastHandover]).
          */
         fastHandover: Boolean = false,
     ): Boolean {
@@ -904,13 +916,40 @@ class PlaybackService : MediaSessionService() {
                     settled.set(SessionResult(SessionResult.RESULT_SUCCESS))
                     return@post
                 }
+                // **Elle kalite/kodek değişimi** (2026-12-17): eski kaynak çözümleme boyunca
+                // oynamaya devam etti; yeni kaynak tıklama anındaki eski konuma değil, **şu
+                // anki canlı konuma** başlamalı (geri sarma/jump olmasın). Oynatma sürüyorsa
+                // akıcı devir maskesi açılır (eski kare + spinner/ikon oynamaz).
+                val exo = player
+                val sameVideoLive =
+                    option != null &&
+                        currentVideoId == videoId &&
+                        exo != null &&
+                        exo.mediaItemCount > 0 &&
+                        (exo.playbackState == Player.STATE_READY ||
+                            exo.playbackState == Player.STATE_BUFFERING)
+                val liveSwitchMs =
+                    if (sameVideoLive) exo?.currentPosition?.coerceAtLeast(0L) else null
+                // Kullanıcı çözümleme sürerken duraklat/oynat yaptıysa **şu anki** isteği koru;
+                // tıklama anındaki bayrak eski kalırsa duraklatılan video kendiliğinden oynardı.
+                val effectivePlayWhenReady =
+                    if (sameVideoLive) exo?.playWhenReady ?: playWhenReady else playWhenReady
+                if (liveSwitchMs != null) {
+                    Log.i(
+                        TAG,
+                        "kalite geçişi: akıcı devir video=${LogRef.of(videoId)} " +
+                            "konum=${liveSwitchMs}ms playWhenReady=$effectivePlayWhenReady",
+                    )
+                }
                 // Başlangıç kararı `streams()` içinde, kapıda verildi: kapı kanal
                 // allowlist, bütçe ve program penceresine birlikte bakar.
                 val result = install(
                     videoId,
                     resolution,
-                    playWhenReady,
+                    effectivePlayWhenReady,
                     newPlayback = option == null,
+                    startPositionOverrideMs = liveSwitchMs,
+                    smoothSwitch = liveSwitchMs != null && effectivePlayWhenReady,
                 )
                 if (stagedFastStart && usedFast && resolution is Resolution.Ready) {
                     schedulePreferredAfterFast(

@@ -356,7 +356,9 @@ internal fun EytbPlayerScreen(
     // yani `currentTracks` her zaman **tek** video izi gösterir. Menüdeki öteki satırlar
     // hazırlama anında üretilen seçenek listesidir (`PlaybackRuntime.preparedQuality`).
     // Adres taşımaz; seçim `Playback.prepare(option = …)` ile kimlik olarak geri döner.
-    val preparedQuality = PlaybackRuntime.preparedQuality
+    // **Compose durumu (2026-12-17):** 250 ms'lik yoklamada tazelenir; aksi hâlde kalite
+    // geçişi duraklatılmışken/konum değişmezken rozet eski (360p) seçenekte kalabiliyordu.
+    var preparedQuality by remember { mutableStateOf(PlaybackRuntime.preparedQuality) }
     // Varsayılan karar bu video için uygulandı mı? `null` = henüz. Değer **medya öğesi
     // kimliği**: kuyrukta sıradaki video açıldığında ekran aynı kalır (`videoId` değişmez),
     // yani "hangi video için uygulandı" bilgisi videoId ile tutulamaz.
@@ -494,6 +496,14 @@ internal fun EytbPlayerScreen(
             }
             isLoadingNow = player.isLoading && !smoothHandover
             runtimeMetrics = PlaybackRuntime.metrics
+            // `Tracks` dinleyicisi bazı kaynak değişimlerinde gecikebiliyor: rozet/istatistik
+            // eski Format'ı (ör. 360p) göstermesin diye 250 ms'lik yoklamada tazele.
+            val freshTracks = player.currentTracks
+            if (freshTracks != tracks) tracks = freshTracks
+            // Kalite seçenekleri/seçili seçenek de Compose durumu olarak tazelenir.
+            if (preparedQuality !== PlaybackRuntime.preparedQuality) {
+                preparedQuality = PlaybackRuntime.preparedQuality
+            }
             val mediaIdNow = player.currentMediaItem?.mediaId
             if (mediaIdNow != null) {
                 hadMedia = true
@@ -998,7 +1008,8 @@ internal fun EytbPlayerScreen(
 
     // Kalite listesi **hazırlanan** öğe için: kuyrukta sıradaki video açıldığında liste de
     // onunla değişir (medya öğesi kimliği anahtardır, ekrandaki `videoId` değil).
-    val qualityOfPlayingItem = PlaybackRuntime.qualityOf(currentMediaId())
+    val qualityOfPlayingItem =
+        preparedQuality?.takeIf { quality -> quality.videoId == currentMediaId() }
     val isLiveNow = playingIsLive
     val stateLabel =
         when {

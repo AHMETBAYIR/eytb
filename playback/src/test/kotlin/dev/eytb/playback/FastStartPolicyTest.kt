@@ -166,6 +166,32 @@ class FastStartPolicyTest {
         assertTrue("isPlaying = player.isPlaying || smoothHandover" in app)
     }
 
+    @Test
+    fun `elle kalite ve kodek degisimi de akici - canli konum, maske ve duraklatma korunur`() {
+        val service = source("PlaybackService.kt")
+        // Elle kalite/kodek seçimi (option != null) eski oynatma sürerken çözülür; uygulama
+        // anındaki canlı konum alınır (tıklama anındaki eski konum geri sarmaz).
+        assertTrue("option != null &&" in service)
+        assertTrue("currentVideoId == videoId &&" in service)
+        assertTrue("val liveSwitchMs =\n                    if (sameVideoLive) exo?.currentPosition?.coerceAtLeast(0L) else null" in service)
+        assertTrue("startPositionOverrideMs = liveSwitchMs" in service)
+        assertTrue("smoothSwitch = liveSwitchMs != null && effectivePlayWhenReady" in service)
+        // Çözümleme sırasında kullanıcı duraklat/oynat yaptıysa şu anki istek korunur.
+        assertTrue("if (sameVideoLive) exo?.playWhenReady ?: playWhenReady else playWhenReady" in service)
+        // install → applyResolution akıcı maskeyi iletir.
+        assertTrue("fastHandover = smoothSwitch" in service)
+
+        val app = repoFile("app/src/main/kotlin/dev/eytb/EytbPlayerScreen.kt").readText()
+        // Rozet eski 360p Format'ta kalmasın: seçenek + Tracks yoklamada tazelenir.
+        assertTrue("val freshTracks = player.currentTracks" in app)
+        assertTrue("if (freshTracks != tracks) tracks = freshTracks" in app)
+        assertTrue("preparedQuality = PlaybackRuntime.preparedQuality" in app)
+        assertTrue(
+            "preparedQuality?.takeIf { quality -> quality.videoId == currentMediaId() }" in app,
+            "kalite listesi seçili medya öğesine bağlı kalmalı",
+        )
+    }
+
     private fun repoFile(relative: String): File {
         var dir: File? = File("").absoluteFile
         while (dir != null && !File(dir, "settings.gradle.kts").isFile) dir = dir.parentFile

@@ -119,6 +119,40 @@ class PlayerSettingsStateTest {
     }
 
     @Test
+    fun `kalite rozeti secili secenegin yuksekligini kullanir - tracks 360ta kalmissa bile`() {
+        // 2026-12-17 cihaz/UI şikâyeti: "kalite göstergesi sürekli 360p gösteriyor".
+        // `Tracks` geç/eksik güncellendiğinde (ör. eski hızlı kare 360p) seçili seçenek
+        // 720p ise rozet 720p (HD) göstermeli.
+        assertEquals(
+            720,
+            PlayerSettingsState.effectiveQualityHeight(
+                videoOptions = options,
+                selectedVideoOption = "video-302",
+                playingHeight = 360,
+            ),
+        )
+        // Seçenek eşleşmiyorsa (hızlı gizli seçim / Tracks-only kaynak) Tracks yüksekliği yedek.
+        assertEquals(
+            360,
+            PlayerSettingsState.effectiveQualityHeight(
+                videoOptions = options,
+                selectedVideoOption = VideoOption.FAST_START_ID,
+                playingHeight = 360,
+            ),
+        )
+        // Otomatik satırı (height 0) seçiliyse Tracks'in bildirdiği gerçek yükseklik kullanılır.
+        assertEquals(
+            480,
+            PlayerSettingsState.effectiveQualityHeight(
+                videoOptions = listOf(VideoOption(id = VideoOption.AUTO_ID, height = 0, codec = "", bitrate = 0)),
+                selectedVideoOption = VideoOption.AUTO_ID,
+                playingHeight = 480,
+            ),
+        )
+        assertEquals(0, PlayerSettingsState.effectiveQualityHeight(emptyList(), null, 0))
+    }
+
+    @Test
     fun `secenek listesi bossa menu bos`() {
         // Kaynak liste sunmuyorsa satır uydurulmaz: `PlayerSettingsState.from` bu durumda
         // `Tracks`'teki tek ize düşüyor (tek izli eski davranış), seçilemez satır üretmiyor.

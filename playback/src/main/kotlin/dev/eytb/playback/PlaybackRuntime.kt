@@ -158,10 +158,10 @@ object PlaybackRuntime {
         preparedQuality?.takeIf { mediaId != null && it.videoId == mediaId }
 
     /**
-     * **Hızlı başlangıç → tercih geçişi sürüyor** (2026-12-17, sessiz devir teslim).
-     * Servis yeni kaynağı hazırlarken `true`; arayüz bu kısa aralıkta eski kareyi korur,
-     * tampon göstergesini/oynat düğmesini yakıp söndürmez. Kalıcı değil; `applyResolution`
-     * normal çağrısı, `READY`, hata ve durdurma temizler.
+     * **Akıcı kaynak devri sürüyor** (2026-12-17): hızlı başlangıç → tercih geçişi ya da
+     * elle kalite/kodek değişimi. Servis yeni kaynağı hazırlarken `true`; arayüz bu kısa
+     * aralıkta eski kareyi korur, tampon göstergesini/oynat düğmesini yakıp söndürmez.
+     * Kalıcı değil; `applyResolution` normal çağrısı, `READY`, hata ve durdurma temizler.
      */
     @Volatile
     var fastHandover: Boolean = false

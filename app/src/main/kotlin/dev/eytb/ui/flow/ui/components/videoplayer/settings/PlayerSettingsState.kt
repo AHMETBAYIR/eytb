@@ -132,8 +132,10 @@ data class PlayerSettingsState(
             val videoFormats = tracks.formatsOf(C_TRACK_TYPE_VIDEO)
             val selectedVideo = videoFormats.firstOrNull { it.second }
 
-            // Oynayan temsilin **gerçek** yüksekliği: rozet ve "Otomatik" özeti buna bakar.
-            // Seçenek listesi bir tekliftir, oynayan iz ise olgudur; ikisi çelişirse olgu kazanır.
+            // Oynayan temsilin yüksekliği. **Seçili seçenek önceliklidir**: tek
+            // `Representation`'lı DASH/HLS kaynaklarında Media3 `Tracks` Format yüksekliği
+            // geç/eksik güncellenebiliyor; servis seçilen kaliteyi `PreparedQuality` ile
+            // kesin olarak yayınlıyor. `Tracks` yalnız seçenek yoksa yedek.
             val playingHeight = selectedVideo?.first?.height ?: 0
             val selectedOption = videoOptions.firstOrNull { it.id == selectedVideoOption }
 
@@ -169,7 +171,7 @@ data class PlayerSettingsState(
                 // seçim yapılmazsa zaten listenin başındaki (seçicinin seçtiği) oynar.
                 currentQuality = selectedOption?.height ?: playingHeight,
                 currentQualityKey = selectedOption?.id,
-                effectiveQuality = playingHeight.takeIf { it > 0 } ?: (selectedOption?.height ?: 0),
+                effectiveQuality = effectiveQualityHeight(videoOptions, selectedVideoOption, playingHeight),
                 availableAudioTracks =
                     audioFormats.mapIndexed { index, (format, _) -> audioTrackOptionOf(format, index) },
                 currentAudioTrack = selectedAudioIndex,
@@ -203,6 +205,22 @@ data class PlayerSettingsState(
          * - **`streamKey` = seçenek kimliği**: kalite değişimi bu kimliği `ACTION_PREPARE`e
          *   koyuyor; `null` bırakmak satırı seçilemez yapardı.
          */
+        /**
+         * Alt bardaki kalite rozeti / "Otomatik" özeti için gerçek yükseklik: servisin
+         * seçtiği seçenek (`selectedVideoOption`) varsa onun yüksekliği; yoksa `Tracks`'ten
+         * gelen yükseklik. 2026-12-17: rozet sürekli eski/360p yükseklikte kalıyordu —
+         * `Tracks` geç güncellenince seçili seçeneğin yüksekliği artık kazanıyor.
+         */
+        internal fun effectiveQualityHeight(
+            videoOptions: List<VideoOption>,
+            selectedVideoOption: String?,
+            playingHeight: Int,
+        ): Int {
+            val selectedHeight =
+                videoOptions.firstOrNull { it.id == selectedVideoOption }?.height?.takeIf { it > 0 } ?: 0
+            return selectedHeight.takeIf { it > 0 } ?: playingHeight.takeIf { it > 0 } ?: 0
+        }
+
         internal fun qualityRowsOf(videoOptions: List<VideoOption>): List<QualityOption> {
             val heightCounts = videoOptions.groupingBy { it.height }.eachCount()
             // Aynı yükseklik + aynı kodek ailesi birden fazla satırsa (ör. 720p VP9 30/60)
