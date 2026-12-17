@@ -14,8 +14,14 @@ import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.database.StandaloneDatabaseProvider
+import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.cache.CacheDataSink
+import androidx.media3.datasource.cache.CacheDataSource
+import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
+import androidx.media3.datasource.cache.SimpleCache
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.SeekParameters
@@ -39,6 +45,7 @@ import dev.eytb.policy.DenyReason
 import dev.eytb.policy.LogRef
 import dev.eytb.policy.ProfileId
 import dev.eytb.policy.VideoId
+import java.io.File
 import java.util.concurrent.Executors
 
 /**
@@ -210,7 +217,19 @@ class PlaybackService : MediaSessionService() {
             .setAllowCrossProtocolRedirects(true)
             // HLS/DASH parçaları sıkıştırılmamış okunmalı (ölçüm: `docs/research/hls-throttling.md`).
             .setDefaultRequestProperties(PlaybackHttpDefaults.DEFAULT_REQUEST_PROPERTIES)
-        streamSources = StreamSources(DefaultDataSource.Factory(this, httpFactory))
+        // **Ortak medya önbelleği** (2026-12-17): akıcı devir için hedef akış mevcut akış
+        // oynarken ikinci (sessiz) oynatıcıyla bu önbelleğe indirilir; mevcut akış ancak hedef
+        // önbelleğe yazıldıktan sonra değiştirilir. Önbellek `cacheDir` altında ve LRU ile
+        // sınırlı (64 MB); sistem gerektiğinde silebilir. SABR özel POST akışı olduğu için bu
+        // önbelleği kullanmaz (o yolda eski akıcı maske devrededir).
+        // **Tembel**: `SimpleCache`/SQLite açılışı ana thread'de disk okuması yapmasın diye
+        // gerçek önbellek ilk DataSource isteğinde (ExoPlayer yükleyici thread'i) kurulur.
+        val baseDataSourceFactory = DefaultDataSource.Factory(this, httpFactory)
+        val cachedDataSourceFactory =
+            DataSource.Factory {
+                obtainCacheDataSourceFactory(baseDataSourceFactory).createDataSource()
+            }
+        streamSources = StreamSources(cachedDataSourceFactory)
 
         val meter = DefaultBandwidthMeter.Builder(this).build()
         bandwidthMeter = meter
@@ -353,6 +372,35 @@ class PlaybackService : MediaSessionService() {
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session
 
+    /**
+     * Önbellekli DataSource fabrikasını **ilk kullanımda** (yükleyici thread'i) kurar.
+     * `SimpleCache` aynı dizin için tek örnek olmalı; `cacheLock` iki oynatıcının ilk
+     * isteği yarışırsa ikinci kez açmasın diye.
+     */
+    private fun obtainCacheDataSourceFactory(base: DataSource.Factory): CacheDataSource.Factory {
+        cacheReadFactory?.let { return it }
+        synchronized(cacheLock) {
+            cacheReadFactory?.let { return it }
+            val database = StandaloneDatabaseProvider(this)
+            val cache =
+                SimpleCache(
+                    File(cacheDir, MEDIA_CACHE_DIR),
+                    LeastRecentlyUsedCacheEvictor(MEDIA_CACHE_MAX_BYTES),
+                    database,
+                )
+            val factory =
+                CacheDataSource.Factory()
+                    .setCache(cache)
+                    .setUpstreamDataSourceFactory(base)
+                    .setCacheWriteDataSinkFactory(CacheDataSink.Factory().setCache(cache))
+                    .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+            mediaDatabase = database
+            mediaCache = cache
+            cacheReadFactory = factory
+            return factory
+        }
+    }
+
     override fun onDestroy() {
         cancelWarmupRetry()
         stopWatchWrites()
@@ -384,6 +432,13 @@ class PlaybackService : MediaSessionService() {
         session = null
         player?.release()
         player = null
+        preloadPlayer?.let { runCatching { it.release() } }
+        preloadPlayer = null
+        runCatching { mediaCache?.release() }
+        mediaCache = null
+        runCatching { mediaDatabase?.close() }
+        mediaDatabase = null
+        cacheReadFactory = null
         ioExecutor.shutdownNow()
         super.onDestroy()
     }
@@ -402,6 +457,8 @@ class PlaybackService : MediaSessionService() {
         class Ready(
             val outcome: PlaybackOutcome.Prepared,
             val source: MediaSource,
+            /** Kaynak künyesi: ön-yükleme oynatıcısı için aynı akıştan ikinci MediaSource kurulur. */
+            val streams: VideoStreams,
             /** HLS yolu seçildiyse progresif yedek kaynağı (ADR-0017); yoksa `null`. */
             val fallbackSource: MediaSource? = null,
             val fallbackPath: SourcePath? = null,
@@ -539,6 +596,7 @@ class PlaybackService : MediaSessionService() {
         return Resolution.Ready(
             outcome = PlaybackOutcome.Prepared(videoId, built.path),
             source = built.source,
+            streams = streams,
             fallbackSource = fallback?.source,
             fallbackPath = fallback?.path,
             startMs = startMs,
@@ -609,6 +667,7 @@ class PlaybackService : MediaSessionService() {
         fastHandover: Boolean = false,
     ): Boolean {
         clearFastHandover()
+        cancelPreloadOnly()
         val exoPlayer = player ?: return false
         if (fastHandover) {
             PlaybackRuntime.publishFastHandover(true)
@@ -812,10 +871,37 @@ class PlaybackService : MediaSessionService() {
     )
 
     private var fastSwitchState: FastSwitchState? = null
-    private var fastSwitchPreferred: Resolution.Ready? = null
-    private var fastSwitchPreferredAtMs: Long = 0L
-    private var fastSwitchWaitedMs: Long = 0L
-    private var fastSwitchWaitTask: Runnable? = null
+
+    /** Akıcı devir modu: hızlı başlangıç sonrası tercih ya da elle kalite/kodek seçimi. */
+    private enum class PreloadMode {
+        FAST_HANDOVER,
+        MANUAL_QUALITY,
+    }
+
+    /**
+     * **Hedef akışı mevcut akış oynamaya devam ederken ön-yükleme** (2026-12-17).
+     * İkinci (sessiz) oynatıcı hedefi ortak önbelleğe indirir; mevcut akış ancak hedef
+     * [FastStartPolicy.PRELOAD_AHEAD_MS] önüne kadar hazır olunca değiştirilir.
+     */
+    private class PendingPreload(
+        val generation: Long,
+        val videoId: String,
+        val resolution: Resolution.Ready,
+        val mode: PreloadMode,
+        /** Ön-yükleme başlarken aktif kaynak: kullanıcı başka bir şeye geçtiyse iptal. */
+        val expectOption: String?,
+        val expectPath: SourcePath?,
+        val fastState: FastSwitchState? = null,
+    )
+
+    private var pendingPreload: PendingPreload? = null
+    private var preloadPollTask: Runnable? = null
+    private var preloadStartedAtMs: Long = 0L
+    private var preloadPlayer: ExoPlayer? = null
+    private var mediaCache: SimpleCache? = null
+    private var mediaDatabase: StandaloneDatabaseProvider? = null
+    private var cacheReadFactory: CacheDataSource.Factory? = null
+    private val cacheLock = Any()
 
     /** Geçiş maskesi zaman aşımı: `PlaybackRuntime.fastHandover` sonsuza dek açık kalmasın. */
     private val clearFastHandoverTask = Runnable { PlaybackRuntime.publishFastHandover(false) }
@@ -940,6 +1026,23 @@ class PlaybackService : MediaSessionService() {
                         "kalite geçişi: akıcı devir video=${LogRef.of(videoId)} " +
                             "konum=${liveSwitchMs}ms playWhenReady=$effectivePlayWhenReady",
                     )
+                }
+                // **Elle kalite/kodek değişimi — paralel ön-yükleme** (2026-12-17): eski
+                // kaynak oynamaya devam ederken hedef akış ikinci oynatıcıyla ortak önbelleğe
+                // indirilir; hazır olmadan eski akış bırakılmaz. SABR gibi önbelleklenemeyen
+                // hedeflerde eski akıcı maske doğrudan uygulanır.
+                if (liveSwitchMs != null && resolution is Resolution.Ready) {
+                    val preloaded =
+                        startPreload(
+                            generation = generation,
+                            videoId = videoId,
+                            resolution = resolution,
+                            mode = PreloadMode.MANUAL_QUALITY,
+                        )
+                    if (preloaded) {
+                        settled.set(PlaybackOutcomes.encode(resolution.outcome))
+                        return@post
+                    }
                 }
                 // Başlangıç kararı `streams()` içinde, kapıda verildi: kapı kanal
                 // allowlist, bütçe ve program penceresine birlikte bakar.
@@ -1387,6 +1490,7 @@ class PlaybackService : MediaSessionService() {
 
         override fun onPlayerError(error: PlaybackException) {
             clearFastHandover()
+            cancelPreloadOnly()
             // **Önce kaydet, sonra bildir** (parity #10). Sıra tersine dönerse hata kartı
             // "tekrar dene" der ama konum yazılmamıştır: çocuk 14. dakikadan 0'a döner.
             // Kopya (fikir): NewPipe `Player.java:1555-1560` — `saveStreamProgressState()`
@@ -1629,15 +1733,25 @@ class PlaybackService : MediaSessionService() {
         return true
     }
 
-    /** Bekleyen hızlı-başlangıç geçişini iptal eder (yeni hazırlama, durdurma, çıkış). */
+    /** Bekleyen hızlı-başlangıç/elle geçiş ön-yüklemesini iptal eder (yeni hazırlama, durdurma, çıkış). */
     private fun fastSwitchClear() {
-        fastSwitchWaitTask?.let { mainHandler.removeCallbacks(it) }
-        fastSwitchWaitTask = null
+        cancelPreloadOnly()
         fastSwitchState = null
-        fastSwitchPreferred = null
-        fastSwitchPreferredAtMs = 0L
-        fastSwitchWaitedMs = 0L
         clearFastHandover()
+    }
+
+    /** Yalnız ön-yükleme görevini ve sessiz oynatıcıyı durdurur; hızlı-başlangıç durumuna dokunmaz. */
+    private fun cancelPreloadOnly() {
+        preloadPollTask?.let { mainHandler.removeCallbacks(it) }
+        preloadPollTask = null
+        pendingPreload = null
+        preloadPlayer?.let { standby ->
+            runCatching {
+                standby.stop()
+                standby.clearMediaItems()
+                standby.playWhenReady = false
+            }
+        }
     }
 
     /** Geçiş maskesini ve zaman aşımı görevini temizler; normal oynatmayı etkilemez. */
@@ -1647,13 +1761,239 @@ class PlaybackService : MediaSessionService() {
     }
 
     /**
+     * Hedef akışı önbelleğe indirecek **sessiz ikinci oynatıcı**. Oturuma/arayüze bağlı
+     * değildir; ses odağı istemez (`handleAudioFocus=false`), sesi 0'a kısıktır, kısa tamponla
+     * (2–12 sn) yalnız hedefi önbelleğe yazacak kadar ilerler. İlk ihtiyaçta kurulur, servis
+     * ölünce bırakılır.
+     */
+    private fun ensurePreloadPlayer(): ExoPlayer {
+        preloadPlayer?.let { return it }
+        val standby =
+            ExoPlayer.Builder(this, LegacySubtitleRenderersFactory(this))
+                .setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(C.USAGE_MEDIA)
+                        .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
+                        .build(),
+                    /* handleAudioFocus= */ false,
+                )
+                .setHandleAudioBecomingNoisy(false)
+                .setLoadControl(
+                    DefaultLoadControl.Builder()
+                        .setBufferDurationsMs(2_000, 12_000, 500, 1_000)
+                        .setPrioritizeTimeOverSizeThresholds(true)
+                        .build(),
+                )
+                .build()
+        standby.volume = 0f
+        preloadPlayer = standby
+        return standby
+    }
+
+    /**
+     * **Hedef akışı mevcut akış oynamaya devam ederken ön-yükle** (2026-12-17).
+     * Kaynak aynı `StreamSources` (önbellekli DataSource) ile ikinci kez kurulur; sessiz
+     * oynatıcı aktif konumdan başlar ve ortak önbelleğe yazar. Başarılıysa aktif akış
+     * [finishPreloadReady] gelene kadar hiç dokunulmadan oynamaya devam eder.
+     */
+    private fun startPreload(
+        generation: Long,
+        videoId: String,
+        resolution: Resolution.Ready,
+        mode: PreloadMode,
+        fastState: FastSwitchState? = null,
+    ): Boolean {
+        // Canlı ve SABR (özel POST akışı) ortak HTTP önbelleğini kullanamaz; doğrudan yol.
+        if (resolution.isLive || resolution.streams.sabr != null) return false
+        val active = player ?: return false
+        val sources = streamSources ?: return false
+        val item =
+            MediaItem.Builder()
+                .setMediaId(videoId)
+                .setMediaMetadata(MediaMetadata.Builder().setTitle(resolution.title).build())
+                .build()
+        val source =
+            try {
+                sources.build(resolution.streams, item).source
+            } catch (e: Exception) {
+                Log.w(
+                    TAG,
+                    "ön-yükleme kaynağı kurulamadı: video=${LogRef.of(videoId)} " +
+                        "${e.javaClass.simpleName}",
+                )
+                return false
+            }
+        cancelPreloadOnly()
+        val standby = ensurePreloadPlayer()
+        val startPos = active.currentPosition.coerceAtLeast(0L)
+        pendingPreload =
+            PendingPreload(
+                generation = generation,
+                videoId = videoId,
+                resolution = resolution,
+                mode = mode,
+                expectOption = currentOption,
+                expectPath = currentPath,
+                fastState = fastState,
+            )
+        preloadStartedAtMs = SystemClock.elapsedRealtime()
+        runCatching {
+            standby.stop()
+            standby.clearMediaItems()
+            standby.volume = 0f
+            standby.playbackParameters = active.playbackParameters
+            standby.setMediaSource(source, startPos)
+            standby.playWhenReady = true
+            standby.prepare()
+        }.onFailure {
+            Log.w(TAG, "ön-yükleme başlatılamadı: video=${LogRef.of(videoId)} ${it.javaClass.simpleName}")
+            cancelPreloadOnly()
+            return false
+        }
+        Log.i(
+            TAG,
+            "ön-yükleme başladı: video=${LogRef.of(videoId)} " +
+                "hedef=${resolution.outcome.sourcePath}/${resolution.selectedOption} " +
+                "konum=${startPos}ms mod=$mode",
+        )
+        schedulePreloadPoll()
+        return true
+    }
+
+    private fun schedulePreloadPoll() {
+        preloadPollTask?.let { mainHandler.removeCallbacks(it) }
+        val task =
+            Runnable {
+                preloadPollTask = null
+                pollPreload()
+            }
+        preloadPollTask = task
+        mainHandler.postDelayed(task, FastStartPolicy.SWITCH_POLL_MS)
+    }
+
+    /**
+     * Sessiz oynatıcının durumunu yoklar: hedef `READY` ve **aktif konumun önünde**
+     * [FastStartPolicy.PRELOAD_AHEAD_MS] önbelleğe yazılmışsa mevcut akış bırakılır.
+     * Hata/zaman aşımında hızlı başlangıçta mevcut akış kalır; elle seçimde seçilen kalite
+     * doğrudan akıcı maskeyle uygulanır.
+     */
+    private fun pollPreload() {
+        val pending = pendingPreload ?: return
+        val active = player
+        val standby = preloadPlayer
+        if (active == null || standby == null) {
+            finishPreloadFailure(pending, "oynatıcı yok")
+            return
+        }
+        if (!prepareGeneration.isCurrent(pending.generation) || currentVideoId != pending.videoId) {
+            cancelPreloadOnly()
+            return
+        }
+        if (pending.mode == PreloadMode.FAST_HANDOVER) {
+            val fs = pending.fastState
+            if (fs == null ||
+                fastSwitchState !== fs ||
+                currentOption != fs.fastSelected ||
+                currentPath != fs.fastPath ||
+                currentIsLive
+            ) {
+                fastSwitchClear()
+                return
+            }
+        } else if (currentOption != pending.expectOption || currentPath != pending.expectPath || currentIsLive) {
+            cancelPreloadOnly()
+            return
+        }
+        val activePos = active.currentPosition.coerceAtLeast(0L)
+        val error = standby.playerError
+        val bufferedAhead = standby.bufferedPosition - activePos
+        val verdict =
+            FastStartPolicy.preloadVerdict(
+                standbyReady =
+                    standby.playbackState == Player.STATE_READY ||
+                        standby.playbackState == Player.STATE_ENDED,
+                hasError = error != null,
+                bufferedAheadMs = bufferedAhead,
+                waitedMs = SystemClock.elapsedRealtime() - preloadStartedAtMs,
+            )
+        when (verdict) {
+            FastStartPolicy.PreloadVerdict.WAIT -> schedulePreloadPoll()
+            FastStartPolicy.PreloadVerdict.READY ->
+                finishPreloadReady(pending, active, activePos, bufferedAhead.coerceAtLeast(0L))
+            FastStartPolicy.PreloadVerdict.FAILED ->
+                finishPreloadFailure(pending, "hata=${error?.errorCodeName ?: "?"}")
+            FastStartPolicy.PreloadVerdict.TIMEOUT ->
+                finishPreloadFailure(pending, "zaman aşımı ${FastStartPolicy.PRELOAD_TIMEOUT_MS}ms")
+        }
+    }
+
+    /** Hedef önbellekte hazır: mevcut akışı bırakıp hedefi **aynı canlı konumdan** uygula. */
+    private fun finishPreloadReady(
+        pending: PendingPreload,
+        active: ExoPlayer,
+        livePositionMs: Long,
+        cachedAheadMs: Long,
+    ) {
+        val resolution = pending.resolution
+        val keepPlayWhenReady = active.playWhenReady
+        Log.i(
+            TAG,
+            "akıcı geçiş: hedef hazır video=${LogRef.of(pending.videoId)} " +
+                "hedef=${resolution.outcome.sourcePath}/${resolution.selectedOption} " +
+                "konum=${livePositionMs}ms önTampon=${cachedAheadMs}ms mod=${pending.mode}",
+        )
+        cancelPreloadOnly()
+        if (pending.mode == PreloadMode.FAST_HANDOVER) fastSwitchClear()
+        cancelWarmupRetry()
+        applyResolution(
+            videoId = pending.videoId,
+            resolution = resolution,
+            playWhenReady = keepPlayWhenReady,
+            newPlayback = false,
+            startPositionOverrideMs = livePositionMs,
+            fastHandover = keepPlayWhenReady,
+        )
+    }
+
+    /** Hedef ön-yüklenemedi: hızlı başlangıçta mevcut akış kalır; elle seçim doğrudan geçer. */
+    private fun finishPreloadFailure(pending: PendingPreload, reason: String) {
+        cancelPreloadOnly()
+        if (pending.mode == PreloadMode.FAST_HANDOVER) {
+            Log.i(
+                TAG,
+                "hızlı başlangıç: hedef ön-yüklenemedi ($reason) — mevcut akış kalıyor " +
+                    "video=${LogRef.of(pending.videoId)}",
+            )
+            fastSwitchClear()
+            return
+        }
+        Log.w(
+            TAG,
+            "kalite geçişi: ön-yükleme başarısız ($reason) — doğrudan akıcı geçiş " +
+                "video=${LogRef.of(pending.videoId)}",
+        )
+        val active = player ?: return
+        if (!prepareGeneration.isCurrent(pending.generation) || currentVideoId != pending.videoId) return
+        val livePositionMs = active.currentPosition.coerceAtLeast(0L)
+        val keepPlayWhenReady = active.playWhenReady
+        applyResolution(
+            videoId = pending.videoId,
+            resolution = pending.resolution,
+            playWhenReady = keepPlayWhenReady,
+            newPlayback = false,
+            startPositionOverrideMs = livePositionMs,
+            fastHandover = keepPlayWhenReady,
+        )
+    }
+
+    /**
      * **Hızlı başlangıç → tercih edilen kaynağa geçiş** (ADR-0038) — hızlı kaynak uygulandıktan
      * hemen sonra, ana thread'de çağrılır.
      *
      * Tercih edilen kaynak (`option = null`, kodek önceliği AV1 → VP9 → H.264) **hemen**
-     * IO'da çözülmeye başlar (hızlı oynatma sürerken, paralel). Sonuç gelince [onPreferredAfterFast]
-     * oynatmanın başlamasını bekler ve aynı canlı konumdan devralır. Canlıda, hızlı kaynak
-     * zaten tercih edilenle aynıysa ya da kullanıcı arada kalite seçtiyse geçiş yapılmaz.
+     * IO'da çözülmeye başlar (hızlı oynatma sürerken, paralel). Sonuç gelince hedef **ön-yüklenir**
+     * ([startPreload]); mevcut hızlı akış hedef tamamen hazır olana kadar bırakılmaz. Canlıda,
+     * hızlı kaynak zaten tercih edilenle aynıysa ya da kullanıcı arada kalite seçtiyse geçiş yapılmaz.
      */
     private fun schedulePreferredAfterFast(
         generation: Long,
@@ -1674,11 +2014,12 @@ class PlaybackService : MediaSessionService() {
         val snapshotMs = exo.currentPosition.coerceAtLeast(0L)
         val startedAtMs = SystemClock.elapsedRealtime()
         ioExecutor.execute {
-            val preferred = try {
-                resolveStreams(videoId, snapshotMs, null, startedAtMs)
-            } catch (e: Exception) {
-                Resolution.Failed(PlaybackErrorClassifier.classifyThrowable(e))
-            }
+            val preferred =
+                try {
+                    resolveStreams(videoId, snapshotMs, null, startedAtMs)
+                } catch (e: Exception) {
+                    Resolution.Failed(PlaybackErrorClassifier.classifyThrowable(e))
+                }
             mainHandler.post { onPreferredAfterFast(state, preferred) }
         }
     }
@@ -1724,63 +2065,21 @@ class PlaybackService : MediaSessionService() {
             fastSwitchClear()
             return
         }
-        fastSwitchPreferred = preferred
-        fastSwitchPreferredAtMs = SystemClock.elapsedRealtime()
-        fastSwitchWaitedMs = 0L
-        maybeApplyPreferredAfterFast()
-    }
-
-    /**
-     * Tercih kaynağı hazır: **sessiz devir teslim** kararı [FastStartPolicy.handoverReadiness]
-     * ile verilir (2026-12-17):
-     * - kullanıcı duraklattıysa hemen değiştir (oynatma yokken kesinti algılanmaz);
-     * - oynatma hazır ve önde yeterli tampon + ısınma oturması varsa canlı konumdan uygula;
-     * - aksi hâlde bekle; oynatma hiç başlamazsa vazgeç.
-     * Uygulama `fastHandover=true` ile yapılır: arayüz eski kareyi korur, tampon göstergesini
-     * yakıp söndürmez; oynatma isteği (playWhenReady) aynen korunur.
-     */
-    private fun maybeApplyPreferredAfterFast() {
-        val state = fastSwitchState ?: return
-        val preferred = fastSwitchPreferred ?: return
-        val exo = player
-        if (exo == null ||
-            !prepareGeneration.isCurrent(state.generation) ||
-            currentVideoId != state.videoId ||
-            currentOption != state.fastSelected ||
-            currentPath != state.fastPath ||
-            currentIsLive
+        // **Paralel ön-yükleme**: hedef aynı anda ikinci sessiz oynatıcıyla önbelleğe iner.
+        if (startPreload(
+                generation = state.generation,
+                videoId = state.videoId,
+                resolution = preferred,
+                mode = PreloadMode.FAST_HANDOVER,
+                fastState = state,
+            )
         ) {
-            fastSwitchClear()
             return
         }
-        val ready = exo.playbackState == Player.STATE_READY
-        val bufferAheadMs = (exo.bufferedPosition - exo.currentPosition).coerceAtLeast(0L)
-        val readiness =
-            FastStartPolicy.handoverReadiness(
-                playWhenReady = exo.playWhenReady,
-                isPlaying = exo.isPlaying,
-                isReady = ready,
-                settledMs = SystemClock.elapsedRealtime() - fastSwitchPreferredAtMs,
-                bufferAheadMs = bufferAheadMs,
-                waitedMs = fastSwitchWaitedMs,
-            )
-        if (readiness == FastStartPolicy.HandoverReadiness.WAIT) {
-            fastSwitchWaitedMs += FastStartPolicy.SWITCH_POLL_MS
-            val task =
-                Runnable {
-                    fastSwitchWaitTask = null
-                    maybeApplyPreferredAfterFast()
-                }
-            fastSwitchWaitTask = task
-            mainHandler.postDelayed(task, FastStartPolicy.SWITCH_POLL_MS)
-            return
-        }
-        if (readiness == FastStartPolicy.HandoverReadiness.GIVE_UP) {
-            Log.i(
-                TAG,
-                "hızlı başlangıç: oynatma başlamadı, tercih kaynağına geçilmedi " +
-                    "video=${LogRef.of(state.videoId)}",
-            )
+        // Ön-yüklenemeyen (SABR/canlı/adres kurulamadı) hedef: mevcut akış hazırsa eski
+        // akıcı maske yoluyla doğrudan devret (kodek kazanımı kaybolmasın).
+        val exo = player
+        if (exo == null) {
             fastSwitchClear()
             return
         }
@@ -1788,11 +2087,10 @@ class PlaybackService : MediaSessionService() {
         val keepPlayWhenReady = exo.playWhenReady
         Log.i(
             TAG,
-            "hızlı başlangıç → tercih edilen kaynak: video=${LogRef.of(state.videoId)} " +
+            "hızlı başlangıç → tercih edilen kaynak (doğrudan): video=${LogRef.of(state.videoId)} " +
                 "hızlı=${state.fastPath}/${state.fastSelected} " +
                 "tercih=${preferred.outcome.sourcePath}/${preferred.selectedOption} " +
-                "konum=${livePositionMs}ms tampon=${bufferAheadMs}ms " +
-                "bekleme=${fastSwitchWaitedMs}ms karar=$readiness",
+                "konum=${livePositionMs}ms",
         )
         val videoId = state.videoId
         fastSwitchClear()
@@ -1803,7 +2101,6 @@ class PlaybackService : MediaSessionService() {
             playWhenReady = keepPlayWhenReady,
             newPlayback = false,
             startPositionOverrideMs = livePositionMs,
-            // Duraklatılmış geçişte kesinti yok; maskeye gerek yok (oynatma yokken spinner yok).
             fastHandover = keepPlayWhenReady,
         )
     }
@@ -2215,6 +2512,8 @@ class PlaybackService : MediaSessionService() {
     }
 
     private companion object {
+        const val MEDIA_CACHE_DIR = "eytb-media-cache"
+        const val MEDIA_CACHE_MAX_BYTES = 64L * 1024 * 1024
         const val TAG = "EytbPlayback"
         const val SESSION_ID = "eytb"
         const val CHANNEL_ID = "eytb_playback"

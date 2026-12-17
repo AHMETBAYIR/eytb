@@ -193,9 +193,11 @@ Bakım yükünün tam listesi. Bir şey burada değilse güncel tutulmak zorunda
   yedekte token'sız HLS) → tercih edilen kaynak arka planda **sessiz devir teslimle**
   devralır (`FastStartPolicy.handoverReadiness`; duraklatılmışsa hemen, oynarken ısınma +
   yeterli tampon; `PlaybackRuntime.fastHandover` maskesi + `PlayerView.setKeepContentOnPlayerReset(true)`
-  eski kareyi korur, spinner/oynat ikonu oynamaz; **elle kalite/kodek değişimi de aynı
-  maskeyle uygulama anındaki canlı konumdan akıcı devreder**; kalite rozeti önce seçili
-  seçeneğin yüksekliğini kullanır, `Tracks` yalnız yedek — ADR-0038 ek). `:data-extractor`'a
+  eski kareyi korur, spinner/oynat ikonu oynamaz; **geçiş öncesi hedef ikinci sessiz
+  oynatıcıyla ortak `SimpleCache`'e (64 MB LRU) indirilir, `PreloadVerdict.READY` olmadan
+  mevcut akış bırakılmaz** (`preloadPlayer` — elle kalite/kodek değişimi dahil; SABR özel
+  POST olduğu için doğrudan maskeye düşer); kalite rozeti önce seçili seçeneğin yüksekliğini
+  kullanır, `Tracks` yalnız yedek — ADR-0038 ek). `:data-extractor`'a
   `VideoOption.FAST_START_ID` yeni bir seçim kimliğidir; menüde görünmez, `option == null` ve
   ayar açıkken `PlaybackService` kullanır.
 - **AndroidX / Compose BOM / Room / Activity / Lifecycle / JUnit + Kotlin / KSP / AGP / Gradle

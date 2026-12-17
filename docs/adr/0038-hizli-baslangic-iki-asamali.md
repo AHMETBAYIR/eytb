@@ -119,3 +119,35 @@ codec veya çözünürlük değiştirirkende geçiş smooth olmalı kesilme olma
   tampon spinner'ı ve oynat/duraklat ikonu oynamaz, konum/süre çubuğu sıfıra düşmez. Log:
   `kalite geçişi: akıcı devir video=… konum=…ms playWhenReady=…`.
   Hata sonrası "Tekrar dene"/alt kalite (oynatıcı IDLE) yolu eski davranışta kalır (maske yok).
+
+## Ek (2026-12-17): gerçek akıcı devir — hedef önbelleğe inmeden mevcut akış düşmez
+
+Ürün sahibi: *"geçişler hala akıcı değil, geçilecek akış tamamen hazır olmadan diğer akış
+düşmesin"*. Önceki maske sırasında mevcut kaynak `setMediaSource` ile hemen bırakılıyordu
+(audio gap / yeniden tampon). Yeni akış:
+
+1. **Ortak medya önbelleği (`SimpleCache`, `cacheDir/eytb-media-cache`, LRU 64 MB)**:
+   `PlaybackService` tüm HTTP kaynaklarını `CacheDataSource.Factory` + `CacheDataSink` ile
+   açar. Önbellek **tembel** kurulur (ilk `DataSource` isteği = yükleyici thread'i; ana
+   thread'de disk açılmaz). SABR özel POST akışı bu önbelleği kullanmaz.
+2. **Sessiz ikinci oynatıcı (`preloadPlayer`)**: Hedef kaynak (hızlı başlangıç tercihi ya da
+   elle seçilen kalite/kodek) aynı `StreamSources` ile ikinci bir `ExoPlayer`'a verilir;
+   ses odağı istemez (`handleAudioFocus=false`), sesi `0f`, kısa tamponla (2–12 sn) aktif
+   konumdan başlayıp **muted oynayarak** hedefi ortak önbelleğe yazar. Mevcut oynatıcı bu
+   süre boyunca hiç dokunulmadan oynamaya devam eder.
+3. **Geçiş yalnız hedef hazır olunca**: `FastStartPolicy.preloadVerdict` hedef `READY` (veya
+   `ENDED`) **ve** önbellekte aktif konumun önünde `PRELOAD_AHEAD_MS = 1500 ms` veri
+   birikince `READY` der. `finishPreloadReady` mevcut akışı bırakır, hedefi **canlı
+   konumdan** uygular; aktif oynatıcı veriyi ağdan değil önbellekten okur; maske eski
+   kareyi korur. Hata/zaman aşımı (6 sn): hızlı başlangıçta **mevcut akış kalır**; elle
+   seçimde seçilen kalite doğrudan akıcı maskeyle uygulanır (SABR gibi ön-yüklenemeyen
+   hedefler bu doğrudan yoldan geçer).
+4. **Elle kalite/kodek değişimi**: `prepareSingle(option != null)` aynı ön-yükleme yolunu
+   kullanır (mod `MANUAL_QUALITY`); eski kalite yeni kalite önbelleğe inene kadar oynar.
+   Uygulama anındaki canlı konum ve o anki `playWhenReady` kullanılır.
+5. İptaller: yeni hazırlama (`fastSwitchClear`), kuyruk, `stopFunnel`, `onDestroy`, hata;
+   `cancelPreloadOnly` sessiz oynatıcıyı durdurur, `onDestroy` preload oynatıcısını ve
+   önbelleği bırakır. Log: `ön-yükleme başladı: …`, `akıcı geçiş: hedef hazır … önTampon=…ms`,
+   hata: `hedef ön-yüklenemedi (…) — mevcut akış kalıyor` / `ön-yükleme başarısız … doğrudan`.
+- **Testler**: `FastStartPolicyTest` preload karar tablosu + servis kablolaması (önbellek,
+  sessiz oynatıcı, `finishPreloadReady` öncesi mevcut akışın korunması). Cihazda ölçülmedi.
