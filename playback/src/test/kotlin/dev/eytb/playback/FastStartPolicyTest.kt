@@ -160,6 +160,12 @@ class FastStartPolicyTest {
         assertTrue("LeastRecentlyUsedCacheEvictor(MEDIA_CACHE_MAX_BYTES)" in service)
         assertTrue("obtainCacheDataSourceFactory(" in service)
         assertTrue("val streams: VideoStreams" in service)
+        // SABR da ön-yüklenir: özel POST baytları SabrByteCache'e yazılır (HTTP önbelleği değil).
+        assertTrue("SabrByteCache" in service)
+        assertTrue("if (resolution.isLive) return false" in service)
+        val sabr = source("SabrDataSource.kt")
+        assertTrue("SabrByteCache.read(streams, itag, currentOffset" in sabr)
+        assertTrue("SabrByteCache.write(streams, itag, currentOffset" in sabr)
         assertTrue("mediaCache?.release()" in service)
         // Maske ve temizleme sözleşmesi.
         assertTrue("PlaybackRuntime.publishFastHandover(true)" in service)

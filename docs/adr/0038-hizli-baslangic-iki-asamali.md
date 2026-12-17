@@ -136,10 +136,10 @@ düşmesin"*. Önceki maske sırasında mevcut kaynak `setMediaSource` ile hemen
    konumdan başlayıp **muted oynayarak** hedefi ortak önbelleğe yazar. Mevcut oynatıcı bu
    süre boyunca hiç dokunulmadan oynamaya devam eder.
 3. **Geçiş yalnız hedef hazır olunca**: `FastStartPolicy.preloadVerdict` hedef `READY` (veya
-   `ENDED`) **ve** önbellekte aktif konumun önünde `PRELOAD_AHEAD_MS = 1500 ms` veri
+   `ENDED`) **ve** önbellekte aktif konumun önünde `PRELOAD_AHEAD_MS = 5000 ms` veri
    birikince `READY` der. `finishPreloadReady` mevcut akışı bırakır, hedefi **canlı
    konumdan** uygular; aktif oynatıcı veriyi ağdan değil önbellekten okur; maske eski
-   kareyi korur. Hata/zaman aşımı (6 sn): hızlı başlangıçta **mevcut akış kalır**; elle
+   kareyi korur. Hata/zaman aşımı (30 sn): hızlı başlangıçta **mevcut akış kalır**; elle
    seçimde seçilen kalite doğrudan akıcı maskeyle uygulanır (SABR gibi ön-yüklenemeyen
    hedefler bu doğrudan yoldan geçer).
 4. **Elle kalite/kodek değişimi**: `prepareSingle(option != null)` aynı ön-yükleme yolunu

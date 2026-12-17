@@ -18,10 +18,14 @@ internal object FastStartPolicy {
      * "geçilecek akış tamamen hazır olmadan diğer akış düşmesin"). Geçiş için hedefin aktif
      * konumun **önünde** en az bu kadar tamponu önbelleğe yazmış olması gerekir.
      */
-    const val PRELOAD_AHEAD_MS: Long = 1_500L
+    const val PRELOAD_AHEAD_MS: Long = 5_000L
 
-    /** Ön-yükleme bu süre içinde yetişmezse vazgeçilir/seçilen kalite doğrudan uygulanır. */
-    const val PRELOAD_TIMEOUT_MS: Long = 6_000L
+    /**
+     * Ön-yükleme bu süre içinde yetişmezse vazgeçilir/seçilen kalite doğrudan uygulanır.
+     * Cihaz ölçümü (0.12.16): SABR hedefte ilk açılış + uzun konum atlaması 20 sn'yi
+     * aşabiliyor; bu süre boyunca hızlı akış oynamaya devam eder.
+     */
+    const val PRELOAD_TIMEOUT_MS: Long = 30_000L
 
     /** Geçiş maskesi (tampon göstergesini gizleme) en fazla bu kadar sürer; sonra dürüst durum. */
     const val HANDOVER_MASK_TIMEOUT_MS: Long = 3_000L

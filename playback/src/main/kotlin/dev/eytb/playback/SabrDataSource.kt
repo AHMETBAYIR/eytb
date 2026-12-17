@@ -33,28 +33,51 @@ internal class SabrDataSource(
 ) : DataSource {
 
     private var reader: SabrStreamReader? = null
+    private var currentOffset: Long = 0L
 
     override fun addTransferListener(transferListener: TransferListener) {
         // SABR tek bir HTTP akışı değil, istek başına UMP yanıtı: bayt sayaç bildirimi yok.
     }
 
+    /**
+     * Açılış **önbellek öncelikli**: önce ortak [SabrByteCache]'ten okunur; eksik aralığa
+     * gelince ağ okuyucusu `currentOffset`ten açılır. Sessiz ikinci oynatıcı hedefi bu
+     * önbelleğe yazdıysa aktif oynatıcı geçişte ağı beklemeden okur.
+     */
     override fun open(dataSpec: DataSpec): Long {
-        Log.i("EytbSabr", "open itag=$itag position=${dataSpec.position}")
-        val reader = SabrStreamReader(
-            client,
-            streams,
-            itag,
-            onDebug = { Log.i("EytbSabr", it) },
-        )
-        reader.open(dataSpec.position)
-        this.reader = reader
+        Log.i("EytbSabr", "open itag=$itag position=${dataSpec.position} cache=${SabrByteCache.has(streams, itag, dataSpec.position)}")
+        reader?.close()
+        reader = null
+        currentOffset = dataSpec.position
         return C.LENGTH_UNSET.toLong()
     }
 
     override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
         if (length == 0) return 0
-        val reader = reader ?: return C.RESULT_END_OF_INPUT
-        return reader.read(buffer, offset, length)
+        // 1) Önbellekten oku (sessiz ön-yükleme oynatıcısının yazdığı baytlar).
+        val cached = SabrByteCache.read(streams, itag, currentOffset, buffer, offset, length)
+        if (cached > 0) {
+            currentOffset += cached
+            return cached
+        }
+        // 2) Önbellek bu ofsette yok: ağ okuyucusunu bu ofsetten aç (atlamayı kendi yapar).
+        val activeReader =
+            reader
+                ?: SabrStreamReader(
+                    client,
+                    streams,
+                    itag,
+                    onDebug = { Log.i("EytbSabr", it) },
+                ).also {
+                    it.open(currentOffset)
+                    reader = it
+                }
+        val got = activeReader.read(buffer, offset, length)
+        if (got > 0) {
+            SabrByteCache.write(streams, itag, currentOffset, buffer, offset, got)
+            currentOffset += got
+        }
+        return got
     }
 
     override fun getUri(): Uri? = uri

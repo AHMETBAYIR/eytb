@@ -439,6 +439,7 @@ class PlaybackService : MediaSessionService() {
         runCatching { mediaDatabase?.close() }
         mediaDatabase = null
         cacheReadFactory = null
+        SabrByteCache.clear()
         ioExecutor.shutdownNow()
         super.onDestroy()
     }
@@ -1778,9 +1779,13 @@ class PlaybackService : MediaSessionService() {
                     /* handleAudioFocus= */ false,
                 )
                 .setHandleAudioBecomingNoisy(false)
+                // **30 sn tampon hedefi**: yavaş açılan/kaydırmalı SABR hedefte sessiz
+                // oynatıcı aktif akışın önüne geçebilsin diye geniş; hızlı HTTP hedeflerinde
+                // gereken `PRELOAD_AHEAD_MS` dolar dolmaz geçiş yapılır (fazla veri boşa
+                // gitmez: önbellekte kalır ve aktif oynatıcı oradan okur).
                 .setLoadControl(
                     DefaultLoadControl.Builder()
-                        .setBufferDurationsMs(2_000, 12_000, 500, 1_000)
+                        .setBufferDurationsMs(5_000, 30_000, 500, 1_000)
                         .setPrioritizeTimeOverSizeThresholds(true)
                         .build(),
                 )
@@ -1803,8 +1808,9 @@ class PlaybackService : MediaSessionService() {
         mode: PreloadMode,
         fastState: FastSwitchState? = null,
     ): Boolean {
-        // Canlı ve SABR (özel POST akışı) ortak HTTP önbelleğini kullanamaz; doğrudan yol.
-        if (resolution.isLive || resolution.streams.sabr != null) return false
+        // Canlı yayında ön-yükleme yok (tek HLS yolu). SABR özel POST akışı ortak HTTP
+        // önbelleğini kullanmaz ama baytları [SabrByteCache]'e yazar; o da ön-yüklenir.
+        if (resolution.isLive) return false
         val active = player ?: return false
         val sources = streamSources ?: return false
         val item =
