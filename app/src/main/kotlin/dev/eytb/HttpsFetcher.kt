@@ -46,7 +46,14 @@ import java.net.UnknownHostException
  * 6. **Gövde tavanı**: sınırsız okuma dev bir yanıtta OOM verirdi. Tavan
  *    [MAX_BODY_BYTES]; `Content-Length` tanımlıysa okumadan reddedilir, parçalı
  *    gövdede okuma sırasında kesilir. OOM yerine [ResponseTooLargeException].
- * 7. **İmzalı URL istisnada**: `HttpURLConnection` (`FileNotFoundException(url)`,
+ * 8. **Zaman aşımında bir kez yeniden dene** (2026-12-18): okuma zaman aşımı 10 sn'dir
+ *    (eski 30 sn cihazda "video 32 sn açılmadı" gibi görünüyordu; hızlı HLS çözümlemesi
+ *    takılan istekte 30 sn bekleyip düşüyor, tercih edilen yedek 1 sn'de geliyordu).
+ *    İstek `SocketTimeoutException` ile zaman aşımına uğrarsa **bir kez** yeniden
+ *    gönderilir (GET/POST/HEAD; tümü yan etkisiz YouTube okuma/sorgu istekleri). Böylece
+ *    takılan bağlantı ~10 sn'de terk edilip taze bağlantıyla genellikle hemen başarıya
+ *    ulaşır; 30 sn'lik sessiz bekleyiş 32 sn'ye kadar uzamaz.
+ * 9. **İmzalı URL istisnada**: `HttpURLConnection` (`FileNotFoundException(url)`,
  *    `MalformedURLException("no protocol: …")`) fırlattığı istisnaya **tam URL'i**
  *    koyar; `googlevideo` URL'i `sig`, `pot`, `expire` taşır ve bu mesaj `Log.*`
  *   havuzlarına ve bildirime kadar gider. Bu yüzden her `IOException` **yeniden
@@ -60,13 +67,26 @@ internal class ResponseTooLargeException(val limitBytes: Int) :
     FetchException("yanıt gövdesi tavanı aşıldı ($limitBytes bayt)")
 
 internal class HttpsFetcher(
-    private val connectTimeoutMs: Int = 20_000,
-    private val readTimeoutMs: Int = 30_000,
+    private val connectTimeoutMs: Int = 10_000,
+    private val readTimeoutMs: Int = 10_000,
     /** Okunacak gövde tavanı (bayt). Aşılırsa [ResponseTooLargeException]. */
     private val maxBodyBytes: Int = MAX_BODY_BYTES,
 ) : HttpFetcher {
 
     override fun execute(
+        method: String,
+        url: String,
+        headers: Map<String, List<String>>,
+        body: ByteArray?,
+    ): HttpResult =
+        try {
+            executeOnce(method, url, headers, body)
+        } catch (_: SocketTimeoutException) {
+            // Takılan bağlantı: taze bağlantıyla bir kez daha dene. (30 sn yerine ~10 sn.)
+            executeOnce(method, url, headers, body)
+        }
+
+    private fun executeOnce(
         method: String,
         url: String,
         headers: Map<String, List<String>>,

@@ -158,6 +158,16 @@ class HttpsFetcherTest {
         sismez("okuma zaman aşımı", e)
     }
 
+    @Test
+    fun `okuma zaman asiminda istek bir kez yeniden denenir`() {
+        val started = System.nanoTime()
+        val r = HttpsFetcher(readTimeoutMs = 300).execute("GET", "$base/flaky", emptyMap(), null)
+        val ms = (System.nanoTime() - started) / 1_000_000
+        assertEquals("ok", String(r.body))
+        assertEquals(2, server.flakyHits.get(), "ilk istek takıldı, ikinci istek başarılı olmalı")
+        assertTrue(ms < 2_500, "yeniden deneme çok yavaş: $ms ms")
+    }
+
     // ---------------------------------------------------------------- değişmeyen davranış
 
     @Test
@@ -231,12 +241,14 @@ class HttpsFetcherTest {
  * parçacığında; her kabul edilen soket kendi iş parçacığında **kapatılana kadar** art arda
  * isteklere hizmet eder (keep-alive). [connections] kabul edilen soketleri sayar — her
  * yeni TCP bağlantısı burada +1. Yollar: `/echo` (gövdeyi geri), `/ok`, `/big` (8 KiB),
- * `/chunked` (8×1 KiB, parçalı), `/slow` (3 sn sessiz → okuma zaman aşımı), `/redir` →
+ * `/chunked` (8×1 KiB, parçalı), `/slow` (3 sn sessiz → okuma zaman aşımı),
+ * `/flaky` (ilk istek 1,5 sn sessiz, ikinci istek 200 "ok"), `/redir` →
  * `/nf` (404 gövdeli), `/loop` (kendine 302). HEAD için gövde gönderilmez.
  */
 private class MiniServer {
     private val running = AtomicBoolean(true)
     val connections = AtomicInteger()
+    val flakyHits = AtomicInteger()
     private val open = CopyOnWriteArrayList<Socket>()
     private val serverSocket = ServerSocket(0, 16, InetAddress.getByName("127.0.0.1"))
     private val acceptor = Thread({ acceptLoop() }, "eytb-mini-sunucu").apply {
@@ -273,6 +285,13 @@ private class MiniServer {
                     "/slow" -> {
                         Thread.sleep(3_000)
                         return
+                    }
+                    "/flaky" -> {
+                        if (flakyHits.incrementAndGet() == 1) {
+                            Thread.sleep(1_500)
+                            return
+                        }
+                        respond(socket, 200, "ok".toByteArray(), head)
                     }
                     "/redir" -> respond(socket, 302, ByteArray(0), head, "Location: /nf\r\n")
                     "/loop" -> respond(socket, 302, ByteArray(0), head, "Location: /loop\r\n")

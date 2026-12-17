@@ -981,12 +981,38 @@ class PlaybackService : MediaSessionService() {
             var usedFast = false
             val resolution: Resolution =
                 if (stagedFastStart) {
-                    val fast = resolveSafely(VideoOption.FAST_START_ID)
+                    val fastStartedAtMs = SystemClock.elapsedRealtime()
+                    var fast = resolveSafely(VideoOption.FAST_START_ID)
+                    if (fast is Resolution.Failed &&
+                        fast.outcome is PlaybackOutcome.NetworkUnavailable
+                    ) {
+                        val firstMs = SystemClock.elapsedRealtime() - fastStartedAtMs
+                        Log.i(
+                            TAG,
+                            "hızlı başlangıç ağ hatası (${firstMs}ms) — bir kez yeniden " +
+                                "denenecek video=${LogRef.of(videoId)}",
+                        )
+                        fast = resolveSafely(VideoOption.FAST_START_ID)
+                    }
                     if (fast is Resolution.Ready) {
                         usedFast = true
                         fast
                     } else {
-                        // Hızlı seçim kurulamadı: tercih edilen (normal) çözümleme.
+                        // Hızlı seçim kurulamadı: sessiz düşme yok (2026-12-18); süre ve
+                        // sonuç türü loglanır, tercih edilen (normal) çözümlemeye geçilir.
+                        val fastMs = SystemClock.elapsedRealtime() - fastStartedAtMs
+                        val kind = when ((fast as? Resolution.Failed)?.outcome) {
+                            is PlaybackOutcome.NetworkUnavailable -> "ağ"
+                            is PlaybackOutcome.SignInRequired -> "oturum"
+                            is PlaybackOutcome.Unavailable -> "teknik"
+                            is PlaybackOutcome.Refused -> "ret"
+                            else -> "bilinmiyor"
+                        }
+                        Log.i(
+                            TAG,
+                            "hızlı başlangıç kaynağı çözülemedi: video=${LogRef.of(videoId)} " +
+                                "süre=${fastMs}ms sonuç=$kind — tercih edilen çözümleniyor",
+                        )
                         resolveSafely(null)
                     }
                 } else {

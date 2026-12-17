@@ -204,6 +204,8 @@ class FastStartPolicyTest {
         assertTrue("onPreferredAlternativeAfterFast(" in service)
         assertTrue("SABR için ön-yüklenebilir alternatif yok" in service)
         assertTrue("SABR hedefi yerine alternatif çözülüyor" in service)
+        assertTrue("hızlı başlangıç kaynağı çözülemedi" in service)
+        assertTrue("hızlı başlangıç ağ hatası (" in service)
         assertTrue("SabrSeekPosition.extractors(" in source("StreamSources.kt"))
         val sabr = source("SabrDataSource.kt")
         assertTrue("SabrSeekPosition.targetMs(dataSpec.position)" in sabr)
