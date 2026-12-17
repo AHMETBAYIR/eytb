@@ -196,6 +196,12 @@ internal fun ParentScreen(
                 modifier = Modifier.padding(horizontal = 4.dp),
             )
 
+            // ------------------------------------------------------------ güncellemeler (81)
+            // **En üstte** (ürün sahibi isteği, 2026-12-17): ebeveyn ekranına girince ilk kart.
+            // Düğme yalnız burada: ebeveyn ekranı PIN arkasında, çocuk modunda yüzey yok.
+            // Elle denetim + indirme + doğrulama + sistem kurulum ekranı (ADR-0034).
+            UpdateCheckCard(container)
+
             // ------------------------------------------------------ kurulum sihirbazı
             // İlk kurulumu yönlendiren **canlı kontrol listesi** (#27): adımların durumu
             // gerçek ayarlardan türetilir (uydurma ilerleme yok). Hepsi tamamsa kart tek
@@ -1210,11 +1216,6 @@ internal fun ParentScreen(
             // yalnız `Screen.Parent -> if (unlocked)` dalında çağrılıyor. Ayrı bir "gizle"
             // bayrağı bilinçli olarak yok: bayrak unutulabilir, olmayan kod unutulmaz.
             DiagnosticsCard(container = container)
-
-            // ------------------------------------------------------------ güncellemeler (81)
-            // Düğme yalnız burada: ebeveyn ekranı PIN arkasında, çocuk modunda yüzey yok.
-            // Elle denetim + indirme + doğrulama + sistem kurulum ekranı (ADR-0034).
-            UpdateCheckCard(container)
 
             // ------------------------------------------------------------ güvenlik
             // **PIN değiştir** (ticket 41). Başarılı değişimde oturum `changePin` içinde
