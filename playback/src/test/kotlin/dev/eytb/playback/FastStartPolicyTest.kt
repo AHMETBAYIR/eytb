@@ -180,8 +180,11 @@ class FastStartPolicyTest {
         assertTrue("resolution.isLive || resolution.streams.sabr != null" in service)
         assertTrue("SabrSeekPosition.extractors(" in source("StreamSources.kt"))
         val sabr = source("SabrDataSource.kt")
+        assertTrue("SabrSeekPosition.targetMs(dataSpec.position)" in sabr)
         assertTrue("SabrSeekPosition.timeMs(dataSpec.position)" in sabr)
-        assertTrue("startTimeMs = seekTime" in sabr)
+        assertTrue("continue=\${reader != null}" in sabr)
+        // Devam açılışı mevcut okuyucuyu sürdürür (Flow paylaşılan tamponu gibi).
+        assertTrue("else if (reader != null)" in sabr)
         assertTrue("mediaCache?.release()" in service)
         // Maske ve temizleme sözleşmesi.
         assertTrue("PlaybackRuntime.publishFastHandover(true)" in service)

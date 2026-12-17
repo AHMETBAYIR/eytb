@@ -170,3 +170,16 @@ elle kalite değişimi kullanılamaz hale geliyordu). Çözüm Flow'un yaklaşı
   tek UMP isteği gecikmesine iner.
 - `SabrByteCache` denemesi (0.12.16 test build) geri alındı: SABR zaman-seek ile bayt önbelleği
   gereksiz; önbellek yalnız HTTP (`SimpleCache`) hedeflerinde.
+
+## Ek (2026-12-17): SABR zaman-seek — devam açılışı düzeltmesi (0.12.18)
+
+0.12.17'de cihazda "Kaynağa ulaşılamadı" hatası bildirildi. İnceleme: ExoPlayer aynı
+`DataSource` nesnesini akış ortasında kapatıp **devam açılışıyla** yeniden kullanabiliyor
+(MP4 `RESULT_SEEK`); `SabrDataSource.close()` okuyucuyu kapatıp `open()` yeni okuyucuyu baştan
+başlatıyordu, bu da akışı bozuyordu. Flow'un paylaşılan tamponu gibi davranacak şekilde:
+- `open(dataSpec)`: yalnız **yeni bir sahte seek konumu** (tam `SEEK_FLAG+time<<32`) geldiğinde
+  okuyucu yeniden kurulur; aynı hedef ya da hedef dışı devam açılışında **mevcut okuyucu
+  sürdürülür** (konum yoksayılır, `close()` okuyucuyu kapatmaz).
+- Böylece MP4 `RESULT_SEEK` ve Matroska devam açılışları akışı başa sarmaz; hedef zaman
+  değişince yeni `playerTimeMs=hedef` isteği başlar. Telefon kilitli olduğu için 0.12.18
+  cihazda uçtan uca doğrulanamadı; derleme telefona kuruldu.

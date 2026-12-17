@@ -35,6 +35,7 @@ internal class SabrDataSource(
     private var reader: SabrStreamReader? = null
     private var startTimeMs: Long = 0L
     private var skipBytes: Long = 0L
+    private var open: Boolean = false
 
     override fun addTransferListener(transferListener: TransferListener) {
         // SABR tek bir HTTP akışı değil, istek başına UMP yanıtı: bayt sayaç bildirimi yok.
@@ -43,15 +44,36 @@ internal class SabrDataSource(
     /**
      * Açılış **zaman tabanlı seek** destekler (2026-12-17): sahte seek konumundan hedef
      * zamanı çözer ve okuyucuyu `playerTimeMs = hedef` ile açar; sunucu medyayı o andan
-     * verir. Bayt atlama (eski yol) yalnız sahte olmayan konumlarda yedek kalır.
+     * verir. **Devam açılışları** (ExoPlayer'ın aynı akışı yarıda bırakıp yeniden açması;
+     * ör. MP4 `RESULT_SEEK`) mevcut okuyucuyu **sürdürür** — Flow'un paylaşılan tamponu gibi;
+     * yeni bir okuyucu açıp başa dönmek akışı bozar.
      */
     override fun open(dataSpec: DataSpec): Long {
-        val seekTime = SabrSeekPosition.timeMs(dataSpec.position)
-        startTimeMs = seekTime?.coerceAtLeast(0L) ?: 0L
-        skipBytes = if (seekTime != null) 0L else dataSpec.position.coerceAtLeast(0L)
-        Log.i("EytbSabr", "open itag=$itag position=${dataSpec.position} seekMs=$startTimeMs skip=$skipBytes")
-        reader?.close()
-        reader = null
+        val targetMs = SabrSeekPosition.targetMs(dataSpec.position)
+        if (targetMs != null) {
+            if (reader == null || targetMs != startTimeMs) {
+                reader?.close()
+                reader = null
+                startTimeMs = targetMs.coerceAtLeast(0L)
+                skipBytes = 0L
+            }
+        } else if (reader != null) {
+            // Devam açılışı (sahte konumun bayt devamı ya da normal ara açılış): konumu
+            // yoksay, mevcut akışı okumaya devam et.
+            skipBytes = 0L
+        } else {
+            val timeMs = SabrSeekPosition.timeMs(dataSpec.position)
+            if (timeMs != null) {
+                startTimeMs = timeMs.coerceAtLeast(0L)
+                skipBytes = 0L
+            } else {
+                startTimeMs = 0L
+                skipBytes = dataSpec.position.coerceAtLeast(0L)
+            }
+        }
+        open = true
+        Log.i("EytbSabr", "open itag=$itag position=${dataSpec.position} seekMs=$startTimeMs" +
+            " skip=$skipBytes continue=${reader != null}")
         return C.LENGTH_UNSET.toLong()
     }
 
@@ -77,8 +99,10 @@ internal class SabrDataSource(
     override fun getResponseHeaders(): Map<String, List<String>> = emptyMap()
 
     override fun close() {
-        reader?.close()
-        reader = null
+        // **Okuyucuyu kapatma** (2026-12-17): ExoPlayer aynı `DataSource` nesnesini yarıda
+        // kapatıp devam açılışıyla yeniden kullanabiliyor (MP4 `RESULT_SEEK`). Akış durumu
+        // `open` hedefi değiştirene kadar korunur; boşta açık soket kalmaz (istek başına kapanır).
+        open = false
     }
 
     class Factory(
