@@ -1,5 +1,6 @@
 package dev.eytb.data
 
+import dev.eytb.gate.AudioKind
 import dev.eytb.gate.DownloadOption
 import dev.eytb.gate.VideoOption
 import dev.eytb.policy.VideoId
@@ -281,6 +282,78 @@ class EmbeddedStreamsTest {
         }.toSet()
         assertEquals(expectedKeys, auto.hlsPrefetchedPlaylists.keys)
         assertTrue(auto.hlsPrefetchedPlaylists.values.all { it.contains("/n/RAW_SEG/") })
+    }
+
+    @Test
+    fun `tv_samsung dogrudan ses izleri - dublaj secenegi ve ozgun ilk sirada`() {
+        // Gerçek yanıttan (K-AO_1Z-pPI): tr.4 "Turkish original" (original) + en-US.10
+        // "English (US)" (dubbed, otomatik dublaj).
+        val video = sabrVideo.copy(
+            itag = 398,
+            mimeType = "video/mp4; codecs=\"av01.0.05M.08\"",
+            codecs = "av01.0.05M.08",
+            width = 1280,
+            height = 720,
+            bitrate = 900_000,
+            url = "https://rr1---sn.googlevideo.com/videoplayback?itag=398&n=SOLVED_V&sig=v",
+            initRange = SabrByteRange(0, 100),
+            indexRange = SabrByteRange(101, 500),
+        )
+        val trAudio = sabrAudio.copy(
+            itag = 140,
+            url = "https://rr1---sn.googlevideo.com/videoplayback?itag=140&n=SOLVED_A&sig=a",
+            bitrate = 129_000,
+            audioTrackId = "tr.4",
+            audioTrackName = "Turkish original",
+            audioKind = AudioKind.ORIGINAL,
+            language = "tr",
+            initRange = SabrByteRange(0, 600),
+            indexRange = SabrByteRange(601, 1000),
+        )
+        val enAudio = sabrAudio.copy(
+            itag = 140,
+            url = "https://rr1---sn.googlevideo.com/videoplayback?itag=140&n=SOLVED_A&sig=b",
+            bitrate = 129_000,
+            audioTrackId = "en-US.10",
+            audioTrackName = "English (US)",
+            audioKind = AudioKind.DUBBED,
+            language = "en-US",
+            isAutoDubbed = true,
+            initRange = SabrByteRange(0, 600),
+            indexRange = SabrByteRange(601, 1000),
+        )
+        val yt = embedded(
+            hls = emptyList(),
+            sabrUrl = null,
+            sabrConfigB64 = null,
+            directVideoFormats = listOf(video),
+            directAudioFormats = listOf(enAudio, trAudio),
+        )
+        val streams = source(
+            supportedCodecs = setOf(TrackSelector.AV1, TrackSelector.VP9, TrackSelector.H264),
+        ).embeddedStreams(VideoId("K-AO_1Z-pPI"), yt, null)
+
+        assertEquals(listOf("video-398"), streams.videoOptions.map { it.id })
+        assertEquals("video-398", streams.selectedVideoOption)
+        assertEquals(2, streams.audioTracks.size, "iki ses izi: özgün + dublaj")
+        val first = streams.audioTracks[0]
+        assertEquals("tr", first.language)
+        assertEquals(AudioKind.ORIGINAL, first.kind)
+        assertEquals("Turkish original", first.name)
+        assertEquals("tr.4", first.audioTrackId)
+        assertEquals(140, first.track.itag)
+        assertTrue(Regex("lang=\"tr\"").containsMatchIn(first.dashManifest))
+        assertTrue(first.dashManifest.contains("value=\"main\""))
+        val second = streams.audioTracks[1]
+        assertEquals("en-US", second.language)
+        assertEquals(AudioKind.DUBBED, second.kind)
+        assertEquals("English (US)", second.name)
+        assertTrue(second.isAutoDubbed)
+        assertTrue(Regex("lang=\"en-US\"").containsMatchIn(second.dashManifest))
+        assertTrue(second.dashManifest.contains("value=\"dub\""))
+        // Varsayılan ses: özgün iz (tr), dublaj değil.
+        assertEquals(streams.audioTracks.first().track.itag, streams.audio.itag)
+        assertEquals(streams.audioTracks.first().dashManifest, streams.audioDashManifest)
     }
 
     @Test

@@ -3,6 +3,7 @@
 package dev.eytb.data
 
 import com.grack.nanojson.JsonObject
+import dev.eytb.gate.AudioKind
 import java.util.Base64
 
 /** Player yanıtındaki `initRange`/`indexRange` gibi `{start,end}` çiftleri (JSON'da string). */
@@ -41,6 +42,16 @@ data class SabrFormatInfo(
     val approxDurationMs: Long? = null,
     /** Dosya boyutu (bayt); bilinmiyorsa `null`. */
     val contentLength: Long? = null,
+    /** Ses izi kimliği (`audioTrack.id`, "tr.1"/"en-US.0"); video formatlarında `null`. */
+    val audioTrackId: String? = null,
+    /** Ses izinin görünen adı (`audioTrack.displayName`, "Turkish original"); yoksa `null`. */
+    val audioTrackName: String? = null,
+    /** Ses izi türü (`xtags` `acont`); bilinmiyorsa `AudioKind.UNKNOWN`. */
+    val audioKind: AudioKind = AudioKind.UNKNOWN,
+    /** Otomatik dublaj (`audioTrack.isAutoDubbed`). */
+    val isAutoDubbed: Boolean = false,
+    /** Ses izinin BCP-47 dil kodu (`audioTrackId` öneki); bilinmiyorsa `null`. */
+    val language: String? = null,
 )
 
 /**
@@ -99,6 +110,11 @@ data class SabrConfig(
                 ?: obj.string("mimeType")?.let { codecsFromMimeType(it) }
                 ?: ""
             val url = obj.string("url")?.trim()?.takeIf { it.isNotEmpty() }.orEmpty()
+            val isAudio = mimeType.startsWith("audio/", ignoreCase = true)
+            val audioTrack = obj.getObject("audioTrack")
+            val trackId = audioTrack?.string("id")?.trim()?.takeIf { it.isNotEmpty() }
+            val trackName = audioTrack?.string("displayName")?.trim()?.takeIf { it.isNotEmpty() }
+            val autoDubbed = (audioTrack?.get("isAutoDubbed") as? Boolean) ?: false
             return SabrFormatInfo(
                 itag = itag,
                 mimeType = mimeType,
@@ -117,6 +133,11 @@ data class SabrConfig(
                 isDrc = obj["isDrc"] as? Boolean,
                 approxDurationMs = obj.long("approxDurationMs"),
                 contentLength = obj.long("contentLength"),
+                audioTrackId = trackId.takeIf { isAudio },
+                audioTrackName = trackName.takeIf { isAudio },
+                audioKind = if (isAudio) AudioTrackMeta.kindFromXtags(obj.string("xtags")) else AudioKind.UNKNOWN,
+                isAutoDubbed = isAudio && autoDubbed,
+                language = if (isAudio) AudioTrackMeta.languageOf(trackId) else null,
             )
         }
 

@@ -1456,8 +1456,30 @@ class NewPipeContentSource(
         // üretilmiş DASH manifestleri. Seçim `TrackSelector` ile; açık `video-<itag>`
         // isteği varsa o itag alınır. Manifest üretilemezse progresif/SABR yollarına düşülür.
         if (directOptions.isNotEmpty() && directAudios.isNotEmpty()) {
+            // **Ses izleri / dublaj** (2026-12-17): `tv_samsung` doğrudan adresli ses
+            // formatları `audioTrack` künyesi taşır (ör. K-AO_1Z-pPI: `tr` özgün + `en-US`
+            // dublaj). Aynı gruplama (`AudioTrackSelection`) özgün izi başa alır; varsayılan
+            // ses özgün izin en iyi formatıdır, tüm izler kendi DASH manifestiyle taşınır.
+            val directAudioInfos =
+                directAudios.mapIndexed { index, format ->
+                    AudioStreamInfo(
+                        index = index,
+                        itag = format.itag,
+                        codec = format.codecs,
+                        bitrate = format.bitrate,
+                        audioTrackId = format.audioTrackId,
+                        language = format.language,
+                        name = format.audioTrackName,
+                        kind = format.audioKind,
+                        isAutoDubbed = format.isAutoDubbed,
+                    )
+                }
+            val directAudioGroups = AudioTrackSelection.groups(directAudioInfos)
+            val defaultAudioMembers =
+                directAudioGroups.firstOrNull()?.members?.map { directAudios[it.index] }
+                    ?: directAudios
             val audioIndex = TrackSelector.pickAudioIndex(
-                directAudios.map {
+                defaultAudioMembers.map {
                     TrackSelector.Candidate(
                         itag = it.itag,
                         codec = it.codecs,
@@ -1466,9 +1488,10 @@ class NewPipeContentSource(
                     )
                 },
             )
-            val audioFormat = audioIndex?.let { directAudios[it] }
+            val audioFormat = audioIndex?.let { defaultAudioMembers[it] }
             if (audioFormat != null) {
-                val requestedDirect = option?.let { id -> directOptions.firstOrNull { it.id == id } }
+                val requestedDirect =
+                    effectiveOption?.let { id -> directOptions.firstOrNull { it.id == id } }
                 val chosenIndex = requestedDirect
                     ?.let { chosen ->
                         directCandidates.indexOfFirst {
@@ -1484,12 +1507,54 @@ class NewPipeContentSource(
                             DashManifests.adaptiveStream(audioFormat),
                             isVideoOnly = false,
                             e.durationSeconds,
+                            languageTag = directAudioGroups.firstOrNull()?.language,
                         )
                         val videoTrack = DashManifests.of(
                             DashManifests.adaptiveStream(chosen),
                             isVideoOnly = true,
                             e.durationSeconds,
                         )
+                        val directAudioTracks: List<AudioTrackStreams> =
+                            if (directAudioGroups.size > 1) {
+                                directAudioGroups
+                                    .mapNotNull { group ->
+                                        val candidatesInGroup =
+                                            group.members.map { directAudios[it.index] }
+                                        val best =
+                                            TrackSelector.pickAudioIndex(
+                                                candidatesInGroup.map {
+                                                    TrackSelector.Candidate(
+                                                        itag = it.itag,
+                                                        codec = it.codecs,
+                                                        height = 0,
+                                                        bitrate = it.bitrate,
+                                                    )
+                                                },
+                                            )?.let { candidatesInGroup[it] }
+                                                ?: return@mapNotNull null
+                                        runCatching {
+                                            val playable =
+                                                DashManifests.of(
+                                                    stream = DashManifests.adaptiveStream(best),
+                                                    isVideoOnly = false,
+                                                    durationSecondsFallback = e.durationSeconds,
+                                                    languageTag = group.language,
+                                                )
+                                            AudioTrackStreams(
+                                                track = playable.track,
+                                                dashManifest = playable.dashManifest,
+                                                language = group.language,
+                                                name = group.name,
+                                                kind = group.kind,
+                                                audioTrackId = group.audioTrackId,
+                                                isAutoDubbed = group.isAutoDubbed,
+                                            )
+                                        }.getOrNull()
+                                    }
+                                    .let { tracks -> if (tracks.size > 1) tracks else emptyList() }
+                            } else {
+                                emptyList()
+                            }
                         val selectedId = VideoOption.idOf(chosen.itag)
                         VideoStreams(
                             videoId = video,
@@ -1500,6 +1565,7 @@ class NewPipeContentSource(
                             video = videoTrack.track,
                             audioDashManifest = audioTrack.dashManifest,
                             videoDashManifest = videoTrack.dashManifest,
+                            audioTracks = directAudioTracks,
                             subtitles = e.subtitles,
                             videoOptions = allOptions,
                             selectedVideoOption = selectedId,

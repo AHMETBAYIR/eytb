@@ -1,6 +1,7 @@
 package dev.eytb.data
 
 import com.grack.nanojson.JsonParser
+import dev.eytb.gate.AudioKind
 import dev.eytb.policy.VideoId
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -503,6 +504,83 @@ class WebEmbeddedPlayerTest {
         assertEquals("Tizen", client.getString("osName"))
         assertEquals("2.4.0", client.getString("osVersion"))
         assertFalse(client.getString("userAgent")!!.contains("Safari/605"))
+    }
+
+    @Test
+    fun `web_embedded coklu ses izi verirse tv_samsung tercih edilir - dublaj icin`() {
+        // web_embedded yanıtı OK ve oynatılabilir (progressive itag 18) ama ses izleri
+        // URL'siz/SABR formatlarda: iki ayrı ses izi (tr özgün + en-US dublaj) taşır.
+        val webMultiAudio = """
+            {"playabilityStatus":{"status":"OK"},
+             "streamingData":{
+               "formats":[{"itag":18,
+                 "url":"https://rr7---sn.googlevideo.com/videoplayback?expire=1&itag=18&n=RAW_P&sig=abc",
+                 "mimeType":"video/mp4; codecs=\"avc1.42001E, mp4a.40.2\"",
+                 "width":640,"height":360,"fps":30,"bitrate":450000}],
+               "adaptiveFormats":[
+                 {"itag":140,"mimeType":"audio/mp4; codecs=\"mp4a.40.2\"","bitrate":128000,
+                  "audioTrack":{"id":"tr.4","displayName":"Turkish original","isAutoDubbed":false},
+                  "xtags":"ChEKBWFjb250EghvcmlnaW5hbA"},
+                 {"itag":140,"mimeType":"audio/mp4; codecs=\"mp4a.40.2\"","bitrate":128000,
+                  "audioTrack":{"id":"en-US.10","displayName":"English (US)","isAutoDubbed":true},
+                  "xtags":"Cg8KBWFjb250EgZkdWJiZWQ"}
+               ]},
+             "videoDetails":{"videoId":"K-AO_1Z-pPI","title":"Kesirler","lengthSeconds":"1331",
+               "channelId":"UCLVKHszr1tVpK-lZdQrWjEw"}}
+        """.trimIndent()
+        val tvMultiAudio = """
+            {"playabilityStatus":{"status":"OK"},
+             "streamingData":{
+               "adaptiveFormats":[
+                 {"itag":398,"url":"https://rr1---sn.googlevideo.com/videoplayback?itag=398&n=RAW_V247&sig=v",
+                  "mimeType":"video/mp4; codecs=\"av01.0.05M.08\"","width":1280,"height":720,"fps":30,
+                  "bitrate":900000,"initRange":{"start":"0","end":"100"},"indexRange":{"start":"101","end":"500"}},
+                 {"itag":140,"url":"https://rr1---sn.googlevideo.com/videoplayback?itag=140&n=RAW_A140&sig=a",
+                  "mimeType":"audio/mp4; codecs=\"mp4a.40.2\"","bitrate":128000,
+                  "audioChannels":2,"audioSampleRate":"48000",
+                  "audioTrack":{"id":"tr.4","displayName":"Turkish original","isAutoDubbed":false},
+                  "xtags":"ChEKBWFjb250EghvcmlnaW5hbA",
+                  "initRange":{"start":"0","end":"600"},"indexRange":{"start":"601","end":"1000"}},
+                 {"itag":140,"url":"https://rr1---sn.googlevideo.com/videoplayback?itag=140&n=RAW_A140&sig=b",
+                  "mimeType":"audio/mp4; codecs=\"mp4a.40.2\"","bitrate":128000,
+                  "audioChannels":2,"audioSampleRate":"48000",
+                  "audioTrack":{"id":"en-US.10","displayName":"English (US)","isAutoDubbed":true},
+                  "xtags":"Cg8KBWFjb250EgZkdWJiZWQ",
+                  "initRange":{"start":"0","end":"600"},"indexRange":{"start":"601","end":"1000"}}
+               ]},
+             "videoDetails":{"videoId":"K-AO_1Z-pPI","title":"Kesirler","lengthSeconds":"1331",
+               "channelId":"UCLVKHszr1tVpK-lZdQrWjEw"}}
+        """.trimIndent()
+        val fetcher = FakeFetcher { call ->
+            when {
+                call.url.startsWith("https://www.youtube.com/embed/") ->
+                    HttpResult(200, emptyMap(), embedHtml.toByteArray(), call.url)
+                call.url.endsWith("/base.js") -> HttpResult(200, emptyMap(), playerJs.toByteArray(), call.url)
+                call.url.startsWith("https://www.youtube.com/youtubei/v1/player") -> {
+                    val who = call.headers["X-Youtube-Client-Name"]?.single()
+                    val body = if (who == "7") tvMultiAudio else webMultiAudio
+                    HttpResult(200, emptyMap(), body.toByteArray(), call.url)
+                }
+                else -> HttpResult(404, emptyMap(), ByteArray(0), call.url)
+            }
+        }
+        val result = WebEmbeddedPlayer(fetcher, YoutubeNsigSolver(FakeJs(solvedDirect))).fetch(VideoId("K-AO_1Z-pPI"))
+
+        assertNotNull(result)
+        result!!
+        assertEquals("tv_samsung", result.client, "çoklu ses izi varken tv_samsung sonucu seçilmeli")
+        assertEquals(2, result.directAudioFormats.map { it.audioTrackId }.distinct().size)
+        val tr = result.directAudioFormats.first { it.audioTrackId == "tr.4" }
+        assertEquals("tr", tr.language)
+        assertEquals(AudioKind.ORIGINAL, tr.audioKind)
+        assertEquals("Turkish original", tr.audioTrackName)
+        val en = result.directAudioFormats.first { it.audioTrackId == "en-US.10" }
+        assertEquals("en-US", en.language)
+        assertEquals(AudioKind.DUBBED, en.audioKind)
+        assertTrue(en.isAutoDubbed)
+        // tv_samsung ikinci kez (dublaj için) istendi: web_embedded + tv_samsung iki player çağrısı.
+        val players = fetcher.calls.filter { it.url.startsWith("https://www.youtube.com/youtubei/v1/player") }
+        assertEquals(listOf("56", "7"), players.map { it.headers["X-Youtube-Client-Name"]?.single() })
     }
 
     @Test

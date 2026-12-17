@@ -56,3 +56,34 @@ ayarlardaki ses sayfası (birden çok iz yoksa gizli) hiç görünmüyordu.
 - Yeni YouTube değişikliklerine açık nokta: extractor `audioTrack` alanlarını (`audioTrackId`,
   `audioTrackType`, `isAutoDubbed`) boşaltırsa gruplama tek gruba düşer → davranış dublajsız
   videolarla aynı olur (sessiz bozulma değil, özellik kaybı).
+
+## Ek (2026-12-17): yedek videoda dublaj — `web_embedded` çoklu ses izi verirse `tv_samsung`
+
+Kullanıcı bildirimi: "dublaj seçme ayarlarda yok" (Türkçe video `K-AO_1Z-pPI`, tonguç 6MAT8).
+Ölçüm: videonun iki ses izi var — `tr.4` "Turkish original" (özgün) + `en-US.10` "English (US)"
+(otomatik dublaj). Ama upstream extractor (`v0.27.1`, VISIONOS) bu videoda `UNPLAYABLE`
+döndüğü için uygulama **yedek yola** (`web_embedded`) düşüyordu; yedek yanıtın ses formatları
+URL'siz/SABR olduğundan `audioTracks` kurulamıyor, tek ses (Türkçe) oynatılıyordu.
+
+- `SabrFormatInfo` (`SabrConfig`): `audioTrack` nesnesi (`id`, `displayName`, `isAutoDubbed`) ve
+  `xtags` (`acont`: original/dubbed/descriptive/secondary — küçük protobuf okuyucu
+  `AudioTrackMeta`) ayrıştırılır → `audioTrackId`, `audioTrackName`, `audioKind`, `isAutoDubbed`,
+  `language` (id öneki, "tr"/"en-US").
+- `WebEmbeddedPlayer.fetch`: `web_embedded` yanıtı **birden çok ses izi** taşıyorsa (`audioTrackCount
+  > 1`) ek olarak `tv_samsung` istemcisi denenir; `tv_samsung` doğrudan adresli (`url`) ses
+  formatlarıyla >1 iz verirse **o yanıt kullanılır** (dublaj için şart — URL'li DASH). Vermezse
+  eski davranış (`web_embedded` sonucu) korunur. Bucket yalnız çoklu-iz durumunda devreye girer;
+  gated/tek izli yedek videolarda değişiklik yok.
+- `NewPipeContentSource.buildEmbeddedStreams` doğrudan (tv_samsung) dalı: `directAudios`
+  `AudioTrackSelection` ile izlere gruplanır (özgün ilk); varsayılan ses özgün izin en iyi
+  formatıdır; her iz `DashManifests.of(adaptiveStream, languageTag=…)` ile tek-`Representation`
+  manifesti olarak `VideoStreams.audioTracks`'e girer. `DashManifests.adaptiveItag` `audioTrack`
+  türünü `<Role>`a yazar (`ORIGINAL`→main, `DUBBED`→dub, `DESCRIPTIVE`→description, `SECONDARY`→
+  alternate), `lang` tam BCP-47 koduyla yazılır (`en-US`).
+- Sonuç (JVM, gerçek ağ): `K-AO_1Z-pPI` → `tv_samsung`, 2 iz (`tr` main, `en-US` dub; video-398
+  AV1 doğrudan), oynatıcı ayarlarında **Dublaj** satırı çıkar. `6C-xmYnZ_Rc` (birincil yol) 23 iz
+  aynen. Testler: `AudioTrackMetaTest`, `AudioTrackFormatTest`, `EmbeddedStreamsTest` (tv_samsung
+  çoklu iz), `WebEmbeddedPlayerTest` (çoklu iz → tv_samsung tercihi).
+- Sınır: yedek videonun dublajları **yalnız `tv_samsung` başarılıysa** görünür; `tv_samsung`
+  LOGIN_REQUIRED/başarısızsa web_embedded HLS/SABR'ın tek sesi kalır. SABR'ın çoklu ses izi
+  (StreamerContext) desteklenmedi.

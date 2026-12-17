@@ -1,5 +1,6 @@
 package dev.eytb.data
 
+import dev.eytb.gate.AudioKind
 import dev.eytb.gate.ByteRange
 import dev.eytb.gate.StreamTrack
 import org.schabi.newpipe.extractor.MediaFormat
@@ -8,6 +9,7 @@ import org.schabi.newpipe.extractor.services.youtube.dashmanifestcreators.Creati
 import org.schabi.newpipe.extractor.services.youtube.dashmanifestcreators.YoutubeOtfDashManifestCreator
 import org.schabi.newpipe.extractor.services.youtube.dashmanifestcreators.YoutubePostLiveStreamDvrDashManifestCreator
 import org.schabi.newpipe.extractor.services.youtube.dashmanifestcreators.YoutubeProgressiveDashManifestCreator
+import org.schabi.newpipe.extractor.stream.AudioTrackType
 import org.schabi.newpipe.extractor.stream.DeliveryMethod
 import org.schabi.newpipe.extractor.stream.Stream
 
@@ -148,6 +150,19 @@ internal object DashManifests {
         if (format.isDrc != null) item.setIsDrc(format.isDrc)
         format.approxDurationMs?.let { item.setApproxDurationMs(it) }
         format.contentLength?.let { item.setContentLength(it) }
+        // Ses izi künyesi → MPD `<Role>` (main/dub/description/alternate). `lang` ayrıca
+        // `DashManifests.of(languageTag=…)` ile tam BCP-47 koduyla yazılır.
+        if (!isVideo) {
+            format.audioTrackId?.let { item.setAudioTrackId(it) }
+            format.audioTrackName?.let { item.setAudioTrackName(it) }
+            when (format.audioKind) {
+                AudioKind.ORIGINAL -> item.setAudioTrackType(AudioTrackType.ORIGINAL)
+                AudioKind.DUBBED -> item.setAudioTrackType(AudioTrackType.DUBBED)
+                AudioKind.DESCRIPTIVE -> item.setAudioTrackType(AudioTrackType.DESCRIPTIVE)
+                AudioKind.SECONDARY -> item.setAudioTrackType(AudioTrackType.SECONDARY)
+                AudioKind.UNKNOWN -> Unit
+            }
+        }
         return item
     }
 

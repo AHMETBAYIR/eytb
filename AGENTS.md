@@ -128,6 +128,9 @@ Bakım yükünün tam listesi. Bir şey burada değilse güncel tutulmak zorunda
   clientVersion + userAgent, yt-dlp `INNERTUBE_CLIENTS`'tan 2026-12) aynı bakım yüzeyidir:
   istemci alanları/sürümleri değişince oradan uyarlanır; eskiyen bir istemci yalnız ret verir
   ve zincir sonraki adıma geçer (ADR-0017).
+  **Dublajlı yedek** (ADR-0036 ek, 2026-12-17): `web_embedded` yanıtı çoklu ses izi taşıyorsa
+  `tv_samsung` ayrıca denenir (doğrudan adresli ses izleri; `AudioTrackMeta` — `audioTrack`/`xtags acont`).
+  `tv_samsung` vermezse eski tek-ses davranışı kalır.
 - **SABR protokolü (UMP + protobuf)** (`data-extractor/.../SabrUmp.kt`, `SabrProto.kt`, `SabrClient.kt`,
   `SabrConfig.kt`, `SabrStreamReader.kt`; `gate/ContentSource.kt` `SabrStreams`; `playback/SabrDataSource.kt`;
   ADR-0033) — **üçüncü bakım yükü**: yedek videolarda vp9/opus (`adaptiveFormats`) yalnız SABR ile gelir.
