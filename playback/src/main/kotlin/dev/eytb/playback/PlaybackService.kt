@@ -2071,6 +2071,45 @@ class PlaybackService : MediaSessionService() {
             fastSwitchClear()
             return
         }
+        // **SABR hedefi ön-yüklenemez** (özel POST akışı): hızlı HLS akışını bırakıp
+        // doğrudan SABR'a geçmek oynatmayı donduruyordu. Aynı yükseklikte ön-yüklenebilir
+        // H.264 seçeneği varsa o çözülüp sessiz oynatıcıyla önbelleğe iner; yoksa hızlı
+        // akış kesintisiz kalır (SABR yalnız elle seçimde zaman-seek ile uygulanır).
+        if (preferred.streams.sabr != null) {
+            val alternative =
+                FastStartPolicy.preloadableAlternative(
+                    options = preferred.options,
+                    selectedOption = preferred.selectedOption,
+                )
+            if (alternative == null) {
+                Log.i(
+                    TAG,
+                    "hızlı başlangıç: SABR için ön-yüklenebilir alternatif yok — hızlı akış kalıyor " +
+                        "video=${LogRef.of(state.videoId)} hedef=video-${preferred.selectedOption}",
+                )
+                fastSwitchClear()
+                return
+            }
+            Log.i(
+                TAG,
+                "hızlı başlangıç: SABR hedefi yerine alternatif çözülüyor: " +
+                    "video=${LogRef.of(state.videoId)} alternatif=${alternative.id}/${alternative.height}p",
+            )
+            val snapshotMs = player?.currentPosition?.coerceAtLeast(0L) ?: 0L
+            val startedAtMs = SystemClock.elapsedRealtime()
+            ioExecutor.execute {
+                val altResolution =
+                    try {
+                        resolveStreams(state.videoId, snapshotMs, alternative.id, startedAtMs)
+                    } catch (e: Exception) {
+                        Resolution.Failed(PlaybackErrorClassifier.classifyThrowable(e))
+                    }
+                mainHandler.post {
+                    onPreferredAlternativeAfterFast(state, alternative, altResolution)
+                }
+            }
+            return
+        }
         // **Paralel ön-yükleme**: hedef aynı anda ikinci sessiz oynatıcıyla önbelleğe iner.
         if (startPreload(
                 generation = state.generation,
@@ -2109,6 +2148,64 @@ class PlaybackService : MediaSessionService() {
             startPositionOverrideMs = livePositionMs,
             fastHandover = keepPlayWhenReady,
         )
+    }
+
+    /** SABR tercihi için çözülen ön-yüklenebilir alternatifin sonucunu işler (ana thread). */
+    private fun onPreferredAlternativeAfterFast(
+        state: FastSwitchState,
+        alternative: VideoOption,
+        resolution: Resolution,
+    ) {
+        if (fastSwitchState !== state) return
+        if (!prepareGeneration.isCurrent(state.generation) ||
+            currentVideoId != state.videoId ||
+            currentOption != state.fastSelected ||
+            currentPath != state.fastPath ||
+            currentIsLive
+        ) {
+            fastSwitchClear()
+            return
+        }
+        if (resolution !is Resolution.Ready || resolution.streams.sabr != null) {
+            Log.i(
+                TAG,
+                "hızlı başlangıç: SABR alternatifi çözülemedi — hızlı akış kalıyor " +
+                    "video=${LogRef.of(state.videoId)} alternatif=${alternative.id}",
+            )
+            fastSwitchClear()
+            return
+        }
+        if (!FastStartPolicy.needsSwitch(
+                fastPath = state.fastPath,
+                fastSelected = state.fastSelected,
+                preferredPath = resolution.outcome.sourcePath,
+                preferredSelected = resolution.selectedOption,
+            )
+        ) {
+            Log.i(
+                TAG,
+                "hızlı başlangıç: alternatif zaten hızlı kaynak: " +
+                    "video=${LogRef.of(state.videoId)} path=${resolution.outcome.sourcePath}",
+            )
+            fastSwitchClear()
+            return
+        }
+        if (startPreload(
+                generation = state.generation,
+                videoId = state.videoId,
+                resolution = resolution,
+                mode = PreloadMode.FAST_HANDOVER,
+                fastState = state,
+            )
+        ) {
+            return
+        }
+        Log.i(
+            TAG,
+            "hızlı başlangıç: alternatif ön-yüklenemedi — hızlı akış kalıyor " +
+                "video=${LogRef.of(state.videoId)} alternatif=${alternative.id}",
+        )
+        fastSwitchClear()
     }
 
     /**

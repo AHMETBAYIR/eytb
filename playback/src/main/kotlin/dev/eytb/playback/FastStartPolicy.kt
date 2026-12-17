@@ -1,5 +1,7 @@
 package dev.eytb.playback
 
+import dev.eytb.gate.VideoOption
+
 /**
  * **Hızlı başlangıç → tercih edilen kaynağa geçiş kararı** (2026-12-17, ADR-0038).
  *
@@ -68,6 +70,27 @@ internal object FastStartPolicy {
         preferredPath: SourcePath?,
         preferredSelected: String?,
     ): Boolean = fastPath != preferredPath || fastSelected != preferredSelected
+
+    /**
+     * **SABR tercihi için ön-yüklenebilir alternatif** (2026-12-17): SABR hedefi ortak HTTP
+     * önbelleğiyle ön-yüklenemediği için hızlı HLS akışı bırakılıp doğrudan SABR'a geçmek
+     * oynatmayı donduruyordu. Tercih edilen SABR seçeneğiyle **aynı yükseklikte** H.264
+     * (`avc1`) bir seçenek varsa onu döndürür (HLS/doğrudan → `SimpleCache` ile sessiz ikinci
+     * oynatıcıda ön-yüklenir, mevcut akış hazır olana kadar oynar). Yoksa `null`: hızlı akış
+     * kesintisiz kalır; SABR yalnız kullanıcı elle seçerse zaman-seek ile uygulanır.
+     */
+    fun preloadableAlternative(
+        options: List<VideoOption>,
+        selectedOption: String?,
+    ): VideoOption? {
+        val selected = options.firstOrNull { it.id == selectedOption } ?: return null
+        if (selected.height <= 0) return null
+        return options.firstOrNull { option ->
+            option.id != selected.id &&
+                option.height == selected.height &&
+                option.codec.contains("avc1", ignoreCase = true)
+        }
+    }
 
     /**
      * Tercih edilen kaynak o an uygulanabilir mi? Bekleyen geçiş var, nesil ve video aynı,

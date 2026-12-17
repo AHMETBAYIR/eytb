@@ -192,3 +192,18 @@ başlatıyordu, bu da akışı bozuyordu. Flow'un paylaşılan tamponu gibi davr
 başlatma segmenti (ftyp/moov) yanlış durumda ayrıştırılıyordu. `seekPositionFor(position)`
 sahte (zaman-kodlu) konumda extractor'a **0** verir — Mp4Extractor baştan atom okumaya döner,
 Matroska zaten konumu yok sayar. Normal bayt konumları değişmez.
+
+## Ek (2026-12-17): hızlı başlangıçta SABR hedefi doğrudan uygulanmaz (0.12.20)
+
+Cihaz logu (`mTgcoYilT60`, 0.12.19): hızlı HLS 480p 1 sn oynuyor; tercih SABR AV1 720p
+"doğrudan" uygulanınca yeni SABR isteği yanıtı beklenirken oynatma duruyordu ("açılıyor,
+oynamaya başlayınca donuyor"). SABR özel POST akışı ortak `SimpleCache`'e ön-yüklenemediği
+için hızlı akışı bırakıp doğrudan SABR'a geçmek her seferinde görünür bir duraklama yaratır.
+
+- `FastStartPolicy.preloadableAlternative`: tercih edilen SABR seçeneğiyle aynı yükseklikte
+  H.264 (`avc1`) seçeneği varsa onu döndürür. `onPreferredAfterFast` SABR tercihinde bu
+  alternatifi IO'da çözer (`onPreferredAlternativeAfterFast`) ve normal ön-yükleme yolundan
+  (`SimpleCache` + sessiz ikinci oynatıcı) geçirir; alternatif yoksa/çözülemezse **hızlı akış
+  kesintisiz kalır**. Hızlı başlangıçta SABR'a doğrudan geçiş yoktur.
+- Elle kalite/kodek seçiminde kullanıcı SABR satırını seçerse SABR doğrudan (zaman-seek
+  düzeltmesiyle) uygulanır; bu yol kullanıcı seçimi olduğu için değişmedi.

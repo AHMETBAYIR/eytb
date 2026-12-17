@@ -148,6 +148,22 @@ class FastStartPolicyTest {
     }
 
     @Test
+    fun `sabr tercihi icin ayni yukseklikte h264 alternatif secilir`() {
+        val options = listOf(
+            dev.eytb.gate.VideoOption("video-95", 720, "avc1.64001F", 2_000_000),
+            dev.eytb.gate.VideoOption("video-398", 720, "av01.0.05M.08", 1_200_000),
+            dev.eytb.gate.VideoOption("video-94", 480, "avc1.4D401E", 900_000),
+        )
+        assertEquals("video-95", FastStartPolicy.preloadableAlternative(options, "video-398")?.id)
+        val onlySabr = listOf(
+            dev.eytb.gate.VideoOption("video-398", 720, "av01.0.05M.08", 1_200_000),
+            dev.eytb.gate.VideoOption("video-94", 480, "avc1.4D401E", 900_000),
+        )
+        assertEquals(null, FastStartPolicy.preloadableAlternative(onlySabr, "video-398"))
+        assertEquals(null, FastStartPolicy.preloadableAlternative(options, null))
+    }
+
+    @Test
     fun `servis kablolamasi - hedef on-yukleme, ortak onbellek ve mevcut akis korunur`() {
         val service = source("PlaybackService.kt")
         assertTrue("val stagedFastStart = option == null && PlaybackRuntime.fastStartEnabled" in service)
@@ -182,6 +198,12 @@ class FastStartPolicyTest {
         // SABR ortak HTTP önbelleğini kullanmaz; zaman tabanlı seek (sahte seek konumu) ile
         // doğrudan akıcı maske yolundan geçer.
         assertTrue("resolution.isLive || resolution.streams.sabr != null" in service)
+        // Hızlı başlangıçta SABR hedefi doğrudan uygulanmaz: alternatif H.264 ön-yüklenir
+        // ya da hızlı akış kalır (donma yok); SABR yalnız elle seçimde zaman-seek ile.
+        assertTrue("FastStartPolicy.preloadableAlternative(" in service)
+        assertTrue("onPreferredAlternativeAfterFast(" in service)
+        assertTrue("SABR için ön-yüklenebilir alternatif yok" in service)
+        assertTrue("SABR hedefi yerine alternatif çözülüyor" in service)
         assertTrue("SabrSeekPosition.extractors(" in source("StreamSources.kt"))
         val sabr = source("SabrDataSource.kt")
         assertTrue("SabrSeekPosition.targetMs(dataSpec.position)" in sabr)
