@@ -53,42 +53,64 @@ internal object SabrSeekPosition {
     fun timeMs(position: Long): Long? =
         if (position < SEEK_FLAG) null else (position - SEEK_FLAG) / STRIDE
 
+    /**
+     * Extractor'a verilecek gerçek seek konumu: sahte (zaman-kodlu) konumlarda **0** verilir.
+     * Böylece `Mp4Extractor` atom-başlığı okuma durumuna döner ve sunucunun hedef zaman
+     * yanıtıyla gelen **yeni başlatma segmentini** (ftyp/moov) baştan ayrıştırır; sahte dev
+     * konumu verilseydi Mp4Extractor `position != 0` dalında parser durumunu sıfırlamaz ve
+     * akış bozulur ("Kaynağa ulaşılamadı"). Matroska zaten konumu yok sayar.
+     */
+    fun seekPositionFor(position: Long): Long = if (position >= SEEK_FLAG) 0L else position
+
     fun extractors(durationUs: Long): ExtractorsFactory {
         val containers =
             DefaultExtractorsFactory()
                 .setMatroskaExtractorFlags(MatroskaExtractor.FLAG_DISABLE_SEEK_FOR_CUES)
         return object : ExtractorsFactory {
-            override fun createExtractors(): Array<Extractor> =
-                containers.createExtractors().map { Seekable(it, durationUs) }.toTypedArray()
+            override fun createExtractors(): Array<Extractor> {
+                val base = containers.createExtractors()
+                return Array(base.size) { index ->
+                    Seekable(base[index], durationUs) { containers.createExtractors()[index] }
+                }
+            }
 
             override fun createExtractors(
                 uri: Uri,
                 responseHeaders: Map<String, List<String>>,
-            ): Array<Extractor> =
-                containers.createExtractors(uri, responseHeaders)
-                    .map { Seekable(it, durationUs) }
-                    .toTypedArray()
+            ): Array<Extractor> {
+                val base = containers.createExtractors(uri, responseHeaders)
+                return Array(base.size) { index ->
+                    Seekable(base[index], durationUs) {
+                        containers.createExtractors(uri, responseHeaders)[index]
+                    }
+                }
+            }
         }
     }
 
+    private fun wrapOutput(output: ExtractorOutput, durationUs: Long): ExtractorOutput =
+        object : ExtractorOutput by output {
+            override fun seekMap(seekMap: SeekMap) {
+                output.seekMap(
+                    SessionSeekMap(
+                        seekMap.durationUs.takeIf { it != C.TIME_UNSET } ?: durationUs,
+                    ),
+                )
+            }
+        }
+
     private class Seekable(
-        private val container: Extractor,
+        private var container: Extractor,
         private val durationUs: Long,
+        private val recreate: () -> Extractor,
     ) : Extractor {
+        private var output: ExtractorOutput? = null
+
         override fun sniff(input: ExtractorInput): Boolean = container.sniff(input)
 
         override fun init(output: ExtractorOutput) {
-            container.init(
-                object : ExtractorOutput by output {
-                    override fun seekMap(seekMap: SeekMap) {
-                        output.seekMap(
-                            SessionSeekMap(
-                                seekMap.durationUs.takeIf { it != C.TIME_UNSET } ?: durationUs,
-                            ),
-                        )
-                    }
-                },
-            )
+            this.output = output
+            container.init(wrapOutput(output, durationUs))
         }
 
         override fun read(
@@ -99,7 +121,26 @@ internal object SabrSeekPosition {
         override fun seek(
             position: Long,
             timeUs: Long,
-        ) = container.seek(position, timeUs)
+        ) {
+            // **Sahte (zaman-kodlu) konumda extractor'ı tazele** (2026-12-17): SABR yanıtı
+            // hedef zaman için başlatma segmentiyle (ftyp/moov veya EBML başlığı) yeniden
+            // gelir. Mp4Extractor `position != 0` dalında atom-okuma durumunu sıfırlamadığı
+            // için eski örnekle akış "konteyner çözülemedi" veriyordu; yeni bir extractor
+            // örneği baştan init edilip 0'dan okutulur. Normal bayt konumlarında doğrudan
+            // container.seek kullanılır.
+            if (position >= SEEK_FLAG) {
+                val saved = output
+                if (saved != null) {
+                    runCatching { container.release() }
+                    val fresh = recreate()
+                    container = fresh
+                    fresh.init(wrapOutput(saved, durationUs))
+                    fresh.seek(0L, timeUs)
+                    return
+                }
+            }
+            container.seek(position, timeUs)
+        }
 
         override fun release() = container.release()
 

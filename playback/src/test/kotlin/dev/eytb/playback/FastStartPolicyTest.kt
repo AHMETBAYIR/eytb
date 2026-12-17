@@ -141,6 +141,10 @@ class FastStartPolicyTest {
         // Sahte olmayan akışın başı: zaman yok, eski bayt yolu.
         assertEquals(null, SabrSeekPosition.timeMs(0L))
         assertEquals(null, SabrSeekPosition.targetMs(917_935L))
+        // Extractor'a verilen konum: sahte konumda 0 (MP4 atom durumunu sıfırla), normalde aynı.
+        assertEquals(0L, SabrSeekPosition.seekPositionFor(fake))
+        assertEquals(0L, SabrSeekPosition.seekPositionFor(resumed))
+        assertEquals(917_935L, SabrSeekPosition.seekPositionFor(917_935L))
     }
 
     @Test

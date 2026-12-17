@@ -183,3 +183,12 @@ başlatıyordu, bu da akışı bozuyordu. Flow'un paylaşılan tamponu gibi davr
 - Böylece MP4 `RESULT_SEEK` ve Matroska devam açılışları akışı başa sarmaz; hedef zaman
   değişince yeni `playerTimeMs=hedef` isteği başlar. Telefon kilitli olduğu için 0.12.18
   cihazda uçtan uca doğrulanamadı; derleme telefona kuruldu.
+
+## Ek (2026-12-17): SABR zaman-seek — MP4 extractor seek konumu (0.12.19)
+
+0.12.18'de MP4 SABR (AV1 itag 398) akışında hâlâ "Kaynağa ulaşılamadı" görüldü. Neden:
+`SabrSeekPosition.Seekable.seek` sahte dev konumu `Mp4Extractor.seek`'e iletiyordu; Mp4Extractor
+`position != 0` dalında parser durumunu (atom başlığı okuma) sıfırlamıyor, yeni yanıtla gelen
+başlatma segmenti (ftyp/moov) yanlış durumda ayrıştırılıyordu. `seekPositionFor(position)`
+sahte (zaman-kodlu) konumda extractor'a **0** verir — Mp4Extractor baştan atom okumaya döner,
+Matroska zaten konumu yok sayar. Normal bayt konumları değişmez.
