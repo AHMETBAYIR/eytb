@@ -158,6 +158,21 @@ object PlaybackRuntime {
         preparedQuality?.takeIf { mediaId != null && it.videoId == mediaId }
 
     /**
+     * **Hızlı başlangıç → tercih geçişi sürüyor** (2026-12-17, sessiz devir teslim).
+     * Servis yeni kaynağı hazırlarken `true`; arayüz bu kısa aralıkta eski kareyi korur,
+     * tampon göstergesini/oynat düğmesini yakıp söndürmez. Kalıcı değil; `applyResolution`
+     * normal çağrısı, `READY`, hata ve durdurma temizler.
+     */
+    @Volatile
+    var fastHandover: Boolean = false
+        private set
+
+    /** `:playback` içi: geçiş maskesi aç/kapat. */
+    internal fun publishFastHandover(active: Boolean) {
+        fastHandover = active
+    }
+
+    /**
      * **Meraklısı için istatistikler** (2026-12-16) — servis ExoPlayer'dan toplar, oynatıcı
      * ayarlarındaki "İstatistikler" sayfası okur. Adres/imza/kimlik taşımaz: yalnız teknik
      * sayılar ve çözücü adları. Değerler main thread'e yayınlanmadan okunabilir (`@Volatile`).
@@ -208,7 +223,7 @@ object PlaybackRuntime {
      * kaynak arka planda çözülüp oynatma başlayınca aynı konumdan devralır. Varsayılan kapalı.
      */
     @Volatile
-    var fastStartEnabled: Boolean = false
+    var fastStartEnabled: Boolean = true
 
     /** `:app` düğmesi / servis sıfırlaması: tek yazma noktası, dinleyicileri uyarır. */
     fun setBackgroundAudioActive(active: Boolean) {

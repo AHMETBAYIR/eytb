@@ -77,7 +77,7 @@ data class PlayerSettingsState(
     /** Sessiz kısımları atla — ExoPlayer'ın `skipSilenceEnabled` özelliği (Flow `AudioFeaturesManager`). */
     val isSkipSilenceEnabled: Boolean = false,
     /** **"Önce hızlı aç"** anahtarı (ADR-0038) — ayarlar → Oynatma; tercih `ParentStore`'da. */
-    val fastStartEnabled: Boolean = false,
+    val fastStartEnabled: Boolean = true,
     /**
      * **Canlı yayın** (ticket 37). Ayarlar sayfasının tek girdisi: hız kontrolü.
      *
@@ -116,7 +116,7 @@ data class PlayerSettingsState(
             isLooping: Boolean,
             isSkipSilenceEnabled: Boolean = false,
             /** **"Önce hızlı aç"** tercihi (ADR-0038) — ayarlardaki anahtar (`ParentStore`). */
-            fastStartEnabled: Boolean = false,
+            fastStartEnabled: Boolean = true,
             /**
              * Hazırlama anında üretilen kalite seçenekleri (`VideoStreams.videoOptions`).
              * Boşsa kalite satırları `Tracks`'ten türetilir — tek izli eski davranış.

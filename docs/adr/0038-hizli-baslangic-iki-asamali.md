@@ -10,8 +10,8 @@ bekleyişinde bir şey değiştirmiyordu.
 
 ## Karar
 
-**"Önce hızlı aç"** anahtarı (`ParentStore.KEY_PREFER_AUTO_QUALITY`, varsayılan **kapalı**;
-oynatıcı ayarları → Oynatma) artık **iki aşamalı** çalışır:
+**"Önce hızlı aç"** anahtarı (`ParentStore.KEY_PREFER_AUTO_QUALITY`, o gün varsayılan **kapalı**;
+2026-12-17 ekiyle **açık** — aşağıya bak; oynatıcı ayarları → Oynatma) artık **iki aşamalı** çalışır:
 
 1. **Hızlı aşama** (`VideoOption.FAST_START_ID = "video-fast-start"`, menüde görünmez):
    yeni oynatma (`option == null`) ve ayar açıkken `PlaybackService` önce bu kimlikle çözer.
@@ -63,3 +63,37 @@ oynatıcı ayarları → Oynatma) artık **iki aşamalı** çalışır:
 - Testler (`FastStartPolicyTest`, `TrackSelectorTest` +2, `EmbeddedStreamsTest` +2,
   `FastStartSettingTest`): kural, seçim, yedek yol H.264/token'sız seçim, tv_samsung çoklu ses,
   servis kablolaması (iptaller, canlı konum). Cihazda açılış/geçiş ölçümü yapılmadı.
+
+## Ek (2026-12-17): varsayılan açık + sessiz devir teslim
+
+Ürün sahibi: *"önce hızlı aç varsayılan açık gelsin, hızlı akıştan tercih edilen codece
+geçerken geçiş daha güzel yap sanki kullanıcı farketmeyecek gibi"*.
+
+- **Varsayılan açık:** `ParentStore.preferAutoQuality()` artık yokken `true` döner
+  (`prefs.getBoolean(KEY_PREFER_AUTO_QUALITY, true)`), `PlaybackRuntime.fastStartEnabled`
+  ve `PlayerSettingsState.fastStartEnabled` varsayılanı `true`. Açıkça kapatmış kullanıcı
+  (`false` yazılmış) kapalı kalır; anahtar adı `prefer_auto_quality` değişmedi.
+- **Geçiş kararı `FastStartPolicy.handoverReadiness` (saf JVM):**
+  1. Kullanıcı **duraklattıysa** (`!playWhenReady`) hemen uygula (`APPLY_PAUSED`): oynatma
+     yokken kaynak değişimi ne görüntü ne ses keser; devam ettirdiğinde tercih kodek hazır olur.
+  2. Oynatma hazır değil/başlamadıysa bekle; `WAIT_PLAY_TIMEOUT_MS` (6 sn) dolunca vazgeç
+     (`GIVE_UP`, eski davranış).
+  3. Oynuyor ve hazır: tercih çözümlemesi `PREFERRED_SETTLE_MS` (700 ms) önce olmalı (ısınma
+     isteği otursun, en az bir kare görülsün) ve önde `MIN_BUFFER_AHEAD_MS` (1500 ms) tampon
+     bulunmalı; ikisi de sağlanınca `APPLY_PLAYING`. Ağ yavaş diye tampon eşiği hiç dolmazsa
+     bekleme tavanı dolunca yine uygula (tercih kodek hiç uygulanmasın olmaz).
+- **Sessiz geçiş (arayüz + servis):**
+  - `PlaybackRuntime.fastHandover` servis `applyResolution(..., fastHandover = true)` ile açılır,
+    `READY`/hata/durdurma/`fastSwitchClear` ve 3 sn'lik zaman aşımıyla temizlenir.
+  - `EytbPlayerScreen`: `PlayerView.setKeepContentOnPlayerReset(true)` → yeni kaynak hazırlanırken
+    eski kare siyah shutter ile kesilmez (Media3 KDoc: "transitioning ... without clearing the
+    view's content"); maske açıkken `playbackState` BUFFERING→READY gibi davranır, `isPlaying`
+    korunur, konum/süre/tampon çubuğu sıfıra düşmez, tampon spinner'ı ve oynat/duraklat ikonu
+    yakıp sönmez.
+  - Uygulama canlı konumu (`livePositionMs`) korur, `playWhenReady` aynen geçer; `newPlayback=false`
+    olduğundan ses/video izi seçimleri, hız, tekrar ve altyazı ayarları korunur. Log:
+    `hızlı başlangıç → tercih edilen kaynak: … konum=…ms tampon=…ms bekleme=…ms karar=…`.
+- **Sınır:** Tek `ExoPlayer` kaynağı değiştirdiği için sesin kısa süre sessiz kalması (yeni
+  kaynağın ilk tamponu) kaçınılmaz; hedeflenen, kullanıcının bunu siyah ekran/spinner/oynat ikonu
+  sıçraması olarak değil, neredeyse kesintisiz bir kalite yükselmesi olarak yaşamasıdır. Cihazda
+  geçiş süresi ölçülmedi.

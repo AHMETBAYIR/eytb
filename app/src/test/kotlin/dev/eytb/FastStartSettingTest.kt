@@ -28,7 +28,7 @@ class FastStartSettingTest {
             ?: error("kaynak bulunamadı: $name (çalışma dizini ${File(".").absolutePath})")
 
     @Test
-    fun `tercih varsayilan kapali ve state icinden gecer`() {
+    fun `tercih varsayilan acik ve state icinden gecer`() {
         val state = PlayerSettingsState.from(
             tracks = Tracks.EMPTY,
             playbackSpeed = 1f,
@@ -36,10 +36,20 @@ class FastStartSettingTest {
             fastStartEnabled = true,
         )
         assertTrue(state.fastStartEnabled)
-        assertFalse(
+        // 2026-12-17 ürün sahibi: "Önce hızlı aç" varsayılan açık gelsin.
+        assertTrue(
             PlayerSettingsState.from(tracks = Tracks.EMPTY, playbackSpeed = 1f, isLooping = false)
                 .fastStartEnabled,
-            "varsayılan kapalı: tercih edilen kaynak doğrudan beklenir",
+            "varsayılan açık: önce hızlı kaynak, sonra tercih edilen kodek",
+        )
+        assertFalse(
+            PlayerSettingsState.from(
+                tracks = Tracks.EMPTY,
+                playbackSpeed = 1f,
+                isLooping = false,
+                fastStartEnabled = false,
+            ).fastStartEnabled,
+            "açıkça kapatılınca kapalı kalır",
         )
     }
 
@@ -49,7 +59,7 @@ class FastStartSettingTest {
         assertTrue("const val KEY_PREFER_AUTO_QUALITY = \"prefer_auto_quality\"" in store)
         assertTrue("fun preferAutoQuality(): Boolean" in store)
         assertTrue("fun savePreferAutoQuality(enabled: Boolean)" in store)
-        assertTrue("prefs.getBoolean(KEY_PREFER_AUTO_QUALITY, false)" in store, "varsayılan kapalı")
+        assertTrue("prefs.getBoolean(KEY_PREFER_AUTO_QUALITY, true)" in store, "varsayılan açık")
 
         val container = source("AppContainer.kt")
         assertTrue("PlaybackRuntime.fastStartEnabled = store.preferAutoQuality()" in container)
@@ -77,6 +87,6 @@ class FastStartSettingTest {
 
         val runtime = File(repoRoot(), "playback/src/main/kotlin/dev/eytb/playback/PlaybackRuntime.kt")
             .readText()
-        assertTrue("var fastStartEnabled: Boolean = false" in runtime)
+        assertTrue("var fastStartEnabled: Boolean = true" in runtime, "servis köprüsü varsayılanı açık")
     }
 }

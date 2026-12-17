@@ -469,16 +469,30 @@ internal fun EytbPlayerScreen(
     LaunchedEffect(controller) {
         val player = controller ?: return@LaunchedEffect
         while (true) {
-            isPlaying = player.isPlaying
             val state = player.playbackState
-            playbackState = state
-            buffering = state == Player.STATE_BUFFERING || state == Player.STATE_IDLE
-            durationMs = player.duration.coerceAtLeast(0L)
-            // Canlı uçtan gecikme: düğmenin kararı bu sayıdan (`PlayerSeekPolicy`).
-            liveOffsetMs = player.currentLiveOffset
-            if (!scrubbing) positionMs = player.currentPosition.coerceAtLeast(0L)
-            bufferedPositionMs = player.bufferedPosition.coerceAtLeast(0L)
-            isLoadingNow = player.isLoading
+            val smoothHandover =
+                PlaybackRuntime.fastHandover && player.playWhenReady && state != Player.STATE_ENDED
+            // **Sessiz devir teslim** (2026-12-17): hızlı koddan tercih edilene geçerken kısa
+            // yeniden hazırlama boyunca arayüz "oynatılıyor" kalır; eski kare korunur
+            // (`PlayerView.setKeepContentOnPlayerReset(true)`), tampon göstergesi ve oynat/duraklat
+            // ikonu yakıp sönmez; konum/süre/tampon çubuğu sıfıra düşmez.
+            val visualState =
+                if (smoothHandover && (state == Player.STATE_BUFFERING || state == Player.STATE_IDLE)) {
+                    Player.STATE_READY
+                } else {
+                    state
+                }
+            playbackState = visualState
+            buffering = visualState == Player.STATE_BUFFERING || visualState == Player.STATE_IDLE
+            isPlaying = player.isPlaying || smoothHandover
+            if (!smoothHandover) {
+                durationMs = player.duration.coerceAtLeast(0L)
+                // Canlı uçtan gecikme: düğmenin kararı bu sayıdan (`PlayerSeekPolicy`).
+                liveOffsetMs = player.currentLiveOffset
+                if (!scrubbing) positionMs = player.currentPosition.coerceAtLeast(0L)
+                bufferedPositionMs = player.bufferedPosition.coerceAtLeast(0L)
+            }
+            isLoadingNow = player.isLoading && !smoothHandover
             runtimeMetrics = PlaybackRuntime.metrics
             val mediaIdNow = player.currentMediaItem?.mediaId
             if (mediaIdNow != null) {
@@ -1105,6 +1119,11 @@ internal fun EytbPlayerScreen(
                     useController = false
                     setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER)
                     setShutterBackgroundColor(android.graphics.Color.BLACK)
+                    // Hızlı başlangıç → tercih geçişinde (ve yeni kaynak hazırlığında) son kare
+                    // siyah shutter ile kesilmesin; yeni kare gelene kadar eski kare kalsın.
+                    // Media3 PlayerView KDoc'u: "transitioning from playing one piece of media
+                    // to another ... without clearing the view's content".
+                    setKeepContentOnPlayerReset(true)
                     resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
                 }
             }

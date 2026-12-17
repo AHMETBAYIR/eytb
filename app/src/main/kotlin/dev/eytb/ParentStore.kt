@@ -491,10 +491,11 @@ class ParentStore(context: Context) : ParentPinStore {
      * **"Önce hızlı aç" tercihi** (2026-12-17, ADR-0038): açıkken yeni oynatma önce **en hızlı
      * açılan** seçimle başlar (H.264/≤480p; yedek yolda token istemeyen HLS), tercih edilen
      * kaynak (AV1 → VP9 → H.264) arka planda çözülüp oynatma başlayınca aynı konumdan devralır.
-     * Kapalıyken tercih edilen kaynak doğrudan beklenir. Anahtar adı geçmiş uyumluluk için
-     * `prefer_auto_quality` kaldı (0.12.8'de ABR varsayılanıydı, 0.12.10'da hızlı başlangıç).
+     * Kapalıyken tercih edilen kaynak doğrudan beklenir. **Varsayılan açık** (2026-12-17 ürün
+     * sahibi); açıkça kapatmış kullanıcı `false` olarak kalır. Anahtar adı geçmiş uyumluluk
+     * için `prefer_auto_quality` kaldı (0.12.8'de ABR varsayılanıydı, 0.12.10'da hızlı başlangıç).
      */
-    fun preferAutoQuality(): Boolean = prefs.getBoolean(KEY_PREFER_AUTO_QUALITY, false)
+    fun preferAutoQuality(): Boolean = prefs.getBoolean(KEY_PREFER_AUTO_QUALITY, true)
 
     fun savePreferAutoQuality(enabled: Boolean) {
         prefs.edit().putBoolean(KEY_PREFER_AUTO_QUALITY, enabled).commit()

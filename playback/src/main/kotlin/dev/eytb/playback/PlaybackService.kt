@@ -590,8 +590,18 @@ class PlaybackService : MediaSessionService() {
         newPlayback: Boolean = true,
         /** Hızlı başlangıç → tercih geçişinde **canlı** konum: kaynağı buradan başlat. */
         startPositionOverrideMs: Long? = null,
+        /**
+         * Hızlı başlangıç → tercih geçişi mi? `true` ise kısa yeniden hazırlama sırasında
+         * arayüz eski kareyi korur ve tampon göstergesini yakıp söndürmez ([PlaybackRuntime.fastHandover]).
+         */
+        fastHandover: Boolean = false,
     ): Boolean {
+        clearFastHandover()
         val exoPlayer = player ?: return false
+        if (fastHandover) {
+            PlaybackRuntime.publishFastHandover(true)
+            mainHandler.postDelayed(clearFastHandoverTask, FastStartPolicy.HANDOVER_MASK_TIMEOUT_MS)
+        }
         // Yeni kaynak uygulanıyor: eski oynatmanın bekleyen ısınma tekrarı düşer.
         cancelWarmupRetry()
 
@@ -791,8 +801,12 @@ class PlaybackService : MediaSessionService() {
 
     private var fastSwitchState: FastSwitchState? = null
     private var fastSwitchPreferred: Resolution.Ready? = null
+    private var fastSwitchPreferredAtMs: Long = 0L
     private var fastSwitchWaitedMs: Long = 0L
     private var fastSwitchWaitTask: Runnable? = null
+
+    /** Geçiş maskesi zaman aşımı: `PlaybackRuntime.fastHandover` sonsuza dek açık kalmasın. */
+    private val clearFastHandoverTask = Runnable { PlaybackRuntime.publishFastHandover(false) }
 
     /**
      * 403 ısınma tekrarının hangi nesilde denendiği (2026-12-16 ölçümü): aynı nesilde en
@@ -1206,6 +1220,8 @@ class PlaybackService : MediaSessionService() {
     private inner class PlayerListener : Player.Listener {
 
         override fun onPlaybackStateChanged(playbackState: Int) {
+            // Hızlı başlangıç geçişi tamamlandı: arayüz artık dürüst durumu görsün.
+            if (playbackState == Player.STATE_READY && PlaybackRuntime.fastHandover) clearFastHandover()
             if (playbackState == Player.STATE_ENDED) {
                 // Bitti: satır **silinmez**, konumu süreye çekilir.
                 //
@@ -1331,6 +1347,7 @@ class PlaybackService : MediaSessionService() {
         }
 
         override fun onPlayerError(error: PlaybackException) {
+            clearFastHandover()
             // **Önce kaydet, sonra bildir** (parity #10). Sıra tersine dönerse hata kartı
             // "tekrar dene" der ama konum yazılmamıştır: çocuk 14. dakikadan 0'a döner.
             // Kopya (fikir): NewPipe `Player.java:1555-1560` — `saveStreamProgressState()`
@@ -1579,7 +1596,15 @@ class PlaybackService : MediaSessionService() {
         fastSwitchWaitTask = null
         fastSwitchState = null
         fastSwitchPreferred = null
+        fastSwitchPreferredAtMs = 0L
         fastSwitchWaitedMs = 0L
+        clearFastHandover()
+    }
+
+    /** Geçiş maskesini ve zaman aşımı görevini temizler; normal oynatmayı etkilemez. */
+    private fun clearFastHandover() {
+        mainHandler.removeCallbacks(clearFastHandoverTask)
+        if (PlaybackRuntime.fastHandover) PlaybackRuntime.publishFastHandover(false)
     }
 
     /**
@@ -1661,11 +1686,20 @@ class PlaybackService : MediaSessionService() {
             return
         }
         fastSwitchPreferred = preferred
+        fastSwitchPreferredAtMs = SystemClock.elapsedRealtime()
         fastSwitchWaitedMs = 0L
         maybeApplyPreferredAfterFast()
     }
 
-    /** Tercih kaynağı hazır: oynatma başladıysa (ya da süre dolduysa) canlı konumdan uygula. */
+    /**
+     * Tercih kaynağı hazır: **sessiz devir teslim** kararı [FastStartPolicy.handoverReadiness]
+     * ile verilir (2026-12-17):
+     * - kullanıcı duraklattıysa hemen değiştir (oynatma yokken kesinti algılanmaz);
+     * - oynatma hazır ve önde yeterli tampon + ısınma oturması varsa canlı konumdan uygula;
+     * - aksi hâlde bekle; oynatma hiç başlamazsa vazgeç.
+     * Uygulama `fastHandover=true` ile yapılır: arayüz eski kareyi korur, tampon göstergesini
+     * yakıp söndürmez; oynatma isteği (playWhenReady) aynen korunur.
+     */
     private fun maybeApplyPreferredAfterFast() {
         val state = fastSwitchState ?: return
         val preferred = fastSwitchPreferred ?: return
@@ -1680,18 +1714,18 @@ class PlaybackService : MediaSessionService() {
             fastSwitchClear()
             return
         }
-        val playing =
-            exo.isPlaying || exo.currentPosition > 0L || exo.playbackState == Player.STATE_ENDED
-        if (!playing) {
-            if (fastSwitchWaitedMs >= FastStartPolicy.WAIT_PLAY_TIMEOUT_MS) {
-                Log.i(
-                    TAG,
-                    "hızlı başlangıç: oynatma başlamadı, tercih kaynağına geçilmedi " +
-                        "video=${LogRef.of(state.videoId)}",
-                )
-                fastSwitchClear()
-                return
-            }
+        val ready = exo.playbackState == Player.STATE_READY
+        val bufferAheadMs = (exo.bufferedPosition - exo.currentPosition).coerceAtLeast(0L)
+        val readiness =
+            FastStartPolicy.handoverReadiness(
+                playWhenReady = exo.playWhenReady,
+                isPlaying = exo.isPlaying,
+                isReady = ready,
+                settledMs = SystemClock.elapsedRealtime() - fastSwitchPreferredAtMs,
+                bufferAheadMs = bufferAheadMs,
+                waitedMs = fastSwitchWaitedMs,
+            )
+        if (readiness == FastStartPolicy.HandoverReadiness.WAIT) {
             fastSwitchWaitedMs += FastStartPolicy.SWITCH_POLL_MS
             val task =
                 Runnable {
@@ -1702,6 +1736,15 @@ class PlaybackService : MediaSessionService() {
             mainHandler.postDelayed(task, FastStartPolicy.SWITCH_POLL_MS)
             return
         }
+        if (readiness == FastStartPolicy.HandoverReadiness.GIVE_UP) {
+            Log.i(
+                TAG,
+                "hızlı başlangıç: oynatma başlamadı, tercih kaynağına geçilmedi " +
+                    "video=${LogRef.of(state.videoId)}",
+            )
+            fastSwitchClear()
+            return
+        }
         val livePositionMs = exo.currentPosition.coerceAtLeast(0L)
         val keepPlayWhenReady = exo.playWhenReady
         Log.i(
@@ -1709,7 +1752,8 @@ class PlaybackService : MediaSessionService() {
             "hızlı başlangıç → tercih edilen kaynak: video=${LogRef.of(state.videoId)} " +
                 "hızlı=${state.fastPath}/${state.fastSelected} " +
                 "tercih=${preferred.outcome.sourcePath}/${preferred.selectedOption} " +
-                "konum=${livePositionMs}ms",
+                "konum=${livePositionMs}ms tampon=${bufferAheadMs}ms " +
+                "bekleme=${fastSwitchWaitedMs}ms karar=$readiness",
         )
         val videoId = state.videoId
         fastSwitchClear()
@@ -1720,6 +1764,8 @@ class PlaybackService : MediaSessionService() {
             playWhenReady = keepPlayWhenReady,
             newPlayback = false,
             startPositionOverrideMs = livePositionMs,
+            // Duraklatılmış geçişte kesinti yok; maskeye gerek yok (oynatma yokken spinner yok).
+            fastHandover = keepPlayWhenReady,
         )
     }
 
