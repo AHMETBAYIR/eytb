@@ -42,6 +42,7 @@ internal fun PlayerSettingsMainPage(
     onNavigateToPage: (PlayerSettingsPage) -> Unit,
     onLoopToggle: (Boolean) -> Unit,
     onSkipSilenceToggle: (Boolean) -> Unit,
+    onPreferAutoToggle: (Boolean) -> Unit = {},
 ) {
     val qualityResolution =
         qualitySummaryResolution(
@@ -64,7 +65,7 @@ internal fun PlayerSettingsMainPage(
     // Canlı yayında (ticket 37) hız satırı **yok**: canlıda hız kontrolü yok (GLOSSARY).
     // Satır sayısı da buna göre değişiyor — olmayan satır için yer ayırmak, grubun köşe
     // yuvarlamasını bozardı (`flowRowGroupShape(index, count)`).
-    val playbackRows = if (playerState.showsSpeedControls) 3 else 2
+    val playbackRows = if (playerState.showsSpeedControls) 4 else 3
     FlowSectionHeader("Oynatma")
     FlowRowGroup {
         if (playerState.showsSpeedControls) {
@@ -91,6 +92,18 @@ internal fun PlayerSettingsMainPage(
             checked = playerState.isSkipSilenceEnabled,
             shape = flowRowGroupShape(if (playerState.showsSpeedControls) 2 else 1, playbackRows),
             onCheckedChange = onSkipSilenceToggle,
+        )
+
+        // **"Önce hızlı aç"** (2026-12-17): açıkken yedek HLS videolarında (`web_embedded`)
+        // varsayılan kalite `Otomatik` (ABR) olur — video düşük bit hızıyla hemen başlar,
+        // bant genişliğine göre yükselir. Kapalıyken kodek öncelikli ortak havuz (ADR-0035).
+        FlowSwitchRow(
+            title = "Önce hızlı aç (Otomatik kalite)",
+            supportingText = "Video düşük kaliteyle başlar, bant genişliğine göre yükselir",
+            leadingIcon = FlowGlyphs.Speed,
+            checked = playerState.preferAutoQuality,
+            shape = flowRowGroupShape(if (playerState.showsSpeedControls) 3 else 2, playbackRows),
+            onCheckedChange = onPreferAutoToggle,
         )
     }
 

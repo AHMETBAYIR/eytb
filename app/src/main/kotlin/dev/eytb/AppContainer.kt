@@ -463,6 +463,9 @@ class AppContainer(internal val context: Context) {
             // okunur (filesDir/yt-playerjs, sha256 ad, en fazla 2 dosya LRU).
             playerJsStore =
                 dev.eytb.FilePlayerJsStore(java.io.File(context.filesDir, "yt-playerjs")),
+            // **"Önce hızlı aç" (ABR) tercihi** (ayarlar → Oynatma): açıksa HLS master yanıtında
+            // seçim yapılmamışken `Otomatik` seçilir (düşük bit hızıyla hemen başlar, yükselir).
+            preferAutoDefault = { store.preferAutoQuality() },
         )
 
     /**

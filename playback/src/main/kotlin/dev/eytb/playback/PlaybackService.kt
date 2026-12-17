@@ -16,7 +16,9 @@ import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.SeekParameters
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.upstream.DefaultBandwidthMeter
@@ -91,6 +93,13 @@ class PlaybackService : MediaSessionService() {
 
     // **Meraklısı için istatistikler** (2026-12-16): bant genişliği tahmini ve kod çözücü
     // adları serviste toplanır; `PlaybackRuntime.metrics` üzerinden ayarlar sayfasına gider.
+    // **Açılış/seek siyaseti** (2026-12-17): CLOSEST_SYNC + kısa tampon (PlaybackBufferPolicy).
+    // **Ön-ısınma** (StreamWarmup): kaynak çözümlemesi biter bitmez ilk baytlar istenir;
+    // oynatıcının ilk isteği host ısınmış olsun diye arka planda, tek iş parçacığında.
+    private val warmupExecutor =
+        Executors.newSingleThreadExecutor { runnable ->
+            Thread(runnable, "eytb-warmup").apply { isDaemon = true }
+        }
     private var bandwidthMeter: DefaultBandwidthMeter? = null
     @Volatile private var videoDecoderName: String? = null
     @Volatile private var audioDecoderName: String? = null
@@ -221,6 +230,22 @@ class PlaybackService : MediaSessionService() {
                 /* handleAudioFocus= */ true,
             )
             .setHandleAudioBecomingNoisy(true)
+            // **Hızlı açılış + hızlı seek** (2026-12-17): en yakın anahtar kareye atla;
+            // oynatma eşiği 500 ms / yeniden tamponlama 1 sn (varsayılan 1/2 sn yerine).
+            .setSeekParameters(SeekParameters.CLOSEST_SYNC)
+            .setLoadControl(
+                DefaultLoadControl.Builder()
+                    .setBufferDurationsMs(
+                        PlaybackBufferPolicy.MIN_BUFFER_MS,
+                        PlaybackBufferPolicy.MAX_BUFFER_MS,
+                        PlaybackBufferPolicy.BUFFER_FOR_PLAYBACK_MS,
+                        PlaybackBufferPolicy.BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS,
+                    )
+                    .setPrioritizeTimeOverSizeThresholds(
+                        PlaybackBufferPolicy.PRIORITIZE_TIME_OVER_SIZE_THRESHOLDS,
+                    )
+                    .build(),
+            )
             .build()
         exoPlayer.addListener(PlayerListener())
         exoPlayer.addAnalyticsListener(
@@ -332,6 +357,7 @@ class PlaybackService : MediaSessionService() {
         cancelWarmupRetry()
         stopWatchWrites()
         mainHandler.removeCallbacks(metricsTicker)
+        warmupExecutor.shutdownNow()
         PlaybackRuntime.publishMetrics(PlaybackRuntime.Metrics())
         recordResume()
         flushResume()
@@ -436,6 +462,10 @@ class PlaybackService : MediaSessionService() {
             // ContentDenied → Refused; diğer her şey → teknik sonuç. Tek ayrım noktası.
             return Resolution.Failed(PlaybackErrorClassifier.classifyThrowable(e))
         }
+        // **Ön-ısınma** (2026-12-17): ilk bayt isteği burada, oynatıcı kaynağı kurarken
+        // paralelde gider; oynatıcının ilk isteği host ısınmış olsun diye. Sonuç oynatmayı
+        // etkilemez.
+        warmFirstBytes(streams)
 
         val item = MediaItem.Builder()
             // Denetleyiciye giden tek kimlik: URL yok, manifest yok.
@@ -1366,6 +1396,16 @@ class PlaybackService : MediaSessionService() {
         )
         return true
     }
+
+    /** **Ön-ısınma** — arka planda ilk baytları ister (`StreamWarmup`); hata yutulur, yalnız log. */
+    private fun warmFirstBytes(streams: VideoStreams) {
+        val target = StreamWarmup.target(streams) ?: return
+        warmupExecutor.execute {
+            val outcome = StreamWarmup.warm(target, USER_AGENT)
+            Log.i(TAG, "ön-ısınma: video=${LogRef.of(streams.videoId.value)} hedef=${target.label} $outcome")
+        }
+    }
+
 
     /** Bekleyen ısınma tekrarını iptal eder (yeni hazırlama/durdurma/çıkış). */
     private fun cancelWarmupRetry() {

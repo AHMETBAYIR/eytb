@@ -30,3 +30,17 @@ kullanılamıyordu.
 - Cihaz (debug, `op tracks j6F-bXTR2K0`): `options=4` — `video-auto(0), video-300(720),
   video-93(360), video-91(144)`, varsayılan `selected=video-300`; `--es option video-auto` →
   `selected=video-auto`.
+
+## Ek (2026-12-17): "Önce hızlı aç" tercihi — Otomatik (ABR) varsayılan olabilir
+
+Ürün sahibi: "video önce oynasın, sonra tercih edilen kodek gelsin". Tam otomatik yükseltme
+tek-temsilli DASH yolunda mümkün değil; yedek HLS yolunda ise master ABR zaten var. Bu yüzden
+varsayılanı değiştirmek yerine **ayarlarda anahtar** (`PlayerSettingsMainPage` → "Önce hızlı aç
+(Otomatik kalite)"):
+- Tercih `ParentStore.KEY_PREFER_AUTO_QUALITY` (`prefer_auto_quality`, varsayılan **kapalı**).
+- Açıkken `NewPipeContentSource` (`preferAutoDefault`) HLS master + >1 varyant yanıtında
+  seçim yapılmamışsa `effectiveOption = VideoOption.AUTO_ID` yapar: düşük bit hızıyla hemen
+  başlar, bant genişliğine göre yükselir; kodek öncelikli ortak havuz (SABR/VP9 dahil) atlanır,
+  token üretilmez. Açık seçim (menüden seçilen kalite) her zaman kazanır.
+- Kapalıyken davranış değişmez (ADR-0035 + bu ADR). Test: `EmbeddedStreamsTest`
+  ("once hizli ac aciksa..."), `PreferAutoQualityTest`.

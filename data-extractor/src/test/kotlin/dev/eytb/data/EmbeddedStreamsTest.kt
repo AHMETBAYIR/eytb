@@ -126,6 +126,7 @@ class EmbeddedStreamsTest {
         supportedCodecs: Set<String> = setOf(TrackSelector.VP9, TrackSelector.H264),
         poTokenProvider: PoTokenProvider? = null,
         nowMs: () -> Long = { System.currentTimeMillis() },
+        preferAutoDefault: () -> Boolean = { false },
     ): NewPipeContentSource {
         // Varyant playlist isteği: segment adresi RAW_SEG taşır (completeNsig çözmeli).
         val playlist = """
@@ -148,6 +149,7 @@ class EmbeddedStreamsTest {
             jsEvaluator = FakeJs(solvedSeg),
             poTokenProvider = poTokenProvider,
             nowMs = nowMs,
+            preferAutoDefault = preferAutoDefault,
         )
     }
 
@@ -279,6 +281,44 @@ class EmbeddedStreamsTest {
         }.toSet()
         assertEquals(expectedKeys, auto.hlsPrefetchedPlaylists.keys)
         assertTrue(auto.hlsPrefetchedPlaylists.values.all { it.contains("/n/RAW_SEG/") })
+    }
+
+    @Test
+    fun `once hizli ac aciksa master varken varsayilan Otomatik olur - SABR tokeni uretilmez`() {
+        val master = "https://manifest.googlevideo.com/api/manifest/hls_variant/expire/1/n/SOLVED_N/x.m3u8"
+        val tokens = ArrayList<String>()
+        val sabr = embedded(
+            hlsMasterUrl = master,
+            sabrUrl = sabrUrl,
+            sabrConfigB64 = sabrConfig,
+            sabrVideoFormats = listOf(sabrVideo),
+            sabrAudioFormats = listOf(sabrAudio),
+            visitorData = "VISITOR_DATA_1",
+        )
+        val on = source(
+            maxHeight = 480,
+            poTokenProvider = PoTokenProvider { _, _ -> tokens += "c"; "T" },
+            preferAutoDefault = { true },
+        )
+        // Ayar açık + master var + seçim yok → Otomatik (ABR); kodek havuzu (SABR) devre dışı.
+        val auto = on.embeddedStreams(VideoId("j6F-bXTR2K0"), sabr, null)
+        assertEquals("video-auto", auto.selectedVideoOption)
+        assertEquals(master, auto.hlsUrl)
+        assertEquals(480, auto.hlsMaxHeight)
+        assertNull(auto.sabr, "ABR varsayılanı SABR tokeni üretmemeli")
+        assertTrue(tokens.isEmpty())
+        // Ayar açık olsa bile açık seçim kazanır (SABR istenirse SABR).
+        val picked = on.embeddedStreams(VideoId("j6F-bXTR2K0"), sabr, "video-243")
+        assertEquals("video-243", picked.selectedVideoOption)
+        // Ayar kapalı: eski davranış — kodek öncelikli havuz (SABR kazanır, token üretilir).
+        val off = source(
+            maxHeight = 480,
+            poTokenProvider = PoTokenProvider { _, _ -> tokens += "c"; "T" },
+            preferAutoDefault = { false },
+        )
+        val normal = off.embeddedStreams(VideoId("j6F-bXTR2K0"), sabr, null)
+        assertEquals("video-243", normal.selectedVideoOption)
+        assertEquals(2, tokens.size, "açık SABR seçimi + kapalı ayarın varsayılanı (biri ABR'de değil)")
     }
 
     @Test

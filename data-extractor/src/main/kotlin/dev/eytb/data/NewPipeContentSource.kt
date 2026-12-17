@@ -108,6 +108,13 @@ class NewPipeContentSource(
     preprocessedStore: PreprocessedStore = PreprocessedStore.None,
     /** Player JS'inin kalıcı deposu (cross-launch cold-start); varsayılan yalnız bellek. */
     playerJsStore: PlayerJsStore = PlayerJsStore.None,
+    /**
+     * **"Önce hızlı aç" (ABR) varsayılanı** — ayarlardaki anahtar (2026-12-17). Açıksa ve
+     * yanıtta HLS master'ı varsa (birden çok varyant), kullanıcı seçim yapmamışken
+     * `video-auto` seçilir: Media3 düşük bit hızıyla hemen başlar, bant genişliğine göre
+     * yükselir. Kapalıysa (varsayılan) davranış değişmez: kodek öncelikli ortak havuz.
+     */
+    private val preferAutoDefault: () -> Boolean = { false },
 ) : ContentSource {
 
     init {
@@ -981,6 +988,17 @@ class NewPipeContentSource(
         resolvePoToken: () -> String?,
     ): VideoStreams {
         val durationMs = e.durationSeconds * 1000
+        // **Önce hızlı aç** (ayar, 2026-12-17): seçim yapılmamışken ve HLS master'ı varsa
+        // (birden çok varyant) `video-auto` (ABR) kullanılır; düşük bit hızıyla hemen başlar,
+        // bant genişliğine göre yükselir. Kapalıyken davranış kodek öncelikli ortak havuzdur.
+        val effectiveOption =
+            if (option == null && e.hlsMasterUrl != null && e.hlsVariants.size > 1 &&
+                preferAutoDefault()
+            ) {
+                VideoOption.AUTO_ID
+            } else {
+                option
+            }
         // **Tek dosyalık (muxed) indirme** (ADR-0028): progressive akış varsa (HLS dalında
         // yedek olarak da taşınır) indirme menüsünde tek satır — itag 18 360p, ses+görüntü
         // tek dosyada. Yedek videoda başka indirme satırı yoktur (seçenek üretilmez).
@@ -1271,14 +1289,14 @@ class NewPipeContentSource(
         // Açıkça SABR seçeneği istenmişse (ör. `video-243`) token **bu anda** üretilir.
         // Sağlayıcı yoksa/başarısızsa SABR akışı dönülmez; aşağıdaki normal HLS/progressive
         // seçimi (bilinmeyen kimlik davranışı) neyi gerçekten seçtiyse onu döndürür.
-        val requestedSabr = option?.let { id ->
+        val requestedSabr = effectiveOption?.let { id ->
             sabrVideos.firstOrNull { format -> VideoOption.idOf(format.itag) == id }
                 ?.takeIf { sabrAudio != null }
         }
         if (requestedSabr != null) {
             val poToken = resolvePoToken()
             if (poToken != null) {
-                return sabrVideoStreams(requestedSabr, sabrAudio!!, allOptions, option!!, poToken)
+                return sabrVideoStreams(requestedSabr, sabrAudio!!, allOptions, effectiveOption!!, poToken)
             }
         }
 
@@ -1287,8 +1305,8 @@ class NewPipeContentSource(
         // denenmez; HLS/direct kendi varsayılanına düşer.
         // Servisin SABR'siz yeniden çözümlemesi (SABR reddedildi): tanınan bir kimliktir;
         // havuzdan SABR çıkarılır, kalan adaylar aynı kodek önceliğiyle yarışır.
-        val noSabr = option == VideoOption.NO_SABR_ID
-        val optionKnown = option != null && allOptions.any { it.id == option }
+        val noSabr = effectiveOption == VideoOption.NO_SABR_ID
+        val optionKnown = effectiveOption != null && allOptions.any { it.id == effectiveOption }
         var preferred: VideoChoice? = null
         if ((!optionKnown || noSabr) && requestedSabr == null) {
             val best = bestChoice(includeSabr = !noSabr)
@@ -1311,8 +1329,8 @@ class NewPipeContentSource(
         }
 
         if (e.hlsVariants.isNotEmpty()) {
-            val wantsAuto = option == VideoOption.AUTO_ID && hasAuto
-            val requested = option?.let { id -> allOptions.firstOrNull { it.id == id } }
+            val wantsAuto = effectiveOption == VideoOption.AUTO_ID && hasAuto
+            val requested = effectiveOption?.let { id -> allOptions.firstOrNull { it.id == id } }
             val chosenIndex = requested?.let { chosen ->
                 candidates.indexOfFirst { VideoOption.idOf(it.itag) == chosen.id }.takeIf { it >= 0 }
             } ?: (preferred as? VideoChoice.Hls)?.index

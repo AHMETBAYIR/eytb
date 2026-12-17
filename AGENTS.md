@@ -183,6 +183,9 @@ Bakım yükünün tam listesi. Bir şey burada değilse güncel tutulmak zorunda
   üste** 403/429 ise tarayıcı taklidi yeniden değerlendirilir.
 - **Media3 / ExoPlayer** (`libs.versions.toml` → `media3`, şu an `1.11.1`) — oynatma, oturum,
   bildirim. Fırsatçı yükseltme; yükseltmede `:playback:test` + `:canary:run`.
+  Açılış/seek siyaseti `:playback/PlaybackBufferPolicy` + `:playback/StreamWarmup` (ADR-0037:
+  `CLOSEST_SYNC`, 500/1000 ms tampon, çözümlemede ilk-bayt ön-ısınması); ayar anahtarı
+  "Önce hızlı aç" (`ParentStore.KEY_PREFER_AUTO_QUALITY`, ADR-0026 ek).
 - **AndroidX / Compose BOM / Room / Activity / Lifecycle / JUnit + Kotlin / KSP / AGP / Gradle
   wrapper (9.2.1) + JDK 21 (CI)** — normal bakım: birkaç ayda bir, güvenlik ve düzeltme
   sürümleri (`gradle/libs.versions.toml` + `gradle/wrapper/gradle-wrapper.properties`). KSP

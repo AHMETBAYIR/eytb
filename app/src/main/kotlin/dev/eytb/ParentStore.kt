@@ -477,6 +477,18 @@ class ParentStore(context: Context) : ParentPinStore {
         prefs.edit().putBoolean(KEY_SKIP_SILENCE, enabled).commit()
     }
 
+    /**
+     * **"Önce hızlı aç" (ABR) tercihi** (2026-12-17): açıkken yedek HLS yanıtında (master +
+     * birden çok varyant) kullanıcı seçim yapmamışken `Otomatik` (`video-auto`) seçilir; video
+     * düşük bit hızıyla hemen başlar, bant genişliğine göre yükselir. Kapalı: kodek öncelikli
+     * ortak havuz (ADR-0035). Oynatıcı ayarlarındaki anahtar buraya yazar.
+     */
+    fun preferAutoQuality(): Boolean = prefs.getBoolean(KEY_PREFER_AUTO_QUALITY, false)
+
+    fun savePreferAutoQuality(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_PREFER_AUTO_QUALITY, enabled).commit()
+    }
+
     fun budget(): Minutes? = budget(activeProfileId())
 
     fun budget(profile: ProfileId): Minutes? {
@@ -833,6 +845,9 @@ class ParentStore(context: Context) : ParentPinStore {
         val DEFAULT_WINDOW: Window = Window(TimeOfDay(7, 0), TimeOfDay(22, 0))
 
         const val KEY_SKIP_SILENCE = "skip_silence"
+
+        /** "Önce hızlı aç" (ABR) tercihi — bkz. [preferAutoQuality]. */
+        const val KEY_PREFER_AUTO_QUALITY = "prefer_auto_quality"
         const val KEY_SETUP_DONE = "setup_done"
 
         /**
