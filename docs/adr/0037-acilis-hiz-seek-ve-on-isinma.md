@@ -50,3 +50,11 @@ codec'i beklememek." Ölçüm (JVM, 2026-12-16):
   henüz ölçülmedi (telefon kullanıcıda); doğrulama: `EytbPlayback` loglarında `ön-ısınma:` ve
   `hazır_ms`, seek sonrası `state=3` gecikmesi.
 - AGENTS bakımı: Media3 satırı bu iki dosyayı anar.
+
+## Ek (2026-12-17): "Önce hızlı aç" anahtarı `PlaybackRuntime.fastStartEnabled` ile iki aşamaya geçti
+
+Bu ADR'deki `PlaybackBufferPolicy` + `StreamWarmup` + `CLOSEST_SYNC` aynen geçerli. 0.12.8'de
+eklenen "Önce hızlı aç" anahtarı (o gün yalnız yedek HLS'te ABR varsayılanıydı) 0.12.10'da
+**iki aşamalı hızlı başlangıç** oldu: `PlaybackRuntime.fastStartEnabled` (`:app` `ParentStore`
+tercihinden senkronlar) → `PlaybackService` önce `VideoOption.FAST_START_ID` ile çözer, tercih
+edilen kaynağı arka planda çözüp canlı konumdan devralır. Ayrıntı: **ADR-0038**.

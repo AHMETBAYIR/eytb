@@ -42,7 +42,7 @@ internal fun PlayerSettingsMainPage(
     onNavigateToPage: (PlayerSettingsPage) -> Unit,
     onLoopToggle: (Boolean) -> Unit,
     onSkipSilenceToggle: (Boolean) -> Unit,
-    onPreferAutoToggle: (Boolean) -> Unit = {},
+    onFastStartToggle: (Boolean) -> Unit = {},
 ) {
     val qualityResolution =
         qualitySummaryResolution(
@@ -94,16 +94,16 @@ internal fun PlayerSettingsMainPage(
             onCheckedChange = onSkipSilenceToggle,
         )
 
-        // **"Önce hızlı aç"** (2026-12-17): açıkken yedek HLS videolarında (`web_embedded`)
-        // varsayılan kalite `Otomatik` (ABR) olur — video düşük bit hızıyla hemen başlar,
-        // bant genişliğine göre yükselir. Kapalıyken kodek öncelikli ortak havuz (ADR-0035).
+        // **"Önce hızlı aç"** (2026-12-17, ADR-0038): açıkken video önce en hızlı açılan
+        // seçimle başlar (H.264/≤480p; yedek yolda token istemeyen HLS), tercih edilen kodek
+        // (AV1 → VP9 → H.264) hazır olunca aynı konumdan devralır. Kapalıyken tercih beklenir.
         FlowSwitchRow(
-            title = "Önce hızlı aç (Otomatik kalite)",
-            supportingText = "Video düşük kaliteyle başlar, bant genişliğine göre yükselir",
+            title = "Önce hızlı aç",
+            supportingText = "En hızlı açılan kodekle başlar, tercih edilen kalite hazır olunca geçer",
             leadingIcon = FlowGlyphs.Speed,
-            checked = playerState.preferAutoQuality,
+            checked = playerState.fastStartEnabled,
             shape = flowRowGroupShape(if (playerState.showsSpeedControls) 3 else 2, playbackRows),
-            onCheckedChange = onPreferAutoToggle,
+            onCheckedChange = onFastStartToggle,
         )
     }
 

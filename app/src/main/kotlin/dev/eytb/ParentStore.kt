@@ -478,10 +478,11 @@ class ParentStore(context: Context) : ParentPinStore {
     }
 
     /**
-     * **"Önce hızlı aç" (ABR) tercihi** (2026-12-17): açıkken yedek HLS yanıtında (master +
-     * birden çok varyant) kullanıcı seçim yapmamışken `Otomatik` (`video-auto`) seçilir; video
-     * düşük bit hızıyla hemen başlar, bant genişliğine göre yükselir. Kapalı: kodek öncelikli
-     * ortak havuz (ADR-0035). Oynatıcı ayarlarındaki anahtar buraya yazar.
+     * **"Önce hızlı aç" tercihi** (2026-12-17, ADR-0038): açıkken yeni oynatma önce **en hızlı
+     * açılan** seçimle başlar (H.264/≤480p; yedek yolda token istemeyen HLS), tercih edilen
+     * kaynak (AV1 → VP9 → H.264) arka planda çözülüp oynatma başlayınca aynı konumdan devralır.
+     * Kapalıyken tercih edilen kaynak doğrudan beklenir. Anahtar adı geçmiş uyumluluk için
+     * `prefer_auto_quality` kaldı (0.12.8'de ABR varsayılanıydı, 0.12.10'da hızlı başlangıç).
      */
     fun preferAutoQuality(): Boolean = prefs.getBoolean(KEY_PREFER_AUTO_QUALITY, false)
 
@@ -846,7 +847,7 @@ class ParentStore(context: Context) : ParentPinStore {
 
         const val KEY_SKIP_SILENCE = "skip_silence"
 
-        /** "Önce hızlı aç" (ABR) tercihi — bkz. [preferAutoQuality]. */
+        /** "Önce hızlı aç" tercihi — bkz. [preferAutoQuality] (anahtar adı geçmiş uyumluluk). */
         const val KEY_PREFER_AUTO_QUALITY = "prefer_auto_quality"
         const val KEY_SETUP_DONE = "setup_done"
 

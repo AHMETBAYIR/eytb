@@ -463,9 +463,6 @@ class AppContainer(internal val context: Context) {
             // okunur (filesDir/yt-playerjs, sha256 ad, en fazla 2 dosya LRU).
             playerJsStore =
                 dev.eytb.FilePlayerJsStore(java.io.File(context.filesDir, "yt-playerjs")),
-            // **"Önce hızlı aç" (ABR) tercihi** (ayarlar → Oynatma): açıksa HLS master yanıtında
-            // seçim yapılmamışken `Otomatik` seçilir (düşük bit hızıyla hemen başlar, yükselir).
-            preferAutoDefault = { store.preferAutoQuality() },
         )
 
     /**
@@ -582,6 +579,10 @@ class AppContainer(internal val context: Context) {
 
         // Servisler `ContentSource`'u buradan okur. Aynı örnek olması şart.
         PlaybackRuntime.install(content)
+
+        // **"Önce hızlı aç"** tercihi (ADR-0038): açılışta depodan servis köprüsüne senkronlanır
+        // (ayarlardaki anahtar değişince `EytbPlayerScreen` aynı değişkeni günceller).
+        PlaybackRuntime.fastStartEnabled = store.preferAutoQuality()
 
         // İzleme geçmişi: konum artık süreç ölümünde kaybolmaz. Saat **güvenilir** saat:
         // "en son yarıda kalan" sırası cihaz saatiyle oynanarak bozulmamalı.

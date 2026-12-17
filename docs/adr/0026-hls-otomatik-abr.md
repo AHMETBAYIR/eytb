@@ -44,3 +44,11 @@ varsayılanı değiştirmek yerine **ayarlarda anahtar** (`PlayerSettingsMainPag
   token üretilmez. Açık seçim (menüden seçilen kalite) her zaman kazanır.
 - Kapalıyken davranış değişmez (ADR-0035 + bu ADR). Test: `EmbeddedStreamsTest`
   ("once hizli ac aciksa..."), `PreferAutoQualityTest`.
+
+## Ek (2026-12-17): ABR varsayılanı kaldırıldı — "Önce hızlı aç" artık iki aşamalı
+
+Bir gün önce eklenen `preferAutoDefault` kancası ("master varsa varsayılan `video-auto`")
+**kaldırıldı**; aynı ayar anahtarı artık **iki aşamalı hızlı başlangıç** için kullanılıyor
+(`VideoOption.FAST_START_ID`, H.264/≤480p ya da token'sız HLS ile başla, tercih edilen
+kodek/kaynağa geç). Ayrıntı ve gerekçe: **ADR-0038**. `video-auto` satırı menüde seçilebilir
+olarak durur; varsayılan kodek öncelikli havuzdur (ADR-0035).

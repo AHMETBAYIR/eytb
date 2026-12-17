@@ -187,8 +187,12 @@ Bakım yükünün tam listesi. Bir şey burada değilse güncel tutulmak zorunda
 - **Media3 / ExoPlayer** (`libs.versions.toml` → `media3`, şu an `1.11.1`) — oynatma, oturum,
   bildirim. Fırsatçı yükseltme; yükseltmede `:playback:test` + `:canary:run`.
   Açılış/seek siyaseti `:playback/PlaybackBufferPolicy` + `:playback/StreamWarmup` (ADR-0037:
-  `CLOSEST_SYNC`, 500/1000 ms tampon, çözümlemede ilk-bayt ön-ısınması); ayar anahtarı
-  "Önce hızlı aç" (`ParentStore.KEY_PREFER_AUTO_QUALITY`, ADR-0026 ek).
+  `CLOSEST_SYNC`, 500/1000 ms tampon, çözümlemede ilk-bayt ön-ısınması); "Önce hızlı aç"
+  ayarı (`ParentStore.KEY_PREFER_AUTO_QUALITY` → `PlaybackRuntime.fastStartEnabled`) iki
+  aşamalı başlangıç: `VideoOption.FAST_START_ID` (H.264/≤480p, yedekte token'sız HLS) →
+  tercih edilen kaynak arka planda devralır (`FastStartPolicy`, ADR-0038). `:data-extractor`'a
+  `VideoOption.FAST_START_ID` yeni bir seçim kimliğidir; menüde görünmez, `option == null` ve
+  ayar açıkken `PlaybackService` kullanır.
 - **AndroidX / Compose BOM / Room / Activity / Lifecycle / JUnit + Kotlin / KSP / AGP / Gradle
   wrapper (9.2.1) + JDK 21 (CI)** — normal bakım: birkaç ayda bir, güvenlik ve düzeltme
   sürümleri (`gradle/libs.versions.toml` + `gradle/wrapper/gradle-wrapper.properties`). KSP

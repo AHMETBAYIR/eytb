@@ -357,6 +357,7 @@ class PlaybackService : MediaSessionService() {
         cancelWarmupRetry()
         stopWatchWrites()
         mainHandler.removeCallbacks(metricsTicker)
+        fastSwitchClear()
         warmupExecutor.shutdownNow()
         PlaybackRuntime.publishMetrics(PlaybackRuntime.Metrics())
         recordResume()
@@ -580,6 +581,8 @@ class PlaybackService : MediaSessionService() {
          * Yeni oynatmada arka planda yalnız ses modu kapanır ve video izi açılır (ticket 84).
          */
         newPlayback: Boolean = true,
+        /** Hızlı başlangıç → tercih geçişinde **canlı** konum: kaynağı buradan başlat. */
+        startPositionOverrideMs: Long? = null,
     ): Boolean {
         val exoPlayer = player ?: return false
         // Yeni kaynak uygulanıyor: eski oynatmanın bekleyen ısınma tekrarı düşer.
@@ -596,7 +599,7 @@ class PlaybackService : MediaSessionService() {
                     .build()
         }
 
-        exoPlayer.setMediaSource(resolution.source, resolution.startMs)
+        exoPlayer.setMediaSource(resolution.source, startPositionOverrideMs ?: resolution.startMs)
         exoPlayer.prepare()
         // **Oynatma isteği parametre**: hazırlama onu kendi başına "evet"e çevirmez.
         // Sabit `true` yazmak, duraklatılmış videoda kalite değiştiren kullanıcının
@@ -771,6 +774,19 @@ class PlaybackService : MediaSessionService() {
     /** Oynatılan kaynağın yolu (`Resolution.Ready.outcome.sourcePath`); SABR reddi kararının girdisi. */
     private var currentPath: SourcePath? = null
 
+    /** **Hızlı başlangıç sonrası tercih edilen kaynağa geçiş** bekleyen durum (ADR-0038). */
+    private class FastSwitchState(
+        val generation: Long,
+        val videoId: String,
+        val fastSelected: String?,
+        val fastPath: SourcePath?,
+    )
+
+    private var fastSwitchState: FastSwitchState? = null
+    private var fastSwitchPreferred: Resolution.Ready? = null
+    private var fastSwitchWaitedMs: Long = 0L
+    private var fastSwitchWaitTask: Runnable? = null
+
     /**
      * 403 ısınma tekrarının hangi nesilde denendiği (2026-12-16 ölçümü): aynı nesilde en
      * fazla bir kez; yeni hazırlama (yeni nesil) hakkı sıfırlar. Karar
@@ -788,6 +804,9 @@ class PlaybackService : MediaSessionService() {
     private fun prepareSingle(args: Bundle): ListenableFuture<SessionResult> {
         // Yeni hazırlama bekleyen ısınma tekrarıyla yarışmamalı: önce iptal.
         cancelWarmupRetry()
+        // Yeni hazırlama (kullanıcı kalite seçimi, tekrar dene, başka video) bekleyen
+        // hızlı-başlangıç geçişini düşürür (ADR-0038).
+        fastSwitchClear()
         val generation = prepareGeneration.begin()
         val videoId = args.getString(Playback.EXTRA_VIDEO_ID)
             ?: return Futures.immediateFuture(
@@ -823,15 +842,37 @@ class PlaybackService : MediaSessionService() {
             advancing = false
         }
 
+        // **Hızlı başlangıç** (ADR-0038, ayarlardaki "Önce hızlı aç"): seçim yapılmamışsa önce
+        // en hızlı açılan seçimle (H.264/≤480p; yedek yolda token istemeyen HLS) oynat;
+        // tercih edilen kaynak arka planda çözülüp oynatma başlayınca aynı konumdan devralır.
+        // Açık seçim (kalite menüsü) ve kapalı ayar eski tek adımlı yolu kullanır.
+        val stagedFastStart = option == null && PlaybackRuntime.fastStartEnabled
+
         // IO'da çözümle, sonucu ana thread'de oynatıcıya uygula, sonra tamamla.
         val startMs = args.getLong(Playback.EXTRA_START_POSITION_MS, Playback.START_FROM_RESUME)
         val settled = SettableFuture.create<SessionResult>()
         ioExecutor.execute {
-            val resolution = try {
-                resolveStreams(videoId, startMs, option, startedAtMs)
-            } catch (e: Exception) {
-                Resolution.Failed(PlaybackErrorClassifier.classifyThrowable(e))
-            }
+            fun resolveSafely(optionId: String?): Resolution =
+                try {
+                    resolveStreams(videoId, startMs, optionId, startedAtMs)
+                } catch (e: Exception) {
+                    Resolution.Failed(PlaybackErrorClassifier.classifyThrowable(e))
+                }
+
+            var usedFast = false
+            val resolution: Resolution =
+                if (stagedFastStart) {
+                    val fast = resolveSafely(VideoOption.FAST_START_ID)
+                    if (fast is Resolution.Ready) {
+                        usedFast = true
+                        fast
+                    } else {
+                        // Hızlı seçim kurulamadı: tercih edilen (normal) çözümleme.
+                        resolveSafely(null)
+                    }
+                } else {
+                    resolveSafely(option)
+                }
 
             mainHandler.post {
                 // Nesil değiştiyse kullanıcı çıktı: sonucu **yükleme**, oynatıcıyı boşalt.
@@ -844,14 +885,20 @@ class PlaybackService : MediaSessionService() {
                 }
                 // Başlangıç kararı `streams()` içinde, kapıda verildi: kapı kanal
                 // allowlist, bütçe ve program penceresine birlikte bakar.
-                settled.set(
-                    install(
-                        videoId,
-                        resolution,
-                        playWhenReady,
-                        newPlayback = option == null,
-                    ),
+                val result = install(
+                    videoId,
+                    resolution,
+                    playWhenReady,
+                    newPlayback = option == null,
                 )
+                if (stagedFastStart && usedFast && resolution is Resolution.Ready) {
+                    schedulePreferredAfterFast(
+                        generation = generation,
+                        videoId = videoId,
+                        fast = resolution,
+                    )
+                }
+                settled.set(result)
             }
         }
         return settled
@@ -866,6 +913,7 @@ class PlaybackService : MediaSessionService() {
      */
     private fun prepareQueue(args: Bundle): ListenableFuture<SessionResult> {
         cancelWarmupRetry()
+        fastSwitchClear()
         val ids = args.getStringArrayList(Playback.EXTRA_QUEUE_IDS)
         val startIndex = args.getInt(Playback.EXTRA_QUEUE_START_INDEX, 0)
         if (ids.isNullOrEmpty() || startIndex !in ids.indices) {
@@ -1082,6 +1130,7 @@ class PlaybackService : MediaSessionService() {
     private fun stopFunnel(reason: String) {
         // Bekleyen ısınma tekrarı (varsa) durdurmayla birlikte iptal edilir.
         cancelWarmupRetry()
+        fastSwitchClear()
         // 1. Süren hazırlık: tek sayaç, iki hazırlama yolu. IO'dan dönen sonuç artık düşer.
         prepareGeneration.invalidate()
         // 2–4. Sıra tek yerde: [StopFunnel] (karar tablosu `StopFunnelTest`). Konum, oynatıcı
@@ -1499,6 +1548,156 @@ class PlaybackService : MediaSessionService() {
             successLog = "SABR'siz çözümleme başarılı: video=${LogRef.of(videoId)}",
         )
         return true
+    }
+
+    /** Bekleyen hızlı-başlangıç geçişini iptal eder (yeni hazırlama, durdurma, çıkış). */
+    private fun fastSwitchClear() {
+        fastSwitchWaitTask?.let { mainHandler.removeCallbacks(it) }
+        fastSwitchWaitTask = null
+        fastSwitchState = null
+        fastSwitchPreferred = null
+        fastSwitchWaitedMs = 0L
+    }
+
+    /**
+     * **Hızlı başlangıç → tercih edilen kaynağa geçiş** (ADR-0038) — hızlı kaynak uygulandıktan
+     * hemen sonra, ana thread'de çağrılır.
+     *
+     * Tercih edilen kaynak (`option = null`, kodek önceliği AV1 → VP9 → H.264) **hemen**
+     * IO'da çözülmeye başlar (hızlı oynatma sürerken, paralel). Sonuç gelince [onPreferredAfterFast]
+     * oynatmanın başlamasını bekler ve aynı canlı konumdan devralır. Canlıda, hızlı kaynak
+     * zaten tercih edilenle aynıysa ya da kullanıcı arada kalite seçtiyse geçiş yapılmaz.
+     */
+    private fun schedulePreferredAfterFast(
+        generation: Long,
+        videoId: String,
+        fast: Resolution.Ready,
+    ) {
+        val exo = player ?: return
+        if (fast.isLive) return
+        fastSwitchClear()
+        val state =
+            FastSwitchState(
+                generation = generation,
+                videoId = videoId,
+                fastSelected = fast.selectedOption,
+                fastPath = fast.outcome.sourcePath,
+            )
+        fastSwitchState = state
+        val snapshotMs = exo.currentPosition.coerceAtLeast(0L)
+        val startedAtMs = SystemClock.elapsedRealtime()
+        ioExecutor.execute {
+            val preferred = try {
+                resolveStreams(videoId, snapshotMs, null, startedAtMs)
+            } catch (e: Exception) {
+                Resolution.Failed(PlaybackErrorClassifier.classifyThrowable(e))
+            }
+            mainHandler.post { onPreferredAfterFast(state, preferred) }
+        }
+    }
+
+    private fun onPreferredAfterFast(state: FastSwitchState, preferred: Resolution) {
+        if (fastSwitchState !== state) return
+        if (!prepareGeneration.isCurrent(state.generation) || currentVideoId != state.videoId) {
+            fastSwitchClear()
+            return
+        }
+        if (preferred !is Resolution.Ready) {
+            Log.i(
+                TAG,
+                "hızlı başlangıç: tercih çözülemedi — hızlı kaynak kalıyor video=${LogRef.of(state.videoId)}",
+            )
+            fastSwitchClear()
+            return
+        }
+        if (!FastStartPolicy.needsSwitch(
+                fastPath = state.fastPath,
+                fastSelected = state.fastSelected,
+                preferredPath = preferred.outcome.sourcePath,
+                preferredSelected = preferred.selectedOption,
+            )
+        ) {
+            Log.i(
+                TAG,
+                "hızlı başlangıç zaten tercih edilen kaynak: video=${LogRef.of(state.videoId)} " +
+                    "path=${preferred.outcome.sourcePath} option=${preferred.selectedOption}",
+            )
+            fastSwitchClear()
+            return
+        }
+        if (!FastStartPolicy.shouldApplyPreferred(
+                pending = true,
+                generationMatches = state.generation == prepareGeneration.current(),
+                videoMatches = currentVideoId == state.videoId,
+                fastStillSelected =
+                    currentOption == state.fastSelected && currentPath == state.fastPath,
+                isLive = currentIsLive,
+            )
+        ) {
+            fastSwitchClear()
+            return
+        }
+        fastSwitchPreferred = preferred
+        fastSwitchWaitedMs = 0L
+        maybeApplyPreferredAfterFast()
+    }
+
+    /** Tercih kaynağı hazır: oynatma başladıysa (ya da süre dolduysa) canlı konumdan uygula. */
+    private fun maybeApplyPreferredAfterFast() {
+        val state = fastSwitchState ?: return
+        val preferred = fastSwitchPreferred ?: return
+        val exo = player
+        if (exo == null ||
+            !prepareGeneration.isCurrent(state.generation) ||
+            currentVideoId != state.videoId ||
+            currentOption != state.fastSelected ||
+            currentPath != state.fastPath ||
+            currentIsLive
+        ) {
+            fastSwitchClear()
+            return
+        }
+        val playing =
+            exo.isPlaying || exo.currentPosition > 0L || exo.playbackState == Player.STATE_ENDED
+        if (!playing) {
+            if (fastSwitchWaitedMs >= FastStartPolicy.WAIT_PLAY_TIMEOUT_MS) {
+                Log.i(
+                    TAG,
+                    "hızlı başlangıç: oynatma başlamadı, tercih kaynağına geçilmedi " +
+                        "video=${LogRef.of(state.videoId)}",
+                )
+                fastSwitchClear()
+                return
+            }
+            fastSwitchWaitedMs += FastStartPolicy.SWITCH_POLL_MS
+            val task =
+                Runnable {
+                    fastSwitchWaitTask = null
+                    maybeApplyPreferredAfterFast()
+                }
+            fastSwitchWaitTask = task
+            mainHandler.postDelayed(task, FastStartPolicy.SWITCH_POLL_MS)
+            return
+        }
+        val livePositionMs = exo.currentPosition.coerceAtLeast(0L)
+        val keepPlayWhenReady = exo.playWhenReady
+        Log.i(
+            TAG,
+            "hızlı başlangıç → tercih edilen kaynak: video=${LogRef.of(state.videoId)} " +
+                "hızlı=${state.fastPath}/${state.fastSelected} " +
+                "tercih=${preferred.outcome.sourcePath}/${preferred.selectedOption} " +
+                "konum=${livePositionMs}ms",
+        )
+        val videoId = state.videoId
+        fastSwitchClear()
+        cancelWarmupRetry()
+        applyResolution(
+            videoId = videoId,
+            resolution = preferred,
+            playWhenReady = keepPlayWhenReady,
+            newPlayback = false,
+            startPositionOverrideMs = livePositionMs,
+        )
     }
 
     /**

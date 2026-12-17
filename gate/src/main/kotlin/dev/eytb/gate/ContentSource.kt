@@ -195,6 +195,15 @@ data class VideoOption(
         const val NO_SABR_ID: String = "video-no-sabr"
 
         /**
+         * **Hızlı başlangıç** kimliği (2026-12-17) — yalnız `:playback`/`NewPipeContentSource`
+         * kullanır: "Önce hızlı aç" ayarı açıkken video önce **en hızlı açılan** seçimle
+         * başlar (donanım kod çözücülü H.264, sınır içinde küçük çözünürlük; yedek yolda
+         * token istemeyen HLS/doğrudan AVC1), tercih edilen kodek (AV1 → VP9 → H.264) arka
+         * planda çözülüp oynatma başlayınca aynı konumdan devralır. Menüde **görünmez**.
+         */
+        const val FAST_START_ID: String = "video-fast-start"
+
+        /**
          * [ContentSource.noteStreamFailure] yolu adı: SABR okuyucusunun reddi (`sabr: no media`).
          * Tek kaynak — `:playback` bildirir, `:data-extractor` hatırlar; iki modül de buraya bakar.
          */

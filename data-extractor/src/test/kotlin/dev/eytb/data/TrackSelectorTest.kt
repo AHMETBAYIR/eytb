@@ -437,4 +437,43 @@ class TrackSelectorTest {
         val options = TrackSelector.videoOptions(candidates, 720, setOf(TrackSelector.VP9))
         assertEquals(listOf("video-2"), options.map { it.id })
     }
+
+    /**
+     * **Hızlı başlangıç** (2026-12-17): "Önce hızlı aç" açıkken tercih edilen kodek beklenirken
+     * H.264 (donanım) ≤480p yeğlenir; H.264 yoksa en küçük yükseklik; aday yoksa `null`.
+     */
+    @Test
+    fun `hizli baslangic H264 480p altini AV1 VP9'a tercih eder`() {
+        val candidates = listOf(
+            TrackSelector.Candidate(itag = 398, codec = "av01.0.05M.08", height = 720, bitrate = 900_000),
+            TrackSelector.Candidate(itag = 136, codec = "avc1.4D401F", height = 720, bitrate = 1_500_000),
+            TrackSelector.Candidate(itag = 134, codec = "avc1.4D401E", height = 360, bitrate = 500_000),
+            TrackSelector.Candidate(itag = 133, codec = "avc1.4D400C", height = 144, bitrate = 150_000),
+            TrackSelector.Candidate(itag = 135, codec = "avc1.4D4015", height = 480, bitrate = 700_000),
+        )
+        val index = TrackSelector.pickFastStartIndex(
+            candidates, maxHeight = 720, supportedCodecs = setOf(TrackSelector.AV1, TrackSelector.VP9, TrackSelector.H264),
+        )
+        assertEquals(4, index, "H.264 içinde ≤480p en yüksek: 480p (itag 135)")
+        val chosen = candidates[index!!]
+        assertEquals("avc1.4D4015", chosen.codec)
+    }
+
+    @Test
+    fun `hizli baslangic H264 yoksa en kucuk yukseklik - aday yoksa null`() {
+        val noAvc = listOf(
+            TrackSelector.Candidate(itag = 398, codec = "av01.0.05M.08", height = 720, bitrate = 900_000),
+            TrackSelector.Candidate(itag = 244, codec = "vp9", height = 480, bitrate = 500_000),
+            TrackSelector.Candidate(itag = 243, codec = "vp9", height = 360, bitrate = 300_000),
+        )
+        val idx = TrackSelector.pickFastStartIndex(noAvc, maxHeight = 720, supportedCodecs = setOf(TrackSelector.AV1, TrackSelector.VP9, TrackSelector.H264))
+        assertEquals(2, idx, "H.264 yok -> en küçük yükseklik (360p VP9)")
+        assertNull(TrackSelector.pickFastStartIndex(emptyList()))
+        // H.264 var ama yalnız 720p: 480p altı yok -> en küçük H.264 (720p) yine AV1 720p'ye yeğlenir.
+        val bigAvcOnly = listOf(
+            TrackSelector.Candidate(itag = 398, codec = "av01.0.05M.08", height = 720, bitrate = 900_000),
+            TrackSelector.Candidate(itag = 136, codec = "avc1.4D401F", height = 720, bitrate = 1_500_000),
+        )
+        assertEquals(1, TrackSelector.pickFastStartIndex(bigAvcOnly, maxHeight = 720, supportedCodecs = setOf(TrackSelector.AV1, TrackSelector.H264)))
+    }
 }

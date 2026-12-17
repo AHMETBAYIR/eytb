@@ -127,7 +127,6 @@ class EmbeddedStreamsTest {
         supportedCodecs: Set<String> = setOf(TrackSelector.VP9, TrackSelector.H264),
         poTokenProvider: PoTokenProvider? = null,
         nowMs: () -> Long = { System.currentTimeMillis() },
-        preferAutoDefault: () -> Boolean = { false },
     ): NewPipeContentSource {
         // Varyant playlist isteği: segment adresi RAW_SEG taşır (completeNsig çözmeli).
         val playlist = """
@@ -150,7 +149,6 @@ class EmbeddedStreamsTest {
             jsEvaluator = FakeJs(solvedSeg),
             poTokenProvider = poTokenProvider,
             nowMs = nowMs,
-            preferAutoDefault = preferAutoDefault,
         )
     }
 
@@ -357,41 +355,83 @@ class EmbeddedStreamsTest {
     }
 
     @Test
-    fun `once hizli ac aciksa master varken varsayilan Otomatik olur - SABR tokeni uretilmez`() {
-        val master = "https://manifest.googlevideo.com/api/manifest/hls_variant/expire/1/n/SOLVED_N/x.m3u8"
+    fun `hizli baslangic HLS yolunda H264 480p varyantini secer - token uretilmez`() {
+        // Yedek yolda "Önce hızlı aç" (ADR-0038): token istemeyen HLS yolu ve H.264 + ≤480p
+        // önceliği. Varyantlar: 720p avc1 (300), 360p avc1 (93), 144p avc1 (91); SABR VP9 360p.
         val tokens = ArrayList<String>()
-        val sabr = embedded(
-            hlsMasterUrl = master,
+        val src = source(
+            poTokenProvider = PoTokenProvider { _, _ -> tokens += "c"; "T" },
+        )
+        val embeddedWithSabr = embedded(
             sabrUrl = sabrUrl,
             sabrConfigB64 = sabrConfig,
             sabrVideoFormats = listOf(sabrVideo),
             sabrAudioFormats = listOf(sabrAudio),
             visitorData = "VISITOR_DATA_1",
         )
-        val on = source(
-            maxHeight = 480,
-            poTokenProvider = PoTokenProvider { _, _ -> tokens += "c"; "T" },
-            preferAutoDefault = { true },
+        val fast = src.embeddedStreams(VideoId("j6F-bXTR2K0"), embeddedWithSabr, VideoOption.FAST_START_ID)
+        // 480p altı H.264'lerin en yükseği: 360p (video-93). SABR (VP9) ve token devre dışı.
+        assertEquals("video-93", fast.selectedVideoOption)
+        assertNotNull(fast.hlsUrl)
+        assertTrue(fast.hlsUrl!!.contains("/itag/93/"))
+        assertNull(fast.sabr)
+        assertTrue(tokens.isEmpty(), "hızlı başlangıç SABR tokeni üretmemeli")
+        // Tercih edilen (normal) seçim değişmedi: kodek öncelikli havuz SABR VP9'u seçer.
+        val preferred = src.embeddedStreams(VideoId("j6F-bXTR2K0"), embeddedWithSabr, null)
+        assertEquals("video-243", preferred.selectedVideoOption, "tercih edilen kaynak AVA1/VP9 havuzu")
+        assertEquals(1, tokens.size)
+    }
+
+    @Test
+    fun `hizli baslangic tv_samsung dogrudan ses izlerini korur ve AVC1 secer`() {
+        // Doğrudan çift (tv_samsung): AV1 720p (398) + AVC1 720p (136) + AVC1 360p (134).
+        // Hızlı başlangıç AVC1 ≤480p = 360p (134); normal seçim AV1 720p (398).
+        // Ses izleri (tr özgün + en-US dublaj) hızlı yolda da taşınır.
+        fun direct(itag: Int, codec: String, height: Int) = SabrFormatInfo(
+            itag = itag,
+            mimeType = "video/mp4; codecs=\"$codec\"",
+            codecs = codec,
+            width = height / 9 * 16,
+            height = height,
+            bitrate = 900_000,
+            initRange = SabrByteRange(0, 100),
+            indexRange = SabrByteRange(101, 500),
+            url = "https://rr1---sn.googlevideo.com/videoplayback?itag=$itag&n=SOLVED_V&sig=v",
+            fps = 30,
         )
-        // Ayar açık + master var + seçim yok → Otomatik (ABR); kodek havuzu (SABR) devre dışı.
-        val auto = on.embeddedStreams(VideoId("j6F-bXTR2K0"), sabr, null)
-        assertEquals("video-auto", auto.selectedVideoOption)
-        assertEquals(master, auto.hlsUrl)
-        assertEquals(480, auto.hlsMaxHeight)
-        assertNull(auto.sabr, "ABR varsayılanı SABR tokeni üretmemeli")
-        assertTrue(tokens.isEmpty())
-        // Ayar açık olsa bile açık seçim kazanır (SABR istenirse SABR).
-        val picked = on.embeddedStreams(VideoId("j6F-bXTR2K0"), sabr, "video-243")
-        assertEquals("video-243", picked.selectedVideoOption)
-        // Ayar kapalı: eski davranış — kodek öncelikli havuz (SABR kazanır, token üretilir).
-        val off = source(
-            maxHeight = 480,
-            poTokenProvider = PoTokenProvider { _, _ -> tokens += "c"; "T" },
-            preferAutoDefault = { false },
+        fun audio(trackId: String, lang: String, kind: AudioKind) = sabrAudio.copy(
+            itag = 140,
+            url = "https://rr1---sn.googlevideo.com/videoplayback?itag=140&n=SOLVED_A&sig=$trackId",
+            bitrate = 129_000,
+            audioTrackId = trackId,
+            audioTrackName = trackId,
+            audioKind = kind,
+            language = lang,
+            initRange = SabrByteRange(0, 600),
+            indexRange = SabrByteRange(601, 1000),
         )
-        val normal = off.embeddedStreams(VideoId("j6F-bXTR2K0"), sabr, null)
-        assertEquals("video-243", normal.selectedVideoOption)
-        assertEquals(2, tokens.size, "açık SABR seçimi + kapalı ayarın varsayılanı (biri ABR'de değil)")
+        val yt = embedded(
+            hls = emptyList(),
+            sabrUrl = null,
+            sabrConfigB64 = null,
+            directVideoFormats = listOf(
+                direct(398, "av01.0.05M.08", 720),
+                direct(136, "avc1.4D401F", 720),
+                direct(134, "avc1.4D401E", 360),
+            ),
+            directAudioFormats = listOf(
+                audio("en-US.10", "en-US", AudioKind.DUBBED),
+                audio("tr.4", "tr", AudioKind.ORIGINAL),
+            ),
+        )
+        val src = source(supportedCodecs = setOf(TrackSelector.AV1, TrackSelector.VP9, TrackSelector.H264))
+        val fast = src.embeddedStreams(VideoId("K-AO_1Z-pPI"), yt, VideoOption.FAST_START_ID)
+        assertEquals("video-134", fast.selectedVideoOption, "H.264 ≤480p (360p) hızlı başlangıç")
+        assertEquals(2, fast.audioTracks.size, "dublaj izleri hızlı yolda da taşınır")
+        assertEquals("tr", fast.audioTracks.first().language)
+        val preferred = src.embeddedStreams(VideoId("K-AO_1Z-pPI"), yt, null)
+        assertEquals("video-398", preferred.selectedVideoOption, "tercih edilen AV1 720p")
+        assertEquals(2, preferred.audioTracks.size)
     }
 
     @Test

@@ -201,6 +201,15 @@ object PlaybackRuntime {
     val backgroundAudioActive: Boolean
         get() = backgroundAudio.active
 
+    /**
+     * **"Önce hızlı aç"** (ADR-0038) — `:app` `ParentStore` tercihinden senkronlar
+     * (`AppContainer` açılışı + ayarlardaki anahtar). Açıkken yeni oynatma önce en hızlı
+     * açılan seçimle (H.264/≤480p; yedek yolda token istemeyen HLS) başlar; tercih edilen
+     * kaynak arka planda çözülüp oynatma başlayınca aynı konumdan devralır. Varsayılan kapalı.
+     */
+    @Volatile
+    var fastStartEnabled: Boolean = false
+
     /** `:app` düğmesi / servis sıfırlaması: tek yazma noktası, dinleyicileri uyarır. */
     fun setBackgroundAudioActive(active: Boolean) {
         if (backgroundAudio.active == active) return

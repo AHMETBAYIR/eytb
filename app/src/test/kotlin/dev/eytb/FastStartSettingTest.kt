@@ -9,11 +9,18 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 /**
- * **"Önce hızlı aç" (ABR) tercihi** (2026-12-17): oynatıcı ayarlarındaki anahtar kalıcı olarak
- * `ParentStore`'da tutulur; açıkken `NewPipeContentSource` HLS master yanıtında seçim
- * yapılmamışken `Otomatik` (`video-auto`) seçer. Kapalıyken davranış değişmez (kodek havuzu).
+ * **"Önce hızlı aç" tercihi** (2026-12-17, ADR-0038): oynatıcı ayarlarındaki anahtar kalıcı
+ * olarak `ParentStore`'da tutulur ve servis köprüsüne (`PlaybackRuntime.fastStartEnabled`)
+ * senkronlanır. Açıkken `PlaybackService` önce `VideoOption.FAST_START_ID` ile en hızlı
+ * açılan kaynağı uygular, tercih edilen kaynağı arka planda çözüp devralır.
  */
-class PreferAutoQualityTest {
+class FastStartSettingTest {
+
+    private fun repoRoot(): File {
+        var dir: File? = File("").absoluteFile
+        while (dir != null && !File(dir, "settings.gradle.kts").isFile) dir = dir.parentFile
+        return dir ?: error("repo kökü bulunamadı (settings.gradle.kts)")
+    }
 
     private fun source(name: String): String =
         listOf(File("src/main/kotlin/dev/eytb/$name"), File("app/src/main/kotlin/dev/eytb/$name"))
@@ -26,18 +33,18 @@ class PreferAutoQualityTest {
             tracks = Tracks.EMPTY,
             playbackSpeed = 1f,
             isLooping = false,
-            preferAutoQuality = true,
+            fastStartEnabled = true,
         )
-        assertTrue(state.preferAutoQuality)
+        assertTrue(state.fastStartEnabled)
         assertFalse(
             PlayerSettingsState.from(tracks = Tracks.EMPTY, playbackSpeed = 1f, isLooping = false)
-                .preferAutoQuality,
-            "varsayılan kapalı: kodek öncelikli havuz",
+                .fastStartEnabled,
+            "varsayılan kapalı: tercih edilen kaynak doğrudan beklenir",
         )
     }
 
     @Test
-    fun `anahtar depoya yazilir - store, container ve oynatici kablolamasi`() {
+    fun `anahtar depoya yazilir - store, container, servis koprusu ve oynatici`() {
         val store = source("ParentStore.kt")
         assertTrue("const val KEY_PREFER_AUTO_QUALITY = \"prefer_auto_quality\"" in store)
         assertTrue("fun preferAutoQuality(): Boolean" in store)
@@ -45,25 +52,31 @@ class PreferAutoQualityTest {
         assertTrue("prefs.getBoolean(KEY_PREFER_AUTO_QUALITY, false)" in store, "varsayılan kapalı")
 
         val container = source("AppContainer.kt")
-        assertTrue("preferAutoDefault = { store.preferAutoQuality() }" in container)
+        assertTrue("PlaybackRuntime.fastStartEnabled = store.preferAutoQuality()" in container)
+        assertFalse("preferAutoDefault" in container, "eski ABR varsayılanı kancası kaldırıldı")
 
         val screen = source("EytbPlayerScreen.kt")
         assertTrue("container.store.preferAutoQuality()" in screen)
         assertTrue("container.store.savePreferAutoQuality(enabled)" in screen)
-        assertTrue("preferAutoQuality = preferAutoQuality" in screen)
-        assertTrue("onPreferAutoToggle = { enabled ->" in screen)
+        assertTrue("PlaybackRuntime.fastStartEnabled = enabled" in screen)
+        assertTrue("fastStartEnabled = fastStartEnabled" in screen)
+        assertTrue("onFastStartToggle = { enabled ->" in screen)
 
         val sheet = source("ui/flow/ui/components/videoplayer/settings/PlayerSettingsSheet.kt")
-        assertTrue("onPreferAutoToggle: (Boolean) -> Unit = {}" in sheet)
-        assertTrue("onPreferAutoToggle = onPreferAutoToggle" in sheet)
+        assertTrue("onFastStartToggle: (Boolean) -> Unit = {}" in sheet)
+        assertTrue("onFastStartToggle = onFastStartToggle" in sheet)
 
         val main = source("ui/flow/ui/components/videoplayer/settings/PlayerSettingsMainPage.kt")
-        assertTrue("title = \"Önce hızlı aç (Otomatik kalite)\"" in main)
-        assertTrue("onCheckedChange = onPreferAutoToggle" in main)
+        assertTrue("title = \"Önce hızlı aç\"" in main)
+        assertTrue("onCheckedChange = onFastStartToggle" in main)
         assertEquals(
             1,
-            Regex("""onPreferAutoToggle""").findAll(main).count() - 1,
+            Regex("""onFastStartToggle""").findAll(main).count() - 1,
             "ana sayfada tek kullanım (parametre + satır)",
         )
+
+        val runtime = File(repoRoot(), "playback/src/main/kotlin/dev/eytb/playback/PlaybackRuntime.kt")
+            .readText()
+        assertTrue("var fastStartEnabled: Boolean = false" in runtime)
     }
 }

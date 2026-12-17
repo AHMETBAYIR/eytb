@@ -108,13 +108,6 @@ class NewPipeContentSource(
     preprocessedStore: PreprocessedStore = PreprocessedStore.None,
     /** Player JS'inin kalıcı deposu (cross-launch cold-start); varsayılan yalnız bellek. */
     playerJsStore: PlayerJsStore = PlayerJsStore.None,
-    /**
-     * **"Önce hızlı aç" (ABR) varsayılanı** — ayarlardaki anahtar (2026-12-17). Açıksa ve
-     * yanıtta HLS master'ı varsa (birden çok varyant), kullanıcı seçim yapmamışken
-     * `video-auto` seçilir: Media3 düşük bit hızıyla hemen başlar, bant genişliğine göre
-     * yükselir. Kapalıysa (varsayılan) davranış değişmez: kodek öncelikli ortak havuz.
-     */
-    private val preferAutoDefault: () -> Boolean = { false },
 ) : ContentSource {
 
     init {
@@ -515,14 +508,24 @@ class NewPipeContentSource(
         // Seçenek kimliği bir **tercih**tir, izin değil: tanınmayan/boş kimlik seçicinin
         // kendi cevabına düşer. Menüdeki kimlik itag'dan türüyor ve itag temsil başına
         // sabit, yani iki ayrı extraction'da aynı satırı gösteriyor.
-        val requested = option?.let { id -> options.firstOrNull { it.id == id } }
-        val videoIndex = requested
-            ?.let { chosen ->
-                info.videoOnlyStreams.indexOfFirst {
-                    VideoOption.idOf(it.itagItem?.id ?: 0) == chosen.id
-                }.takeIf { it >= 0 }
+        val requested =
+            option?.takeIf { it != VideoOption.FAST_START_ID }?.let { id ->
+                options.firstOrNull { it.id == id }
             }
-            ?: TrackSelector.pickVideoIndex(candidates, videoHeightCap(), supportedVideoCodecs)
+        val videoIndex =
+            if (option == VideoOption.FAST_START_ID) {
+                // **Hızlı başlangıç**: H.264 (donanım) + ≤480p önceliği; tercih edilen kodek
+                // arka planda çözülüp oynatma başlayınca devralır (`FastStartPolicy`).
+                TrackSelector.pickFastStartIndex(candidates, videoHeightCap(), supportedVideoCodecs)
+            } else {
+                requested
+                    ?.let { chosen ->
+                        info.videoOnlyStreams.indexOfFirst {
+                            VideoOption.idOf(it.itagItem?.id ?: 0) == chosen.id
+                        }.takeIf { it >= 0 }
+                    }
+                    ?: TrackSelector.pickVideoIndex(candidates, videoHeightCap(), supportedVideoCodecs)
+            }
 
         val videoTrackSource = videoIndex?.let { info.videoOnlyStreams[it] }
             ?: throw IllegalStateException("${LogRef.of(video.value)}: video akışı yok")
@@ -988,17 +991,10 @@ class NewPipeContentSource(
         resolvePoToken: () -> String?,
     ): VideoStreams {
         val durationMs = e.durationSeconds * 1000
-        // **Önce hızlı aç** (ayar, 2026-12-17): seçim yapılmamışken ve HLS master'ı varsa
-        // (birden çok varyant) `video-auto` (ABR) kullanılır; düşük bit hızıyla hemen başlar,
-        // bant genişliğine göre yükselir. Kapalıyken davranış kodek öncelikli ortak havuzdur.
-        val effectiveOption =
-            if (option == null && e.hlsMasterUrl != null && e.hlsVariants.size > 1 &&
-                preferAutoDefault()
-            ) {
-                VideoOption.AUTO_ID
-            } else {
-                option
-            }
+        // **Hızlı başlangıç** (2026-12-17): `FAST_START_ID` seçim yapılmamış gibi değil,
+        // ayrı bir hızlı seçim isteği olarak ele alınır (aşağıda HLS/doğrudan dalında).
+        val fastStart = option == VideoOption.FAST_START_ID
+        val effectiveOption = option
         // **Tek dosyalık (muxed) indirme** (ADR-0028): progressive akış varsa (HLS dalında
         // yedek olarak da taşınır) indirme menüsünde tek satır — itag 18 360p, ses+görüntü
         // tek dosyada. Yedek videoda başka indirme satırı yoktur (seçenek üretilmez).
@@ -1306,7 +1302,12 @@ class NewPipeContentSource(
         // Servisin SABR'siz yeniden çözümlemesi (SABR reddedildi): tanınan bir kimliktir;
         // havuzdan SABR çıkarılır, kalan adaylar aynı kodek önceliğiyle yarışır.
         val noSabr = effectiveOption == VideoOption.NO_SABR_ID
-        val optionKnown = effectiveOption != null && allOptions.any { it.id == effectiveOption }
+        // Hızlı başlangıç: HLS varyantı ya da doğrudan çift varsa SABR/token havuzu atlanır
+        // (hızlı seçim ilgili dalda yapılır). Yalnız SABR kaldıysa normal havuz çalışır.
+        val canFastStart =
+            fastStart && (e.hlsVariants.isNotEmpty() || (directOptions.isNotEmpty() && directAudios.isNotEmpty()))
+        val optionKnown =
+            canFastStart || (effectiveOption != null && allOptions.any { it.id == effectiveOption })
         var preferred: VideoChoice? = null
         if ((!optionKnown || noSabr) && requestedSabr == null) {
             val best = bestChoice(includeSabr = !noSabr)
@@ -1330,11 +1331,21 @@ class NewPipeContentSource(
 
         if (e.hlsVariants.isNotEmpty()) {
             val wantsAuto = effectiveOption == VideoOption.AUTO_ID && hasAuto
-            val requested = effectiveOption?.let { id -> allOptions.firstOrNull { it.id == id } }
-            val chosenIndex = requested?.let { chosen ->
-                candidates.indexOfFirst { VideoOption.idOf(it.itag) == chosen.id }.takeIf { it >= 0 }
-            } ?: (preferred as? VideoChoice.Hls)?.index
-                ?: TrackSelector.pickVideoIndex(candidates, videoHeightCap(), supportedVideoCodecs)
+            val requested =
+                effectiveOption?.takeIf { it != VideoOption.FAST_START_ID }?.let { id ->
+                    allOptions.firstOrNull { it.id == id }
+                }
+            val chosenIndex =
+                if (fastStart) {
+                    // **Hızlı başlangıç**: token istemeyen HLS yolu, H.264 + ≤480p öncelikli.
+                    TrackSelector.pickFastStartIndex(candidates, videoHeightCap(), supportedVideoCodecs)
+                } else {
+                    requested?.let { chosen ->
+                        candidates.indexOfFirst { VideoOption.idOf(it.itag) == chosen.id }
+                            .takeIf { it >= 0 }
+                    } ?: (preferred as? VideoChoice.Hls)?.index
+                        ?: TrackSelector.pickVideoIndex(candidates, videoHeightCap(), supportedVideoCodecs)
+                }
             if (wantsAuto && chosenIndex != null) {
                 val master = e.hlsMasterUrl!!
                 val nsig = nsigCache
@@ -1491,15 +1502,23 @@ class NewPipeContentSource(
             val audioFormat = audioIndex?.let { defaultAudioMembers[it] }
             if (audioFormat != null) {
                 val requestedDirect =
-                    effectiveOption?.let { id -> directOptions.firstOrNull { it.id == id } }
-                val chosenIndex = requestedDirect
-                    ?.let { chosen ->
-                        directCandidates.indexOfFirst {
-                            VideoOption.idOf(it.itag) == chosen.id
-                        }.takeIf { it >= 0 }
+                    effectiveOption?.takeIf { it != VideoOption.FAST_START_ID }?.let { id ->
+                        directOptions.firstOrNull { it.id == id }
                     }
-                    ?: (preferred as? VideoChoice.Direct)?.index
-                    ?: TrackSelector.pickVideoIndex(directCandidates, videoHeightCap(), supportedVideoCodecs)
+                val chosenIndex =
+                    if (fastStart) {
+                        // **Hızlı başlangıç** (tv_samsung doğrudan çift): H.264 + ≤480p öncelikli.
+                        TrackSelector.pickFastStartIndex(directCandidates, videoHeightCap(), supportedVideoCodecs)
+                    } else {
+                        requestedDirect
+                            ?.let { chosen ->
+                                directCandidates.indexOfFirst {
+                                    VideoOption.idOf(it.itag) == chosen.id
+                                }.takeIf { it >= 0 }
+                            }
+                            ?: (preferred as? VideoChoice.Direct)?.index
+                            ?: TrackSelector.pickVideoIndex(directCandidates, videoHeightCap(), supportedVideoCodecs)
+                    }
                 if (chosenIndex != null) {
                     val chosen = directVideos[chosenIndex]
                     val direct = try {

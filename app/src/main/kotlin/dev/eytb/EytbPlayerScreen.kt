@@ -431,7 +431,7 @@ internal fun EytbPlayerScreen(
     // Sessiz kısımları atla — oturum boyunca korunur, cihaz tercihine yazılır.
     var skipSilence by remember { mutableStateOf(container.store.skipSilence()) }
     // **"Önce hızlı aç"** tercihi (ayarlar → Oynatma; kalıcı, `ParentStore`). Sonraki hazırlamada geçerli.
-    var preferAutoQuality by remember { mutableStateOf(container.store.preferAutoQuality()) }
+    var fastStartEnabled by remember { mutableStateOf(container.store.preferAutoQuality()) }
     var speed by remember { mutableFloatStateOf(PlayerSessionSpeed.value) }
     var scrubbing by remember { mutableStateOf(false) }
 
@@ -1055,7 +1055,7 @@ internal fun EytbPlayerScreen(
             // Hız satırı/hapı canlıda **hiç** çizilmiyor (ticket 37).
             isLive = isLiveNow,
             statistics = statsSnapshot,
-            preferAutoQuality = preferAutoQuality,
+            fastStartEnabled = fastStartEnabled,
         )
     val subtitlesEnabled = settingsState.selectedSubtitleIndex != null
 
@@ -1377,9 +1377,10 @@ internal fun EytbPlayerScreen(
                     container.store.saveSkipSilence(enabled)
                     controller?.let { Playback.setSkipSilence(it, enabled) }
                 },
-                onPreferAutoToggle = { enabled ->
-                    preferAutoQuality = enabled
+                onFastStartToggle = { enabled ->
+                    fastStartEnabled = enabled
                     container.store.savePreferAutoQuality(enabled)
+                    PlaybackRuntime.fastStartEnabled = enabled
                 },
                 onQualitySelected = { option -> chooseQuality(option) },
                 onAudioTrackSelected = { index -> chooseAudioTrack(audioTracks.getOrNull(index)) },

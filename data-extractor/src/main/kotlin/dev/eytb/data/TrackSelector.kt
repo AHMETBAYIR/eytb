@@ -276,6 +276,57 @@ object TrackSelector {
     const val MAX_VIDEO_OPTIONS: Int = 6
     const val MAX_AUDIO_OPTIONS: Int = 2
 
+    /** Hızlı başlangıçta hedeflenen en yüksek yükseklik (mobil veri/ilk segment yükü). */
+    const val FAST_START_MAX_HEIGHT: Int = 480
+
+    /**
+     * **Hızlı başlangıç** seçimi (2026-12-17): "Önce hızlı aç" açıkken tercih edilen kodek
+     * (AV1/VP9) beklenirken oynatılacak adayın indeksi.
+     *
+     * Kural: cihazın çözebildiği aileler içinde, sınır içinde (1..maxHeight) **H.264 (avc1)**
+     * varsa o — donanım kod çözücü en hızlı başlar; H.264 içinde [FAST_START_MAX_HEIGHT]
+     * (480p) altındakilerin en yükseği, yoksa en küçüğü. H.264 hiç yoksa sınır içindeki
+     * **en küçük yükseklik** (en az ilk segment). Sınır altında hiç aday yoksa [pickVideoIndex]
+     * gibi en küçük aday. `null` = aday yok.
+     *
+     * Bu seçim **yalnız ilk saniyeler** içindir; tercih edilen seçim arka planda çözülüp
+     * aynı konumdan devralır (bkz. `FastStartPolicy`). Menüde satırı yoktur.
+     */
+    fun pickFastStartIndex(
+        candidates: List<Candidate>,
+        maxHeight: Int = MAX_VIDEO_HEIGHT,
+        supportedCodecs: Set<String> = setOf(VP9, H264),
+    ): Int? {
+        if (candidates.isEmpty()) return null
+        val supported = candidates.withIndex().filter { c ->
+            val family = codecFamily(c.value.codec)
+            family != null && family in supportedCodecs
+        }
+        val pool = supported.ifEmpty {
+            candidates.withIndex().filter { it.value.codec.contains(H264, ignoreCase = true) }
+                .ifEmpty { candidates.withIndex().toList() }
+        }
+        val withinCap = pool.filter { it.value.height in 1..maxHeight }
+        val eligible = withinCap.ifEmpty { pool.filter { it.value.itag > 0 } }
+        if (eligible.isEmpty()) return null
+
+        val avc = eligible.filter { codecFamily(it.value.codec) == H264 }
+        val pick: IndexedValue<Candidate> =
+            if (avc.isNotEmpty()) {
+                val small = avc.filter { it.value.height <= FAST_START_MAX_HEIGHT }
+                if (small.isNotEmpty()) {
+                    small.maxWithOrNull(compareBy({ it.value.height }, { it.value.bitrate }))!!
+                } else {
+                    avc.minWithOrNull(compareBy({ it.value.height }, { it.value.bitrate }))!!
+                }
+            } else {
+                // H.264 yok: sınır içinde en küçük yükseklik (en küçük ilk segment).
+                val bounded = if (withinCap.isNotEmpty()) withinCap else eligible
+                bounded.minWithOrNull(compareBy({ it.value.height }, { it.value.bitrate }))!!
+            }
+        return pick.index
+    }
+
     /**
      * Ses parçası seçimi: AAC tercih (uyumluluk), sonra en yüksek ortalama bit hızı.
      * Dönen değer **indeks**tir.
