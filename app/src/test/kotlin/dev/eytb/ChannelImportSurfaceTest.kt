@@ -30,12 +30,25 @@ class ChannelImportSurfaceTest {
         val sources = appSources()
 
         // 1) Çizim tek yerden: ParentScreen. Yeni bir çağrı = çocuk modunda olası yüzey.
+        // (2026-12-17: hedef profil parametresi eklendi → `ImportSection(container = …, profileId = …)`.)
         val callSites =
             sources
-                .filter { file -> file.readText().contains("ImportSection(container)") }
+                .filter { file ->
+                    file.name != "ImportSection.kt" && "ImportSection(" in file.readText()
+                }
                 .map { it.name }
                 .sorted()
         assertEquals(listOf("ParentScreen.kt"), callSites)
+        val parent = sources.single { it.name == "ParentScreen.kt" }.readText()
+        assertEquals(
+            1,
+            Regex("""ImportSection\(""").findAll(parent).count(),
+            "içe aktarma ParentScreen'de tek çağrı olmalı",
+        )
+        assertTrue(
+            "profileId = editingProfile.id" in parent && "profileName = editingProfile.name" in parent,
+            "içe aktarma seçili hedef profile yazmalı",
+        )
 
         // 2) Ebeveyn ekranı yalnız kilit açıkken kuruluyor; kilit kapalıyken PIN kapısı çiziliyor.
         val root = sources.single { it.name == "EytbRoot.kt" }.readText()

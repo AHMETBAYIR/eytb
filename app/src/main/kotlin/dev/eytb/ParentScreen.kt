@@ -4,6 +4,7 @@ import android.graphics.BitmapFactory
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
@@ -21,6 +22,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -89,7 +91,6 @@ internal fun ParentScreen(
 ) {
     // Ayar sürümünü oku: her yazma bu bileşeni yeniden çizer.
     val revision = container.revision
-    val channels = remember(revision) { container.allowlist() }
 
     val scope = rememberCoroutineScope()
     var input by remember { mutableStateOf("") }
@@ -152,6 +153,24 @@ internal fun ParentScreen(
     // değiştirmek için üst bardaki göstergeden geçer. Buradaki işlemler liste yönetimidir.
     val profiles = remember(revision) { container.profiles() }
     val activeProfile = container.activeProfile()
+
+    // **Kanal ekleme profili** (2026-12-17): ebeveyn, açık (çocuğun kullandığı) profili
+    // değiştirmeden dilediği profilin kanallarını düzenler. Aşağıdaki "Kanal ekle",
+    // "Liste içe aktar" ve "Kanallar" kartları **bu** hedefe okur/yazar; aktif profil
+    // (feed, bütçe, kapı) aynen kalır. Hedef silinirse açık profile düşülür.
+    var editingProfileId by remember { mutableStateOf(activeProfile.id) }
+    val editingProfile = profiles.firstOrNull { it.id == editingProfileId } ?: activeProfile
+    LaunchedEffect(profiles, editingProfileId) {
+        if (profiles.none { it.id == editingProfileId }) editingProfileId = activeProfile.id
+    }
+    val channels = remember(revision, editingProfile.id) { container.allowlist(editingProfile.id) }
+    // Hedef değişince eski profil hakkındaki geri bildirim/arama sonuçları kalmasın.
+    LaunchedEffect(editingProfile.id) {
+        status = null
+        results = emptyList()
+        capStatus = null
+    }
+
     var newProfileName by remember { mutableStateOf("") }
     var renameTarget by remember { mutableStateOf<dev.eytb.policy.Profile?>(null) }
     var renameText by remember { mutableStateOf("") }
@@ -161,8 +180,11 @@ internal fun ParentScreen(
     var deleteStatus by remember { mutableStateOf<String?>(null) }
 
     fun add(summary: ChannelSummary) {
-        val added = container.addChannel(summary)
-        status = if (added) "\"${summary.name}\" eklendi." else "\"${summary.name}\" zaten listede."
+        val target = editingProfile
+        val added = container.addChannel(summary, target.id)
+        status =
+            if (added) "\"${summary.name}\" eklendi — ${target.name} profili."
+            else "\"${summary.name}\" zaten ${target.name} listesinde."
         results = emptyList()
         input = ""
     }
@@ -448,80 +470,53 @@ internal fun ParentScreen(
                 )
             }
 
-            // ----------------------------------------------------- mevcut kanallar
-            //
-            // Her satırda **tavan** alanı (ticket 24). Alan **boş** = tavan yok, `0` = o
-            // kanal hiç açılmaz. Tavan toplam günlük süreden bağımsızdır: ikisinden önce
-            // dolan durdurur, o yüzden ayrı bir alan — tek alana sığdırmak "30 dk tavan mı,
-            // 30 dk toplam mı" sorusunu ebeveyne bırakırdı.
+            // -------------------------------------------------- kanal ekleme profili (2026-12-17)
+            // Profil başına kanal yönetimi: **açık profil değişmeden** hedef profil seçilir.
+            // Aşağıdaki "Kanal ekle", "Liste içe aktar" ve "Kanallar" kartları seçilen
+            // profile yazar/okur; aktif profil (çocuğun kullandığı) aynen kalır.
             EytbCard {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    EytbSectionTitle("Kanallar")
-
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    EytbSectionTitle("Kanal ekleme profili")
                     Text(
-                        text = "Tavan: bu kanaldan günde en fazla kaç dakika izlenir. " +
-                            "Boş bırakırsan tavan yok; 0 yazarsan o kanal bugün hiç açılmaz. " +
-                            "Tavanı kaldırınca kanal aynı gün yeniden açılır.",
+                        text = "Hangi profilin kanallarını düzenlemek istiyorsun? Açık profil " +
+                            "değişmez; ekleme, çıkarma ve tavanlar seçtiğin profile yazılır.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-
-                    if (channels.isEmpty()) {
-                        Text(
-                            text = "Henüz kanal eklenmedi. Çocuk modunda hiçbir video görünmez.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-
-                    for (id in channels) {
-                        val channelName = container.channelLabel(id)
-                        // `key(id)`: satır kimliği **kanala** bağlı. Sıra değişince ya da bir
-                        // kanal çıkınca alandaki yazı komşu satıra kaymaz.
-                        key(id) {
-                            ChannelCapRow(
-                                name = channelName,
-                                cap = container.channelCap(id),
-                                onSave = { minutes ->
-                                    // Geri bildirim **yazmanın sonucundan** geliyor: "kaydettim"
-                                    // deyip yazmamak, bu ekranın en kolay yalanı olurdu.
-                                    val written = container.saveChannelCap(id, minutes)
-                                    capStatus = when {
-                                        !written -> "\"$channelName\" tavanı yazılamadı."
-                                        minutes == null -> "\"$channelName\" tavanı kaldırıldı."
-                                        else -> "\"$channelName\" tavanı ${minutes.value} dk."
-                                    }
-                                },
-                                onRemove = {
-                                    container.removeChannel(id)
-                                    capStatus = "\"$channelName\" kaldırıldı; tavanı da düştü."
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        for (profile in profiles) {
+                            FilterChip(
+                                selected = profile.id == editingProfile.id,
+                                onClick = { editingProfileId = profile.id },
+                                label = {
+                                    Text(
+                                        if (profile.id == activeProfile.id) {
+                                            "${profile.name} (açık)"
+                                        } else {
+                                            profile.name
+                                        },
+                                    )
                                 },
                             )
                         }
                     }
-
-                    capStatus?.let {
-                        Text(
-                            it,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
-                    }
+                    Text(
+                        text = "Şu an düzenlenen: ${editingProfile.name} · ${channels.size} kanal",
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
                 }
             }
-
-            // ------------------------------------------------------- yerel indeks (29)
-            //
-            // Tam indeks taramasının ilerlemesi: "120/500 video indeksleniyor", sınır ve
-            // "Durdur". Kanal listesinin **hemen altında**, çünkü aynı kanallar hakkında.
-            IndexSweepSection(container)
 
             // ---------------------------------------------------------- kanal ekle
             EytbCard {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     EytbSectionTitle("Kanal ekle")
                     Text(
-                        text = "Handle (@jawed), kanal URL'si ya da kanal adı yazabilirsin.",
+                        text = "Handle (@jawed), kanal URL'si ya da kanal adı yazabilirsin. " +
+                            "Eklenen kanal \"${editingProfile.name}\" profiline yazılır.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -614,7 +609,82 @@ internal fun ParentScreen(
             // Yirmi kanalı tek tek eklemek onboarding'in en büyük sürtünmesiydi (ticket 15).
             // Bölüm **yalnız burada** çiziliyor: ebeveyn ekranı PIN'siz açılmıyor, dolayısıyla
             // içe aktarma çocuk modunda hiç görünmez (yeni yüzey yok, aynı ekran).
-            ImportSection(container)
+            ImportSection(
+                container = container,
+                profileId = editingProfile.id,
+                profileName = editingProfile.name,
+            )
+
+            // ----------------------------------------------------- mevcut kanallar
+            //
+            // Her satırda **tavan** alanı (ticket 24). Alan **boş** = tavan yok, `0` = o
+            // kanal hiç açılmaz. Tavan toplam günlük süreden bağımsızdır: ikisinden önce
+            // dolan durdurur, o yüzden ayrı bir alan — tek alana sığdırmak "30 dk tavan mı,
+            // 30 dk toplam mı" sorusunu ebeveyne bırakırdı.
+            EytbCard {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    EytbSectionTitle("Kanallar — ${editingProfile.name}")
+
+                    Text(
+                        text = "${editingProfile.name} profilinin kanalları. " +
+                            "Tavan: bu kanaldan günde en fazla kaç dakika izlenir. " +
+                            "Boş bırakırsan tavan yok; 0 yazarsan o kanal bugün hiç açılmaz. " +
+                            "Tavanı kaldırınca kanal aynı gün yeniden açılır.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+
+                    if (channels.isEmpty()) {
+                        Text(
+                            text = "Henüz kanal eklenmedi. Çocuk modunda hiçbir video görünmez.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+
+                    for (id in channels) {
+                        val channelName = container.channelLabel(editingProfile.id, id)
+                        // `key(id)`: satır kimliği **kanala** bağlı. Sıra değişince ya da bir
+                        // kanal çıkınca alandaki yazı komşu satıra kaymaz.
+                        key(id) {
+                            ChannelCapRow(
+                                name = channelName,
+                                cap = container.channelCap(id, editingProfile.id),
+                                onSave = { minutes ->
+                                    // Geri bildirim **yazmanın sonucundan** geliyor: "kaydettim"
+                                    // deyip yazmamak, bu ekranın en kolay yalanı olurdu.
+                                    val written =
+                                        container.saveChannelCap(id, minutes, editingProfile.id)
+                                    capStatus = when {
+                                        !written -> "\"$channelName\" tavanı yazılamadı."
+                                        minutes == null -> "\"$channelName\" tavanı kaldırıldı."
+                                        else -> "\"$channelName\" tavanı ${minutes.value} dk."
+                                    }
+                                },
+                                onRemove = {
+                                    container.removeChannel(id, editingProfile.id)
+                                    capStatus =
+                                        "\"$channelName\" ${editingProfile.name} listesinden kaldırıldı."
+                                },
+                            )
+                        }
+                    }
+
+                    capStatus?.let {
+                        Text(
+                            it,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                }
+            }
+
+            // ------------------------------------------------------- yerel indeks (29)
+            //
+            // Tam indeks taramasının ilerlemesi: "120/500 video indeksleniyor", sınır ve
+            // "Durdur". Kanal listesinin **hemen altında**, çünkü aynı kanallar hakkında.
+            IndexSweepSection(container)
 
             // ---------------------------------------------------------------- bugun
             //

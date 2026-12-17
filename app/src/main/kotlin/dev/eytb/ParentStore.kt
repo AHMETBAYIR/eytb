@@ -366,8 +366,9 @@ class ParentStore(context: Context) : ParentPinStore {
 
     // ------------------------------------------------------------ kanal allowlist
     //
-    // Hepsi **aktif** profil üzerinde çalışır: dört profil varsa "kanal ekle" hangi
-    // çocuğa yazacağını tahmin etmez, ekranda hangi profil açıksa ona yazar.
+    // Ebeveyn ekranı kanal yönetiminde **hedef profil** seçer (`addChannel(profile, …)` vb.);
+    // aktif profil değiştirilmeden başka profilin kanalları düzenlenebilir. Profil parametresi
+    // verilmeyen eski çağrılar aktif profil üzerinde çalışmaya devam eder.
 
     fun allowlistIds(): Set<ChannelId> = allowlistIds(activeProfileId())
 
@@ -397,16 +398,20 @@ class ParentStore(context: Context) : ParentPinStore {
      * Aynı soru artık aynı biçimde saklanıyor: kanal adı, tavan ve üyelik de kanal başına
      * anahtar (`cap_<kanal>` zaten öyleydi).
      */
-    fun addChannel(id: ChannelId, name: String): Boolean {
-        val profile = activeProfileId()
+    fun addChannel(id: ChannelId, name: String): Boolean = addChannel(activeProfileId(), id, name)
+
+    /** [id] kanalını **[profile]** allowlist'ine ekler (aktif profili değiştirmez). */
+    fun addChannel(profile: ProfileId, id: ChannelId, name: String): Boolean {
         val wasMember = allowlistIds(profile).contains(id)
         // Ad sonradan öğrenilmiş olabilir: satır yine tek yazım.
         prefs.edit().putString(key(profile, CHANNEL_NAME_PREFIX + id.value), name).commit()
         return !wasMember
     }
 
-    fun removeChannel(id: ChannelId) {
-        val profile = activeProfileId()
+    fun removeChannel(id: ChannelId) = removeChannel(activeProfileId(), id)
+
+    /** [id] kanalını **[profile]** allowlist'inden (ad + tavanıyla) çıkarır. */
+    fun removeChannel(profile: ProfileId, id: ChannelId) {
         val current = prefs.getStringSet(key(profile, KEY_ALLOWLIST), emptySet()).orEmpty()
         prefs.edit()
             .putStringSet(key(profile, KEY_ALLOWLIST), current - id.value)
@@ -448,6 +453,9 @@ class ParentStore(context: Context) : ParentPinStore {
     /** Aktif profilde bir kanalın tavanı; `null` = tavan yok. */
     fun cap(id: ChannelId): Minutes? = caps()[id]
 
+    /** [profile] profilinde [id] kanalının tavanı; `null` = tavan yok. */
+    fun cap(profile: ProfileId, id: ChannelId): Minutes? = caps(profile)[id]
+
     /**
      * Tavanı yazar; `null` tavanı **kaldırır** — kanal aynı gün yeniden açılır, çünkü
      * karar tavanı her seferinde depodan okuyor (`AppContainer.engine()`).
@@ -455,8 +463,10 @@ class ParentStore(context: Context) : ParentPinStore {
      * `false` döner: kanal allowlist'te değilse, ya da değer [MAX_CAP_MINUTES]'i aşıyorsa.
      * Sessizce kırpmak "30 dk yazdım, 1440 oldu" gibi bir yalan üretirdi; yazmamak dürüst.
      */
-    fun saveCap(id: ChannelId, minutes: Minutes?): Boolean {
-        val profile = activeProfileId()
+    fun saveCap(id: ChannelId, minutes: Minutes?): Boolean = saveCap(activeProfileId(), id, minutes)
+
+    /** [profile] profilinde [id] kanalının tavanını yazar; `null` kaldırır. */
+    fun saveCap(profile: ProfileId, id: ChannelId, minutes: Minutes?): Boolean {
         if (id !in allowlistIds(profile)) return false
         if (minutes != null && minutes.value > MAX_CAP_MINUTES) return false
 

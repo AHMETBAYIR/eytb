@@ -59,3 +59,14 @@ iki kez doğru olmasını gerektirir ve bakım yükü ikiye katlanır.
 
 Silme, ne kaybedileceğini **sayıyla** söyler ve onay ister: "`Ayşe` silinsin mi? 34 sa 12 dk
 kullanım, 118 geçmiş kaydı, 3 liste silinecek." Sessiz veri kaybı yok.
+
+## Ek (2026-12-17): ebeveyn ekranında hedef profil seçimi (kanal yönetimi)
+
+Profil başına kanal ekleme, açık profili değiştirmeyi gerektiriyordu (üst bardaki profili
+değiştirmek çocuğun kullandığı aktif profili de değiştiriyor ve ebeveyn rotasından çıkarıyordu).
+Artık **Ebeveyn → Kanallar** akışında bir **"Kanal ekleme profili"** seçici var: ebeveyn açık
+profili değiştirmeden dilediği profili seçer; "Kanal ekle", "Liste içe aktar" ve "Kanallar"
+(çıkarma + tavan) kartları seçilen **hedef profile** okur/yazar. `ParentStore`/`ChannelHolder`/
+`AppContainer` kanal işlemleri `profile: ProfileId` parametresi alır (eski çağrılar aktif profile
+devar eder); aktif profil, feed, bütçe ve kapı kararları değişmez. Kart sırası: seçici → kanal
+ekle → liste içe aktar → kanal listesi (hedef adı başlıklarda görünür).

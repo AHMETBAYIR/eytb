@@ -5,6 +5,7 @@ import dev.eytb.gate.ChannelSummary
 import dev.eytb.gate.ImportReport
 import dev.eytb.policy.ChannelId
 import dev.eytb.policy.Minutes
+import dev.eytb.policy.ProfileId
 
 /**
  * **Kanal allowlist** (ticket 15 · 24 · 29 · 49) — izin listesi, içe aktarma ve kanal tavanı.
@@ -17,10 +18,15 @@ import dev.eytb.policy.Minutes
  */
 internal class ChannelHolder(private val c: AppContainer) {
 
-    fun allowlist(): List<ChannelId> =
-        c.store.allowlistIds().sortedBy { c.store.channelName(it) ?: it.value }
+    fun allowlist(): List<ChannelId> = allowlist(c.store.activeProfileId())
+
+    /** [profile] profilinin allowlist'i, kanal adına göre sıralı. */
+    fun allowlist(profile: ProfileId): List<ChannelId> =
+        c.store.allowlistIds(profile).sortedBy { c.store.channelName(profile, it) ?: it.value }
 
     fun channelName(id: ChannelId): String? = c.store.channelName(id)
+
+    fun channelName(profile: ProfileId, id: ChannelId): String? = c.store.channelName(profile, id)
 
     /**
      * **Kanal listesi içe aktarma** (ticket 15): tek çağrı, üç sayaç.
@@ -37,22 +43,28 @@ internal class ChannelHolder(private val c: AppContainer) {
      * Çözülemeyen satır **raporlanır**, atılmaz: [ImportReport.unresolved] satırın kendisini
      * taşır. Yarım kimlik buradan geçemez — süzgeç [ChannelImport.run] içinde.
      */
-    fun importChannels(text: String): ImportReport {
+    fun importChannels(
+        text: String,
+        profile: ProfileId = c.store.activeProfileId(),
+    ): ImportReport {
         val report =
-            ChannelImport.run(text, existing = c.store.allowlistIds()) { line ->
+            ChannelImport.run(text, existing = c.store.allowlistIds(profile)) { line ->
                 // Dar tür → mevcut yazma sözleşmesi (`ChannelSummary`): avatar taşınmaz,
                 // çünkü dizin onu bilmez (`addChannel` zaten yalnız kimlik + ad yazar).
                 c.channelDirectory.lookupChannel(line)?.let { lookup ->
                     ChannelSummary(channelId = lookup.id, name = lookup.name, avatarUrl = null)
                 }
             }
-        for (summary in report.added) addChannel(summary)
+        for (summary in report.added) addChannel(summary, profile)
         return report
     }
 
     /** `false` = kanal zaten listede (ad güncellenmiş olabilir). */
-    fun addChannel(summary: ChannelSummary): Boolean {
-        val added = c.store.addChannel(summary.channelId, summary.name)
+    fun addChannel(
+        summary: ChannelSummary,
+        profile: ProfileId = c.store.activeProfileId(),
+    ): Boolean {
+        val added = c.store.addChannel(profile, summary.channelId, summary.name)
         c.bump()
         // Yeni kanal: indeks taraması hemen istensin (ticket 29). İstenmezse arama ekranı
         // "kanallar hazırlanıyor"da kalır ve o cümlenin doğru olması bir işin **başlamasına** bağlıdır.
@@ -60,8 +72,11 @@ internal class ChannelHolder(private val c: AppContainer) {
         return added
     }
 
-    fun removeChannel(id: ChannelId) {
-        c.store.removeChannel(id)
+    fun removeChannel(
+        id: ChannelId,
+        profile: ProfileId = c.store.activeProfileId(),
+    ) {
+        c.store.removeChannel(profile, id)
         // İzin gitti, künye de gitsin: allowlist'te olmayan bir kanalın "son video" kaydı
         // kalırsa geri eklendiğinde bayat bir tarih doğru görünür.
         c.channelSnapshots.forget(id)
@@ -79,7 +94,10 @@ internal class ChannelHolder(private val c: AppContainer) {
      * [AppContainer.store]'dan aktif profili kuruyor, yani tavan değişimi bir sonraki
      * kararda geçerli.
      */
-    fun channelCap(id: ChannelId): Minutes? = c.store.cap(id)
+    fun channelCap(
+        id: ChannelId,
+        profile: ProfileId = c.store.activeProfileId(),
+    ): Minutes? = c.store.cap(profile, id)
 
     /**
      * Tavanı yazar; `null` **kaldırır**. Kaldırma **aynı gün** etkilidir (ticket 24):
@@ -87,8 +105,12 @@ internal class ChannelHolder(private val c: AppContainer) {
      *
      * `false` = yazılmadı (kanal allowlist'te değil, ya da profil yok).
      */
-    fun saveChannelCap(id: ChannelId, minutes: Minutes?): Boolean {
-        val written = c.store.saveCap(id, minutes)
+    fun saveChannelCap(
+        id: ChannelId,
+        minutes: Minutes?,
+        profile: ProfileId = c.store.activeProfileId(),
+    ): Boolean {
+        val written = c.store.saveCap(profile, id, minutes)
         c.bump()
         // Karar bir sonraki turda verilsin: kilit/oynatma bu ayara bağlı.
         c.supervisor.poke()

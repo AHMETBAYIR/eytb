@@ -4,6 +4,7 @@
 // satırlar tek yazma yolundan (ebeveyn allowlist'i) geçiyor. Ayrıntı: docs/ATTRIBUTION.md.
 package dev.eytb
 
+import dev.eytb.policy.ProfileId
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -37,11 +38,17 @@ import kotlinx.coroutines.withContext
  * sayılmakla kalınmaz, **adıyla listelenir** — sessiz yutma yok.
  */
 @Composable
-internal fun ImportSection(container: AppContainer) {
+internal fun ImportSection(
+    container: AppContainer,
+    profileId: ProfileId,
+    profileName: String,
+) {
     val scope = rememberCoroutineScope()
     var text by remember { mutableStateOf("") }
-    var report by remember { mutableStateOf<ImportReport?>(null) }
-    var busy by remember { mutableStateOf(false) }
+    // Rapor/meşguliyet profile bağlı: profil değişince eski rapor yeni profile yazılmış gibi
+    // görünmesin (2026-12-17, hedef profil seçimi).
+    var report by remember(profileId) { mutableStateOf<ImportReport?>(null) }
+    var busy by remember(profileId) { mutableStateOf(false) }
 
     /**
      * İçe aktarmayı başlatır — düğme ve klavyenin "Bitti" eylemi **aynı** yolu kullanır:
@@ -53,7 +60,9 @@ internal fun ImportSection(container: AppContainer) {
         val pasted = text
         scope.launch {
             // Ağ + çözmeleme IO'da; sayaçlar dönünce tek karede yazılır.
-            val result = withContext(Dispatchers.IO) { container.importChannels(pasted) }
+            val result = withContext(Dispatchers.IO) {
+                container.importChannels(pasted, profileId)
+            }
             busy = false
             report = result
             // Çözülemeyen satır varsa metin **kalır**: veli düzeltip yeniden
@@ -67,7 +76,7 @@ internal fun ImportSection(container: AppContainer) {
             EytbSectionTitle("Liste içe aktar")
             Text(
                 text = "NewPipe abonelik JSON dosyasını ya da satır başına bir kanal " +
-                    "URL'si/@handle yapıştır.",
+                    "URL'si/@handle yapıştır. Eklenen kanallar \"$profileName\" profiline yazılır.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

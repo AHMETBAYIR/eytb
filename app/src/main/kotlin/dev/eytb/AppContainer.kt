@@ -1113,7 +1113,12 @@ class AppContainer(internal val context: Context) {
 
     fun allowlist(): List<ChannelId> = channels.allowlist()
 
+    /** [profile] profilinin kanalları (ebeveyn ekranındaki **hedef profil** seçimi). */
+    fun allowlist(profile: ProfileId): List<ChannelId> = channels.allowlist(profile)
+
     fun channelName(id: ChannelId): String? = channels.channelName(id)
+
+    fun channelName(profile: ProfileId, id: ChannelId): String? = channels.channelName(profile, id)
 
     /**
      * Kanalın **ekranda yazılacak** adı (ticket 71): ad bilinmiyorsa [UNKNOWN_CHANNEL_NAME],
@@ -1124,6 +1129,10 @@ class AppContainer(internal val context: Context) {
      * başlığından ad çıkarmak uydurma olurdu (spec: "tahmin etmeyiz").
      */
     fun channelLabel(id: ChannelId): String = channelDisplayName(channels.channelName(id), id.value)
+
+    /** [profile] profilindeki [id] kanalının ekranda yazılacak adı. */
+    fun channelLabel(profile: ProfileId, id: ChannelId): String =
+        channelDisplayName(channels.channelName(profile, id), id.value)
 
     // ------------------------------------------------------- feed sıralaması (35)
 
@@ -1174,17 +1183,33 @@ class AppContainer(internal val context: Context) {
 
     fun setLastFeedVisit(at: Instant?) = feed.setLastFeedVisit(at)
 
-    fun importChannels(text: String): ImportReport = channels.importChannels(text)
+    fun importChannels(
+        text: String,
+        profile: ProfileId = store.activeProfileId(),
+    ): ImportReport = channels.importChannels(text, profile)
 
-    fun addChannel(summary: ChannelSummary): Boolean = channels.addChannel(summary)
+    fun addChannel(
+        summary: ChannelSummary,
+        profile: ProfileId = store.activeProfileId(),
+    ): Boolean = channels.addChannel(summary, profile)
 
-    fun removeChannel(id: ChannelId) = channels.removeChannel(id)
+    fun removeChannel(
+        id: ChannelId,
+        profile: ProfileId = store.activeProfileId(),
+    ) = channels.removeChannel(id, profile)
 
     // ---------------------------------------------------- kanal sınırları (ticket 24)
 
-    fun channelCap(id: ChannelId): Minutes? = channels.channelCap(id)
+    fun channelCap(
+        id: ChannelId,
+        profile: ProfileId = store.activeProfileId(),
+    ): Minutes? = channels.channelCap(id, profile)
 
-    fun saveChannelCap(id: ChannelId, minutes: Minutes?): Boolean = channels.saveChannelCap(id, minutes)
+    fun saveChannelCap(
+        id: ChannelId,
+        minutes: Minutes?,
+        profile: ProfileId = store.activeProfileId(),
+    ): Boolean = channels.saveChannelCap(id, minutes, profile)
 
     // -------------------------------------------------------- bütçe ve pencere
 
