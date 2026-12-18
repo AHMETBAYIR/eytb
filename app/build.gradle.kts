@@ -22,6 +22,13 @@ android {
         targetSdk = 36
         versionCode = 44
         versionName = "0.12.23"
+        // Anonim kullanım sayacı uç noktası (ADR-0041): yayın derlemesinde
+        // -PeytbUsagePingUrl=https://.../ping ile gömülür; boşsa ağa çıkılmaz.
+        buildConfigField(
+            "String",
+            "USAGE_PING_URL",
+            "\"${providers.gradleProperty("eytbUsagePingUrl").orElse("").get().replace("\\", "\\\\").replace("\"", "\\\"")}\"",
+        )
 
         // eytb hedefi kol/el cihazı. x86/x86_64 hiçbir zaman dağıtılmayacak, dolayısıyla
         // APK'ya girmemeli: androidx.graphics.path gibi bağımlılıklar aksi halde dört
@@ -33,6 +40,7 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 
     compileOptions {

@@ -23,6 +23,14 @@ Kapsam ve kararlar: `.scratch/eytb-v1/spec.md`, `docs/adr/`, `GLOSSARY.md`.
 - **Kanalı allowlist'te olmayan video hiçbir yoldan oynanamaz** (ADR-0001). Karar liste render'ında değil, oynatma anında verilir. Yeni bir içerik yolu eklenirse aynı kapıdan geçmek zorunda; kapıyı atlayan yol bir bug'dır. **Oynatma listeleri de bir içerik yoludur**: kuyruk servise yalnız *video kimliği* taşır, her öğe sırası geldiğinde `GatedContentSource.streams()`'ten yeniden geçer (`:playback/PlaybackQueue.kt`). Listedeki satırda adres yok; liste "önceden onaylanmış" değildir.
 - **`:app` extractor tiplerini görmez.** Extractor `:data-extractor` içinde `implementation` ile tutulur; public API yalnızca `HttpFetcher`, `JsEvaluator` ve `ContentSource`.
 - **`:policy`, `:gate`, `:auth`, `:data-index` Android tipi içermez** — bu yüzden kurallar emülatörsüz test edilir.
+- **Anonim kullanım sayacı (ADR-0041, 2026-12-18)**: ürün sahibi kararıyla ebeveyn ekranındaki
+  "Anonim kullanım sayacı" anahtarı **varsayılan açıktır** (kapatılabilir). Açıkken günde en
+  fazla bir kez cihazda rastgele üretilen kurulum kimliği + sürüm + Android API seviyesi
+  `BuildConfig.USAGE_PING_URL`'e POST edilir (`UsagePing.kt`, `AppContainer.startUsagePing`,
+  `EytbApplication` açılış/önplan; arka plan bileşeni yok). Video/kanal/geçmiş/profil/PIN/
+  cihaz kimliği/reklam kimliği **gönderilmez**; sunucu kodu IP okumaz/saklamaz
+  (`tools/usage-counter/`). Uç nokta boşsa ağa çıkılmaz. Bu istisna dışında üçüncü taraf
+  analytics/reklam/çökme SDK'sı yoktur; README/kurulum/release-runbook/ADR-0041 güncel tutulur.
 - **Hedef kitle 6–15 yaş** — "çocuk uygulaması" değil. 15 yaşındaki bir genç uygulamayı
   küçümsemeden kullanabilmeli: normal istemci yoğunluğu, normal özellik seti (hız, altyazı,
   kalite, geçmiş, listeler, arama), çocukça görsel öğe yok. Kısıtlar **görünümde değil,

@@ -593,6 +593,32 @@ class ParentStore(context: Context) : ParentPinStore {
         prefs.edit().putString(KEY_UPDATE_PROMPT_DAY, day).commit()
     }
 
+    // ------------------------------------------------- anonim kullanım sayacı (ADR-0041)
+
+    /** Ebeveyn anahtarı — **varsayılan açık** (ürün sahibi kararı, 2026-12-18). */
+    fun usageCounterEnabled(): Boolean = prefs.getBoolean(KEY_USAGE_COUNTER, true)
+
+    fun saveUsageCounterEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_USAGE_COUNTER, enabled).commit()
+    }
+
+    /** Rastgele kurulum kimliği (128-bit hex); ilk çağrıda üretilip kalıcı yazılır. */
+    fun usageInstallId(): String {
+        prefs.getString(KEY_USAGE_INSTALL_ID, null)
+            ?.takeIf(UsagePing::isValidInstallId)
+            ?.let { return it }
+        val fresh = UsagePing.newInstallId()
+        prefs.edit().putString(KEY_USAGE_INSTALL_ID, fresh).commit()
+        return fresh
+    }
+
+    /** Anonim sayacın en son gönderildiği (ya da denendiği) yerel gün; yoksa `null`. */
+    fun usagePingDay(): String? = prefs.getString(KEY_USAGE_PING_DAY, null)
+
+    fun saveUsagePingDay(day: String) {
+        prefs.edit().putString(KEY_USAGE_PING_DAY, day).commit()
+    }
+
     // -------------------------------------------------------------------- görünüm
 
     /**
@@ -922,6 +948,12 @@ class ParentStore(context: Context) : ParentPinStore {
          */
         const val KEY_UPDATE_CHECK_DAY = "update_check_day"
         const val KEY_UPDATE_PROMPT_DAY = "update_prompt_day"
+
+        // Anonim kullanım sayacı (ADR-0041): anahtar, rastgele kurulum kimliği, son gün.
+        // Cihaz düzeyinde; `PROFILE_KEYS`'e girmez. Reinstall kimliği yeniler.
+        const val KEY_USAGE_COUNTER = "usage_counter_enabled"
+        const val KEY_USAGE_INSTALL_ID = "usage_install_id"
+        const val KEY_USAGE_PING_DAY = "usage_ping_day"
 
         // ---------------------------------------------------------------- profiller
 

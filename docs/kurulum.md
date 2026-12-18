@@ -99,6 +99,10 @@ Alt çubukta beş sekme vardır: **İzle · Kanallar · Geçmiş · Listeler · 
   istenmez.
 - **Senkron yok**: kanallar, süre, geçmiş, listeler ve indirmeler bu cihazda kalır; hiçbir
   sunucuya gönderilmez.
+- **Anonim kullanım sayacı (varsayılan açık, kapatılabilir)**: Ebeveyn → Gizlilik anahtarı.
+  Açıkken yalnız cihazda rastgele üretilen kurulum kimliği, uygulama sürümü ve Android API
+  seviyesi günde en fazla bir kez sunucuya gider; video/kanal/geçmiş/profil/PIN/cihaz kimliği/
+  reklam kimliği yoktur, sunucu IP saklamaz. Kapatınca hiçbir şey gönderilmez (ADR-0041).
 - **Arka planda ses yok** (0.2.0): uygulama arka plana düşünce ya da oynatıcıdan çıkınca
   oynatma durur; arka planda oynatma düğmesi 0.2.0'da yoktur.
 - **Otomatik güncelleme yok**: sürümü sen denetler, imzalı APK'yı sen kurarsın.

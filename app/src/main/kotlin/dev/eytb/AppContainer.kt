@@ -1,6 +1,7 @@
 package dev.eytb
 
 import android.content.Context
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -404,6 +405,9 @@ class AppContainer(internal val context: Context) {
 
     /** Aynı anda tek günlük güncelleme denetimi. */
     private val updateCheckRunning = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    /** Aynı anda tek anonim sayaç isteği (ADR-0041). */
+    private val usagePingRunning = java.util.concurrent.atomic.AtomicBoolean(false)
 
     /**
      * **Liste süzgeci makbuzları** (ticket 36): "allowlist dışı kanalın videosu listeden
@@ -1054,6 +1058,68 @@ class AppContainer(internal val context: Context) {
         pendingUpdate = null
     }
 
+    /**
+     * **Anonim kullanım sayacı** (ADR-0041): günde en fazla bir kez, yalnız anahtar açıksa,
+     * uygulama önplandayken ve uç nokta tanımlıysa rastgele kimlik + sürüm + Android API
+     * seviyesi gönderir. İçerik/kanal/geçmiş/profil/PIN/cihaz kimliği/reklam kimliği yok.
+     * Arka plan bileşeni/zamanlayıcı yok; gün güncelleme denetimiyle aynı politika günüdür.
+     */
+    fun startUsagePing() {
+        if (Offline.enabled) return
+        if (!store.usageCounterEnabled()) return
+        val endpoint = UsagePing.endpoint()
+        if (!UsagePing.endpointUsable(endpoint)) return
+        if (!usagePingRunning.compareAndSet(false, true)) return
+        Thread({
+            try {
+                val today = clock.policyLocalAt(now()).toLocalDate().toString()
+                if (!UsagePing.shouldSend(
+                        enabled = store.usageCounterEnabled(),
+                        offline = Offline.enabled,
+                        endpoint = endpoint,
+                        lastDay = store.usagePingDay(),
+                        today = today,
+                    )
+                ) return@Thread
+                val versionName = currentVersionName(context)
+                val body = UsagePing.payloadJson(
+                    installId = store.usageInstallId(),
+                    versionName = versionName,
+                    versionCode = currentVersionCode(context),
+                    androidApi = Build.VERSION.SDK_INT,
+                ).toByteArray(Charsets.UTF_8)
+                val code = try {
+                    fetcher.execute(
+                        method = "POST",
+                        url = endpoint,
+                        headers = mapOf(
+                            "Content-Type" to listOf("application/json"),
+                            "User-Agent" to listOf("eytb/$versionName"),
+                        ),
+                        body = body,
+                    ).code
+                } catch (_: Exception) {
+                    -1
+                }
+                // Denendiği gün yazılır: günde en fazla bir istek (başarısızda da tekrar yok).
+                store.saveUsagePingDay(today)
+                android.util.Log.d("EytbUsage", "anonim sayaç: http=$code gün=$today")
+            } finally {
+                usagePingRunning.set(false)
+            }
+        }, "eytb-usage-ping").start()
+    }
+
+    private fun currentVersionCode(context: Context): Long =
+        runCatching {
+            val pkg = context.packageManager.getPackageInfo(context.packageName, 0)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                pkg.longVersionCode
+            } else {
+                @Suppress("DEPRECATION") pkg.versionCode.toLong()
+            }
+        }.getOrDefault(0L)
+
     fun engineFor(profile: Profile): PolicyEngine {
         val bonus = bonusToday(profile)
         val effective = if (bonus.value > 0) profile.withBonus(bonus) else profile
@@ -1294,6 +1360,12 @@ class AppContainer(internal val context: Context) {
     fun subtitleDefaultOn(): Boolean = appearance.subtitleDefaultOn()
 
     fun saveSubtitleDefaultOn(enabled: Boolean) = appearance.saveSubtitleDefaultOn(enabled)
+
+    // ---------------------------------------------- anonim kullanım sayacı (ADR-0041)
+
+    fun usageCounterEnabled(): Boolean = store.usageCounterEnabled()
+
+    fun saveUsageCounterEnabled(enabled: Boolean) = store.saveUsageCounterEnabled(enabled)
 
     fun pinState(): PinState = pin.pinState()
 

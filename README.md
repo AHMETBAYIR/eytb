@@ -1,8 +1,9 @@
 # eytb
 
 **Ebeveyn denetimli, kanal allowlist'li YouTube istemcisi** — çocuk yalnızca ebeveynin izin verdiği
-kanalları izler; günlük süre ve program penceresiyle sınırlanır. Reklamsız, hesapsız, tüm verisi
-cihazında kalan bir Android uygulaması.
+kanalları izler; günlük süre ve program penceresiyle sınırlanır. Reklamsız, hesapsız; izleme
+verileri cihazda kalır. Varsayılan açık, kapatılabilir **anonim kullanım sayacı** yalnız rastgele
+kurulum kimliği, sürüm ve Android API seviyesini günde en fazla bir kez gönderir (ADR-0041).
 
 [![Lisans](https://img.shields.io/badge/lisans-GPL--3.0-blue.svg)](LICENSE)
 [![Sürüm](https://img.shields.io/github/v/release/AHMETBAYIR/eytb)](https://github.com/AHMETBAYIR/eytb/releases)
@@ -32,6 +33,10 @@ cihazında kalan bir Android uygulaması.
 - **İndirme:** çözünürlük/kodek/ses-only seçenekleri, iz demeti (mux yok), kesinti kurtarma, kuyruk.
 - **Tanılama raporu:** ebeveyn "Dışa aktar" der, tek dosya paylaşılır; **izleme geçmişi, başlık,
   arama asla içinde yoktur** — hiçbir şey otomatik gönderilmez.
+- **Anonim kullanım sayacı (varsayılan açık):** Ebeveyn → Gizlilik anahtarı kapatılabilir.
+  Açıkken cihazda rastgele üretilen kurulum kimliği, uygulama sürümü ve Android API seviyesi
+  günde en fazla bir kez küçük sunucuya gider. Video, kanal, geçmiş, profil, PIN, cihaz kimliği
+  veya reklam kimliği gönderilmez; sunucu kodu IP okumaz/saklamaz ([ADR-0041](docs/adr/0041-anonim-kullanim-sayaci.md)).
 - **Uygulama içi güncelleme:** ebeveyn ekranındaki "Güncellemeleri denetle" sabit GitHub Releases
   API'sine bakar; uygulama ayrıca **günde bir kez** (yalnız açıkken; zamanlanmış iş yok) kendiliğinden
   denetler ve yeni sürümü popup ile bildirir. İndirme yalnız dokunuşla başlar; APK'nın SHA-256'sı
@@ -43,7 +48,8 @@ cihazında kalan bir Android uygulaması.
 ## Ne yapmaz
 
 Shorts · otomatik oynatma · hesap/giriş/senkron · yorum/beğeni/paylaş · Cast (kapalı kaynak lisans) ·
-SponsorBlock/DeArrow · cihaz seviyesinde kilit/kiosk · düğmesiz arka plan sesi · x86
+SponsorBlock/DeArrow · cihaz seviyesinde kilit/kiosk · düğmesiz arka plan sesi · x86 ·
+üçüncü taraf analytics/reklam/çökme SDK'sı · izleme geçmişi/kanal/profil telemetrisi
 
 ## Kurulum
 
@@ -98,7 +104,7 @@ export ANDROID_HOME=/path/to/android-sdk
 - **[docs/kurulum.md](docs/kurulum.md)** — kullanıcı için tek sayfalık kurulum rehberi
 - **[docs/v1-kapanis.md](docs/v1-kapanis.md)** — ne var, ne kanıtlandı, ne yok (ölçülmüş sayılarla)
 - **[GLOSSARY.md](GLOSSARY.md)** — terimler sözlüğü
-- **[docs/adr/](docs/adr/)** — 14 mimari karar kaydı (allowlist, profil, PIN, arka planda oynatma, saat…)
+- **[docs/adr/](docs/adr/)** — mimari karar kayıtları (allowlist, profil, PIN, arka planda oynatma, saat, anonim sayaç…)
 - **[docs/ATTRIBUTION.md](docs/ATTRIBUTION.md)** — neyin nereden geldiği, dosya dosya lisans kaydı
 - **`AGENTS.md`** — depoda çalışan ajanlar için kurallar, değişmezler, komutlar
 

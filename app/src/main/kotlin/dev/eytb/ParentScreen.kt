@@ -128,6 +128,9 @@ internal fun ParentScreen(
     // Global tercih (D9) — profil başına değil, çünkü bu bir dil/cihaz ayarı.
     var subtitleDefaultOn by remember { mutableStateOf(container.subtitleDefaultOn()) }
 
+    // **Anonim kullanım sayacı** (ADR-0041): varsayılan açık; kapatılınca hiçbir şey gitmez.
+    var usageCounterOn by remember { mutableStateOf(container.usageCounterEnabled()) }
+
     // **Saat dilimi ve doğrulama** (ticket 78 · 79): sabit dilim cihaz düzeyindedir,
     // değiştirmek PIN ister (bu ekran zaten PIN arkasında). Vana yalnız doğrulanmamışken
     // çizilir; kullanımı denetim kaydına düşer.
@@ -1256,6 +1259,43 @@ internal fun ParentScreen(
                             onCheckedChange = { enabled ->
                                 subtitleDefaultOn = enabled
                                 container.saveSubtitleDefaultOn(enabled)
+                            },
+                        )
+                    }
+                }
+            }
+
+            // ------------------------------------------------ anonim kullanım sayacı
+            // Ürün sahibi kararı (2026-12-18, ADR-0041): **varsayılan açık**, PIN arkasında
+            // kapatılabilir. Yalnız rastgele kurulum kimliği + sürüm + Android API seviyesi
+            // günde en fazla bir kez gider; içerik/kanal/geçmiş/profil/PIN/cihaz kimliği yok.
+            EytbCard {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    EytbSectionTitle("Gizlilik")
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Anonim kullanım sayacı",
+                                style = MaterialTheme.typography.bodyLarge,
+                            )
+                            Text(
+                                text = "Açıkken cihazda rastgele üretilen bir kimlik, uygulama sürümü ve " +
+                                    "Android API seviyesi günde en fazla bir kez sunucuya gider. Video, " +
+                                    "kanal, geçmiş, profil, PIN, cihaz kimliği veya reklam kimliği " +
+                                    "gönderilmez; sunucu IP saklamaz. Kapatınca hiçbir şey gönderilmez.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Switch(
+                            checked = usageCounterOn,
+                            onCheckedChange = { enabled ->
+                                usageCounterOn = enabled
+                                container.saveUsageCounterEnabled(enabled)
                             },
                         )
                     }

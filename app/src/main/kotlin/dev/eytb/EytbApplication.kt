@@ -136,6 +136,8 @@ class EytbApplication : Application() {
                         // **Günlük güncelleme denetimi** (2026-12-16): günde en fazla bir kez,
                         // arka plan iş parçacığında; yeni sürüm varsa EytbRoot popup gösterir.
                         state.container.startDailyUpdateCheck()
+                        // Anonim kullanım sayacı (ADR-0041): günde en fazla bir kez, anahtar açıksa.
+                        state.container.startUsagePing()
                     }
                     is StartupState.Failed -> {
                         startupFailure = state.error
@@ -155,6 +157,7 @@ class EytbApplication : Application() {
                     container?.onForegroundChanged(true)
                     // Yeni güne geçildiyse güncelleme denetimi (günde bir kez; saklanan güne bakar).
                     container?.startDailyUpdateCheck()
+                    container?.startUsagePing()
                 }
 
                 override fun onStop(owner: LifecycleOwner) {

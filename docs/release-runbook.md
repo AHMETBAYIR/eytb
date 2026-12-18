@@ -578,11 +578,15 @@ software can be trusted.
 
 ## 7. Runtime audit — what the shipped APK may contain
 
-The feed's promise is structural, not a policy: **no analytics, no crash reporting, no
-account, no ads**. Ticket 11 asks for that to be provable, so here is the audit, measured on
-the release build of 2026-12-13 (versionCode 1). Run it again before tagging; it takes a
-minute and it is the only thing standing between a dependency bump and a false claim in the
-store description.
+The feed's promise is structural, not a policy: **no third-party analytics/crash SDK, no
+account, no ads**. Since ADR-0041 there is one first-party, default-on, opt-out **anonymous
+usage counter** (random install id + version + Android API once a day; no content/channel/
+history/profile/PIN/device id/ad id; server code does not read/store IP). It is direct
+`HttpURLConnection` POST code to the configured `USAGE_PING_URL` — no SDK, no WorkManager,
+no background scheduler. Ticket 11 asks for the rest to be provable, so here is the audit,
+measured on the release build of 2026-12-13 (versionCode 1). Run it again before tagging; it
+takes a minute and it is the only thing standing between a dependency bump and a false claim
+in the store description.
 
 ### 7.1 Permissions the release APK actually requests
 
@@ -610,7 +614,7 @@ an ads or measurement SDK, and §7.2 shows none is on the classpath), no
 no `GET_ACCOUNTS`, no location, no contacts, no `READ_PHONE_STATE`. If any of those appears,
 the answer is not a comment in the manifest — it is removing the dependency that pulled it in.
 
-### 7.2 No analytics, crash-reporting or account SDK on the runtime classpath
+### 7.2 No third-party analytics, crash-reporting or account SDK on the runtime classpath
 
 ```bash
 ./gradlew -q :app:dependencies --configuration releaseRuntimeClasspath \
@@ -678,7 +682,9 @@ Measured on the signed 4-dex release APK: `dev/eytb/MainActivity` present (contr
    and it never changes. An APK with a different digest is not ours (`docs/release/signing.md`).
 9. eytb is **GPL-3.0, exactly v3**. A later-version clause describes upstream projects only
    (ADR-0005).
-10. No analytics, no crash reporting, no account, no ads — prove it with §7, do not assume it.
+10. No third-party analytics, no crash reporting, no account, no ads. The only outgoing
+    non-YouTube/non-update request is the ADR-0041 anonymous usage ping (opt-out, HTTPS,
+    random id + version + API only); prove no SDK/extra endpoint with §7, do not assume it.
 
 ## Appendix B — command index
 

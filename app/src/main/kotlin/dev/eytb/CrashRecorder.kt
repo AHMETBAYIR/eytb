@@ -94,8 +94,9 @@ object CrashRecorder {
     /**
      * Kapalı künye: `PackageManager` + `Build` dışında hiçbir kaynak okunmaz.
      *
-     * `BuildConfig` **kullanılmıyor**: bu projede üretilmiyor (`buildConfig` kapalı) ve
-     * sürüm adı/kodu zaten `PackageManager`'da — yani kullanıcının gördüğü değerin ta kendisi.
+     * `BuildConfig` bu sınıfta **kullanılmıyor**: sürüm adı/kodu zaten `PackageManager`'da —
+     * yani kullanıcının gördüğü değerin ta kendisi (BuildConfig yalnız ADR-0041 sayaç uç noktası
+     * için üretiliyor).
      * `buildType` ise `debuggable` bayrağından okunur: iki varyantımız var, ikisi de doğru çıkar.
      */
     /**
