@@ -11,6 +11,14 @@ import java.net.MalformedURLException
 import java.net.SocketTimeoutException
 import java.net.URL
 import java.net.UnknownHostException
+import java.util.concurrent.Callable
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.ExecutorCompletionService
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
+import java.util.concurrent.Future
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Extractor'ın ağ ihtiyacını `HttpsURLConnection` ile karşılar.
@@ -46,13 +54,15 @@ import java.net.UnknownHostException
  * 6. **Gövde tavanı**: sınırsız okuma dev bir yanıtta OOM verirdi. Tavan
  *    [MAX_BODY_BYTES]; `Content-Length` tanımlıysa okumadan reddedilir, parçalı
  *    gövdede okuma sırasında kesilir. OOM yerine [ResponseTooLargeException].
- * 8. **Zaman aşımında bir kez yeniden dene** (2026-12-18): okuma zaman aşımı 10 sn'dir
- *    (eski 30 sn cihazda "video 32 sn açılmadı" gibi görünüyordu; hızlı HLS çözümlemesi
- *    takılan istekte 30 sn bekleyip düşüyor, tercih edilen yedek 1 sn'de geliyordu).
- *    İstek `SocketTimeoutException` ile zaman aşımına uğrarsa **bir kez** yeniden
- *    gönderilir (GET/POST/HEAD; tümü yan etkisiz YouTube okuma/sorgu istekleri). Böylece
- *    takılan bağlantı ~10 sn'de terk edilip taze bağlantıyla genellikle hemen başarıya
- *    ulaşır; 30 sn'lik sessiz bekleyiş 32 sn'ye kadar uzamaz.
+ * 8. **Takılan isteği 1,5 sn'de yarıştır (hedge) + bir kez yeniden dene** (2026-12-18):
+ *    normal istek tek gider (aşırı istek/YouTube rate-limit yok). İstek 1,5 sn boyunca
+ *    **ilerleme göstermezse** (başlık ya da gövde baytı gelmezse) taze bağlantıyla ikinci
+ *    bir istek paralel başlatılır; ilk başarılı yanıt kazanır, diğeri arka planda
+ *    10 sn sınırına kadar kendi kendine biter. Gövde yavaş ama akıyorsa (her bayt
+ *    ilerleme) ikinci istek açılmaz. Okuma zaman aşımı 10 sn'dir (eski 30 sn cihazda
+ *    "video 32 sn açılmadı" gibi görünüyordu); `SocketTimeoutException` alan istek
+ *    (hedge gelmeden düşen kısa zaman aşımı dahil) bir kez daha denenir. Böylece takılan
+ *    tek bir istek 30 sn yerine ~2 sn'de, en kötü ~11,5 sn'de biter (iki deneme de takılırsa).
  * 9. **İmzalı URL istisnada**: `HttpURLConnection` (`FileNotFoundException(url)`,
  *    `MalformedURLException("no protocol: …")`) fırlattığı istisnaya **tam URL'i**
  *    koyar; `googlevideo` URL'i `sig`, `pot`, `expire` taşır ve bu mesaj `Log.*`
@@ -71,6 +81,11 @@ internal class HttpsFetcher(
     private val readTimeoutMs: Int = 10_000,
     /** Okunacak gövde tavanı (bayt). Aşılırsa [ResponseTooLargeException]. */
     private val maxBodyBytes: Int = MAX_BODY_BYTES,
+    /**
+     * İlerleme olmadan bu süre geçerse taze bağlantıyla ikinci istek paralel açılır.
+     * Normal istek 1,5 sn altında biter; yalnız takılan istekler hedge edilir (ADR-0040).
+     */
+    private val hedgeDelayMs: Int = 1_500,
 ) : HttpFetcher {
 
     override fun execute(
@@ -78,19 +93,60 @@ internal class HttpsFetcher(
         url: String,
         headers: Map<String, List<String>>,
         body: ByteArray?,
-    ): HttpResult =
-        try {
-            executeOnce(method, url, headers, body)
-        } catch (_: SocketTimeoutException) {
-            // Takılan bağlantı: taze bağlantıyla bir kez daha dene. (30 sn yerine ~10 sn.)
-            executeOnce(method, url, headers, body)
+    ): HttpResult {
+        val progressAtNs = AtomicLong(System.nanoTime())
+        val onProgress = { progressAtNs.set(System.nanoTime()) }
+        val completion = ExecutorCompletionService<HttpResult>(HTTP_POOL)
+        completion.submit(Callable { executeOnce(method, url, headers, body, onProgress) })
+        var hedged = false
+        var inFlight = 1
+        while (true) {
+            val now = System.nanoTime()
+            val idleMs = (now - progressAtNs.get()) / 1_000_000
+            val future: Future<HttpResult>? =
+                when {
+                    hedged -> completion.take()
+                    idleMs >= hedgeDelayMs -> {
+                        // Takıldı: taze bağlantıyla ikinci istek aynı anda yarışsın.
+                        hedged = true
+                        inFlight++
+                        completion.submit(
+                            Callable { executeOnce(method, url, headers, body, onProgress) },
+                        )
+                        null
+                    }
+                    else -> completion.poll(
+                        (hedgeDelayMs - idleMs).coerceAtLeast(1L),
+                        TimeUnit.MILLISECONDS,
+                    )
+                }
+            if (future == null) continue
+            inFlight--
+            try {
+                return future.get()
+            } catch (e: ExecutionException) {
+                val cause = e.cause ?: e
+                if (inFlight > 0) continue
+                if (!hedged && cause is SocketTimeoutException) {
+                    // Kısa okuma zaman aşımı hedge süresinden önce düştü: bir kez yeniden dene.
+                    hedged = true
+                    inFlight = 1
+                    completion.submit(
+                        Callable { executeOnce(method, url, headers, body, onProgress) },
+                    )
+                    continue
+                }
+                throw cause
+            }
         }
+    }
 
     private fun executeOnce(
         method: String,
         url: String,
         headers: Map<String, List<String>>,
         body: ByteArray?,
+        onProgress: (() -> Unit)? = null,
     ): HttpResult {
         // Tuzak 7: bozuk URL'in ham metni (`no protocol: …sig=…`) mesaja girmesin.
         val target = try {
@@ -133,10 +189,11 @@ internal class HttpsFetcher(
             }
 
             status = connection.responseCode
+            onProgress?.invoke()
             val success = status in 200..299
             val stream = if (success) connection.inputStream else connection.errorStream
             val declared = if (method == "HEAD") -1L else connection.contentLengthLong
-            val payload = stream?.use { readFully(it, declared) } ?: ByteArray(0)
+            val payload = stream?.use { readFully(it, declared, onProgress) } ?: ByteArray(0)
             reusable = success
 
             return HttpResult(
@@ -161,13 +218,18 @@ internal class HttpsFetcher(
      * `Content-Length` tanımlıysa ve tavanı aşıyorsa okumadan reddedilir (bayt bayt
      * indirmeye gerek yok); parçalı gövdede tavan okuma sırasında uygulanır.
      */
-    private fun readFully(stream: InputStream, declared: Long): ByteArray {
+    private fun readFully(
+        stream: InputStream,
+        declared: Long,
+        onProgress: (() -> Unit)? = null,
+    ): ByteArray {
         if (declared > maxBodyBytes) throw ResponseTooLargeException(maxBodyBytes)
         val buffer = ByteArrayOutputStream(INITIAL_BUFFER_BYTES)
         val chunk = ByteArray(CHUNK_BYTES)
         while (true) {
             val read = stream.read(chunk)
             if (read < 0) break
+            onProgress?.invoke()
             if (buffer.size() + read > maxBodyBytes) throw ResponseTooLargeException(maxBodyBytes)
             buffer.write(chunk, 0, read)
         }
@@ -218,6 +280,11 @@ internal class HttpsFetcher(
         private const val INITIAL_BUFFER_BYTES = 16 * 1024
         private const val CHUNK_BYTES = 16 * 1024
         private const val URL_MASK = "<url>"
+
+        /** Deneme/hedge işleri için daemon havuz (normalde her istek tek iş). */
+        private val HTTP_POOL: ExecutorService = Executors.newCachedThreadPool { runnable ->
+            Thread(runnable, "eytb-http").apply { isDaemon = true }
+        }
 
         private val URL_PATTERN = Regex("""[A-Za-z][A-Za-z0-9+.\-]*://\S+""")
 

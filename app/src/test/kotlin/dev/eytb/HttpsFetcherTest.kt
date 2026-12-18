@@ -168,6 +168,32 @@ class HttpsFetcherTest {
         assertTrue(ms < 2_500, "yeniden deneme çok yavaş: $ms ms")
     }
 
+    @Test
+    fun `takilan istek hedge ile ikinci paralel istekte hizli tamamlanir`() {
+        // Okuma zaman aşımı 2 sn; ilk istek 1,5 sn takılır. Hedge 150 ms'de ikinciyi
+        // açar, ikinci hemen yanıt verir: toplam ~150 ms, 2 sn beklenmez.
+        val started = System.nanoTime()
+        val r = HttpsFetcher(readTimeoutMs = 2_000, hedgeDelayMs = 150)
+            .execute("GET", "$base/flaky", emptyMap(), null)
+        val ms = (System.nanoTime() - started) / 1_000_000
+        assertEquals("ok", String(r.body))
+        assertEquals(2, server.flakyHits.get(), "hedge ikinci istek açmalı")
+        assertTrue(ms < 1_000, "hedge bekledi: $ms ms")
+    }
+
+    @Test
+    fun `yavas ama akan govde hedge acmaz`() {
+        // Gövde 10 parçayı 60 ms arayla ~600 ms'de akıtır; hedge eşiği 150 ms olsa da
+        // her parça ilerleme sayılır, ikinci istek açılmaz.
+        val started = System.nanoTime()
+        val r = HttpsFetcher(readTimeoutMs = 1_000, hedgeDelayMs = 150)
+            .execute("GET", "$base/trickle", emptyMap(), null)
+        val ms = (System.nanoTime() - started) / 1_000_000
+        assertEquals("xxxxxxxxxx", String(r.body))
+        assertEquals(1, server.trickleHits.get(), "akan gövde hedge açmamalı")
+        assertTrue(ms >= 300, "gövde gerçekten yavaş akmadı: $ms ms")
+    }
+
     // ---------------------------------------------------------------- değişmeyen davranış
 
     @Test
@@ -242,13 +268,15 @@ class HttpsFetcherTest {
  * isteklere hizmet eder (keep-alive). [connections] kabul edilen soketleri sayar — her
  * yeni TCP bağlantısı burada +1. Yollar: `/echo` (gövdeyi geri), `/ok`, `/big` (8 KiB),
  * `/chunked` (8×1 KiB, parçalı), `/slow` (3 sn sessiz → okuma zaman aşımı),
- * `/flaky` (ilk istek 1,5 sn sessiz, ikinci istek 200 "ok"), `/redir` →
+ * `/flaky` (ilk istek 1,5 sn sessiz, ikinci istek 200 "ok"), `/trickle` (10 parça × 60 ms),
+ * `/redir` →
  * `/nf` (404 gövdeli), `/loop` (kendine 302). HEAD için gövde gönderilmez.
  */
 private class MiniServer {
     private val running = AtomicBoolean(true)
     val connections = AtomicInteger()
     val flakyHits = AtomicInteger()
+    val trickleHits = AtomicInteger()
     private val open = CopyOnWriteArrayList<Socket>()
     private val serverSocket = ServerSocket(0, 16, InetAddress.getByName("127.0.0.1"))
     private val acceptor = Thread({ acceptLoop() }, "eytb-mini-sunucu").apply {
@@ -293,6 +321,11 @@ private class MiniServer {
                         }
                         respond(socket, 200, "ok".toByteArray(), head)
                     }
+                    "/trickle" -> {
+                        trickleHits.incrementAndGet()
+                        respondTrickle(socket)
+                        return
+                    }
                     "/redir" -> respond(socket, 302, ByteArray(0), head, "Location: /nf\r\n")
                     "/loop" -> respond(socket, 302, ByteArray(0), head, "Location: /loop\r\n")
                     "/nf" -> respond(socket, 404, "nope".toByteArray(), head)
@@ -320,6 +353,21 @@ private class MiniServer {
                 ).toByteArray(),
         )
         if (!head) out.write(body)
+        out.flush()
+    }
+
+    private fun respondTrickle(socket: Socket) {
+        val out = socket.getOutputStream()
+        out.write(
+            ("HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\n" +
+                "Transfer-Encoding: chunked\r\nConnection: keep-alive\r\n\r\n").toByteArray(),
+        )
+        repeat(10) {
+            out.write("1\r\nx\r\n".toByteArray())
+            out.flush()
+            Thread.sleep(60)
+        }
+        out.write("0\r\n\r\n".toByteArray())
         out.flush()
     }
 
