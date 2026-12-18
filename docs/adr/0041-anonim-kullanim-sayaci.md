@@ -23,9 +23,11 @@ güncellenmiştir. Üçüncü taraf analytics/reklam/çökme SDK'sı hâlâ yasa
   `id` ilk çalışmada `SecureRandom` ile 128-bit üretilir, SharedPreferences'ta tutulur;
   reinstall yeni kimlik üretir; cihaz kimliğinden türetilmez. **Video, kanal, geçmiş, profil,
   PIN, cihaz kimliği, reklam kimliği, başlık, URL yoktur.**
-- **Uç nokta:** `BuildConfig.USAGE_PING_URL`, yayın derlemesinde
-  `-PeytbUsagePingUrl=https://host/ping` (boşsa ağa çıkılmaz; yalnız HTTPS kabul edilir).
-  Mevcut `HttpsFetcher` (10 sn zaman aşımı + hedge, ADR-0040) kullanılır; ek SDK yok.
+- **Uç nokta:** `BuildConfig.USAGE_PING_URL`, `gradle.properties` içinde
+  `eytbUsagePingUrl=https://eytb-usage.huseyinbayir-hb.workers.dev/ping` (boşsa ağa
+  çıkılmaz; yalnız HTTPS kabul edilir). 2026-12-18'de Cloudflare Worker + D1 (`eytb-usage`)
+  kuruldu; `POST /ping` 204, fazladan alan 400, `GET /stats` toplu sayı döndürür. Mevcut
+  `HttpsFetcher` (10 sn zaman aşımı + hedge, ADR-0040) kullanılır; ek SDK yok.
 - **Sunucu referansı:** `tools/usage-counter/server.mjs` (Node 18+, bağımlılıksız). Yalnız
   dört alanı kabul eder; fazladan alanı 400 ile reddeder; `req.socket.remoteAddress` /
   `x-forwarded-for` / çerez **okumaz**, istek logu tutmaz. Kimlik başına ilk/son gün, sürüm,
