@@ -1,0 +1,10 @@
+name = "eytb-usage"
+main = "worker.js"
+compatibility_date = "2026-12-18"
+
+# Cloudflare Dashboard → Workers & Pages → D1 → Create veritabanı (eytb-usage),
+# tabloyu oluşturup bu Worker'da DB binding'ini bu veritabanına bağla.
+[[d1_databases]]
+binding = "DB"
+database_name = "eytb-usage"
+database_id = "REPLACE_WITH_D1_DATABASE_ID"
