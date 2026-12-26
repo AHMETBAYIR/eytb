@@ -33,7 +33,7 @@ Two machine facts that decide where a release may be built:
 * The SDK's own binaries are x86_64 and cannot even start here:
 
   ```
-  $ "$ANDROID_HOME/build-tools/35.0.0/zipalign"
+  $ "$ANDROID_HOME/build-tools/36.0.0/zipalign"
   bash: .../zipalign: cannot execute binary file: Exec format error
   ```
 
@@ -551,10 +551,10 @@ The recipe draft is `metadata/dev.eytb.yml`; its TODOs are the checklist. Precon
 1. **Three months of public history.** F-Droid's inclusion policy asks for it. The first
    commit is 2026-12-12, so a request before ~2027-03 is premature — and our own repo has
    no such rule, so publishing there matters more than being listed.
-2. **`buildToolsVersion = "35.0.0"` removed** from `app/build.gradle.kts`. That pin exists
-   because only that version is installed on the author's phone; the buildserver cannot
-   satisfy it, and signatures made by build-tools ≥ 35.0.0-rc1 are documented as
-   unverifiable by `apksigcopier`.
+2. **`buildToolsVersion = "36.0.0"`** — AGP 9.5 requires Build Tools ≥ 36.0.0 (minimum and
+   default), so F-Droid's buildserver must have 36.0.0 installed; the local override note in
+   `gradle.properties` explains why this is pinned. (The old 35.0.0 pin was removed in the
+   AGP 9 migration, 2026-12-26.)
 3. **A reproducible build proven locally**, not assumed: build the same tagged commit
    twice in a clean container and compare the SHA-256 of the *unsigned* APK. Without it,
    `Binaries` + `AllowedAPKSigningKeys` cannot work, and dropping them means F-Droid signs

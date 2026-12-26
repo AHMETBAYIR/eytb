@@ -1,6 +1,5 @@
 plugins {
     alias(libs.plugins.android.library)
-    alias(libs.plugins.kotlin.android)
 }
 
 // İndirme hattı: Range indirici (progressive) + parça indirici (DVR), iz başına dosya.
@@ -11,8 +10,12 @@ plugins {
 // (`AndroidDownloads`); hattın kendisi Android'siz, JVM testinde çalışıyor.
 android {
     namespace = "dev.eytb.download"
-    compileSdk = 36
-    buildToolsVersion = "35.0.0"
+    compileSdk {
+        version = release(37) {
+            minorApiLevel = 2
+        }
+    }
+    buildToolsVersion = "36.0.0"
 
     defaultConfig {
         minSdk = 26
@@ -36,7 +39,7 @@ dependencies {
     testImplementation(platform(libs.junit.bom))
     testImplementation(libs.junit.jupiter)
     testRuntimeOnly(libs.junit.platform.launcher)
-    testImplementation(kotlin("test"))
+    testImplementation(libs.kotlin.test.junit5)
 }
 
 tasks.withType<Test>().configureEach {

@@ -20,6 +20,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.SliderState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -49,12 +50,10 @@ private val ThumbSize = 14.dp
  * A real [Slider]: its custom look lives in the `track` slot, so Material owns dragging,
  * press-to-position, keyboard and accessibility.
  *
- * The playhead is **not** held in a [androidx.compose.material3.SliderState]: the `Slider(state =…,`
- * overload of material3 1.4.0 takes no `onValueChange`, and this bar must push every drag out
- * to the player (a scrub is a seek, not a local float). So the value-based overload is used and
- * [value] is read once per recomposition — 250 ms ticks are cheap on a 3 dp track. Flow keeps a
- * `SliderState` here; that difference is deliberate, and turning this file into a state-based
- * slider needs an `onValueChange` bridge first.
+ * Material3 1.5.0'de değer tabanlı `Slider(value=…)` aşırı yüklemesi `track`/`thumb`
+ * yuvalarını kaybetti; durum tabanlı `Slider(state=…, onValueChange=…)` aşırı yüklemesi
+ * artık `onValueChange` alıyor. Playhead [value]dan okunup [SliderState]e yazılır; her
+ * sürükleme yine oynatıcıya `onValueChange` ile gider (scrub = seek, yerel float değil).
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -95,11 +94,10 @@ fun MediaSeekBar(
     val isDragged by interactionSource.collectIsDraggedAsState()
     val isInteracting = isPressed || isDragged
 
-    // Flow burada `SliderState` tutup playhead'i onun içine akıtıyordu; material3 1.4.0'ın
-    // `Slider(state = …)` aşırı yüklemesi `onValueChange` almıyor, bu yüzden değer tabanlı
-    // aşırı yükleme kullanılıyor: 250 ms'lik tick, 3 dp'lik bir çubuğu yeniden çizmek için
-    // yeterince ucuz (`currentPosition` saniyede dört kez yazılıyor).
+    // 250 ms'lik tick 3 dp'lik çubukta ucuz; playhead durum tabanlı Slider'a yazılır.
     val fraction = if (indeterminate) 0f else value().coerceIn(0f, 1f)
+    val sliderState = remember { SliderState(0f) }
+    if (!indeterminate) sliderState.value = fraction
 
     Box(
         modifier = modifier.fillMaxWidth().height(ExpandedRowHeight),
@@ -108,7 +106,7 @@ fun MediaSeekBar(
         // A timeline runs left to right in every language, and the track below draws it that way.
         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
             Slider(
-                value = fraction,
+                state = sliderState,
                 onValueChange = { if (!indeterminate) onValueChange(it) },
                 onValueChangeFinished = if (indeterminate) null else onValueChangeFinished,
                 modifier = Modifier.fillMaxWidth(),

@@ -25,7 +25,7 @@ dependencies {
     testImplementation(platform(libs.junit.bom))
     testImplementation(libs.junit.jupiter)
     testRuntimeOnly(libs.junit.platform.launcher)
-    testImplementation(kotlin("test"))
+    testImplementation(libs.kotlin.test.junit5)
 }
 
 tasks.test {

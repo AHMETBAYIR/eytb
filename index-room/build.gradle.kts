@@ -1,6 +1,5 @@
 plugins {
     alias(libs.plugins.android.library)
-    alias(libs.plugins.kotlin.android)
     alias(libs.plugins.ksp)
 }
 
@@ -18,8 +17,12 @@ plugins {
 // `:index-room:test` içinde JVM'de, emülatörsüz koşuyorlar.
 android {
     namespace = "dev.eytb.index.room"
-    compileSdk = 36
-    buildToolsVersion = "35.0.0"
+    compileSdk {
+        version = release(37) {
+            minorApiLevel = 2
+        }
+    }
+    buildToolsVersion = "36.0.0"
 
     defaultConfig {
         minSdk = 26
@@ -56,7 +59,7 @@ dependencies {
     testImplementation(platform(libs.junit.bom))
     testImplementation(libs.junit.jupiter)
     testRuntimeOnly(libs.junit.platform.launcher)
-    testImplementation(kotlin("test"))
+    testImplementation(libs.kotlin.test.junit5)
 
     // Cihaz testi: Room'un ürettiği FTS4 şeması gerçek Android SQLite'ında çalışıyor mu.
     androidTestImplementation(libs.androidx.test.core)

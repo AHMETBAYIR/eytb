@@ -1,6 +1,5 @@
 plugins {
     alias(libs.plugins.android.application)
-    alias(libs.plugins.kotlin.android)
     alias(libs.plugins.kotlin.compose)
 }
 
@@ -11,10 +10,15 @@ apply(from = rootProject.file("signing.gradle.kts"))
 
 android {
     namespace = "dev.eytb"
-    compileSdk = 36
-    // Only 35.0.0 is installed on the reference machine; do not let AGP default
-    // to a build-tools version that is not there.
-    buildToolsVersion = "35.0.0"
+    // Compose BOM 2026.12 / lifecycle 2.11 / activity 1.13 compileSdk 37.1+ ister;
+    // referans makinede android-37.2 kurulu (minor API 2). AGP 9 blok DSL'i.
+    compileSdk {
+        version = release(37) {
+            minorApiLevel = 2
+        }
+    }
+    // AGP 9 minimum/default Build Tools 36.0.0; reference machine has 36.0.0.
+    buildToolsVersion = "36.0.0"
 
     defaultConfig {
         applicationId = "dev.eytb"
@@ -22,14 +26,6 @@ android {
         targetSdk = 36
         versionCode = 46
         versionName = "0.12.25"
-        // Anonim kullanım sayacı uç noktası (ADR-0041): yayın derlemesinde
-        // -PeytbUsagePingUrl=https://.../ping ile gömülür; boşsa ağa çıkılmaz.
-        buildConfigField(
-            "String",
-            "USAGE_PING_URL",
-            "\"${providers.gradleProperty("eytbUsagePingUrl").orElse("").get().replace("\\", "\\\\").replace("\"", "\\\"")}\"",
-        )
-
         // eytb hedefi kol/el cihazı. x86/x86_64 hiçbir zaman dağıtılmayacak, dolayısıyla
         // APK'ya girmemeli: androidx.graphics.path gibi bağımlılıklar aksi halde dört
         // mimariyi birden paketliyor. Emülatörde çalıştırmak bir gereksinim değil.
@@ -52,6 +48,23 @@ android {
         release {
             isMinifyEnabled = false
         }
+    }
+}
+
+// **Anonim kullanım sayacı uç noktası** (ADR-0041, AGP 9 BuildConfig recipe):
+// `defaultConfig.buildConfigField` yerine yeni DSL'in `androidComponents.onVariants`
+// + `variant.buildConfigFields` public API'si. Değer yayın derlemesinde
+// `-PeytbUsagePingUrl=https://.../ping` ile gömülür; boşsa ağa çıkılmaz.
+androidComponents {
+    onVariants { variant ->
+        variant.buildConfigFields?.put(
+            "USAGE_PING_URL",
+            com.android.build.api.variant.BuildConfigField(
+                type = "String",
+                value = "\"${providers.gradleProperty("eytbUsagePingUrl").orElse("").get().replace("\\", "\\\\").replace("\"", "\\\"")}\"",
+                comment = "Anonim kullanım sayacı uç noktası (ADR-0041)",
+            ),
+        )
     }
 }
 
@@ -137,7 +150,7 @@ dependencies {
     // (ticket-04 §4). Etkinliklerin bileşimi sayıldığı için arka plan oynatma servisi
     // ebeveyn modunu açık tutamaz. Katalogda alias yok (libs.versions.toml bu ticket'ın
     // sahipliği dışında); aynı sürüm hattı lifecycle-runtime ile geliyor.
-    implementation("androidx.lifecycle:lifecycle-process:2.8.7")
+    implementation(libs.androidx.lifecycle.process)
 
     // Oynatma: :app yalnızca MediaController'ı ve PlayerView'ı görür. ExoPlayer,
     // MediaSource ve extractor tipleri :playback içinde kalır (ticket-07 modül sınırı).
@@ -169,7 +182,7 @@ dependencies {
     testImplementation(platform(libs.junit.bom))
     testImplementation(libs.junit.jupiter)
     testRuntimeOnly(libs.junit.platform.launcher)
-    testImplementation(kotlin("test"))
+    testImplementation(libs.kotlin.test.junit5)
 }
 
 tasks.withType<Test>().configureEach {

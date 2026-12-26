@@ -211,9 +211,14 @@ Bakım yükünün tam listesi. Bir şey burada değilse güncel tutulmak zorunda
   `VideoOption.FAST_START_ID` yeni bir seçim kimliğidir; menüde görünmez, `option == null` ve
   ayar açıkken `PlaybackService` kullanır.
 - **AndroidX / Compose BOM / Room / Activity / Lifecycle / JUnit + Kotlin / KSP / AGP / Gradle
-  wrapper (9.2.1) + JDK 21 (CI)** — normal bakım: birkaç ayda bir, güvenlik ve düzeltme
+  wrapper (9.9.4) + JDK 21 (CI)** — normal bakım: birkaç ayda bir, güvenlik ve düzeltme
   sürümleri (`gradle/libs.versions.toml` + `gradle/wrapper/gradle-wrapper.properties`). KSP
   2.3.16 (yeni bağımsız şema) Kotlin 2.5.0 ile doğrulandı; `kotlin`/`ksp` yine birlikte test edilir.
+  **AGP 9.5.3** (2026-12-26): built-in Kotlin — Android modüllerinde `org.jetbrains.kotlin.android`
+  plugin'i **yoktur** (eklenmez), `compileSdk` blok DSL'i (37.2 / minor 2), Build Tools **36.0.0**,
+  özel `BuildConfig` alanı (`USAGE_PING_URL`) `androidComponents.onVariants { buildConfigFields }`
+  ile tanımlanır; `defaultConfig.buildConfigField` kullanılmaz. AGP 9 varsayılanı yalnız debug
+  birim testi üretir (`testReleaseUnitTest` yok; toplam test 1 388).
   Yükseltmede tüm testler + `:app:assembleDebug` (+ değişen yüzeye göre lint).
 - **Kopyalanan Flow UI'ı** (`app/src/main/kotlin/dev/eytb/ui/flow/`, 89 dosya ≈ 10.800 satır) —
   **otomatik takip yok** (ADR-0005: kopyala-uyarla). Upstream'de işimize yarayan bir düzeltme

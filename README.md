@@ -61,7 +61,7 @@ SponsorBlock/DeArrow · cihaz seviyesinde kilit/kiosk · düğmesiz arka plan se
 
 ## Geliştirme
 
-Gerekenler: **JDK 21**, Android SDK (compileSdk 36) · `minSdk 26` · Kotlin 2.2.20 · AGP 8.13.2.
+Gerekenler: **JDK 21**, Android SDK (compileSdk 37.2, Build Tools 36.0.0) · `minSdk 26` · Kotlin 2.5.0 · AGP 9.5.3 · Gradle 9.9.4.
 
 ```bash
 export ANDROID_HOME=/path/to/android-sdk

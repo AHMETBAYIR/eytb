@@ -1,6 +1,5 @@
 plugins {
     alias(libs.plugins.android.library)
-    alias(libs.plugins.kotlin.android)
 }
 
 // Oynatma katmanı: servis, oturum, kaynak kurucu, hata eşleyici, devam konumu.
@@ -19,9 +18,13 @@ plugins {
 // işi, oynatma iki ayrı kaynağı merge ederek yapılıyor.
 android {
     namespace = "dev.eytb.playback"
-    compileSdk = 36
-    // Reference machine only has 35.0.0 (same reason as :app).
-    buildToolsVersion = "35.0.0"
+    compileSdk {
+        version = release(37) {
+            minorApiLevel = 2
+        }
+    }
+    // AGP 9 minimum/default Build Tools 36.0.0.
+    buildToolsVersion = "36.0.0"
 
     defaultConfig {
         minSdk = 26
@@ -63,7 +66,7 @@ dependencies {
     testImplementation(platform(libs.junit.bom))
     testImplementation(libs.junit.jupiter)
     testRuntimeOnly(libs.junit.platform.launcher)
-    testImplementation(kotlin("test"))
+    testImplementation(libs.kotlin.test.junit5)
 }
 
 tasks.withType<Test>().configureEach {

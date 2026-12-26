@@ -23,7 +23,7 @@ dependencies {
     testImplementation(libs.junit.jupiter)
     // Gradle 9 no longer adds the JUnit Platform launcher implicitly.
     testRuntimeOnly(libs.junit.platform.launcher)
-    testImplementation(kotlin("test"))
+    testImplementation(libs.kotlin.test.junit5)
 }
 
 tasks.test {
