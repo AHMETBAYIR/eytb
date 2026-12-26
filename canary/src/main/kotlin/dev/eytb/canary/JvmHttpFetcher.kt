@@ -7,6 +7,7 @@ import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
+import java.net.http.HttpTimeoutException
 import java.time.Duration
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicInteger
@@ -43,11 +44,22 @@ class JvmHttpFetcher : HttpFetcher {
             else -> builder.GET()
         }
 
-        val response = try {
-            client.send(builder.build(), HttpResponse.BodyHandlers.ofByteArray())
-        } catch (e: InterruptedException) {
-            Thread.currentThread().interrupt()
-            throw IOException(e)
+        // **Bir kez yeniden dene** (2026-12-18, ADR-0040 ile aynı gerekçe): JVM canary
+        // cihaz ağında zaman zaman tek istek 30 sn takılıyor; uygulama HttpsFetcher'ı
+        // zaman aşımında taze bağlantıyla tekrar deniyor, canary de aynı davransın.
+        val request = builder.build()
+        var response: HttpResponse<ByteArray>? = null
+        var attempt = 0
+        while (response == null) {
+            attempt++
+            try {
+                response = client.send(request, HttpResponse.BodyHandlers.ofByteArray())
+            } catch (e: InterruptedException) {
+                Thread.currentThread().interrupt()
+                throw IOException(e)
+            } catch (e: HttpTimeoutException) {
+                if (attempt >= 2) throw e
+            }
         }
 
         return HttpResult(

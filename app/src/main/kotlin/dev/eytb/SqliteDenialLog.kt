@@ -190,7 +190,7 @@ class SqliteDenialLog(context: Context) :
         writableDatabase.execSQL(
             "DELETE FROM $TABLE WHERE profile_id = ? AND seq NOT IN " +
                 "(SELECT seq FROM $TABLE WHERE profile_id = ? ORDER BY seq DESC LIMIT ?)",
-            arrayOf(profile.value, profile.value, KEPT_PER_PROFILE),
+            arrayOf<Any>(profile.value, profile.value, KEPT_PER_PROFILE),
         )
     }
 

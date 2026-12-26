@@ -114,9 +114,10 @@ adb install -r -t app/build/outputs/apk/debug/app-debug.apk
 
 Bakım yükünün tam listesi. Bir şey burada değilse güncel tutulmak zorunda değil.
 
-- **NewPipeExtractor** (`gradle/libs.versions.toml` → `newpipeExtractor`, şu an `v0.27.1`) —
+- **NewPipeExtractor** (`gradle/libs.versions.toml` → `newpipeExtractor`, şu an `v0.27.2`) —
   **birinci bakım yükü**. YouTube değişince veri çekme bozulur; upstream düzeltmesi
-  gelince sürümü yükselt, ardından `:canary:run` **yeşil** olmalı (ADR-0002: "güncelleme
+  gelince sürümü yükselt (v0.27.2 Kotlin geçişi `kotlin` 2.5.0 + `ksp` 2.3.16 ister),
+  ardından `:canary:run` **yeşil** olmalı (ADR-0002: "güncelleme
   temposu bir CI yükümlülüğü: günlük extraction canary + extractor sürüm bump'ı"). Etki:
   `:data-extractor`. Sürüm **yalnız** `libs.versions.toml`'da yaşar.
   **Bağlı pin — nanojson** (`libs.versions.toml` → `nanojson`, sabit commit `e9d656…`): extractor'ın
@@ -192,7 +193,7 @@ Bakım yükünün tam listesi. Bir şey burada değilse güncel tutulmak zorunda
   DASH manifesti `VideoStreams.audioTracks` ile `:playback`e gider (`StreamSources` merge eder).
   Yalnız PROGRESSIVE yol (normal DASH) — HLS/SABR embedded yolu ve OTF/DVR tek seslidir.
   üste** 403/429 ise tarayıcı taklidi yeniden değerlendirilir.
-- **Media3 / ExoPlayer** (`libs.versions.toml` → `media3`, şu an `1.11.1`) — oynatma, oturum,
+- **Media3 / ExoPlayer** (`libs.versions.toml` → `media3`, şu an `1.11.2`) — oynatma, oturum,
   bildirim. Fırsatçı yükseltme; yükseltmede `:playback:test` + `:canary:run`.
   Açılış/seek siyaseti `:playback/PlaybackBufferPolicy` + `:playback/StreamWarmup` (ADR-0037:
   `CLOSEST_SYNC`, 500/1000 ms tampon, çözümlemede ilk-bayt ön-ısınması); "Önce hızlı aç"
@@ -212,7 +213,7 @@ Bakım yükünün tam listesi. Bir şey burada değilse güncel tutulmak zorunda
 - **AndroidX / Compose BOM / Room / Activity / Lifecycle / JUnit + Kotlin / KSP / AGP / Gradle
   wrapper (9.2.1) + JDK 21 (CI)** — normal bakım: birkaç ayda bir, güvenlik ve düzeltme
   sürümleri (`gradle/libs.versions.toml` + `gradle/wrapper/gradle-wrapper.properties`). KSP
-  **Kotlin sürümüne kilitlidir** (dosyadaki not: `kotlin` bump'ı KSP'yi de aynı anda bump eder).
+  2.3.16 (yeni bağımsız şema) Kotlin 2.5.0 ile doğrulandı; `kotlin`/`ksp` yine birlikte test edilir.
   Yükseltmede tüm testler + `:app:assembleDebug` (+ değişen yüzeye göre lint).
 - **Kopyalanan Flow UI'ı** (`app/src/main/kotlin/dev/eytb/ui/flow/`, 89 dosya ≈ 10.800 satır) —
   **otomatik takip yok** (ADR-0005: kopyala-uyarla). Upstream'de işimize yarayan bir düzeltme

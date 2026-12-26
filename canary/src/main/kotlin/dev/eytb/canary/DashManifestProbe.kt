@@ -9,6 +9,7 @@ import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
+import java.net.http.HttpTimeoutException
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.charset.StandardCharsets
@@ -98,9 +99,18 @@ internal object DashManifestProbe {
             "$label: manifest init range=$initRange, DTO ${track.initRange}"
         }
 
-        // 3a) Media3'ün ilk isteği: sidx kutusu.
+        // 3a) Media3'ün ilk isteği: index aralığı.
         val indexFetch = rangedGet(mediaUri, indexRange)
         requirePartialContent(label, "index", indexRange, indexFetch)
+
+        // **WebM/Matroska** (VP9/Opus, kodek önceliği ADR-0035): SegmentBase index'i ISO
+        // `sidx` değil EBML `Cues` elemanıdır. Media3 WebM'de init+index'i birlikte
+        // MatroskaExtractor'a verip ChunkIndex çıkarır; burada Cues'tan ilk Cluster
+        // konumunu okuyup gerçekten Cluster baytı geldiğini doğruluyoruz.
+        if (track.mimeType.lowercase().contains("webm")) {
+            return verifyWebm(label, manifestBytes.size, representation, track, mediaUri, initRange, indexRange, indexFetch)
+        }
+
         val segmentIndex = SegmentIndex.parse(indexFetch.body)
 
         // 3b) sidx'ten ilk medya segmentinin byte aralığı.
@@ -131,6 +141,151 @@ internal object DashManifestProbe {
             append("$label.ManifestHost=${mediaUri.host} ")
             append("$label.SegmentHost=${segmentFetch.uri.host}")
         }
+    }
+
+    /** WebM `Cues` (EBML) yolunu doğrular: EBML başlık + Cues + ilk Cluster baytları. */
+    private fun verifyWebm(
+        label: String,
+        manifestBytes: Int,
+        representation: Element,
+        track: StreamTrack,
+        mediaUri: URI,
+        initRange: ByteRange,
+        indexRange: ByteRange,
+        indexFetch: Fetch,
+    ): String {
+        val initFetch = rangedGet(mediaUri, initRange)
+        requirePartialContent(label, "init", initRange, initFetch)
+        val initBody = initFetch.body
+        check(initBody.size >= 4 && initBody[0] == 0x1A.toByte() && initBody[1] == 0x45.toByte() &&
+            initBody[2] == 0xDF.toByte() && initBody[3] == 0xA3.toByte()) {
+            "$label: WebM init 'EBML' (1a45dfa3) ile başlamıyor"
+        }
+
+        val segmentDataStart = webmSegmentDataStart(initBody)
+        val clusterOffset = webmFirstCueClusterPosition(indexFetch.body)
+        val firstCluster = segmentDataStart.toLong() + clusterOffset
+        check(firstCluster > indexRange.endInclusive) {
+            "$label: WebM ilk Cluster ($firstCluster) indeksin içinde kalıyor ($indexRange)"
+        }
+        val firstRange = ByteRange(firstCluster, firstCluster + 63)
+        val clusterFetch = rangedGet(mediaUri, firstRange)
+        requirePartialContent(label, "segment", firstRange, clusterFetch)
+        val head = clusterFetch.body
+        check(head.size >= 4 && head[0] == 0x1F.toByte() && head[1] == 0x43.toByte() &&
+            head[2] == 0xB6.toByte() && head[3] == 0x75.toByte()) {
+            "$label: WebM ilk Cluster (1f43b675) ile başlamıyor"
+        }
+
+        return buildString {
+            append("$label.Manifest=${manifestBytes}B ")
+            append("$label.Rep=${representation.getAttribute("id")} ")
+            append("$label.SegmentBase=$indexRange ")
+            append("$label.Init=$initRange(ebml) ")
+            append("$label.Cues=${indexRange.start}-${indexRange.endInclusive} ")
+            append("$label.SegmentURL=${firstRange.start}-${firstRange.endInclusive} ")
+            append("$label.Index=${indexFetch.status}/${indexFetch.body.size}B ")
+            append("$label.InitFetch=${initFetch.status}/${initFetch.body.size}B ")
+            append("$label.SegmentFetch=${clusterFetch.status}/${clusterFetch.body.size}B(cluster) ")
+            append("$label.ManifestHost=${mediaUri.host} ")
+            append("$label.SegmentHost=${clusterFetch.uri.host}")
+        }
+    }
+
+    /** EBML başlık + Segment başlığını okuyup Segment verisinin başladığı konumu döndürür. */
+    private fun webmSegmentDataStart(init: ByteArray): Int {
+        var pos = 0
+        val (headerId, afterHeaderId) = readEbmlId(init, pos, "EBML")
+        check(headerId == 0x1A45DFA3L) { "WebM: EBML başlık kimliği beklenmedik: $headerId" }
+        val (headerSize, afterHeaderSize) = readEbmlSize(init, afterHeaderId, "EBML")
+        val afterHeader = afterHeaderSize + headerSize.toInt()
+        check(afterHeader <= init.size) { "WebM: EBML başlığı init aralığına sığmıyor" }
+        pos = afterHeader
+        val (segmentId, afterSegmentId) = readEbmlId(init, pos, "Segment")
+        check(segmentId == 0x18538067L) { "WebM: Segment kimliği beklenmedik: $segmentId" }
+        val (_, afterSegmentSize) = readEbmlSize(init, afterSegmentId, "Segment")
+        return afterSegmentSize
+    }
+
+    /** Cues içindeki ilk CuePoint/CueTrackPositions'tan `CueClusterPosition` (F1) değeri. */
+    private fun webmFirstCueClusterPosition(cues: ByteArray): Long {
+        val (cuesId, p1) = readEbmlId(cues, 0, "Cues")
+        check(cuesId == 0x1C53BB6BL) { "WebM: index aralığı Cues (1c53bb6b) değil" }
+        val (cuesSize, cuesStart) = readEbmlSize(cues, p1, "Cues")
+        val cuesEnd = (cuesStart + cuesSize.toInt()).coerceAtMost(cues.size)
+        var pos = cuesStart
+        while (pos < cuesEnd) {
+            val (id, afterId) = readEbmlId(cues, pos, "Cues child")
+            val (size, start) = readEbmlSize(cues, afterId, "Cues child")
+            val end = (start + size.toInt()).coerceAtMost(cuesEnd)
+            if (id == 0xBBL) { // CuePoint
+                var cp = start
+                while (cp < end) {
+                    val (cid, cAfterId) = readEbmlId(cues, cp, "CuePoint child")
+                    val (csize, cStart) = readEbmlSize(cues, cAfterId, "CuePoint child")
+                    val cEnd = (cStart + csize.toInt()).coerceAtMost(end)
+                    if (cid == 0xB7L) { // CueTrackPositions
+                        var tp = cStart
+                        while (tp < cEnd) {
+                            val (tid, tAfterId) = readEbmlId(cues, tp, "CueTrackPositions child")
+                            val (tsize, tStart) = readEbmlSize(cues, tAfterId, "CueTrackPositions child")
+                            val tEnd = (tStart + tsize.toInt()).coerceAtMost(cEnd)
+                            if (tid == 0xF1L) return readUnsigned(cues, tStart, tsize.toInt())
+                            tp = tEnd
+                        }
+                    }
+                    cp = cEnd
+                }
+            }
+            pos = end
+        }
+        throw IllegalStateException("WebM Cues içinde CueClusterPosition (F1) yok")
+    }
+
+    /** EBML eleman kimliği (1–4 bayt, işaret bitleri korunur). */
+    private fun readEbmlId(data: ByteArray, start: Int, what: String): Pair<Long, Int> {
+        check(start < data.size) { "WebM: $what beklenirken veri bitti" }
+        val first = data[start].toInt() and 0xFF
+        val width = when {
+            first and 0x80 != 0 -> 1
+            first and 0x40 != 0 -> 2
+            first and 0x20 != 0 -> 3
+            first and 0x10 != 0 -> 4
+            else -> throw IllegalStateException("WebM: $what geçersiz kimlik baytı")
+        }
+        check(start + width <= data.size) { "WebM: $what kimliği kesik" }
+        var value = 0L
+        repeat(width) { value = (value shl 8) or (data[start + it].toLong() and 0xFF) }
+        return value to start + width
+    }
+
+    /** EBML boyut VINT'i; (değer, veri başlangıcı). */
+    private fun readEbmlSize(data: ByteArray, start: Int, what: String): Pair<Long, Int> {
+        check(start < data.size) { "WebM: $what boyutu beklenirken veri bitti" }
+        val first = data[start].toInt() and 0xFF
+        val width = when {
+            first and 0x80 != 0 -> 1
+            first and 0x40 != 0 -> 2
+            first and 0x20 != 0 -> 3
+            first and 0x10 != 0 -> 4
+            first and 0x08 != 0 -> 5
+            first and 0x04 != 0 -> 6
+            first and 0x02 != 0 -> 7
+            first and 0x01 != 0 -> 8
+            else -> throw IllegalStateException("WebM: $what geçersiz boyut baytı")
+        }
+        check(start + width <= data.size) { "WebM: $what boyutu kesik" }
+        val mask = (1 shl (8 - width)) - 1
+        var value = (first and mask).toLong()
+        for (i in 1 until width) value = (value shl 8) or (data[start + i].toLong() and 0xFF)
+        return value to start + width
+    }
+
+    private fun readUnsigned(data: ByteArray, start: Int, size: Int): Long {
+        check(size in 1..8 && start + size <= data.size) { "WebM: CueClusterPosition boyutu geçersiz" }
+        var value = 0L
+        repeat(size) { value = (value shl 8) or (data[start + it].toLong() and 0xFF) }
+        return value
     }
 
     // ------------------------------------------------------------------ XML
@@ -188,7 +343,16 @@ internal object DashManifestProbe {
             .GET()
             .build()
 
-        val response = client.send(request, HttpResponse.BodyHandlers.ofByteArray())
+        var response: HttpResponse<ByteArray>? = null
+        var attempt = 0
+        while (response == null) {
+            attempt++
+            try {
+                response = client.send(request, HttpResponse.BodyHandlers.ofByteArray())
+            } catch (e: HttpTimeoutException) {
+                if (attempt >= 2) throw e
+            }
+        }
         return Fetch(response.statusCode(), response.body(), response.uri())
     }
 

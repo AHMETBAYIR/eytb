@@ -29,6 +29,7 @@ import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
+import java.net.http.HttpTimeoutException
 import java.time.Duration
 
 /**
@@ -535,11 +536,20 @@ internal object CanaryCheck {
             .GET()
             .build()
 
-        val response = HttpClient.newBuilder()
+        val client = HttpClient.newBuilder()
             .followRedirects(HttpClient.Redirect.NORMAL)
             .connectTimeout(Duration.ofSeconds(20))
             .build()
-            .send(request, HttpResponse.BodyHandlers.ofByteArray())
+        var response: HttpResponse<ByteArray>? = null
+        var attempt = 0
+        while (response == null) {
+            attempt++
+            try {
+                response = client.send(request, HttpResponse.BodyHandlers.ofByteArray())
+            } catch (e: HttpTimeoutException) {
+                if (attempt >= 2) throw e
+            }
+        }
 
         val code = response.statusCode()
         val bytes = response.body().size
