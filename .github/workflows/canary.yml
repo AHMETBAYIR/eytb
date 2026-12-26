@@ -53,6 +53,11 @@ jobs:
           test -n "$ANDROID_HOME"
           echo "sdk.dir=$ANDROID_HOME" > local.properties
 
+      - name: Install SDK platform 37.2 and Build Tools 36.0.0
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+            "platforms;android-37.2" "build-tools;36.0.0"
+
       # Read the pin, and the versionCode that is supposed to move with it. Both
       # are parsed as text on purpose: F-Droid scrapes these same literals, and
       # a computed version number would break its update checker too.

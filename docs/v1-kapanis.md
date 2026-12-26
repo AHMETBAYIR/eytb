@@ -15,7 +15,7 @@ Modül | **12** (`policy · gate · auth · data-index · data-extractor · inde
 Kotlin (bizim · `main`, `ui/flow` hariç) | **49 980 satır** — testler **31 758 satır** |
 Kopyalanan/uyarlanan (Flow, `ui/flow`) | **90 dosya · 10 980 satır** — tüm `main`'in **%19'u** (fork eşiği %50, ADR-0005) |
 Test | **1 388 test · 0 hata** (12 modül; AGP 9 yalnız debug birim testi üretir, varyant kopyası yok) + emülatörde instrumentation **14/14** (`:index-room`, `am instrument`) |
-Commit | **355** |
+Commit | **356** |
 APK | release **15 606 724 B** (v0.12.26, imzalı; sha256 `1a9d73a3…`) · debug **21 687 474 B** |
 Açılış | geri yükleme **107–181 ms** (`eytb-startup` thread'i) · `am start -W` **360–368 ms** |
 Arama (yerel FTS) | kendi işi **5–16 ms** (medyan 6) |
