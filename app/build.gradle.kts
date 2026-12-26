@@ -20,8 +20,8 @@ android {
         applicationId = "dev.eytb"
         minSdk = 26
         targetSdk = 36
-        versionCode = 45
-        versionName = "0.12.24"
+        versionCode = 46
+        versionName = "0.12.25"
         // Anonim kullanım sayacı uç noktası (ADR-0041): yayın derlemesinde
         // -PeytbUsagePingUrl=https://.../ping ile gömülür; boşsa ağa çıkılmaz.
         buildConfigField(
