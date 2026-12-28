@@ -14,9 +14,9 @@ yazılmaz.
 Modül | **12** (`policy · gate · auth · data-index · data-extractor · index-room · download · lists · playback · crash · canary · app`) |
 Kotlin (bizim · `main`, `ui/flow` hariç) | **49 980 satır** — testler **31 758 satır** |
 Kopyalanan/uyarlanan (Flow, `ui/flow`) | **90 dosya · 10 980 satır** — tüm `main`'in **%19'u** (fork eşiği %50, ADR-0005) |
-Test | **1 388 test · 0 hata** (12 modül; AGP 9 yalnız debug birim testi üretir, varyant kopyası yok) + emülatörde instrumentation **14/14** (`:index-room`, `am instrument`) |
-Commit | **356** |
-APK | release **15 606 724 B** (v0.12.26, imzalı; sha256 `1a9d73a3…`) · debug **21 687 474 B** |
+Test | **1 390 test · 0 hata** (12 modül; AGP 9 yalnız debug birim testi; Robolectric/Compose UI testleri dahil) + emülatörde instrumentation **14/14** (`:index-room`, `am instrument`) |
+Commit | **359** |
+APK | release **15 606 724 B** (v0.12.27, imzalı; sha256 `49b1da89…`) · debug **21 687 709 B** |
 Açılış | geri yükleme **107–181 ms** (`eytb-startup` thread'i) · `am start -W` **360–368 ms** |
 Arama (yerel FTS) | kendi işi **5–16 ms** (medyan 6) |
 İndeks sayfası | medyan **290 ms**; ağ payı **%51–57** (en pahalı yol ağ) |
