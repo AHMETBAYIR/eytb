@@ -1,6 +1,7 @@
 package dev.eytb
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -147,7 +148,7 @@ internal fun EytbBottomBar(
                 label = {
                     Text(
                         text = tab.label,
-                        style = MaterialTheme.typography.labelSmall,
+                        style = MaterialTheme.typography.labelMedium,
                         maxLines = 1,
                     )
                 },
@@ -213,7 +214,7 @@ internal fun EytbNavigationRail(
                     label = {
                         Text(
                             text = tab.label,
-                            style = MaterialTheme.typography.labelSmall,
+                            style = MaterialTheme.typography.labelMedium,
                             maxLines = 1,
                         )
                     },
@@ -521,29 +522,31 @@ internal fun EytbScreenScaffold(
     }
 }
 
-/** `elevation 0` kart: sıcak `surface`, 16 dp köşe, gölge yok. */
+/** `elevation 0` kart: sıcak `surface`, 16 dp köşe, ince `outline` sınırı, 16 dp iç boşluk. */
 @Composable
 internal fun EytbCard(
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit,
 ) {
+    val border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.surface,
+        border = border,
         tonalElevation = 0.dp,
         shadowElevation = 0.dp,
     ) {
-        Box(modifier = Modifier.padding(12.dp)) { content() }
+        Box(modifier = Modifier.padding(16.dp)) { content() }
     }
 }
 
-/** Kart başlığı: `titleMedium` (16/20) — bölüm başlığı olarak. */
+/** Kart başlığı: `titleMedium` (16/20), yarı kalın — bölüm başlığı olarak. */
 @Composable
 internal fun EytbSectionTitle(text: String) {
     Text(
         text = text,
-        style = MaterialTheme.typography.titleMedium,
+        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
         color = MaterialTheme.colorScheme.onSurface,
     )
 }

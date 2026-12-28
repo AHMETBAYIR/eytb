@@ -210,6 +210,13 @@ Bakım yükünün tam listesi. Bir şey burada değilse güncel tutulmak zorunda
   kullanır, `Tracks` yalnız yedek — ADR-0038 ek). `:data-extractor`'a
   `VideoOption.FAST_START_ID` yeni bir seçim kimliğidir; menüde görünmez, `option == null` ve
   ayar açıkken `PlaybackService` kullanır.
+- **Cihazsız UI testleri (2026-12-27)**: `:app` birim testlerinde **Robolectric 4.18.1 +
+  Compose UI test** (`ui-test-junit4`/`ui-test-manifest`, JUnit4 `@RunWith`, vintage motoru
+  `testRuntimeOnly`). Telefon/emülatör gerekmez; `ProfilePickerUiTest`, `ChromeUiTest` gibi
+  testler `src/test` altında `testDebugUnitTest` ile koşar. Termux'ta glibc nativeruntime
+  gerektiğinden `tools/glibc-java.sh` otomatik devreye girer (Arch/glibc JDK 21 varsa; CI'da
+  normal JDK). `ui-test-manifest` **debugImplementation** olmalıdır, `testImplementation` değil;
+  JUnit4 motoru **testRuntimeOnly** olmalıdır (app runtime'ına sızarsa META-INF/LICENSE çakışır).
 - **AndroidX / Compose BOM / Room / Activity / Lifecycle / JUnit + Kotlin / KSP / AGP / Gradle
   wrapper (9.9.4) + JDK 21 (CI)** — normal bakım: birkaç ayda bir, güvenlik ve düzeltme
   sürümleri (`gradle/libs.versions.toml` + `gradle/wrapper/gradle-wrapper.properties`). KSP

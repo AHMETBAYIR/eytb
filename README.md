@@ -70,11 +70,16 @@ export ANDROID_HOME=/path/to/android-sdk
 ./gradlew :app:assembleRelease        # imzasız (parola yoksa) ya da imzalı (aşağıya bak)
 ./gradlew :canary:run                 # gerçek YouTube'a karşı entegrasyon kanıtı
 
-# testler (Android'siz koşanlar)
+# testler (Android'siz koşanlar; :app:testDebugUnitTest içinde Robolectric/Compose UI testleri de var)
 ./gradlew :policy:test :gate:test :auth:test :data-index:test :data-extractor:test :crash:test \
           :index-room:testDebugUnitTest :download:testDebugUnitTest :lists:test \
           :playback:test :app:testDebugUnitTest
 ```
+
+> **Termux notu:** Robolectric'in `librobolectric-nativeruntime.so` kütüphanesi glibc ister;
+> Termux/Bionic JDK'sı bunu yükleyemez. Makinede Arch/glibc JDK 21 (`~/Apps/glibc/arch/...`)
+> varsa `app/build.gradle.kts` birim test JVM'ini otomatik olarak `tools/glibc-java.sh` ile
+> çalıştırır; CI ve normal Linux/macOS'ta ek bir şey gerekmez.
 
 **İmzalı derleme** için `~/.eytb-keys/passwords.env` kaydedilir (`EYTB_KEYSTORE_PASSWORD` vb.) ve
 `./gradlew :app:assembleRelease` koşulur; ayrıntı: [docs/release/signing.md](docs/release/signing.md).

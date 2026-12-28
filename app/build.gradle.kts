@@ -1,3 +1,5 @@
+import java.nio.file.Files
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
@@ -37,6 +39,14 @@ android {
     buildFeatures {
         compose = true
         buildConfig = true
+    }
+
+    testOptions {
+        unitTests {
+            // Robolectric'in birleştirilmiş AndroidManifest'i (ui-test-manifest'in
+            // ComponentActivity'si) görmesi için; varsayılan false ise activity bulunamaz.
+            isIncludeAndroidResources = true
+        }
     }
 
     compileOptions {
@@ -182,9 +192,53 @@ dependencies {
     testImplementation(platform(libs.junit.bom))
     testImplementation(libs.junit.jupiter)
     testRuntimeOnly(libs.junit.platform.launcher)
+    // JUnit 4 (Robolectric/Compose UI) testlerini JUnit Platform'da koşan motor — yalnız
+    // test runtime'ına girer; app paketine sızmaz (META-INF/LICENSE çakışması ölçüldü).
+    testRuntimeOnly(libs.junit.vintage.engine)
     testImplementation(libs.kotlin.test.junit5)
+
+    // **Cihazsız UI testleri** (2026-12-27): Robolectric Android'i JVM'de çalıştırır,
+    // `ui-test-junit4` Compose'u çizer; telefon/emülatör gerekmez. JUnit4 runner (Robolectric
+    // ve Compose kuralı JUnit4 tabanlı) mevcut JUnit5 koşusuyla yan yana yaşar.
+    testImplementation(libs.robolectric)
+    testImplementation(libs.androidx.compose.ui.test.junit4)
+    testImplementation(libs.androidx.test.core)
+    testImplementation(libs.junit4)
+    // ui-test-manifest yalnız debug Android bileşenleri üretir (test APK'sına girer);
+    // birim testleri JVM'de koştuğu için `debugImplementation` gerekir — `testImplementation`
+    // manifest'i birleştirmez ve `ComponentActivity` çözülemez (ölçüldü 2026-12-27).
+    debugImplementation(libs.androidx.compose.ui.test.manifest)
 }
 
 tasks.withType<Test>().configureEach {
+    // İki koşu yan yana: JUnit 5 (kural/kaynak testleri) + JUnit 4 (Robolectric/Compose UI
+    // testleri `@RunWith` ile); vintage motoru testRuntimeOnly bağımlılığıdır.
     useJUnitPlatform()
+}
+
+// **Robolectric nativeruntime glibc ister** (librobolectric-nativeruntime.so → libdl.so.2 /
+// libc.so.6): Termux/Bionic JDK'sı bunu dlopen edemiyor. Gradle Termux JDK'sıyla koşar;
+// yalnız birim test JVM'i, bu makinede Arch/glibc JDK 21 varsa `tools/glibc-java.sh` ile
+// çalışır. CI/desktop (glibc) JDK'sında normal java kullanılır; hiçbir sabit yol gömülü değil.
+val glibcJdkDir = File(System.getProperty("user.home"), "Apps/glibc/arch/usr/lib/jvm/java-21-openjdk")
+val glibcJavaWrapper = rootProject.file("tools/glibc-java.sh")
+val useGlibcJava = glibcJdkDir.isDirectory && glibcJavaWrapper.isFile
+// Gradle Test launcher'ı executable'ın adının `java` olmasını bekliyor (aksi halde
+// toolchain probu proje kökünü Java kurulumu sanıyor — ölçüldü 2026-12-27). Bu yüzden
+// sarmalayıcı `build/glibc-jdk/bin/java` sembolik bağıyla çağrılır.
+val glibcJavaLauncher = File(rootProject.buildDir, "glibc-jdk/bin/java")
+if (useGlibcJava) {
+    glibcJavaLauncher.parentFile.mkdirs()
+    if (!glibcJavaLauncher.exists()) {
+        Files.createSymbolicLink(
+            glibcJavaLauncher.toPath(),
+            glibcJavaWrapper.toPath(),
+        )
+    }
+}
+tasks.withType<Test>().configureEach {
+    if (useGlibcJava) {
+        executable = glibcJavaLauncher.absolutePath
+        jvmArgs("-Djava.io.tmpdir=${File(System.getProperty("user.home"), ".tmp").absolutePath}")
+    }
 }
